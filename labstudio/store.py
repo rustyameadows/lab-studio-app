@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .catalog import PROFILES, packaging_fields
+
 KINDS = ("filaments", "devices", "preferences", "palettes")
 FIELDS = {
     "palettes": ("name", "focus", "notes"),
@@ -93,6 +95,11 @@ def matches(row, query, material=""):
             "notes",
         )
     ]
+    if row.get("profile_id") in PROFILES:
+        profile = PROFILES[row["profile_id"]]
+        words.extend((profile["maker"], profile["name"], profile["format"]))
+    if row.get("diameter_mm"):
+        words.append(str(row["diameter_mm"]) + " mm")
     if "color" in row:
         words.append(color_family(row["color"]))
     for member in row.get("members", []):
@@ -140,6 +147,7 @@ def validate(kind, data):
     if kind == "devices":
         row["brand"] = "Bambu Lab"
     if kind == "filaments":
+        row.update(packaging_fields(data))
         row["color"] = row["color"] or "#888888"
         if not re.fullmatch(r"#[a-fA-F0-9]{6}", row["color"]):
             raise ValueError("Choose a valid display color.")
@@ -254,10 +262,19 @@ class Store:
 
     def save(self, kind, data, item=None):
         row = validate(kind, data)
-        body = json.dumps(row, ensure_ascii=False)
         photo = decode_photo(data.get("photo")) if kind == "filaments" else None
         updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with closing(self.connect()) as db, db:
+            if kind == "filaments" and item is not None and not {"profile_id", "diameter_mm"} <= data.keys():
+                # Clients predating the catalog do not send packaging fields.
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("SELECT body FROM records WHERE kind=? AND id=?", (kind, item)).fetchone()
+                if old:
+                    previous = json.loads(old[0])
+                    for field in ("profile_id", "diameter_mm"):
+                        if field not in data and field in previous:
+                            row[field] = previous[field]
+            body = json.dumps(row, ensure_ascii=False)
             if item is None:
                 cursor = db.execute(
                     "INSERT INTO records(kind,version,updated,body,photo) VALUES(?,1,?,?,?)",

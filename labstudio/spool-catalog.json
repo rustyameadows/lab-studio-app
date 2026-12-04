@@ -1,0 +1,493 @@
+{
+  "version": 1,
+  "reviewed": "2026-12-04",
+  "dimension_key": "Millimeters. outer = flange diameter (or coil envelope), width = axial width, bore = center hole, barrel = outer diameter of winding core. Estimated values are drawing inputs.",
+  "sources": {
+    "bambu-spool": {
+      "title": "Reusable spool · product photographs",
+      "url": "https://us.store.bambulab.com/products/bambu-reusable-spool"
+    },
+    "bambu-pla": {
+      "title": "PLA Basic · technical data sheet",
+      "url": "https://store.bblcdn.com/s7/default/3df0c03989c349d082e758e5d62c813b/Bambu_PLA_Basic_Technical_Data_Sheet_bf3411ce-be39-4db7-9669-1b4671d2196b.pdf"
+    },
+    "bambu-asa": {
+      "title": "ASA Aero · technical data sheet",
+      "url": "https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_asa_aero_technical_data_sheet.pdf"
+    },
+    "bambu-refill": {
+      "title": "PLA Basic · spool and refill options",
+      "url": "https://us.store.bambulab.com/products/pla-basic"
+    },
+    "polymaker-dim": {
+      "title": "Spool dimensions · manufacturer FAQ",
+      "url": "https://wiki.polymaker.com/polymaker-products/about-polymaker/polymaker-faq"
+    },
+    "polylite": {
+      "title": "PolyLite PLA · diameters and product photographs",
+      "url": "https://shop.polymaker.com/products/polylite-pla"
+    },
+    "panchroma": {
+      "title": "Panchroma PLA refill · product guide",
+      "url": "https://wiki.polymaker.com/polymaker-products/polymaker-filaments/panchroma-tm/panchroma-tm-pla-refill"
+    },
+    "prusa-new": {
+      "title": "OpenPrintTag spool · redesign and refill comparison",
+      "url": "https://blog.prusa3d.com/the-openprinttag-is-here-a-brand-new-nfc-tag-standard-for-smart-filament-is-now-shipped-with-a-new-redesigned-prusament-spool_123878/"
+    },
+    "prusa-legacy": {
+      "title": "Legacy spool and 1 kg refill · assembly guide",
+      "url": "https://help.prusa3d.com/article/how-to-use-prusament-refill-1kg_394630"
+    },
+    "prusa-pla": {
+      "title": "Prusament PLA · technical data sheet",
+      "url": "https://prusament.com/wp-content/uploads/2022/10/PLA_Prusament_TDS_2021_10_EN.pdf"
+    },
+    "sunlu": {
+      "title": "Third-generation spool and refill · product photographs",
+      "url": "https://store.sunlu.com/products/sunlu-refill-filament-pla-pla-2-0-compatible-with-2025-sunlu-third-generation-reusable-spool-bambulab-reusable-spool-spool-free-filament"
+    },
+    "esun-card": {
+      "title": "PLA-Basic · packaged sample photograph, page 5",
+      "url": "https://eu.esun3d.com/media/esun/catalog/certification/product/PLA-Basic/PLA-basic_EN-71.pdf#page=5"
+    },
+    "esun-pla": {
+      "title": "PLA-Basic · product specifications",
+      "url": "https://www.esun3d.com/pla-basic-product/"
+    },
+    "esun-refill": {
+      "title": "PLA+ Refilament · diameter and net weight",
+      "url": "https://www.esun3d.com/pla-refilament-product"
+    },
+    "elegoo": {
+      "title": "PLA · three inspection windows and cardboard packaging",
+      "url": "https://www.elegoo.com/products/pla-filament-1-75mm-4-colors-10kg"
+    }
+  },
+  "profiles": [
+    {
+      "id": "bambu-abs",
+      "maker": "Bambu Lab",
+      "name": "Reusable ABS · light",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {
+        "outer": 200,
+        "width": 67
+      },
+      "estimated_mm": {
+        "bore": 55,
+        "barrel": 88
+      },
+      "sources": [
+        "bambu-spool",
+        "bambu-pla"
+      ],
+      "notes": "Light molded faces with closely spaced perforations. Dimensions refer to the PLA Basic technical sheet.",
+      "appearance": {
+        "face": "perforated",
+        "core": "plastic",
+        "tone": "#deded7"
+      }
+    },
+    {
+      "id": "bambu-high-temp",
+      "maker": "Bambu Lab",
+      "name": "High-temperature · dark",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {
+        "outer": 200,
+        "width": 67
+      },
+      "estimated_mm": {
+        "bore": 55,
+        "barrel": 88
+      },
+      "sources": [
+        "bambu-spool",
+        "bambu-asa"
+      ],
+      "notes": "Dark reusable carrier. The ASA Aero sheet specifies a PC/ABS spool.",
+      "appearance": {
+        "face": "perforated",
+        "core": "plastic",
+        "tone": "#383a39"
+      }
+    },
+    {
+      "id": "bambu-refill",
+      "maker": "Bambu Lab",
+      "name": "PLA Basic refill",
+      "format": "refill",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 190,
+        "width": 61,
+        "bore": 82,
+        "barrel": 88
+      },
+      "sources": [
+        "bambu-refill",
+        "bambu-pla"
+      ],
+      "notes": "A wound refill on a paper tube with retaining bands. Choose the mounted carrier after installing it.",
+      "appearance": {
+        "face": "none",
+        "core": "cardboard",
+        "ties": 4
+      }
+    },
+    {
+      "id": "polymaker-card",
+      "maker": "Polymaker",
+      "name": "PolyLite PLA · cardboard",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75,
+        2.85
+      ],
+      "published_mm": {
+        "outer": 200,
+        "width": 65.6,
+        "bore": 55
+      },
+      "estimated_mm": {
+        "barrel": 90
+      },
+      "sources": [
+        "polymaker-dim",
+        "polylite"
+      ],
+      "notes": "Printed kraft faces, hardened edges and a small viewing window. PolyLite PLA lists both strand diameters.",
+      "appearance": {
+        "face": "poly-card",
+        "core": "cardboard",
+        "tone": "#c49d72"
+      }
+    },
+    {
+      "id": "polymaker-refill",
+      "maker": "Polymaker",
+      "name": "Panchroma PLA refill",
+      "format": "refill",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 188,
+        "width": 60,
+        "bore": 82,
+        "barrel": 88
+      },
+      "sources": [
+        "panchroma",
+        "polymaker-dim"
+      ],
+      "notes": "Selected Panchroma colors come as master-spool refills. Sleeve and binding geometry are illustrative.",
+      "appearance": {
+        "face": "none",
+        "core": "cardboard",
+        "ties": 4
+      }
+    },
+    {
+      "id": "prusa-opt",
+      "maker": "Prusament",
+      "name": "OpenPrintTag · locking spool",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 65,
+        "bore": 52,
+        "barrel": 96
+      },
+      "sources": [
+        "prusa-new",
+        "prusa-pla"
+      ],
+      "notes": "Black hexagonal faces, a locking polymer core and a white tag ring. Prusa describes this generation as 3 mm slimmer than its predecessor.",
+      "appearance": {
+        "face": "honeycomb",
+        "core": "plastic",
+        "tone": "#252526",
+        "tag": true
+      }
+    },
+    {
+      "id": "prusa-paper",
+      "maker": "Prusament",
+      "name": "Legacy · paper-core spool",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 68,
+        "bore": 52,
+        "barrel": 96
+      },
+      "sources": [
+        "prusa-legacy",
+        "prusa-new",
+        "prusa-pla"
+      ],
+      "notes": "Removable black faces around a paper core. This represents the legacy 1 kg PLA carrier.",
+      "appearance": {
+        "face": "honeycomb",
+        "core": "cardboard",
+        "tone": "#29292b"
+      }
+    },
+    {
+      "id": "prusa-refill-900",
+      "maker": "Prusament",
+      "name": "OpenPrintTag refill · 900 g",
+      "format": "refill",
+      "net_g": 900,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 186,
+        "width": 59,
+        "bore": 97,
+        "barrel": 97
+      },
+      "sources": [
+        "prusa-new",
+        "prusa-pla"
+      ],
+      "notes": "The revised 900 g refill has an exposed inner winding and no paper center. Strap placement is approximated.",
+      "appearance": {
+        "face": "none",
+        "core": "none",
+        "ties": 4
+      }
+    },
+    {
+      "id": "prusa-refill-1000",
+      "maker": "Prusament",
+      "name": "Legacy refill · 1 kg",
+      "format": "refill",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 190,
+        "width": 62,
+        "bore": 90,
+        "barrel": 96
+      },
+      "sources": [
+        "prusa-legacy",
+        "prusa-pla"
+      ],
+      "notes": "Legacy refill on a paper sleeve. The guide shows orange securing tape and a material label.",
+      "appearance": {
+        "face": "none",
+        "core": "cardboard",
+        "ties": 3,
+        "band": "#e37736"
+      }
+    },
+    {
+      "id": "sunlu-gen3",
+      "maker": "SUNLU",
+      "name": "Gen 3 reusable spool",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 66,
+        "bore": 55,
+        "barrel": 90
+      },
+      "sources": [
+        "sunlu"
+      ],
+      "notes": "Perforated plastic faces with broad tapered viewing windows and a center boss. This is the third-generation design.",
+      "appearance": {
+        "face": "sunlu",
+        "core": "plastic",
+        "tone": "#4f5159"
+      }
+    },
+    {
+      "id": "sunlu-refill",
+      "maker": "SUNLU",
+      "name": "Gen 3 refill · 1 kg",
+      "format": "refill",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 188,
+        "width": 60,
+        "bore": 82,
+        "barrel": 89
+      },
+      "sources": [
+        "sunlu"
+      ],
+      "notes": "A sleeved, banded coil sold separately from the reusable spool.",
+      "appearance": {
+        "face": "none",
+        "core": "cardboard",
+        "ties": 4
+      }
+    },
+    {
+      "id": "esun-card",
+      "maker": "eSUN",
+      "name": "PLA-Basic · cardboard",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 64,
+        "bore": 53,
+        "barrel": 90
+      },
+      "sources": [
+        "esun-card",
+        "esun-pla"
+      ],
+      "notes": "Brown paperboard faces with small round openings, printed branding and a rectangular product label.",
+      "appearance": {
+        "face": "esun-card",
+        "core": "cardboard",
+        "tone": "#b6946c"
+      }
+    },
+    {
+      "id": "esun-refill",
+      "maker": "eSUN",
+      "name": "PLA+ Refilament",
+      "format": "refill",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 189,
+        "width": 61,
+        "bore": 82,
+        "barrel": 88
+      },
+      "sources": [
+        "esun-refill"
+      ],
+      "notes": "A 1 kg spool-free PLA+ option. The winding envelope, core and ties are visual estimates.",
+      "appearance": {
+        "face": "none",
+        "core": "cardboard",
+        "ties": 3
+      }
+    },
+    {
+      "id": "elegoo-card",
+      "maker": "ELEGOO",
+      "name": "PLA · three-window cardboard",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 63,
+        "bore": 53,
+        "barrel": 90
+      },
+      "sources": [
+        "elegoo"
+      ],
+      "notes": "The PLA product page identifies three filament-level windows. The ten-roll listing contains individual 1 kg spools.",
+      "appearance": {
+        "face": "elegoo-card",
+        "core": "cardboard",
+        "tone": "#bd986d"
+      }
+    },
+    {
+      "id": "generic-reel",
+      "maker": "Other",
+      "name": "Unspecified reel",
+      "format": "spool",
+      "net_g": null,
+      "diameters_mm": [],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 67,
+        "bore": 52,
+        "barrel": 90
+      },
+      "sources": [],
+      "notes": "Use this when the carrier is unknown or the filament has been rewound.",
+      "appearance": {
+        "face": "spokes",
+        "core": "plastic",
+        "tone": "#303031"
+      }
+    },
+    {
+      "id": "generic-coil",
+      "maker": "Other",
+      "name": "Loose sample coil",
+      "format": "coil",
+      "net_g": null,
+      "diameters_mm": [],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 150,
+        "width": 12,
+        "bore": 135,
+        "barrel": 135
+      },
+      "sources": [],
+      "notes": "A short coil with open ends. Actual sample length and loop size vary.",
+      "appearance": {
+        "face": "none",
+        "core": "none"
+      }
+    }
+  ]
+}

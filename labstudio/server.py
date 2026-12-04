@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from .catalog import CATALOG
 from .store import KINDS, Conflict, Missing, Store
 
 STATIC = Path(__file__).with_name("static")
@@ -69,6 +70,8 @@ class Handler(BaseHTTPRequestHandler):
         path, params, method = url.path, parse_qs(url.query), self.command
         store = self.server.store
         if method == "GET":
+            if path == "/api/v1/spool-catalog":
+                return self.reply(200, CATALOG)
             if path == "/api/v1/health":
                 return self.reply(200, {"service": "lab-studio", "api": 1})
             if path == "/" or re.fullmatch(
