@@ -27,7 +27,6 @@ import { showCatalog } from "./catalog-index.js";
 
 const views = {
   library: "Filament library",
-  catalog: "Spool catalog",
   palettes: "Palettes",
   bench: "Swatch bench",
   devices: "Devices",
@@ -113,16 +112,22 @@ async function start() {
 function render() {
   stopGallery();
   view = location.hash.slice(1);
-  if (!Object.hasOwn(views, view)) view = "library";
+  if (view === "catalog") {
+    history.replaceState(null, "", "#library/catalog");
+    view = "library/catalog";
+  }
+  const catalogPage = view === "library/catalog";
+  if (!catalogPage && !Object.hasOwn(views, view)) view = "library";
   q("#dialog").close();
-  document.title = views[view] + " · Lab Studio";
+  document.title =
+    (catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
   document.querySelectorAll("nav a").forEach((a) => {
-    if (a.dataset.view === view) a.setAttribute("aria-current", "page");
+    if (a.dataset.view === (catalogPage ? "library" : view))
+      a.setAttribute("aria-current", catalogPage ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
   if (view === "bench") showBench(state, openEditor);
-  else if (view === "catalog")
-    showCatalog((draft) => openEditor("filaments", draft));
+  else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "palettes")
     showPalettes(
       state,
@@ -143,7 +148,7 @@ function library() {
   q("#main").innerHTML =
     header(
       "Filament library",
-      '<div class="library-actions"><a id="spool-catalog" class="secondary" href="#catalog">Spool catalog</a>' +
+      '<div class="library-actions"><a id="filament-catalog" class="secondary" href="#library/catalog">Filament catalog</a>' +
         addBtn("Add filament") +
         "</div>",
     ) +
@@ -377,13 +382,18 @@ window.addEventListener("hashchange", () => {
   }
 });
 window.addEventListener("focus", () => {
-  if (ready && !q("#dialog").open && view !== "bench" && view !== "catalog")
+  if (
+    ready &&
+    !q("#dialog").open &&
+    view !== "bench" &&
+    view !== "library/catalog"
+  )
     refresh()
       .then(() => {
         if (
           !q("#dialog").open &&
           view !== "bench" &&
-          view !== "catalog" &&
+          view !== "library/catalog" &&
           document.activeElement?.tagName !== "INPUT"
         )
           render();

@@ -30,11 +30,13 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 5. In **Swatch bench**, choose an index card or key tag, adjust the raised label or sticker recess, and export a single STL or a ZIP for the whole collection. The ZIP includes a CSV mapping each file to its spool. Preview or download a sample before entering any inventory. Record its print status from the bench after printing.
 6. Install the optional MCP bridge to let an agent query the same inventory, palettes, preferences and printers. [Agent connection example](docs/connections.md)
 
-## Spool catalog
+## Filament catalog
 
-Open the [Spool catalog](http://127.0.0.1:8765/#catalog) to browse the models by maker. Search by name or strand diameter, filter by package format, or switch to **Specifications** to compare dimensions. Select a package name for the larger interactive preview, construction notes and manufacturer references. **Use for new filament** starts an inventory entry. To record a refill you have mounted, edit its **Physical package** while keeping its filament brand.
+In **Filament library**, open the [Filament catalog](http://127.0.0.1:8765/#library/catalog). Each card represents a manufacturer's material line. Pick a mounted spool or refill where offered. Hover to turn the model, drag to inspect it, or open its name to choose a strand diameter and named color. **Shuffle colors** picks new previews from the listed options. Manufacturer hex values and approximate display colors are labeled in the inspector. The offline selection covers documented variants, including older packaging, and does not track retail stock.
 
-The [offline manifest](labstudio/spool-catalog.json) covers selected retail reels and refills from eight manufacturers, plus a generic reel and a loose sample coil. Each branded entry links to manufacturer references. Published dimensions and visual estimates are recorded separately. Face patterns and label layouts are modeled from references and can vary by production run. The windings use the selected strand diameter, and the roll shrinks as you record remaining grams on a package of known capacity. Other clients can read the same JSON at `GET /api/v1/spool-catalog`.
+Switch to **Specifications** to compare package dimensions. **Use for new filament** copies the selected product, color, diameter and package into an inventory draft. If you mount a refill on another reel, edit its **Physical package** independently.
+
+The [offline manifest](labstudio/spool-catalog.json) covers selected retail reels and refills from eight manufacturers, plus a generic reel and a loose sample coil. Each branded entry links to manufacturer references. Published dimensions and visual estimates are recorded separately. Face patterns and label layouts are modeled from references and can vary by production run. The windings use the selected strand diameter, and the roll shrinks as you record remaining grams on a package of known capacity. Other clients can read the same JSON at `GET /api/v1/filament-catalog`.
 
 ## Files and print dimensions
 

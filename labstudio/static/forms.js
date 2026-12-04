@@ -1,6 +1,6 @@
 import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
 
-import { catalog } from "./catalog-data.js";
+import { catalog, materialFor } from "./catalog-data.js";
 import { packageOptions } from "./catalog-view.js";
 
 const titles = {
@@ -70,6 +70,21 @@ function filamentForm(row, state) {
     }) +
     field("brand", "Brand", row.brand, { list: "brands" }) +
     field("finish", "Finish", row.finish, { list: "finishes" }) +
+    '<label class="field wide"><span>Catalog material</span><select name="material_id"><option value="">Unspecified</option>' +
+    catalog.materials
+      .filter((m) => m.maker !== "Other")
+      .map(
+        (m) =>
+          '<option value="' +
+          esc(m.id) +
+          '"' +
+          (row.material_id === m.id ? " selected" : "") +
+          ">" +
+          esc(m.maker + " · " + m.name) +
+          "</option>",
+      )
+      .join("") +
+    "</select></label>" +
     '<label class="field"><span>Physical package</span><select name="profile_id">' +
     packageOptions(row.profile_id) +
     "</select></label>" +
@@ -199,6 +214,20 @@ export function editRecord(kind, row = {}, state, updated) {
     dialog = q("#dialog");
   const photo =
     kind === "filaments" ? setupPhoto(form, row, state) : () => undefined;
+  if (kind === "filaments") {
+    const fields = form.elements;
+    fields.material_id.onchange = () => {
+      const line = materialFor(fields.material_id.value);
+      if (!line) return;
+      fields.brand.value = line.maker;
+      fields.material.value = line.material;
+      fields.finish.value = line.finish;
+      if (!fields.profile_id.value)
+        fields.profile_id.value = line.options[0].profile_id;
+      if (!fields.diameter_mm.value)
+        fields.diameter_mm.value = line.options[0].diameter_mm;
+    };
+  }
   if (row.id && kind === "filaments")
     q("#to-bench").onclick = () => {
       state.selected = row.id;
@@ -315,6 +344,7 @@ function setupPhoto(form, row, state) {
       ])
         form.elements[key].value = found[key];
       form.elements.diameter_mm.value = found.diameter_mm ?? "";
+      form.elements.material_id.value = found.material_id || "";
       hint.textContent =
         "Product details copied. Check this spool’s weight and location.";
     };

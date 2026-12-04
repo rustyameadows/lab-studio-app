@@ -44,3 +44,5 @@ Reload the client. Ask “Which green PETG spools do I own, where are they, and 
 Ask “Which Polymaker packages in the catalog come in 2.85 mm?” The `find_spool_profiles` tool reads the reference catalog and returns profile IDs, manufacturer links, available diameters, published measurements and modeling estimates. A filament record's `profile_id` identifies its current physical package.
 
 The bridge uses the [official Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk) over stdio. A distributable plugin and automatic discovery are on the roadmap.
+
+Use `find_catalog_materials` for questions such as “Which Panchroma Matte PLA colors are listed as refills?” The results include the named options for each package and diameter, display hex values, and manufacturer references.

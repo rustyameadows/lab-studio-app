@@ -1,7 +1,7 @@
 import { api, esc, icon, idLabel } from "./ui.js";
 import { drawModel, swatchMesh } from "./models.js";
 
-import { profileFor } from "./catalog-data.js";
+import { materialFor, profileFor } from "./catalog-data.js";
 import { reelMesh } from "./reels.js";
 import { surface } from "./surfaces.js";
 
@@ -71,26 +71,51 @@ export function mountModels(root, mode, rows = []) {
   const models = new Map(),
     startAngle = mode === "spools" ? [-0.68, -0.28] : [-0.32, -0.49];
   let frame = 0;
+  const hoverMotion = matchMedia(
+    "(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)",
+  );
+  const handlers = new AbortController();
+  let spinning = null;
+  let lastTurn = 0;
   const dirty = new Set();
   function repaint(canvas) {
     dirty.add(canvas);
     if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      for (const target of dirty) {
-        const item = models.get(target);
-        if (item?.data && item.visible && target.isConnected)
-          drawModel(
-            target,
-            item.data,
-            target.dataset.color,
-            item.yaw,
-            item.pitch,
-            item.surface,
-          );
+    frame = requestAnimationFrame(paint);
+  }
+  function paint(now) {
+    frame = 0;
+    if (spinning) {
+      const item = models.get(spinning);
+      if (
+        !item?.visible ||
+        !spinning.isConnected ||
+        !hoverMotion.matches ||
+        document.hidden ||
+        (document.querySelector("dialog[open]") &&
+          !spinning.closest("dialog[open]"))
+      ) {
+        spinning = null;
+      } else if (item.data && now - lastTurn >= 1000 / 24) {
+        item.yaw += Math.min(now - lastTurn, 100) * ((Math.PI * 2) / 24000);
+        lastTurn = now;
+        dirty.add(spinning);
       }
-      dirty.clear();
-    });
+    }
+    for (const target of dirty) {
+      const item = models.get(target);
+      if (item?.data && item.visible && target.isConnected)
+        drawModel(
+          target,
+          item.data,
+          target.dataset.color,
+          item.yaw,
+          item.pitch,
+          item.surface,
+        );
+    }
+    dirty.clear();
+    if (spinning) frame = requestAnimationFrame(paint);
   }
   const resized = new ResizeObserver((entries) =>
     entries.forEach((entry) => repaint(entry.target)),
@@ -143,12 +168,38 @@ export function mountModels(root, mode, rows = []) {
     resized.observe(canvas);
     visible.observe(canvas);
     let drag = null;
+    if (mode === "spools") {
+      const area = canvas.closest(".index-card, .gallery-card") || canvas;
+      area.addEventListener(
+        "pointerenter",
+        (event) => {
+          if (
+            !hoverMotion.matches ||
+            event.pointerType === "touch" ||
+            event.buttons
+          )
+            return;
+          spinning = canvas;
+          lastTurn = performance.now();
+          repaint(canvas);
+        },
+        { signal: handlers.signal },
+      );
+      area.addEventListener(
+        "pointerleave",
+        () => {
+          if (spinning === canvas) spinning = null;
+        },
+        { signal: handlers.signal },
+      );
+    }
     const turn = (x, y) => {
       item.yaw += x;
       item.pitch = Math.max(-1.45, Math.min(1.45, item.pitch + y));
       repaint(canvas);
     };
     canvas.onpointerdown = (e) => {
+      spinning = null;
       canvas.setPointerCapture(e.pointerId);
       drag = [e.clientX, e.clientY];
     };
@@ -164,6 +215,7 @@ export function mountModels(root, mode, rows = []) {
     };
     canvas.ondblclick = reset;
     canvas.onkeydown = (e) => {
+      spinning = null;
       const arrows = {
         ArrowLeft: [-0.16, 0],
         ArrowRight: [0.16, 0],
@@ -181,6 +233,8 @@ export function mountModels(root, mode, rows = []) {
     };
   }
   return () => {
+    handlers.abort();
+    spinning = null;
     visible.disconnect();
     resized.disconnect();
     cancelAnimationFrame(frame);
@@ -245,7 +299,7 @@ export function gallery(root, rows, mode, open) {
           '</small></button><div class="gallery-detail">' +
           esc(
             [
-              s.material,
+              materialFor(s.material_id)?.name || s.material,
               s.diameter_mm ? s.diameter_mm + " mm" : "",
               s.profile_id &&
               s.brand &&

@@ -63,7 +63,28 @@ export function faceTexture(profile) {
       ctx.fill();
       ctx.fillStyle = "#f6f1e6";
     }
-    ctx.fillText(profile.maker, 256, 133);
+    if (app.face === "panchroma-card") {
+      const ink = ctx.createConicGradient(0, 256, 256);
+      [
+        "#f19678",
+        "#f0d879",
+        "#68ba8f",
+        "#40adbd",
+        "#867fb8",
+        "#d785ab",
+        "#f19678",
+      ].forEach((color, i) => ink.addColorStop(i / 6, color));
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.arc(256, 256, 248, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+    }
+    ctx.fillText(
+      app.face === "panchroma-card" ? "Panchroma" : profile.maker,
+      256,
+      133,
+    );
     ctx.font = "12px Arial, sans-serif";
     ctx.fillText("3D PRINTING FILAMENT", 257, 154);
     ctx.save();
@@ -74,11 +95,12 @@ export function faceTexture(profile) {
     ctx.fillStyle = "#363532";
     ctx.font = "bold 11px Arial";
     ctx.fillText(
-      app.face === "poly-card"
-        ? "PolyLite PLA"
-        : app.face === "esun-card"
-          ? "PLA-Basic"
-          : "PLA",
+      app.print_name ||
+        (app.face === "poly-card"
+          ? "PolyLite PLA"
+          : app.face === "esun-card"
+            ? "PLA-Basic"
+            : "PLA"),
       0,
       -3,
     );

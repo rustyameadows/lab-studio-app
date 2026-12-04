@@ -824,6 +824,9 @@ legend {
   place-items: center;
 }
 .gallery-frame canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
   touch-action: pan-y;
@@ -1277,4 +1280,30 @@ a.secondary:hover {
   .maker-section {
     padding: 14px 0 22px;
   }
+}
+.card-package {
+  margin-top: 7px;
+  font-size: 12px;
+}
+.card-package select {
+  max-width: 100%;
+  padding: 3px 5px;
+  background: #fff;
+  border: 1px solid;
+  font-size: inherit;
+}
+.catalog-spec .dialog-maker {
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.index-specs td:nth-child(2) {
+  white-space: normal;
+}
+.catalog-parent {
+  display: inline-block;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.catalog-parent:hover {
+  text-decoration: underline;
 }

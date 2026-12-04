@@ -45,6 +45,7 @@ class StoreTest(unittest.TestCase):
             dict(
                 self.spool,
                 brand="My refill",
+                material_id="polylite",
                 profile_id="polymaker-card",
                 diameter_mm=2.85,
             ),
@@ -55,6 +56,8 @@ class StoreTest(unittest.TestCase):
         )
         older = dict(self.spool, version=selected["version"])
         edited = store.save("filaments", older, selected["id"])
+        self.assertEqual(edited["material_id"], "polylite")
+        self.assertEqual(store.list("filaments", "PolyLite")[0]["id"], selected["id"])
         self.assertEqual(
             (edited["profile_id"], edited["diameter_mm"]), ("polymaker-card", 2.85)
         )
@@ -66,6 +69,7 @@ class StoreTest(unittest.TestCase):
     def test_rejects_unknown_profiles_and_invalid_strand_sizes(self):
         for fields in (
             {"profile_id": "missing"},
+            {"material_id": "missing"},
             {"diameter_mm": -1},
             {"diameter_mm": True},
         ):

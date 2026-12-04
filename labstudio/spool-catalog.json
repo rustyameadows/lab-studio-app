@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "reviewed": "2026-12-04",
   "dimension_key": "Millimeters. outer = flange diameter (or coil envelope), width = axial width, bore = center hole, barrel = winding core outside diameter. Estimated values are drawing inputs.",
   "sources": {
@@ -86,6 +86,66 @@
     "sunlu-design": {
       "title": "Third-generation spool · diameter specifications",
       "url": "https://de.store.sunlu.com/en/blogs/news/sunlu-wiederverwendbare-spule-der-dritten-generation-eine-neue-wahl-fur-umweltfreundliches-langlebiges-und-effizientes-filament-management"
+    },
+    "p-basic": {
+      "title": "Panchroma Basic PLA · spool, refill and colors",
+      "url": "https://shop.polymaker.com/products/panchroma-pla"
+    },
+    "p-matte": {
+      "title": "Panchroma Matte PLA · packaging generations and colors",
+      "url": "https://shop.polymaker.com/products/matte-pla"
+    },
+    "p-silk": {
+      "title": "Panchroma Silk PLA · finishes and formats",
+      "url": "https://shop.polymaker.com/products/silk-pla"
+    },
+    "b-basic": {
+      "title": "Bambu Lab · product variants and color chart",
+      "url": "https://bambu-lab-global.myshopify.com/products/pla-basic-filament"
+    },
+    "b-matte": {
+      "title": "Bambu Lab · product variants and color chart",
+      "url": "https://bambu-lab-global.myshopify.com/products/pla-matte"
+    },
+    "b-petg": {
+      "title": "Bambu Lab · product variants and color chart",
+      "url": "https://bambu-lab-global.myshopify.com/products/petg-hf"
+    },
+    "b-aero": {
+      "title": "Bambu Lab · product variants and color chart",
+      "url": "https://bambu-lab-global.myshopify.com/products/asa-aero"
+    },
+    "sunlu-mounted": {
+      "title": "PLA+ 2.0 · 1 kg mounted spool",
+      "url": "https://store.sunlu.com/products/moq-6kg-pla-2-0-upgraded-pla-pla-plus-3d-printer-filament-1kg"
+    },
+    "esun-plus": {
+      "title": "PLA+ · mounted filament and colors",
+      "url": "https://www.esun3d.com/pla-pro-product"
+    },
+    "prusa-colors": {
+      "title": "Prusament PLA · colors and refills",
+      "url": "https://prusament.com/materials/pla/"
+    },
+    "prusa-refill-colors": {
+      "title": "900 g refill options",
+      "url": "https://www.prusa3d.com/product/prusament-pla-galaxy-silver-1kg/"
+    },
+    "prusa-old-color": {
+      "title": "Legacy Galaxy Black refill",
+      "url": "https://prusament.com/fr/filament/prusa-galaxy-black-3/"
+    },
+    "elegoo-colors": {
+      "title": "PLA · individual roll colors",
+      "url": "https://us.elegoo.com/products/pla-filament-1-75mm-colored-1kg"
+    },
+    "hatch-reload": {
+      "title": "Reload series · PLA refill colors",
+      "url": "https://www.hatchbox3d.com/collections/reload-series-pla-1-75mm-filament"
+    },
+    "hatch-standard": {
+      "title": "Standard PLA · 1.75 mm reels",
+      "url": "https://www.hatchbox3d.com/collections/pla-1-75mm"
     }
   },
   "profiles": [
@@ -148,7 +208,7 @@
     {
       "id": "bambu-refill",
       "maker": "Bambu Lab",
-      "name": "PLA Basic refill",
+      "name": "Banded refill · paper core",
       "format": "refill",
       "net_g": 1000,
       "diameters_mm": [
@@ -165,7 +225,7 @@
         "bambu-refill",
         "bambu-pla"
       ],
-      "notes": "A wound refill on a paper tube with retaining bands. Choose the mounted carrier after installing it.",
+      "notes": "Filament wound on a paper tube with retaining bands. The modeled proportions follow the PLA Basic refill reference.",
       "appearance": {
         "face": "none",
         "core": "cardboard",
@@ -646,6 +706,1434 @@
         "face": "none",
         "core": "none"
       }
+    },
+    {
+      "id": "panchroma-card",
+      "maker": "Polymaker",
+      "name": "Panchroma · printed cardboard",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {
+        "outer": 200,
+        "width": 65.6,
+        "bore": 55
+      },
+      "estimated_mm": {
+        "barrel": 90
+      },
+      "sources": [
+        "p-basic",
+        "p-matte",
+        "p-silk",
+        "polymaker-dim"
+      ],
+      "notes": "The printed face has two broad viewing windows, a carry slot and exposed cardboard at the edge. Dimensions follow Polymaker’s standard 1 kg cardboard reel.",
+      "appearance": {
+        "face": "panchroma-card",
+        "core": "cardboard",
+        "tone": "#bd9b75"
+      }
+    },
+    {
+      "id": "polyterra-card",
+      "maker": "Polymaker",
+      "name": "PolyTerra · legacy cardboard",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {
+        "outer": 200,
+        "width": 65.6,
+        "bore": 55
+      },
+      "estimated_mm": {
+        "barrel": 90
+      },
+      "sources": [
+        "p-matte",
+        "polymaker-dim"
+      ],
+      "notes": "Earlier packaging for Panchroma Matte PLA has an uncoated kraft face with the PolyTerra name.",
+      "appearance": {
+        "face": "poly-card",
+        "core": "cardboard",
+        "tone": "#bc9770",
+        "print_name": "PolyTerra PLA"
+      }
+    },
+    {
+      "id": "esun-plus-card",
+      "maker": "eSUN",
+      "name": "PLA+ · cardboard spool",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 64,
+        "bore": 53,
+        "barrel": 90
+      },
+      "sources": [
+        "esun-plus"
+      ],
+      "notes": "Cardboard carrier for mounted PLA+. Dimensions and aperture placement are modeling estimates.",
+      "appearance": {
+        "face": "esun-card",
+        "core": "cardboard",
+        "tone": "#bd9a78",
+        "print_name": "PLA+"
+      }
+    }
+  ],
+  "materials": [
+    {
+      "id": "b-basic",
+      "maker": "Bambu Lab",
+      "name": "PLA Basic",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "b-basic"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "Jade White": "#FFFFFF",
+        "Beige": "#F7E6DE",
+        "Yellow": "#F4EE2A",
+        "Gold": "#E4BD68",
+        "Orange": "#FF6A13",
+        "Pink": "#F55A74",
+        "Red": "#C12E1F",
+        "Magenta": "#EC008C",
+        "Bambu Green": "#00AE42",
+        "Mistletoe Green": "#3F8E43",
+        "Cyan": "#0086D6",
+        "Blue": "#0A2989",
+        "Purple": "#5E43B7",
+        "Brown": "#9D432C",
+        "Bronze": "#847D48",
+        "Gray": "#8E9089",
+        "Blue Grey": "#5B6579",
+        "Silver": "#A6A9AA",
+        "Black": "#000000"
+      },
+      "options": [
+        {
+          "profile_id": "bambu-abs",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Jade White",
+            "Beige",
+            "Yellow",
+            "Gold",
+            "Orange",
+            "Pink",
+            "Red",
+            "Magenta",
+            "Bambu Green",
+            "Mistletoe Green",
+            "Cyan",
+            "Blue",
+            "Purple",
+            "Brown",
+            "Bronze",
+            "Gray",
+            "Blue Grey",
+            "Silver",
+            "Black"
+          ]
+        },
+        {
+          "profile_id": "bambu-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Jade White",
+            "Beige",
+            "Yellow",
+            "Orange",
+            "Pink",
+            "Red",
+            "Blue",
+            "Brown",
+            "Gray",
+            "Blue Grey",
+            "Silver",
+            "Black",
+            "Gold",
+            "Magenta",
+            "Bambu Green",
+            "Mistletoe Green",
+            "Cyan",
+            "Purple",
+            "Bronze"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b-matte",
+      "maker": "Bambu Lab",
+      "name": "PLA Matte",
+      "material": "PLA",
+      "finish": "Matte",
+      "sources": [
+        "b-matte"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "Ivory White": "#FFFFFF",
+        "Desert Tan": "#E8DBB7",
+        "Latte Brown": "#D3B7A7",
+        "Sakura Pink": "#E8AFCF",
+        "Lilac purple": "#AE96D4",
+        "Lemon Yellow": "#F7D959",
+        "Grass Green": "#61C680",
+        "Ice Blue": "#A3D8E1",
+        "Marine Blue": "#0078BF",
+        "Mandarin Orange": "#F99963",
+        "Scarlet Red": "#DE4343",
+        "Dark Red": "#BB3D43",
+        "Dark Brown": "#7D6556",
+        "Dark Green": "#68724D",
+        "Dark Blue": "#042F56",
+        "Charcoal": "#000000",
+        "Ash Grey": "#9B9EA0"
+      },
+      "options": [
+        {
+          "profile_id": "bambu-abs",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Ivory White",
+            "Desert Tan",
+            "Latte Brown",
+            "Sakura Pink",
+            "Lilac purple",
+            "Lemon Yellow",
+            "Grass Green",
+            "Ice Blue",
+            "Marine Blue",
+            "Mandarin Orange",
+            "Scarlet Red",
+            "Dark Red",
+            "Dark Brown",
+            "Dark Green",
+            "Dark Blue",
+            "Charcoal",
+            "Ash Grey"
+          ]
+        },
+        {
+          "profile_id": "bambu-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Ivory White",
+            "Latte Brown",
+            "Sakura Pink",
+            "Lilac purple",
+            "Lemon Yellow",
+            "Grass Green",
+            "Ice Blue",
+            "Marine Blue",
+            "Mandarin Orange",
+            "Scarlet Red",
+            "Charcoal",
+            "Ash Grey",
+            "Dark Red",
+            "Dark Brown",
+            "Dark Green",
+            "Dark Blue",
+            "Desert Tan"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b-petg",
+      "maker": "Bambu Lab",
+      "name": "PETG HF",
+      "material": "PETG",
+      "finish": "",
+      "sources": [
+        "b-petg"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "Red": "#EB3A3A",
+        "Black": "#000000",
+        "White": "#FFFFFF",
+        "Blue": "#002E96",
+        "Gray": "#ADB1B2",
+        "Yellow": "#FFD00B",
+        "Orange": "#F75403",
+        "Green": "#00AE42"
+      },
+      "options": [
+        {
+          "profile_id": "bambu-abs",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Red",
+            "Black",
+            "White",
+            "Blue",
+            "Gray"
+          ]
+        },
+        {
+          "profile_id": "bambu-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Yellow",
+            "Orange",
+            "Green",
+            "Red",
+            "Black",
+            "White",
+            "Blue",
+            "Gray"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b-aero",
+      "maker": "Bambu Lab",
+      "name": "ASA Aero",
+      "material": "ASA",
+      "finish": "Matte",
+      "sources": [
+        "b-aero"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "White": "#F5F1DD"
+      },
+      "options": [
+        {
+          "profile_id": "bambu-high-temp",
+          "diameter_mm": 1.75,
+          "colors": [
+            "White"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "polylite",
+      "maker": "Polymaker",
+      "name": "PolyLite PLA",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "polylite"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "Black": "#030305",
+        "White": "#DDD7D3",
+        "Steel Grey": "#5D5E63",
+        "Grey": "#8B8E96",
+        "Purple": "#6447A5",
+        "Red": "#D90102",
+        "Brown": "#4B2A17",
+        "Orange": "#F36201",
+        "Yellow": "#F3AA01",
+        "Green": "#30A45F",
+        "Polymaker Teal": "#48B9C2",
+        "Blue": "#013178",
+        "Cold White": "#EAECF5",
+        "Magenta": "#F24574",
+        "Pink": "#F1A1AF",
+        "Wine Red": "#D60212",
+        "Cream": "#EED1A8",
+        "Beige": "#C2AB72",
+        "Lemon Yellow": "#EED230",
+        "Natural": "#DFD3C3",
+        "Olive Green": "#948902",
+        "Lime Green": "#D5D701",
+        "Jungle Green": "#4E742D",
+        "Aqua Blue": "#5EBDDB",
+        "Stone Blue": "#487BA2",
+        "Azure Blue": "#0061D5",
+        "Olive Brown": "#A79565",
+        "Dark Gray Green": "#4C5F46",
+        "Dark Grey": "#6E8393"
+      },
+      "options": [
+        {
+          "profile_id": "polymaker-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Steel Grey",
+            "Grey",
+            "Purple",
+            "Red",
+            "Brown",
+            "Orange",
+            "Yellow",
+            "Green",
+            "Polymaker Teal",
+            "Blue",
+            "Cold White",
+            "Magenta",
+            "Pink",
+            "Wine Red",
+            "Cream",
+            "Beige",
+            "Lemon Yellow",
+            "Natural",
+            "Olive Green",
+            "Lime Green",
+            "Jungle Green",
+            "Aqua Blue",
+            "Stone Blue",
+            "Azure Blue",
+            "Olive Brown",
+            "Dark Gray Green",
+            "Dark Grey"
+          ]
+        },
+        {
+          "profile_id": "polymaker-card",
+          "diameter_mm": 2.85,
+          "colors": [
+            "Black",
+            "White",
+            "Grey",
+            "Purple",
+            "Red",
+            "Orange",
+            "Yellow",
+            "Green",
+            "Polymaker Teal",
+            "Blue",
+            "Natural"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p-basic",
+      "maker": "Polymaker",
+      "name": "Panchroma Basic PLA",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "p-basic",
+        "panchroma"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "Black": "#080A0D",
+        "White": "#EBF7FF",
+        "Cold White": "#D9DFE5",
+        "Red": "#E72F1D",
+        "Orange": "#F67405",
+        "Magenta": "#F24574",
+        "Pink": "#F1A1AF",
+        "Wine Red": "#D60212",
+        "Lemon Yellow": "#EED230",
+        "Yellow": "#FFE800",
+        "Cream": "#EED1A8",
+        "Beige": "#C2AB72",
+        "Tan": "#A79E82",
+        "Brown": "#55331A",
+        "Green": "#06924D",
+        "Lime Green": "#D5D701",
+        "Jungle Green": "#4E742D",
+        "Olive Green": "#948902",
+        "Dark Olive Drab": "#575B54",
+        "Azure Blue": "#0066D9",
+        "Blue": "#003776",
+        "Aqua Blue": "#5EBDDB",
+        "Stone Blue": "#487BA2",
+        "Polymaker Teal": "#4CC0C7",
+        "Steel Grey": "#616469",
+        "Grey": "#8C9099",
+        "Dark Grey": "#485259",
+        "Purple": "#6C47B2"
+      },
+      "options": [
+        {
+          "profile_id": "panchroma-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Cold White",
+            "Red",
+            "Orange",
+            "Magenta",
+            "Pink",
+            "Wine Red",
+            "Lemon Yellow",
+            "Yellow",
+            "Cream",
+            "Beige",
+            "Tan",
+            "Brown",
+            "Green",
+            "Lime Green",
+            "Jungle Green",
+            "Olive Green",
+            "Dark Olive Drab",
+            "Azure Blue",
+            "Blue",
+            "Aqua Blue",
+            "Stone Blue",
+            "Polymaker Teal",
+            "Steel Grey",
+            "Grey",
+            "Dark Grey",
+            "Purple"
+          ]
+        },
+        {
+          "profile_id": "polymaker-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Cold White",
+            "Red",
+            "Orange",
+            "Magenta",
+            "Pink",
+            "Wine Red",
+            "Lemon Yellow",
+            "Yellow",
+            "Cream",
+            "Beige",
+            "Tan",
+            "Brown",
+            "Green",
+            "Lime Green",
+            "Jungle Green",
+            "Olive Green",
+            "Dark Olive Drab",
+            "Azure Blue",
+            "Blue",
+            "Aqua Blue",
+            "Stone Blue",
+            "Polymaker Teal",
+            "Steel Grey",
+            "Grey",
+            "Dark Grey",
+            "Purple"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p-matte",
+      "maker": "Polymaker",
+      "name": "Panchroma Matte PLA",
+      "material": "PLA",
+      "finish": "Matte",
+      "sources": [
+        "p-matte",
+        "panchroma"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "Matte Charcoal Black": "#2F2E30",
+        "Matte Cotton White": "#F4EFEB",
+        "Matte Army Beige": "#DBBAA5",
+        "Matte Army Brown": "#795A4D",
+        "Matte Earth Brown": "#7C594A",
+        "Matte Muted White": "#BBADA4",
+        "Matte Pastel Peanut": "#BF9573",
+        "Matte Wood Brown": "#AB7449",
+        "Matte Pastel Peach": "#F6BF8B",
+        "Matte Sunrise Orange": "#F88B17",
+        "Matte Pastel Banana": "#F7D475",
+        "Matte Army Light Green": "#AB8C02",
+        "Matte Savannah Yellow": "#F3C432",
+        "Matte Lime Green": "#D7D602",
+        "Matte Army Dark Green": "#5F6244",
+        "Matte Pastel Mint": "#D2DEBB",
+        "Matte Muted Green": "#777E71",
+        "Matte Forest Green": "#60AD70",
+        "Matte Arctic Teal": "#61BCC3",
+        "Matte Pastel Ice": "#A4D0DF",
+        "Matte Sapphire Blue": "#0163A6",
+        "Matte Army Blue": "#2E4462",
+        "Matte Muted Blue": "#5F778E",
+        "Matte Fossil Grey": "#8A8C94",
+        "Matte Lavender Purple": "#9572BF",
+        "Matte Muted Purple": "#7C5C78",
+        "Matte Pastel Candy": "#F0D6D9",
+        "Matte Sakura Pink": "#EAADBD",
+        "Matte Pastel Watermelon": "#EE474B",
+        "Matte Lava Red": "#ED2F2E",
+        "Matte Army Red": "#BF312E",
+        "Matte Muted Red": "#D84B2E",
+        "Matte Army Purple": "#36364A",
+        "Matte Ash Grey": "#485155",
+        "Matte Electric Indigo": "#6858A9",
+        "Matte Pastel Periwinkle": "#ADB4E6",
+        "Matte Lotus Pink": "#DD76C0",
+        "Matte Sky Blue": "#1AC5FC",
+        "Matte Sunshine Yellow": "#F9DA07",
+        "Matte Grass Green": "#32BC46",
+        "Matte Seafoam Green": "#7DD4BE",
+        "Matte Raspberry Blue": "#5472D0",
+        "Matte Wine Burgundy": "#753E4C",
+        "Matte Emerald Green": "#22624F",
+        "Matte Muted Moss": "#92864F",
+        "Matte Muted Teal": "#5D989E",
+        "Matte Muted Mauve": "#A36D82",
+        "Matte Muted Terracotta": "#C06443",
+        "Matte Pastel Coral": "#F09A7E",
+        "Matte Pastel Beige": "#E4D0B0",
+        "Matte Electric Magenta": "#F05B8F"
+      },
+      "options": [
+        {
+          "profile_id": "panchroma-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Matte Charcoal Black",
+            "Matte Cotton White",
+            "Matte Army Beige",
+            "Matte Army Brown",
+            "Matte Earth Brown",
+            "Matte Muted White",
+            "Matte Pastel Peanut",
+            "Matte Wood Brown",
+            "Matte Pastel Peach",
+            "Matte Sunrise Orange",
+            "Matte Pastel Banana",
+            "Matte Army Light Green",
+            "Matte Savannah Yellow",
+            "Matte Lime Green",
+            "Matte Army Dark Green",
+            "Matte Pastel Mint",
+            "Matte Muted Green",
+            "Matte Forest Green",
+            "Matte Arctic Teal",
+            "Matte Pastel Ice",
+            "Matte Sapphire Blue",
+            "Matte Army Blue",
+            "Matte Muted Blue",
+            "Matte Fossil Grey",
+            "Matte Lavender Purple",
+            "Matte Muted Purple",
+            "Matte Pastel Candy",
+            "Matte Sakura Pink",
+            "Matte Pastel Watermelon",
+            "Matte Lava Red",
+            "Matte Army Red",
+            "Matte Muted Red",
+            "Matte Army Purple",
+            "Matte Ash Grey",
+            "Matte Electric Indigo",
+            "Matte Pastel Periwinkle",
+            "Matte Lotus Pink",
+            "Matte Sky Blue",
+            "Matte Sunshine Yellow",
+            "Matte Grass Green",
+            "Matte Seafoam Green",
+            "Matte Raspberry Blue",
+            "Matte Wine Burgundy",
+            "Matte Emerald Green",
+            "Matte Muted Moss",
+            "Matte Muted Teal",
+            "Matte Muted Mauve",
+            "Matte Muted Terracotta",
+            "Matte Pastel Coral",
+            "Matte Pastel Beige",
+            "Matte Electric Magenta"
+          ]
+        },
+        {
+          "profile_id": "polyterra-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Matte Charcoal Black",
+            "Matte Cotton White",
+            "Matte Army Beige",
+            "Matte Army Brown",
+            "Matte Earth Brown",
+            "Matte Muted White",
+            "Matte Pastel Peanut",
+            "Matte Wood Brown",
+            "Matte Pastel Peach",
+            "Matte Sunrise Orange",
+            "Matte Pastel Banana",
+            "Matte Army Light Green",
+            "Matte Savannah Yellow",
+            "Matte Lime Green",
+            "Matte Army Dark Green",
+            "Matte Pastel Mint",
+            "Matte Muted Green",
+            "Matte Forest Green",
+            "Matte Arctic Teal",
+            "Matte Pastel Ice",
+            "Matte Sapphire Blue",
+            "Matte Army Blue",
+            "Matte Muted Blue",
+            "Matte Fossil Grey",
+            "Matte Lavender Purple",
+            "Matte Muted Purple",
+            "Matte Pastel Candy",
+            "Matte Sakura Pink",
+            "Matte Pastel Watermelon",
+            "Matte Lava Red",
+            "Matte Army Red",
+            "Matte Muted Red",
+            "Matte Army Purple",
+            "Matte Ash Grey",
+            "Matte Electric Indigo",
+            "Matte Pastel Periwinkle"
+          ]
+        },
+        {
+          "profile_id": "polymaker-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Matte Charcoal Black",
+            "Matte Cotton White",
+            "Matte Army Beige",
+            "Matte Army Brown",
+            "Matte Earth Brown",
+            "Matte Muted White",
+            "Matte Pastel Peanut",
+            "Matte Wood Brown",
+            "Matte Pastel Peach",
+            "Matte Sunrise Orange",
+            "Matte Pastel Banana",
+            "Matte Army Light Green",
+            "Matte Savannah Yellow",
+            "Matte Lime Green",
+            "Matte Army Dark Green",
+            "Matte Pastel Mint",
+            "Matte Muted Green",
+            "Matte Forest Green",
+            "Matte Arctic Teal",
+            "Matte Pastel Ice",
+            "Matte Sapphire Blue",
+            "Matte Army Blue",
+            "Matte Muted Blue",
+            "Matte Fossil Grey",
+            "Matte Lavender Purple",
+            "Matte Muted Purple",
+            "Matte Pastel Candy",
+            "Matte Sakura Pink",
+            "Matte Pastel Watermelon",
+            "Matte Lava Red",
+            "Matte Army Red",
+            "Matte Muted Red",
+            "Matte Army Purple",
+            "Matte Ash Grey",
+            "Matte Electric Indigo",
+            "Matte Pastel Periwinkle",
+            "Matte Lotus Pink",
+            "Matte Sky Blue",
+            "Matte Sunshine Yellow",
+            "Matte Grass Green",
+            "Matte Seafoam Green",
+            "Matte Raspberry Blue",
+            "Matte Wine Burgundy",
+            "Matte Emerald Green",
+            "Matte Muted Moss",
+            "Matte Muted Teal",
+            "Matte Muted Mauve",
+            "Matte Muted Terracotta",
+            "Matte Pastel Coral",
+            "Matte Pastel Beige",
+            "Matte Electric Magenta"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p-silk",
+      "maker": "Polymaker",
+      "name": "Panchroma Silk PLA",
+      "material": "PLA",
+      "finish": "Silk",
+      "sources": [
+        "p-silk",
+        "panchroma"
+      ],
+      "color_basis": "manufacturer",
+      "colors": {
+        "Silk Black": "#363538",
+        "Silk Purple": "#786BB0",
+        "Silk Magenta": "#AA538E",
+        "Silk Rose": "#CF6076",
+        "Silk Red": "#C1443F",
+        "Silk Rose Gold": "#CBB0B1",
+        "Silk Quartz Pink": "#DBBBBB",
+        "Silk Bronze": "#AF6B4C",
+        "Silk Orange": "#EB6232",
+        "Silk White": "#DFE4E4",
+        "Silk Gold": "#C49449",
+        "Silk Yellow": "#EEC810",
+        "Silk Lime": "#C4CF4C",
+        "Silk Green": "#55B687",
+        "Silk Teal": "#66C2B6",
+        "Silk Light Blue": "#4CC1CB",
+        "Silk Blue": "#4999C9",
+        "Silk Chrome": "#85898B",
+        "Silk Silver": "#BCC2C8",
+        "Silk Brass": "#968162",
+        "Silk Peridot Green": "#7F865B",
+        "Silk Periwinkle": "#768EC7",
+        "Silk Dark Blue": "#23599A",
+        "Silk Gunmetal Grey": "#676B6A"
+      },
+      "options": [
+        {
+          "profile_id": "panchroma-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Silk Black",
+            "Silk Purple",
+            "Silk Magenta",
+            "Silk Rose",
+            "Silk Red",
+            "Silk Rose Gold",
+            "Silk Quartz Pink",
+            "Silk Bronze",
+            "Silk Orange",
+            "Silk White",
+            "Silk Gold",
+            "Silk Yellow",
+            "Silk Lime",
+            "Silk Green",
+            "Silk Teal",
+            "Silk Light Blue",
+            "Silk Blue",
+            "Silk Chrome",
+            "Silk Silver",
+            "Silk Brass",
+            "Silk Peridot Green",
+            "Silk Periwinkle",
+            "Silk Dark Blue",
+            "Silk Gunmetal Grey"
+          ]
+        },
+        {
+          "profile_id": "polymaker-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Silk Black",
+            "Silk Purple",
+            "Silk Magenta",
+            "Silk Rose",
+            "Silk Red",
+            "Silk Rose Gold",
+            "Silk Quartz Pink",
+            "Silk Bronze",
+            "Silk Orange",
+            "Silk White",
+            "Silk Gold",
+            "Silk Yellow",
+            "Silk Lime",
+            "Silk Green",
+            "Silk Teal",
+            "Silk Light Blue",
+            "Silk Blue",
+            "Silk Chrome",
+            "Silk Silver",
+            "Silk Brass",
+            "Silk Peridot Green",
+            "Silk Periwinkle",
+            "Silk Dark Blue",
+            "Silk Gunmetal Grey"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prusa-pla",
+      "maker": "Prusament",
+      "name": "Prusament PLA",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "prusa-colors",
+        "prusa-new",
+        "prusa-refill-colors",
+        "prusa-old-color"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "Prusa Orange": "#F18830",
+        "Galaxy Black": "#393A40",
+        "Galaxy Silver": "#969AA0",
+        "Azure Blue": "#2D73AD",
+        "Opal Green": "#528B75",
+        "Lipstick Red": "#B23945",
+        "Pineapple Yellow": "#F0C345",
+        "Galaxy Purple": "#78548B",
+        "Vanilla White": "#F2E8D4",
+        "Jet Black": "#252627",
+        "Pristine White": "#F5F5F2"
+      },
+      "options": [
+        {
+          "profile_id": "prusa-opt",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Prusa Orange",
+            "Galaxy Black",
+            "Galaxy Silver",
+            "Azure Blue",
+            "Opal Green",
+            "Lipstick Red",
+            "Pineapple Yellow",
+            "Galaxy Purple",
+            "Vanilla White"
+          ]
+        },
+        {
+          "profile_id": "prusa-paper",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Prusa Orange",
+            "Galaxy Black",
+            "Galaxy Silver",
+            "Azure Blue",
+            "Lipstick Red"
+          ]
+        },
+        {
+          "profile_id": "prusa-refill-900",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Galaxy Silver",
+            "Galaxy Black",
+            "Jet Black",
+            "Vanilla White",
+            "Pristine White",
+            "Azure Blue"
+          ]
+        },
+        {
+          "profile_id": "prusa-refill-1000",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Galaxy Black"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sunlu-plus",
+      "maker": "SUNLU",
+      "name": "PLA+ 2.0",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "sunlu",
+        "sunlu-mounted"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "Black": "#242427",
+        "White": "#F3F0E9",
+        "Grey": "#969698",
+        "Red": "#C83036",
+        "Green": "#2C8752",
+        "Sunny Orange": "#F88B38",
+        "Silver": "#A7AAAD",
+        "Gold": "#C6A354",
+        "Coffee Brown": "#72513D",
+        "Bone White": "#E8E1CF",
+        "Cyan": "#35B7CC",
+        "Olive Green": "#778149",
+        "Lavender Purple": "#A591CD",
+        "Lemon Yellow": "#F3DA38",
+        "Cherry Red": "#B6323A",
+        "Mint Green": "#8BCDAD",
+        "Chocolate": "#77513E",
+        "Orange": "#EA7A36",
+        "Blue": "#2750A0",
+        "Yellow": "#F0CB24",
+        "Magenta": "#C42E8B"
+      },
+      "options": [
+        {
+          "profile_id": "sunlu-gen3",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Grey",
+            "Red",
+            "Green",
+            "Sunny Orange",
+            "Silver",
+            "Gold",
+            "Coffee Brown",
+            "Bone White",
+            "Cyan",
+            "Olive Green",
+            "Lavender Purple",
+            "Lemon Yellow",
+            "Cherry Red",
+            "Mint Green",
+            "Chocolate",
+            "Orange"
+          ]
+        },
+        {
+          "profile_id": "sunlu-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Grey",
+            "Red",
+            "Blue",
+            "Silver",
+            "Yellow",
+            "Green",
+            "Sunny Orange",
+            "Magenta",
+            "Coffee Brown",
+            "Bone White",
+            "Cyan",
+            "Gold",
+            "Lemon Yellow",
+            "Cherry Red",
+            "Mint Green",
+            "Chocolate"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "esun-basic",
+      "maker": "eSUN",
+      "name": "PLA-Basic",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "esun-pla"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "Black": "#242427",
+        "White": "#F3F0E9",
+        "Grey": "#969698",
+        "Yellow": "#F0CB24",
+        "Red": "#C83036",
+        "Blue": "#2750A0",
+        "Green": "#2C8752",
+        "Orange": "#EA7A36"
+      },
+      "options": [
+        {
+          "profile_id": "esun-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Grey",
+            "Yellow",
+            "Red",
+            "Blue",
+            "Green",
+            "Orange"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "esun-plus",
+      "maker": "eSUN",
+      "name": "PLA+",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "esun-plus",
+        "esun-refill"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "Black": "#242427",
+        "White": "#F3F0E9",
+        "Red": "#C83036",
+        "Yellow": "#F0CB24",
+        "Lilac": "#B396CB",
+        "Magenta": "#C42E8B",
+        "Purple": "#804AA3",
+        "Orange": "#EA7A36",
+        "Fire Engine Red": "#CE3030",
+        "Light Blue": "#8DC4DD",
+        "Olive Green": "#778149",
+        "Brown": "#855439"
+      },
+      "options": [
+        {
+          "profile_id": "esun-plus-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Red",
+            "Yellow",
+            "Lilac",
+            "Magenta",
+            "Purple",
+            "Orange",
+            "Fire Engine Red",
+            "Light Blue",
+            "Olive Green",
+            "Brown"
+          ]
+        },
+        {
+          "profile_id": "esun-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Red",
+            "Yellow",
+            "Lilac",
+            "Magenta",
+            "Purple",
+            "Orange",
+            "Fire Engine Red",
+            "Light Blue",
+            "Olive Green",
+            "Brown"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ele-pla",
+      "maker": "ELEGOO",
+      "name": "PLA",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "elegoo-colors",
+        "elegoo"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "Black": "#242427",
+        "White": "#F3F0E9",
+        "Grey": "#969698",
+        "Red": "#C83036",
+        "Yellow": "#F0CB24",
+        "Orange": "#EA7A36",
+        "Pink": "#EAA0B7",
+        "Purple": "#804AA3",
+        "Sky Blue": "#73B6DB",
+        "Dark Blue": "#23457B",
+        "Sea Green": "#388E76",
+        "Neon Green": "#8BE549",
+        "Space Grey": "#62696C"
+      },
+      "options": [
+        {
+          "profile_id": "elegoo-card",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "White",
+            "Grey",
+            "Red",
+            "Yellow",
+            "Orange",
+            "Pink",
+            "Purple",
+            "Sky Blue",
+            "Dark Blue",
+            "Sea Green",
+            "Neon Green",
+            "Space Grey"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ele-basic",
+      "maker": "ELEGOO",
+      "name": "PLA Basic",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "ele-refill"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "Black": "#242427",
+        "Red": "#C83036",
+        "Yellow": "#F0CB24",
+        "Cyan": "#35B7CC",
+        "Purple": "#804AA3",
+        "Cocoa Brown": "#825A45",
+        "Hot Pink": "#E95592",
+        "Sunflower Yellow": "#F1C635",
+        "Cobalt Blue": "#3156A0",
+        "Apple Green": "#79AA42",
+        "Turquoise Green": "#39A59A",
+        "White": "#F3F0E9",
+        "Grey": "#969698",
+        "Beige": "#CDB898",
+        "Pink": "#EAA0B7",
+        "Green": "#2C8752",
+        "Misty Blue": "#809BAF",
+        "Orange": "#EA7A36",
+        "Deep Grey": "#555B60",
+        "Light Cyan": "#98D5DB",
+        "Megenta": "#C54290",
+        "Cream Yellow": "#F1DB9A",
+        "Dark Green": "#305B48",
+        "Olive Green": "#778149"
+      },
+      "options": [
+        {
+          "profile_id": "elegoo-reuse",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "Red",
+            "Yellow",
+            "Cyan",
+            "Purple",
+            "Cocoa Brown",
+            "Hot Pink",
+            "Sunflower Yellow",
+            "Cobalt Blue",
+            "Apple Green",
+            "Turquoise Green",
+            "White",
+            "Grey",
+            "Beige",
+            "Pink",
+            "Green",
+            "Misty Blue",
+            "Orange",
+            "Deep Grey",
+            "Light Cyan",
+            "Megenta",
+            "Cream Yellow",
+            "Dark Green",
+            "Olive Green"
+          ]
+        },
+        {
+          "profile_id": "elegoo-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Black",
+            "Red",
+            "Yellow",
+            "Cyan",
+            "Purple",
+            "Cocoa Brown",
+            "Hot Pink",
+            "Sunflower Yellow",
+            "Cobalt Blue",
+            "Apple Green",
+            "Turquoise Green",
+            "White",
+            "Grey",
+            "Beige",
+            "Pink",
+            "Green",
+            "Misty Blue",
+            "Orange",
+            "Deep Grey",
+            "Light Cyan",
+            "Megenta",
+            "Cream Yellow",
+            "Dark Green",
+            "Olive Green"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "overture-pla",
+      "maker": "OVERTURE",
+      "name": "High Speed PLA",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "overture-pla"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "White": "#F3F0E9",
+        "Black": "#242427",
+        "Cold White": "#EAF2F5",
+        "Red": "#C83036",
+        "Fresh Red": "#E64039",
+        "Space Gray": "#5C6266",
+        "Light Gray": "#B9BBBA",
+        "Cement Gray": "#969894",
+        "Orange": "#EA7A36",
+        "Pink": "#EAA0B7",
+        "Blue": "#2750A0",
+        "Light Blue": "#8DC4DD",
+        "Gray Blue": "#617A8E",
+        "Green": "#2C8752",
+        "Olive Green": "#778149",
+        "Yellow": "#F0CB24",
+        "Highlight Yellow": "#E9DB36",
+        "Royal Gold": "#BA9A53",
+        "Brown": "#855439",
+        "Chocolate": "#77513E",
+        "Purple": "#804AA3",
+        "Lemon Yellow": "#F3DA38",
+        "Beige Skin": "#DDAE89"
+      },
+      "options": [
+        {
+          "profile_id": "overture-pla",
+          "diameter_mm": 1.75,
+          "colors": [
+            "White",
+            "Black",
+            "Cold White",
+            "Red",
+            "Fresh Red",
+            "Space Gray",
+            "Light Gray",
+            "Cement Gray",
+            "Orange",
+            "Pink",
+            "Blue",
+            "Light Blue",
+            "Gray Blue",
+            "Green",
+            "Olive Green",
+            "Yellow",
+            "Highlight Yellow",
+            "Royal Gold",
+            "Brown",
+            "Chocolate",
+            "Purple",
+            "Lemon Yellow",
+            "Beige Skin"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hatch-pla",
+      "maker": "HATCHBOX",
+      "name": "PLA",
+      "material": "PLA",
+      "finish": "",
+      "sources": [
+        "hatch-standard",
+        "hatch-reload"
+      ],
+      "color_basis": "estimate",
+      "colors": {
+        "Natural": "#EBDCB8",
+        "Black": "#242427",
+        "White": "#F3F0E9",
+        "Yellow": "#F0CB24",
+        "Red": "#C83036",
+        "Blue": "#2750A0",
+        "Pink": "#EAA0B7",
+        "Green": "#2C8752"
+      },
+      "options": [
+        {
+          "profile_id": "hatch-pla",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Natural",
+            "Black",
+            "White",
+            "Yellow"
+          ]
+        },
+        {
+          "profile_id": "hatch-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "White",
+            "Red",
+            "Blue",
+            "Pink",
+            "Green"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "generic",
+      "maker": "Other",
+      "name": "Unspecified filament",
+      "material": "",
+      "finish": "",
+      "sources": [],
+      "color_basis": "sample",
+      "colors": {
+        "Grey": "#969698",
+        "Blue": "#2750A0",
+        "Orange": "#EA7A36",
+        "Green": "#2C8752"
+      },
+      "options": [
+        {
+          "profile_id": "generic-reel",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Grey",
+            "Blue",
+            "Orange",
+            "Green"
+          ]
+        },
+        {
+          "profile_id": "generic-reel",
+          "diameter_mm": 2.85,
+          "colors": [
+            "Grey",
+            "Blue",
+            "Orange",
+            "Green"
+          ]
+        },
+        {
+          "profile_id": "generic-coil",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Grey",
+            "Blue",
+            "Orange",
+            "Green"
+          ]
+        },
+        {
+          "profile_id": "generic-coil",
+          "diameter_mm": 2.85,
+          "colors": [
+            "Grey",
+            "Blue",
+            "Orange",
+            "Green"
+          ]
+        }
+      ]
     }
   ]
 }

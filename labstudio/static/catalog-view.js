@@ -1,10 +1,15 @@
-import { catalog, profileFor } from "./catalog-data.js";
+import {
+  catalog,
+  materialFor,
+  profileFor,
+  packageLabel,
+  sampleColor,
+} from "./catalog-data.js";
 import { canvasFor, mountModels } from "./gallery.js";
 import { esc, modal, q } from "./ui.js";
 
 const opt = (v, t) => '<option value="' + esc(v) + '">' + esc(t) + "</option>";
 const makers = () => [...new Set(catalog.profiles.map((p) => p.maker))];
-export const previewColor = "#478778";
 export const dimensionLabels = {
   outer: "Outside diameter",
   width: "Width",
@@ -38,43 +43,74 @@ export function packageOptions(id) {
       .join("")
   );
 }
-export function openCatalog(use, selectedId) {
+export function openCatalog(use, materialId, initialOption, initialColor) {
+  const material = materialFor(materialId);
+  const ids = [...new Set(material.options.map((o) => o.profile_id))];
   modal(
-    "Package details",
+    material.name,
     '<div class="catalog-layout"><div class="catalog-spec">' +
-      '<label class="field"><span>Manufacturer</span><select id="catalog-maker">' +
-      makers()
-        .map((m) => opt(m, m))
-        .join("") +
+      '<p class="dialog-maker">' +
+      esc(material.maker === "Other" ? "Generic material" : material.maker) +
+      "</p>" +
+      '<label class="field"><span>Package</span><select id="catalog-package">' +
+      ids.map((id) => opt(id, packageLabel(profileFor(id)))).join("") +
       "</select></label>" +
-      '<label class="field"><span>Package</span><select id="catalog-package"></select></label>' +
-      '<div class="form-grid"><label class="field"><span>Preview diameter</span><select id="catalog-diameter"></select></label>' +
-      '<label class="field"><span>Preview color</span><input type="color" id="catalog-color" value="' +
-      previewColor +
-      '"></label></div>' +
+      '<label class="field"><span>Strand diameter</span><select id="catalog-diameter"></select></label>' +
+      '<label class="field"><span>Filament color</span><select id="catalog-color-name"></select></label>' +
+      '<label class="field" id="custom-chip" hidden><span>Custom display color</span><input type="color" id="catalog-color"></label>' +
       '<div id="catalog-facts"></div></div><figure class="catalog-model"><div id="catalog-stage"></div><figcaption>Drag to rotate · Arrow keys for fine adjustments</figcaption></figure></div>' +
       '<div class="dialog-foot"><button type="button" id="use-package" class="primary save">Use for new filament</button></div>',
   );
   const dialog = q("#dialog"),
-    maker = q("#catalog-maker"),
     pack = q("#catalog-package"),
     diam = q("#catalog-diameter"),
-    color = q("#catalog-color"),
+    names = q("#catalog-color-name"),
+    custom = q("#catalog-color"),
     stage = q("#catalog-stage");
   dialog.classList.add("catalog-dialog");
+  pack.value = initialOption.profile_id;
   let unmount;
-  function preview() {
+  const option = () =>
+    material.options.find(
+      (o) =>
+        o.profile_id === pack.value && o.diameter_mm === Number(diam.value),
+    );
+  function paint() {
     unmount?.();
-    const p = profileFor(pack.value);
-    stage.innerHTML = canvasFor(0, color.value, p.maker + " " + p.name);
+    const customColor = !names.value;
+    q("#custom-chip").hidden = !customColor;
+    if (!customColor) custom.value = material.colors[names.value];
+    stage.innerHTML = canvasFor(
+      0,
+      custom.value,
+      material.name + " " + (names.value || "custom color"),
+    );
     unmount = mountModels(stage, "spools", [
-      { id: 0, profile_id: p.id, diameter_mm: Number(diam.value) },
+      {
+        id: 0,
+        profile_id: pack.value,
+        diameter_mm: Number(diam.value),
+        finish: material.finish,
+      },
     ]);
   }
-  function selectPackage() {
+  function selectDiameter(preferred) {
+    const current = option();
+    names.innerHTML =
+      current.colors.map((n) => opt(n, n)).join("") + opt("", "Custom…");
+    names.value = sampleColor(material, current, preferred);
+    paint();
+  }
+  function selectPackage(gauge, preferredColor) {
     const p = profileFor(pack.value);
-    const options = p.diameters_mm.length ? p.diameters_mm : [1.75, 2.85];
-    diam.innerHTML = options.map((v) => opt(v, v + " mm")).join("");
+    const options = material.options.filter((o) => o.profile_id === p.id);
+    diam.innerHTML = options
+      .map((o) => opt(o.diameter_mm, o.diameter_mm + " mm"))
+      .join("");
+    if (options.some((o) => o.diameter_mm === gauge))
+      diam.value = String(gauge);
+    selectDiameter(preferredColor);
+    const references = [...new Set([...material.sources, ...p.sources])];
     const dimensions = Object.entries(dimensionLabels)
       .map(([key, label]) => {
         const measured = p.published_mm[key] != null,
@@ -121,9 +157,19 @@ export function openCatalog(use, selectedId) {
           .join(" · "),
       ) +
       "</p>" +
-      (p.sources.length
+      "<p>" +
+      esc(
+        {
+          manufacturer: "Color chips use manufacturer hex values.",
+          estimate:
+            "Colors are manufacturer-listed. Display shades are approximate.",
+          sample: "Sample colors for generic filament.",
+        }[material.color_basis],
+      ) +
+      "</p>" +
+      (references.length
         ? "<details><summary>Manufacturer references</summary><ul>" +
-          p.sources
+          references
             .map((key) => {
               const s = catalog.sources[key];
               return (
@@ -137,15 +183,6 @@ export function openCatalog(use, selectedId) {
             .join("") +
           "</ul></details>"
         : "");
-    preview();
-  }
-  function selectMaker(id) {
-    pack.innerHTML = catalog.profiles
-      .filter((p) => p.maker === maker.value)
-      .map((p) => opt(p.id, p.name))
-      .join("");
-    if (id) pack.value = id;
-    selectPackage();
   }
   function dispose() {
     unmount?.();
@@ -153,10 +190,10 @@ export function openCatalog(use, selectedId) {
     dialog.removeEventListener("close", dispose);
   }
   dialog.addEventListener("close", dispose);
-  maker.onchange = () => selectMaker();
-  pack.onchange = selectPackage;
-  diam.onchange = preview;
-  color.onchange = preview;
+  pack.onchange = () => selectPackage(Number(diam.value), names.value);
+  diam.onchange = () => selectDiameter(names.value);
+  names.onchange = paint;
+  custom.oninput = paint;
   q("#use-package").onclick = () => {
     const p = profileFor(pack.value);
     dispose();
@@ -164,9 +201,12 @@ export function openCatalog(use, selectedId) {
       profile_id: p.id,
       brand: p.maker === "Other" ? "" : p.maker,
       diameter_mm: Number(diam.value),
-      color: color.value,
+      color: custom.value,
+      name: names.value,
+      material: material.material,
+      finish: material.finish,
+      material_id: material.maker === "Other" ? "" : material.id,
     });
   };
-  if (selectedId) maker.value = profileFor(selectedId).maker;
-  selectMaker(selectedId);
+  selectPackage(initialOption.diameter_mm, initialColor);
 }

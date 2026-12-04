@@ -70,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
         path, params, method = url.path, parse_qs(url.query), self.command
         store = self.server.store
         if method == "GET":
-            if path == "/api/v1/spool-catalog":
+            if path in ("/api/v1/spool-catalog", "/api/v1/filament-catalog"):
                 return self.reply(200, CATALOG)
             if path == "/api/v1/health":
                 return self.reply(200, {"service": "lab-studio", "api": 1})

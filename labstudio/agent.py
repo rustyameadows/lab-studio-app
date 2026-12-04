@@ -57,6 +57,38 @@ def find_spool_profiles(query: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=READ)
+def find_catalog_materials(query: str = "") -> list[dict]:
+    """Look up manufacturer material lines and their documented package, strand diameter and named color options."""
+    catalog = records("filament-catalog")
+    profiles = {p["id"]: p for p in catalog["profiles"]}
+    result = []
+    for material in catalog["materials"]:
+        choices = []
+        for option in material["options"]:
+            p = profiles[option["profile_id"]]
+            words = [
+                material["name"],
+                material["maker"],
+                material["id"],
+                p["name"],
+                p["format"],
+                f"{option['diameter_mm']} mm",
+                *option["colors"],
+            ]
+            haystack = " ".join(words).casefold()
+            if all(t in haystack for t in query.casefold().split()):
+                choices.append(dict(option, package=p["name"], format=p["format"]))
+        if choices:
+            entry = dict(material, options=choices)
+            entry["colors"] = {
+                n: material["colors"][n] for o in choices for n in o["colors"]
+            }
+            entry["sources"] = [catalog["sources"][s] for s in material["sources"]]
+            result.append(entry)
+    return result
+
+
+@mcp.tool(annotations=READ)
 def list_printers(query: str = "") -> list[dict]:
     """List manually registered Bambu Lab printers by nickname, model or location. These records contain no live status."""
     return records("devices", query)

@@ -58,7 +58,7 @@ class AgentTest(unittest.TestCase):
                 ):
                     await client.initialize()
                     tools = (await client.list_tools()).tools
-                    self.assertEqual(len(tools), 5)
+                    self.assertEqual(len(tools), 6)
                     for tool in tools:
                         self.assertTrue(tool.annotations.readOnlyHint)
                     for name, args, expected in [
@@ -68,6 +68,11 @@ class AgentTest(unittest.TestCase):
                             "Olive",
                         ),
                         ("list_printers", {}, "Bench"),
+                        (
+                            "find_catalog_materials",
+                            {"query": "Panchroma Matte refill"},
+                            "Matte Arctic Teal",
+                        ),
                         (
                             "find_spool_profiles",
                             {"query": "polymaker 2.85"},

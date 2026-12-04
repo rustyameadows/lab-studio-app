@@ -76,6 +76,23 @@ function apertures(face, bore) {
         holes.push(points);
       }
     }
+  } else if (face === "panchroma-card") {
+    for (const x of [-0.59, 0.59]) {
+      const corners = [
+        [-0.16, -0.095],
+        [0.16, -0.095],
+        [0.16, 0.095],
+        [-0.16, 0.095],
+      ];
+      holes.push(
+        corners.map((p) => {
+          const [a, b] = rotate(p, x < 0 ? -0.28 : 0.28);
+          return [x + a, 0.28 + b];
+        }),
+      );
+    }
+    holes.push(oblong(0, 0.88, 0.48, 0.065));
+    for (const a of [0.3, 2.84, 3.7, 5.72]) addPolar(0.92, a, 0.025);
   } else if (face === "poly-card") {
     holes.push(oblong(-0.57, 0.2, 0.23, 0.085, -0.38));
     for (const a of [0.12, 1.49, 2.92, 4.62, 5.67]) addPolar(0.88, a, 0.019);

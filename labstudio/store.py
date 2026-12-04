@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .catalog import PROFILES, packaging_fields
+from .catalog import MATERIALS, PROFILES, packaging_fields
 
 KINDS = ("filaments", "devices", "preferences", "palettes")
 FIELDS = {
@@ -95,6 +95,9 @@ def matches(row, query, material=""):
             "notes",
         )
     ]
+    if row.get("material_id") in MATERIALS:
+        material_line = MATERIALS[row["material_id"]]
+        words.extend((material_line["maker"], material_line["name"]))
     if row.get("profile_id") in PROFILES:
         profile = PROFILES[row["profile_id"]]
         words.extend((profile["maker"], profile["name"], profile["format"]))
@@ -268,7 +271,7 @@ class Store:
             if (
                 kind == "filaments"
                 and item is not None
-                and not {"profile_id", "diameter_mm"} <= data.keys()
+                and not {"profile_id", "diameter_mm", "material_id"} <= data.keys()
             ):
                 # Clients predating the catalog do not send packaging fields.
                 db.execute("BEGIN IMMEDIATE")
@@ -277,7 +280,7 @@ class Store:
                 ).fetchone()
                 if old:
                     previous = json.loads(old[0])
-                    for field in ("profile_id", "diameter_mm"):
+                    for field in ("profile_id", "diameter_mm", "material_id"):
                         if field not in data and field in previous:
                             row[field] = previous[field]
             body = json.dumps(row, ensure_ascii=False)
