@@ -12,8 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-KINDS = ("filaments", "devices", "preferences")
+KINDS = ("filaments", "devices", "preferences", "palettes")
 FIELDS = {
+    "palettes": ("name", "focus", "notes"),
     "filaments": ("name", "material", "brand", "finish", "color", "location", "code", "url", "notes"),
     "devices": ("name", "model", "location", "notes"),
     "preferences": ("name", "category", "material", "printer", "notes"),
@@ -62,6 +63,9 @@ def matches(row, query, material=""):
              ("name","material","brand","finish","location","code","color","model","category","printer","notes")]
     if "color" in row:
         words.append(color_family(row["color"]))
+    for member in row.get("members", []):
+        words.extend([member["name"], member["material"], member["brand"], member["role"], color_family(member["color"])])
+    words.append(row.get("focus", ""))
     haystack = " ".join(words).casefold()
     return all(token in haystack for token in query.casefold().split())
 
@@ -77,10 +81,12 @@ def validate(kind, data):
             raise ValueError(f"Check the {field} field (maximum {limit} characters).")
         row[field] = value.strip()
     required = {"filaments": ("name","material"), "devices": ("name","model"),
-                "preferences": ("name","notes","category")}[kind]
+                "palettes": ("name","focus"), "preferences": ("name","notes","category")}[kind]
     for field in required:
         if not row[field]:
             raise ValueError(f"Enter a {field}.")
+    if kind == "palettes" and row["focus"] not in ("Color", "Material", "Color & material"):
+        raise ValueError("Choose a palette type.")
     if kind == "preferences" and row["category"] not in CATEGORIES:
         raise ValueError("Choose a preference category.")
     if kind == "devices":
@@ -127,17 +133,36 @@ class Store:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, version INTEGER NOT NULL,
                 updated TEXT NOT NULL, body TEXT NOT NULL, photo BLOB)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS palette_members (
+                palette_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                spool_id INTEGER NOT NULL REFERENCES records(id) ON DELETE RESTRICT,
+                role TEXT NOT NULL, parts INTEGER NOT NULL,
+                PRIMARY KEY(palette_id, position), UNIQUE(palette_id, spool_id))""")
+
     def connect(self):
         conn = sqlite3.connect(self.path, timeout=8)
+        conn.execute("PRAGMA foreign_keys=ON")
         conn.row_factory = sqlite3.Row
         return conn
 
     def list(self, kind, query="", material=""):
         with closing(self.connect()) as db:
+            db.execute("BEGIN")
             rows = db.execute("""SELECT id, version, updated, body, photo IS NOT NULL AS has_photo
                                 FROM records WHERE kind=? ORDER BY id""", (kind,))
             result = [dict(json.loads(r["body"]), id=r["id"], version=r["version"],
                            updated=r["updated"], has_photo=bool(r["has_photo"])) for r in rows]
+            if kind == "palettes":
+                by_id = {r["id"]:r for r in result}
+                for r in result:
+                    r["members"] = []
+                for member in db.execute("""SELECT pm.*, r.body AS spool FROM palette_members pm
+                        JOIN records r ON r.id=pm.spool_id ORDER BY pm.palette_id, pm.position"""):
+                    spool = json.loads(member["spool"])
+                    data = {k:spool[k] for k in ("name","material","brand","color")}
+                    by_id[member["palette_id"]]["members"].append(dict(data, spool_id=member["spool_id"],
+                        role=member["role"], parts=member["parts"]))
         return [row for row in result if matches(row, query, material)]
 
     def photo(self, item):
@@ -166,8 +191,31 @@ class Store:
                     (body, updated, "photo" in data, photo, kind, item, version))
                 self.check_change(db, cursor, kind, item)
                 version += 1
+            if kind == "palettes":
+                self.replace_members(db, item, data.get("members"))
             has_photo = db.execute("SELECT photo IS NOT NULL FROM records WHERE id=?", (item,)).fetchone()[0]
         return dict(row, id=item, version=version, updated=updated, has_photo=bool(has_photo))
+
+    @staticmethod
+    def replace_members(db, item, members):
+        if not isinstance(members, list) or not 2 <= len(members) <= 32:
+            raise ValueError("Choose between 2 and 32 different spools.")
+        db.execute("DELETE FROM palette_members WHERE palette_id=?", (item,))
+        seen = set()
+        for position, member in enumerate(members):
+            if not isinstance(member, dict):
+                raise ValueError("Choose a spool for each palette entry.")
+            spool, role, parts = member.get("spool_id"), member.get("role",""), member.get("parts",1)
+            if type(spool) is not int or not 0 < spool <= 2**63-1 or spool in seen:
+                raise ValueError("Choose a different spool for each entry.")
+            if type(parts) is not int or not 1 <= parts <= 99:
+                raise ValueError("Relative parts must be whole numbers from 1 to 99.")
+            if not isinstance(role, str) or len(role) > 120:
+                raise ValueError("Keep each role within 120 characters.")
+            if not db.execute("SELECT 1 FROM records WHERE kind='filaments' AND id=?", (spool,)).fetchone():
+                raise ValueError("One of these spools is no longer in the library.")
+            seen.add(spool)
+            db.execute("INSERT INTO palette_members VALUES (?,?,?,?,?)", (item, position, spool, role.strip(), parts))
 
     @staticmethod
     def check_change(db, cursor, kind, item):
@@ -175,9 +223,12 @@ class Store:
             return
         if not db.execute("SELECT 1 FROM records WHERE kind=? AND id=?", (kind,item)).fetchone():
             raise Missing()
-        raise Conflict()
+        raise Conflict("This item changed in another window. Close and reopen it to edit the latest version.")
 
     def remove(self, kind, item, version):
         with closing(self.connect()) as db, db:
-            cursor = db.execute("DELETE FROM records WHERE kind=? AND id=? AND version=?", (kind,item,version))
+            try:
+                cursor = db.execute("DELETE FROM records WHERE kind=? AND id=? AND version=?", (kind,item,version))
+            except sqlite3.IntegrityError:
+                raise Conflict("This spool belongs to a palette. Update that palette before deleting the spool.") from None
             self.check_change(db, cursor, kind, item)

@@ -7,9 +7,10 @@ A personal studio should be able to answer “What green PETG do I actually own,
 1. Register a Bambu Lab printer by nickname, model and location.
 2. Catalog a spool. Record its color name and material, then add the brand, finish, color chip, location, remaining grams and any product identifier or link available. A label photo helps with transcription. Confirm the entry before saving it.
 3. Find owned spools by material or by words such as “olive”, “matte” or a shelf name. A screen color is a memory aid. The physical swatch is the reference.
-4. Save a printing preference in the user's own words, such as a slicer preset for PETG or a support interface preference. Give it a scope and revise it as experience accumulates.
-5. Pick a swatch style, a short raised label and an optional sticker pocket. Export one STL or a set, slice locally, print a sample and mark the spool as swatched after checking it.
-6. Ask a connected agent the same questions about inventory, devices and preferences. Studio records are user observations. External research needs its own sources.
+4. Build a palette of two or more owned spools. Save a color pairing, a material pairing or both. Name the roles, relative parts and what you like about the combination.
+5. Save a printing preference in the user's own words, such as a slicer preset for PETG or a support interface preference. Give it a scope and revise it as experience accumulates.
+6. Pick a swatch style, a short raised label and an optional sticker pocket. Export one STL or a set, slice locally, print a sample and mark the spool as swatched after checking it.
+7. Ask a connected agent the same questions about inventory, devices and preferences. Studio records are user observations. External research needs its own sources.
 
 ## Product boundaries for the first cut
 

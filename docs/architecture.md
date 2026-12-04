@@ -12,14 +12,14 @@ Run the service on loopback. A Mac on the same network can forward its own loopb
 ## Components
 
 - Python standard-library service for inventory, preferences, printer registration and geometry. SQLite assigns durable IDs and a revision to each record. A stale edit must be reopened before saving.
-- An HTML interface has separate views for the filament library, swatch bench, devices and preferences. Linux can open it in a GTK/WebKit desktop window or a regular browser. Both use the same assets.
+- An HTML interface has separate views for the filament library, palettes, swatch bench, devices and preferences. Linux can open it in a GTK/WebKit desktop window or a regular browser. Both use the same assets.
 - A local MCP adapter supplies read-only tools over stdio. It goes through the host API so searches and stored preferences agree across clients.
 - A parametric solid generator creates flat-bottom swatches and a slotted stand in millimeters. The UI previews the same geometry that it exports. Physical printing and printer commands stay in the slicer.
 - A user data directory holds studio records and label photos outside the checkout. Publishing the source repository publishes only the application.
 
 ## Data ownership
 
-A filament record describes one spool, including an approximate display color and an independently editable swatched flag. A preference is an explicit statement with a category and optional material or printer context. Saving an opinion is a user action. The agent may inspect decisions but cannot silently turn an inference into a saved preference.
+A filament record describes one spool, including an approximate display color and an independently editable swatched flag. A palette stores ordered references to spools, with a role and a relative share for each. Renaming a spool updates its display in every palette. A preference is an explicit statement with a category and optional material or printer context. Saving an opinion is a user action. The agent may inspect decisions but cannot silently turn an inference into a saved preference.
 
 ## Next architecture decision
 

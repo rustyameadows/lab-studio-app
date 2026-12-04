@@ -102,8 +102,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error":str(exc)})
         except Missing:
             self.reply(404, {"error":"Studio item not found."})
-        except Conflict:
-            self.reply(409, {"error":"This item changed in another window. Close and reopen it to edit the latest version."})
+        except Conflict as exc:
+            self.reply(409, {"error":str(exc)})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:

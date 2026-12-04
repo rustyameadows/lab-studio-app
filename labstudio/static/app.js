@@ -2,17 +2,19 @@ import {api,esc,header,icon,idLabel,modal,notice,primary,q} from './ui.js';
 import {editRecord} from './forms.js';
 import {showBench} from './bench.js';
 
-const views = {library:'Filament library',bench:'Swatch bench',devices:'Devices',preferences:'Print preferences'};
-const state = {filaments:[],devices:[],preferences:[],query:'',material:'',swatch:'',selected:null};
+import {showPalettes} from './palettes.js';
+
+const views = {library:'Filament library',palettes:'Palettes',bench:'Swatch bench',devices:'Devices',preferences:'Print preferences'};
+const state = {filaments:[],devices:[],preferences:[],palettes:[],query:'',material:'',swatch:'',selected:null};
 let view, ready=false, refreshNumber=0;
 const openEditor = (kind,row) => editRecord(kind,row,state,async()=>{await refresh();render();});
 q('#navigation').innerHTML=Object.entries(views).map(([key,label])=>'<a href="#'+key+'" data-view="'+key+'">'+icon(key)+'<span>'+label+'</span></a>').join('');
 q('[data-icon="link"]').innerHTML=icon('link',17);
-q('#connections').onclick=()=>modal('Studio connections','<div class="dialog-body"><h3>Host on Linux</h3><p>This window uses the studio at <code>'+esc(location.origin)+'</code>. Keep the host running to work from a second computer.</p><h3>Open from your Mac</h3><p>Forward a local port over SSH to the Linux host, then open the same loopback address on your Mac.</p><pre>ssh -NT -L 127.0.0.1:'+location.port+':127.0.0.1:'+location.port+' user@linux-host</pre><h3>Connect an agent</h3><p>The optional Lab Studio MCP bridge reads filament, device and preference records. The repository includes setup instructions and a client configuration in <code>docs/connections.md</code>.</p></div>');
+q('#connections').onclick=()=>modal('Studio connections','<div class="dialog-body"><h3>Host on Linux</h3><p>This window uses the studio at <code>'+esc(location.origin)+'</code>. Keep the host running to work from a second computer.</p><h3>Open from your Mac</h3><p>Forward a local port over SSH to the Linux host, then open the same loopback address on your Mac.</p><pre>ssh -NT -L 127.0.0.1:'+location.port+':127.0.0.1:'+location.port+' user@linux-host</pre><h3>Connect an agent</h3><p>The optional Lab Studio MCP bridge reads filament, palette, device and preference records. The repository includes setup instructions and a client configuration in <code>docs/connections.md</code>.</p></div>');
 
 async function refresh() {
   const number=++refreshNumber;
-  const kinds=['filaments','devices','preferences'];
+  const kinds=['filaments','devices','preferences','palettes'];
   const result=await Promise.all(kinds.map(async k=>(await api(k)).json()));
   if (number!==refreshNumber) return;
   kinds.forEach((k,i)=>state[k]=result[i]);
@@ -35,6 +37,7 @@ function render() {
     if (a.dataset.view===view) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
   });
   if (view==='bench') showBench(state,openEditor);
+  else if (view==='palettes') showPalettes(state,()=>openEditor('filaments'),async()=>{await refresh();render();});
   else if (view==='library') library();
   else records(view);
 }

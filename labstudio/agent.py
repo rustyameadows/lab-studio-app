@@ -46,5 +46,11 @@ def find_print_preferences(query: str = "") -> list[dict]:
     return records("preferences", query)
 
 
+@mcp.tool(annotations=READ)
+def find_palettes(query: str = "") -> list[dict]:
+    """Find saved color or material combinations with ordered owned spools, roles, relative parts and notes."""
+    return records("palettes", query)
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")
