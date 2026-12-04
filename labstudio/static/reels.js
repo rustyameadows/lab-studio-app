@@ -228,6 +228,16 @@ function apertures(face, bore) {
   return holes;
 }
 
+const meshCache = new Map();
+export function cachedReelMesh(profile, diameter, remaining) {
+  const key = [profile.id, diameter, remaining].join("/");
+  if (!meshCache.has(key)) {
+    if (meshCache.size >= 8) meshCache.delete(meshCache.keys().next().value);
+    meshCache.set(key, reelMesh(profile, diameter, remaining));
+  }
+  return meshCache.get(key);
+}
+
 export function reelMesh(profile, diameter, remaining = null) {
   const dim = { ...profile.estimated_mm, ...profile.published_mm },
     app = profile.appearance;

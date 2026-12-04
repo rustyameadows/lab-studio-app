@@ -2,11 +2,13 @@ import { api, esc, icon, idLabel } from "./ui.js";
 import { drawModel, swatchMesh } from "./models.js";
 
 import { materialFor, profileFor } from "./catalog-data.js";
-import { reelMesh } from "./reels.js";
+import { cachedReelMesh } from "./reels.js";
 import { surface } from "./surfaces.js";
+import { mountSpoolShelf } from "./spool-shelf.js";
 
 export const libraryViews = {
   spools: "Spools",
+  shelf: "Spool shelf",
   swatches: "Swatches",
   colors: "Colors",
   list: "List",
@@ -29,16 +31,10 @@ export function setView(value) {
 }
 
 let cleanup;
-const reels = new Map();
 const swatches = new Map();
 function geometry(mode, id, row, profile) {
   if (mode === "spools") {
-    const key = [profile.id, row.diameter_mm, row.grams].join("/");
-    if (!reels.has(key)) {
-      if (reels.size >= 8) reels.delete(reels.keys().next().value);
-      reels.set(key, reelMesh(profile, row.diameter_mm, row.grams));
-    }
-    return reels.get(key);
+    return cachedReelMesh(profile, row.diameter_mm, row.grams);
   }
   const label = id ? idLabel(id) : "SAMPLE";
   if (!swatches.has(label)) {
@@ -302,6 +298,11 @@ function filamentDetails(row) {
 }
 
 export function gallery(root, rows, mode, open) {
+  if (mode === "shelf") {
+    stopGallery();
+    cleanup = mountSpoolShelf(root, rows, open, filamentDetails);
+    return;
+  }
   const flat = mode === "colors";
   root.innerHTML =
     '<div class="gallery">' +
