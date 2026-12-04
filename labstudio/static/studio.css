@@ -1891,11 +1891,11 @@ body:has(#dialog[open]) .filament-origin, .filament-landing {
 }
 .wheel-ring, .wheel-neutrals {
   position: relative;
-  width: min(100%, clamp(340px, 58svh, 600px));
+  width: min(100%, var(--wheel-diameter, 58svh));
 }
 .wheel-ring { aspect-ratio: 1; }
 .wheel-with-strips .wheel-ring {
-  width: min(63%, clamp(340px, 58svh, 600px));
+  width: min(63%, var(--wheel-diameter, 58svh));
 }
 .wheel-with-strips .wheel-neutrals {
   position: absolute;

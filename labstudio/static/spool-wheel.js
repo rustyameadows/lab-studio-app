@@ -103,6 +103,10 @@ export function layoutWheel(groups, stage) {
   // Use the workspace below the filters, independent of the current scroll position.
   const availableHeight = innerHeight - (stage.getBoundingClientRect().top + scrollY);
   const sideStrips = !!neutrals && rings.length > 0 && width >= 480 && width > availableHeight;
+  // Leave room for the neutral row in portrait and use the extra height beside the strips.
+  const heightShare = neutrals && !sideStrips ? 0.74 : 0.92;
+  stage.style.setProperty("--wheel-diameter",
+    Math.max(340, Math.min(800, (availableHeight - 32) * heightShare)) + "px");
   stage.classList.toggle("wheel-with-strips", sideStrips);
   rings.forEach(layoutRing);
   if (neutrals) layoutNeutrals(neutrals, rings, stage, sideStrips);
