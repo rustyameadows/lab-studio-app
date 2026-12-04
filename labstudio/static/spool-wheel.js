@@ -33,33 +33,79 @@ export function wheelGroups(rows) {
 }
 
 const tau = 2 * Math.PI;
-export function layoutWheel(groups) {
-  const diameter = groups[0].node.clientWidth;
-  if (!diameter) return;
-  for (const group of groups) {
-    const { node, items, ring } = group;
-    const width = node.clientWidth;
-    const count = items.length;
-    const radius = diameter * 0.345;
-    const step = tau / count;
-    const size = ring ? Math.min(diameter * 0.29, radius * step * 2.05) : diameter * 0.225;
-    const pitch = size * 0.51;
-    const columns = Math.max(1, Math.floor((width - size) / pitch) + 1);
-    node.style.setProperty("--wheel-size", size + "px");
-    if (!ring) node.style.height = Math.ceil(count / columns) * size + "px";
-    items.forEach((item, i) => {
-      const angle = ring ? i * step : 0;
-      const col = i % columns, line = Math.floor(i / columns);
-      const lineCount = Math.min(columns, count - line * columns);
-      const x = ring ? width / 2 + radius * Math.sin(angle)
-        : width / 2 + (col - (lineCount - 1) / 2) * pitch;
-      const y = ring ? width / 2 - radius * Math.cos(angle) : (line + 0.5) * size;
-      Object.assign(item, { angle, radius, step, pitch, line, slot: i });
-      item.button.style.left = x + "px";
-      item.button.style.top = y + "px";
-      item.button.style.setProperty("--wheel-angle", angle + "rad");
-    });
-  }
+function place(item, x, y, angle) {
+  item.angle = angle;
+  item.button.style.left = x + "px";
+  item.button.style.top = y + "px";
+  item.button.style.setProperty("--wheel-angle", angle + "rad");
+}
+
+function layoutRing(group) {
+  const diameter = group.node.clientWidth;
+  const radius = diameter * 0.345, step = tau / group.items.length;
+  const size = Math.min(diameter * 0.29, radius * step * 2.05);
+  group.node.style.setProperty("--wheel-size", size + "px");
+  group.items.forEach((item, slot) => {
+    const angle = slot * step;
+    Object.assign(item, { radius, step, slot });
+    place(item, diameter / 2 + radius * Math.sin(angle),
+      diameter / 2 - radius * Math.cos(angle), angle);
+  });
+}
+
+function layoutNeutrals(group, rings, stage, sideStrips) {
+  const { node, items } = group;
+  const lastRing = rings.at(-1);
+  const diameter = (lastRing?.node || node).clientWidth;
+  const size = diameter * 0.225, pitch = size * 0.51;
+  node.style.setProperty("--wheel-size", size + "px");
+  const perStrip = 1 + Math.floor((diameter * 0.94 - size) / pitch);
+  const sideCount = sideStrips ? Math.min(items.length, rings.length * 2 * perStrip) : 0;
+  const below = items.length - sideCount;
+  const perRow = Math.max(1, 1 + Math.floor((diameter - size) / pitch));
+  const rowHeight = Math.ceil(below / perRow) * size;
+  const gap = parseFloat(getComputedStyle(stage).rowGap);
+  const midlines = sideStrips ? rings.map(ring => ring.node.offsetTop + ring.node.offsetHeight / 2) : [];
+  const rowTop = sideStrips ? lastRing.node.offsetTop + lastRing.node.offsetHeight + gap : 0;
+  const center = node.clientWidth / 2;
+  node.style.height = sideStrips ? "0px" : rowHeight + "px";
+  stage.style.setProperty("--wheel-extra", (sideStrips && below ? gap + rowHeight : 0) + "px");
+
+  items.forEach((item, slot) => {
+    item.slot = slot;
+    item.pitch = pitch;
+    if (slot < sideCount) {
+      const strip = Math.floor(slot / perStrip), index = slot % perStrip;
+      const ringIndex = Math.floor(strip / 2);
+      const count = Math.min(perStrip, sideCount - strip * perStrip);
+      const side = strip % 2 === 0 ? -1 : 1;
+      item.line = strip;
+      item.label = rings[ringIndex].label;
+      place(item, center + side * diameter * 0.64,
+        midlines[ringIndex] + (index - (count - 1) / 2) * pitch, side * Math.PI / 2);
+    } else {
+      const index = slot - sideCount, col = index % perRow, row = Math.floor(index / perRow);
+      const count = Math.min(perRow, below - row * perRow);
+      // Negative row IDs keep hover spread local when rows follow two full strips.
+      item.line = -1 - row;
+      item.label = group.label;
+      place(item, center + (col - (count - 1) / 2) * pitch,
+        rowTop + (row + 0.5) * size, 0);
+    }
+  });
+}
+
+export function layoutWheel(groups, stage) {
+  const width = stage.clientWidth;
+  if (!width) return;
+  const rings = groups.filter(group => group.ring);
+  const neutrals = groups.find(group => !group.ring);
+  // Use the workspace below the filters, independent of the current scroll position.
+  const availableHeight = innerHeight - (stage.getBoundingClientRect().top + scrollY);
+  const sideStrips = !!neutrals && rings.length > 0 && width >= 480 && width > availableHeight;
+  stage.classList.toggle("wheel-with-strips", sideStrips);
+  rings.forEach(layoutRing);
+  if (neutrals) layoutNeutrals(neutrals, rings, stage, sideStrips);
 }
 
 export function spreadWheel(item, active) {
@@ -78,7 +124,9 @@ export function spreadWheel(item, active) {
         y = radius * (Math.cos(angle) - Math.cos(angle + shift));
       }
     } else if (item.line === active.line) {
-      x = Math.sign(d) * item.pitch * 0.48 * Math.max(0, 1 - (Math.abs(d) - 1) / 3);
+      const shift = Math.sign(d) * item.pitch * 0.48 * Math.max(0, 1 - (Math.abs(d) - 1) / 3);
+      if (item.angle) y = shift;
+      else x = shift;
     }
   }
   button.style.zIndex = item === active ? 2 : 1;

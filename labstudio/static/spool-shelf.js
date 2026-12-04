@@ -160,6 +160,14 @@ export function mountSpoolShelf(root, rows, open, describe, mode = "shelf") {
     const first = item.index - (item.index % columns);
     items.slice(first, first + columns).forEach(position);
   }
+  function showLabel(item) {
+    const label = item.label || item.group.label;
+    if (label) {
+      label.firstElementChild.textContent = item.row.name;
+      label.lastElementChild.textContent = describe(item.row);
+      label.classList.add("visible");
+    }
+  }
   function reveal(item, via) {
     if (inspecting || (active === item && interaction === via)) return;
     const old = active;
@@ -168,19 +176,14 @@ export function mountSpoolShelf(root, rows, open, describe, mode = "shelf") {
     if (old) {
       old.button.classList.remove("is-active");
       if (old !== item) turn(old, old.rest, animate);
-      old.group.label?.classList.remove("visible");
+      (old.label || old.group.label)?.classList.remove("visible");
     }
     active = item;
     interaction = via;
     orbiting = false;
     if (item) {
       item.button.classList.add("is-active");
-      const label = item.group.label;
-      if (label) {
-        label.firstElementChild.textContent = item.row.name;
-        label.lastElementChild.textContent = describe(item.row);
-        label.classList.add("visible");
-      }
+      showLabel(item);
       turn(item, presented, animate);
     }
     if (!wheel || old?.group !== item?.group) positionRow(old);
@@ -228,8 +231,17 @@ export function mountSpoolShelf(root, rows, open, describe, mode = "shelf") {
 
   function layout() {
     if (wheel) {
-      layoutWheel(groups);
+      const oldLabel = active?.label;
+      layoutWheel(groups, stage);
+      if (active && oldLabel !== active.label) {
+        oldLabel?.classList.remove("visible");
+        showLabel(active);
+      }
       for (const item of items) {
+        if (item.rest.roll !== item.angle) {
+          item.rest.roll = item.angle;
+          if (item !== active) turn(item, item.rest, false);
+        }
         position(item);
         item.dirty = true;
       }
@@ -256,7 +268,10 @@ export function mountSpoolShelf(root, rows, open, describe, mode = "shelf") {
   }
   const resize = new ResizeObserver(layout);
   resize.observe(stage);
-  if (wheel) resize.observe(groups[0].node);
+  if (wheel) {
+    resize.observe(groups[0].node);
+    listen(window, "resize", layout);
+  }
   layout();
   const observer = new IntersectionObserver(
     (entries) => {
