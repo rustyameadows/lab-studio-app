@@ -22,7 +22,7 @@ export function profileFor(id) {
 export const formats = {
   spool: "Mounted spool",
   refill: "Refill",
-  coil: "Loose coil",
+  coil: "No packaging (loose filament)",
   unspecified: "Package unspecified",
 };
 export const makerLabel = (maker) =>

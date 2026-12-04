@@ -7,7 +7,12 @@ import {
   profileFor,
   variantsByCode,
 } from "./catalog-data.js";
-import { packageOptions } from "./catalog-view.js";
+import {
+  carrierArt,
+  inventoryCarrierName,
+  inventoryPackages,
+  shadeTiles,
+} from "./pickers.js";
 
 const titles = {
   filaments: "filament",
@@ -91,13 +96,12 @@ function filamentForm(row, state) {
       )
       .join("") +
     "</select></label>" +
-    '<label class="field"><span>Physical package</span><select name="profile_id">' +
-    packageOptions(row.profile_id) +
-    "</select></label>" +
     '<label class="field"><span>Strand diameter (mm)</span><input type="number" name="diameter_mm" step="any" min="0.5" max="5" list="strand-sizes" placeholder="Unknown" value="' +
     esc(row.diameter_mm) +
     '"></label>' +
     field("color", "Display color", row.color || "#888888", { type: "color" }) +
+    '<fieldset id="editor-shades" class="wide visual-picker" hidden><legend>Filament color</legend><div class="shade-grid"></div></fieldset>' +
+    inventoryPackages(row.profile_id ?? "generic-coil") +
     "</div>" +
     '<details class="intake"' +
     (row.grams != null || row.location ? " open" : "") +
@@ -233,15 +237,77 @@ export function editRecord(kind, row = {}, state, updated) {
     kind === "filaments" ? setupPhoto(form, row, state) : () => undefined;
   if (kind === "filaments") {
     const fields = form.elements;
+    const disclosure = q(".package-disclosure", form);
+    const shadePicker = q("#editor-shades", form);
+    function updatePickers() {
+      const id = fields.profile_id.value,
+        profile = id && profileFor(id);
+      q(".package-current", disclosure).innerHTML =
+        carrierArt(id) +
+        "<span>" +
+        esc(
+          profile && profile.maker !== "Other"
+            ? profile.maker + " · " + profile.name
+            : inventoryCarrierName(profile),
+        ) +
+        "</span>";
+      const line = materialFor(fields.material_id.value);
+      const options =
+        line?.options.filter(
+          (o) =>
+            !fields.diameter_mm.value ||
+            o.diameter_mm === Number(fields.diameter_mm.value),
+        ) || [];
+      const exact = options.filter((o) => o.profile_id === id);
+      const names = [
+        ...new Set((exact.length ? exact : options).flatMap((o) => o.colors)),
+      ];
+      shadePicker.hidden = !names.length;
+      if (!names.length) return;
+      const selected =
+        names.includes(fields.name.value) &&
+        line.colors[fields.name.value]?.toLowerCase() === fields.color.value
+          ? fields.name.value
+          : "";
+      q(".shade-grid", shadePicker).innerHTML = shadeTiles(
+        line,
+        names,
+        selected,
+        "editor-shade",
+      );
+    }
+    form.addEventListener("catalogmatch", updatePickers);
+    disclosure.onchange = () => {
+      updatePickers();
+      disclosure.open = false;
+      q("summary", disclosure).focus();
+    };
+    fields.diameter_mm.oninput = updatePickers;
+    fields.name.onchange = fields.color.onchange = updatePickers;
+    shadePicker.onchange = (e) => {
+      const name = e.target.value;
+      if (!name) {
+        fields.color.focus();
+        fields.color.click();
+        return;
+      }
+      fields.name.value = name;
+      fields.color.value = materialFor(fields.material_id.value).colors[name];
+    };
+    updatePickers();
     fields.material_id.onchange = () => {
       const line = materialFor(fields.material_id.value);
-      if (!line) return;
+      if (!line) {
+        updatePickers();
+        return;
+      }
       fields.brand.value = line.maker;
       fields.material.value = line.material;
       fields.finish.value = line.finish;
       const diameters = new Set(line.options.map((o) => o.diameter_mm));
       if (!fields.diameter_mm.value && diameters.size === 1)
         fields.diameter_mm.value = line.options[0].diameter_mm;
+      updatePickers();
     };
   }
   if (row.id && kind === "filaments")
@@ -272,6 +338,7 @@ export function editRecord(kind, row = {}, state, updated) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     if (kind === "filaments") {
+      delete data["editor-shade"];
       data.diameter_mm =
         data.diameter_mm === "" ? null : Number(data.diameter_mm);
       data.grams = data.grams === "" ? null : Number(data.grams);
@@ -357,6 +424,7 @@ function setupPhoto(form, row, state) {
           form.elements[key].value = value;
         hint.textContent =
           "Catalog details copied. Review the label before saving.";
+        form.dispatchEvent(new Event("catalogmatch"));
         match.replaceChildren();
       };
       match.append(button);
@@ -383,6 +451,7 @@ function setupPhoto(form, row, state) {
         form.elements[key].value = found[key];
       form.elements.diameter_mm.value = found.diameter_mm ?? "";
       form.elements.material_id.value = found.material_id || "";
+      form.dispatchEvent(new Event("catalogmatch"));
       hint.textContent =
         "Product details copied. Review the label before saving.";
     };

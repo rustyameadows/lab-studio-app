@@ -21,6 +21,12 @@ Named retail options keep their product links and the colors offered for that di
 
 Display chips use a published color value, a sample from a manufacturer swatch, or a labeled estimate. A neutral preview identifies a shade for which the catalog lacks usable color data. A single preview color can only approximate effects such as gradients, translucent materials and coextrusions. The inspector includes published component colors where available. Spool shapes and measurements also distinguish published dimensions from visual estimates.
 
+## Choosing a color and carrier
+
+Choose a named swatch to recolor the preview. Swatches with several published color values show each component. The plus tile opens a custom color choice. The package tiles show the empty carrier. A refill with a cardboard core shows the bare tube, and a coreless refill has its own label. Generic loose filament defaults to **No packaging**. **Unknown package** records uncertainty about an owned spool.
+
+ELEGOO package assignments follow the manufacturer's listing and variant photos. For example, PLA Matte has a kraft three-window cardboard reel and a separate white reusable spool, while PLA Basic has reusable-spool and refill options. Dark printed cardboard, clear molded reels and larger spools have separate profiles. Printed artwork and dimensions are illustrative where measurements are unavailable. [PLA Matte cardboard edition](https://us.elegoo.com/products/pla-matte-filament-1-75mm-colored-1kg) · [PLA Matte reusable edition](https://us.elegoo.com/products/pla-matte-reusable-spool) · [PLA Basic options](https://us.elegoo.com/products/pla-basic-filament-1-75mm-colored-1kg)
+
 ## Printing and ownership
 
 The inspector links the manufacturer page or technical sheet for a product. Published nozzle and bed recommendations appear when they can be tied to the material or selected listing. Speed-dependent settings and equipment requirements can be checked in the linked guide. Printer, nozzle, build surface and the owner's calibration determine the final slicer settings.

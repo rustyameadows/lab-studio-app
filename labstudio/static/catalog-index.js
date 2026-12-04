@@ -1,3 +1,4 @@
+import { carrierLabel, packageTiles } from "./pickers.js";
 import {
   catalog,
   clearSamples,
@@ -79,11 +80,6 @@ function inspect(m, o, arrow = false) {
 function modelCard(m, options, rows) {
   const option =
     options.find((o) => o.profile_id === selected.get(m.id)) || options[0];
-  const byFormat = new Map();
-  for (const o of options) {
-    const fmt = profileFor(o.profile_id).format;
-    if (!byFormat.has(fmt) || o === option) byFormat.set(fmt, o.profile_id);
-  }
   const color = sampleColor(m, option);
   const diameters = [...new Set(options.map((o) => o.diameter_mm))].sort(
     (a, b) => a - b,
@@ -94,17 +90,11 @@ function modelCard(m, options, rows) {
     diameter_mm: option.diameter_mm,
     finish: m.finish,
   });
-  const packageControl =
-    byFormat.size === 1
-      ? esc(formats[byFormat.keys().next().value])
-      : `<select data-package="${esc(m.id)}" aria-label="Package for ${esc(m.name)}">${[
-          ...byFormat,
-        ]
-          .map(
-            ([fmt, id]) =>
-              `<option value="${esc(id)}"${id === option.profile_id ? " selected" : ""}>${esc(formats[fmt])}</option>`,
-          )
-          .join("")}</select>`;
+  const packageControl = options.every(
+    (o) => o.profile_id === option.profile_id,
+  )
+    ? esc(carrierLabel(profileFor(option.profile_id)))
+    : `<fieldset class="card-carriers" data-package="${esc(m.id)}" aria-label="Package for ${esc(m.name)}">${packageTiles("card-" + m.id, options, option.profile_id)}</fieldset>`;
   return `<article class="index-card" data-material="${esc(m.id)}">
     <div class="gallery-frame">${canvasFor(m.id, m.colors[color] || "#999999", [m.name, color].filter(Boolean).join(" · "))}</div>
     <h3>${inspect(m, option, true)}</h3><p>${color ? esc(color) + " · " : option.line_specification ? "Shade unconfirmed · " : ""}Ø ${diameterLabel(option.diameter_mm)} mm</p>
@@ -244,12 +234,14 @@ export function showCatalog(use) {
     render();
   };
   results.onchange = (e) => {
-    const select = e.target.closest("[data-package]");
-    if (!select) return;
-    selected.set(select.dataset.package, select.value);
+    const group = e.target.closest("[data-package]");
+    if (!group) return;
+    selected.set(group.dataset.package, e.target.value);
     render();
     results
-      .querySelector(`[data-package="${CSS.escape(select.dataset.package)}"]`)
+      .querySelector(
+        `[data-package="${CSS.escape(group.dataset.package)}"] input:checked`,
+      )
       ?.focus({ preventScroll: true });
   };
   results.onclick = (e) => {

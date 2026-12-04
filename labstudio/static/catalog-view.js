@@ -1,54 +1,23 @@
+import { packageTiles, shadeTiles } from "./pickers.js";
 import {
   catalog,
   catalogDraft,
   diameterLabel,
-  formats,
   materialFor,
   profileFor,
-  packageLabel,
   sampleColor,
 } from "./catalog-data.js";
 import { canvasFor, mountModels } from "./gallery.js";
 import { esc, modal, q } from "./ui.js";
 
 const opt = (v, t) => '<option value="' + esc(v) + '">' + esc(t) + "</option>";
-const makers = () => [...new Set(catalog.profiles.map((p) => p.maker))];
+
 export const dimensionLabels = {
   outer: "Outside diameter",
   width: "Width",
   bore: "Center opening",
   barrel: "Core diameter",
 };
-export function packageOptions(id) {
-  return (
-    '<option value="">Unknown / generic reel</option>' +
-    makers()
-      .map(
-        (m) =>
-          '<optgroup label="' +
-          esc(m) +
-          '">' +
-          catalog.profiles
-            .filter(
-              (p) =>
-                p.maker === m && (p.format !== "unspecified" || p.id === id),
-            )
-            .map(
-              (p) =>
-                '<option value="' +
-                p.id +
-                '" ' +
-                (id === p.id ? "selected" : "") +
-                ">" +
-                esc(m + " · " + p.name) +
-                "</option>",
-            )
-            .join("") +
-          "</optgroup>",
-      )
-      .join("")
-  );
-}
 export function openCatalog(use, materialId, initialOption, initialColor) {
   const material = materialFor(materialId);
   const gauges = [...new Set(material.options.map((o) => o.diameter_mm))].sort(
@@ -63,9 +32,9 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
       '<label class="field"><span>Strand diameter</span><select id="catalog-diameter">' +
       gauges.map((d) => opt(d, diameterLabel(d) + " mm")).join("") +
       "</select></label>" +
-      '<label class="field"><span>Filament color</span><select id="catalog-color-name"></select></label>' +
+      '<fieldset class="visual-picker"><legend>Filament color</legend><p class="chosen-shade" id="shade-label"></p><div class="shade-grid" id="catalog-color-name"></div></fieldset>' +
       '<label class="field" id="custom-chip" hidden><span>Custom display color</span><input type="color" id="catalog-color"></label>' +
-      '<label class="field"><span>Package</span><select id="catalog-package"></select></label>' +
+      '<fieldset class="visual-picker"><legend>Package</legend><div id="catalog-package" class="carrier-grid"></div></fieldset>' +
       '<div id="catalog-identity"></div><div id="catalog-facts"></div></div><figure class="catalog-model"><div id="catalog-stage"></div><figcaption>Drag to rotate · Arrow keys for fine adjustments</figcaption></figure></div>' +
       '<div class="dialog-foot"><button type="button" id="use-package" class="primary save">Use for new filament</button></div>',
   );
@@ -77,27 +46,29 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
     stage = q("#catalog-stage");
   dialog.classList.add("catalog-dialog");
   diam.value = String(initialOption.diameter_mm);
-  let unmount;
+  let unmount,
+    profileId = initialOption.profile_id,
+    colorName = initialColor;
   const option = () =>
     material.options.find(
-      (o) =>
-        o.profile_id === pack.value && o.diameter_mm === Number(diam.value),
+      (o) => o.profile_id === profileId && o.diameter_mm === Number(diam.value),
     );
   function paint() {
     showIdentity();
+    q("#shade-label").textContent = colorName || "Custom color";
     unmount?.();
-    const customColor = !names.value;
+    const customColor = !colorName;
     q("#custom-chip").hidden = !customColor;
-    if (!customColor) custom.value = material.colors[names.value];
+    if (!customColor) custom.value = material.colors[colorName];
     stage.innerHTML = canvasFor(
       0,
       custom.value,
-      material.name + " " + (names.value || "custom color"),
+      material.name + " " + (colorName || "custom color"),
     );
     unmount = mountModels(stage, "spools", [
       {
         id: 0,
-        profile_id: pack.value,
+        profile_id: profileId,
         diameter_mm: Number(diam.value),
         finish: material.finish,
       },
@@ -106,27 +77,27 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
   function selectPackage(preferredColor) {
     const current = option();
     if (!current.colors.length) custom.value = "#999999";
-    names.innerHTML =
-      current.colors.map((n) => opt(n, n)).join("") + opt("", "Custom…");
-    names.value = sampleColor(material, current, preferredColor);
+    colorName =
+      preferredColor === ""
+        ? ""
+        : sampleColor(material, current, preferredColor);
+    names.innerHTML = shadeTiles(
+      material,
+      current.colors,
+      colorName,
+      "catalog-shade",
+    );
     paint();
     showPackageDetails(profileFor(current.profile_id));
   }
-  function selectDiameter(profileId, preferredColor) {
+  function selectDiameter(preferredId, preferredColor) {
     const options = material.options.filter(
       (o) => o.diameter_mm === Number(diam.value),
     );
-    const profiles = options.map((o) => profileFor(o.profile_id));
-    pack.innerHTML = profiles
-      .map((p) => {
-        const siblings = profiles.filter((other) => other.format === p.format);
-        return opt(
-          p.id,
-          siblings.length === 1 ? formats[p.format] : packageLabel(p),
-        );
-      })
-      .join("");
-    if (options.some((o) => o.profile_id === profileId)) pack.value = profileId;
+    profileId = options.some((o) => o.profile_id === preferredId)
+      ? preferredId
+      : options[0].profile_id;
+    pack.innerHTML = packageTiles("catalog-carrier", options, profileId);
     selectPackage(preferredColor);
   }
   function sourceLink(key, label) {
@@ -134,7 +105,7 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
     return `<a href="${esc(ref.url)}" target="_blank" rel="noopener noreferrer">${esc(label || ref.title)}</a>`;
   }
   function showIdentity() {
-    const name = names.value,
+    const name = colorName,
       selected = option();
     const basis = name
       ? material.color_origins?.[name] || material.color_basis
@@ -227,12 +198,18 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
     dialog.removeEventListener("close", dispose);
   }
   dialog.addEventListener("close", dispose);
-  pack.onchange = () => selectPackage(names.value);
-  diam.onchange = () => selectDiameter(pack.value, names.value);
-  names.onchange = paint;
+  pack.onchange = (e) => {
+    profileId = e.target.value;
+    selectPackage(colorName);
+  };
+  diam.onchange = () => selectDiameter(profileId, colorName);
+  names.onchange = (e) => {
+    colorName = e.target.value;
+    paint();
+  };
   custom.oninput = paint;
   q("#use-package").onclick = () => {
-    const draft = catalogDraft(material, option(), names.value, custom.value);
+    const draft = catalogDraft(material, option(), colorName, custom.value);
     dispose();
     use(draft);
   };
