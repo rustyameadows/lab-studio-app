@@ -1204,12 +1204,76 @@ a.secondary:hover {
 .index-card {
   min-width: 0;
 }
+.index-card h3 {
+  height: 100%;
+}
+.catalog-card-button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  letter-spacing: inherit;
+  touch-action: pan-y;
+}
 .index-card .gallery-frame {
   height: clamp(150px, 15vw, 220px);
   aspect-ratio: auto;
 }
-.index-card h3 {
+.catalog-card-button canvas {
+  pointer-events: none;
+}
+.index-shade,
+.index-gauge {
+  font: 400 12px/1.35 var(--sans);
+  letter-spacing: normal;
+}
+.index-shade {
+  padding: 4px 0 6px;
+  overflow-wrap: anywhere;
+}
+.index-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
   border-top: 1px solid;
+  padding-top: 8px;
+}
+.index-name {
+  overflow-wrap: anywhere;
+}
+.index-gauge {
+  border-left: 1px solid;
+  padding-left: 9px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.catalog-filters {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.4fr) minmax(116px, 0.68fr) minmax(
+      124px,
+      0.7fr
+    ) minmax(115px, 0.62fr) minmax(106px, 0.63fr);
+}
+.catalog-filters .search {
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .catalog-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .catalog-filters .search {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 600px) {
+  .catalog-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .inspect-package {
   text-align: left;
@@ -1219,20 +1283,6 @@ a.secondary:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.index-card .inspect-package {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 0 4px;
-  font: inherit;
-  letter-spacing: inherit;
-}
-.index-card .inspect-package svg {
-  align-self: center;
-}
-.index-card p,
 .index-specs > p {
   font-size: 12px;
 }
@@ -1269,7 +1319,8 @@ a.secondary:hover {
   .index-card .gallery-frame {
     height: 138px;
   }
-  .index-card p {
+  .index-shade,
+  .index-gauge {
     font-size: 11px;
   }
   .catalog-download {
@@ -1280,17 +1331,6 @@ a.secondary:hover {
   .maker-section {
     padding: 14px 0 22px;
   }
-}
-.card-package {
-  margin-top: 7px;
-  font-size: 12px;
-}
-.card-package select {
-  max-width: 100%;
-  padding: 3px 5px;
-  background: #fff;
-  border: 1px solid;
-  font-size: inherit;
 }
 .catalog-spec .dialog-maker {
   font-weight: 600;
@@ -1321,7 +1361,6 @@ a.secondary:hover {
 }
 
 .visual-picker,
-.card-carriers,
 .package-scroll {
   min-width: 0;
   padding: 0;
@@ -1443,26 +1482,6 @@ carrier-preview img {
     #333 52%,
     transparent 53%
   );
-}
-.card-carriers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.card-carriers .carrier-face {
-  display: flex;
-  flex-direction: row;
-  padding: 3px 5px;
-  min-height: 31px;
-}
-.card-carriers carrier-preview,
-.card-carriers .carrier-symbol {
-  width: 30px;
-  height: 23px;
-}
-.card-carriers .carrier-none::before {
-  width: 13px;
-  height: 13px;
 }
 .package-disclosure {
   min-width: 0;

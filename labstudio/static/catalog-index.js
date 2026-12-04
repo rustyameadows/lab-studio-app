@@ -1,4 +1,3 @@
-import { carrierLabel, packageTiles } from "./pickers.js";
 import {
   catalog,
   clearSamples,
@@ -16,12 +15,13 @@ import { esc, header, icon, q } from "./ui.js";
 
 const filters = {
   maker: "",
+  type: "",
   format: "",
   diameter: "",
   query: "",
   view: "models",
 };
-const selected = new Map();
+const commonTypes = ["PLA", "PETG", "ABS", "ASA", "TPU", "PC"];
 const opt = (v, n) => `<option value="${esc(v)}">${esc(n)}</option>`;
 const searchable = (text) =>
   text.toLowerCase().replace(/(\d)\s*(mm|kg|g)\b/g, "$1 $2");
@@ -72,34 +72,25 @@ function matchingOption(m, o, terms) {
   return colors.length ? { ...o, colors } : null;
 }
 
-function inspect(m, o, arrow = false) {
-  return `<button class="inspect-package" data-inspect="${esc(m.id)}" data-profile="${esc(o.profile_id)}"
-    data-diameter="${o.diameter_mm}" aria-label="Inspect ${esc(makerLabel(m.maker) + " " + m.name)}">
-    ${esc(m.name)}${arrow ? icon("arrow", 16) : ""}</button>`;
+function inspectAttributes(m, o) {
+  return `type="button" aria-haspopup="dialog" data-inspect="${esc(m.id)}" data-profile="${esc(o.profile_id)}"
+    data-diameter="${o.diameter_mm}" aria-label="Inspect ${esc(makerLabel(m.maker) + " " + m.name)}"`;
 }
-function modelCard(m, options, rows) {
-  const option =
-    options.find((o) => o.profile_id === selected.get(m.id)) || options[0];
+function modelCard(m, option, rows) {
   const color = sampleColor(m, option);
-  const diameters = [...new Set(options.map((o) => o.diameter_mm))].sort(
-    (a, b) => a - b,
-  );
   rows.push({
     id: m.id,
     profile_id: option.profile_id,
     diameter_mm: option.diameter_mm,
     finish: m.finish,
   });
-  const packageControl = options.every(
-    (o) => o.profile_id === option.profile_id,
-  )
-    ? esc(carrierLabel(profileFor(option.profile_id)))
-    : `<fieldset class="card-carriers" data-package="${esc(m.id)}" aria-label="Package for ${esc(m.name)}">${packageTiles("card-" + m.id, options, option.profile_id)}</fieldset>`;
-  return `<article class="index-card" data-material="${esc(m.id)}">
-    <div class="gallery-frame">${canvasFor(m.id, m.colors[color] || "#999999", [m.name, color].filter(Boolean).join(" · "))}</div>
-    <h3>${inspect(m, option, true)}</h3><p>${color ? esc(color) + " · " : option.line_specification ? "Shade unconfirmed · " : ""}Ø ${diameterLabel(option.diameter_mm)} mm</p>
-    ${diameters.length > 1 ? "<p>Line diameters · " + diameters.map(diameterLabel).join(" / ") + " mm</p>" : ""}
-    <div class="card-package">${packageControl}</div></article>`;
+  const id = esc(m.id);
+  return `<article class="index-card" data-material="${id}"><h3>
+    <button class="catalog-card-button" ${inspectAttributes(m, option)} data-shade="${esc(color)}" aria-describedby="shade-${id} gauge-${id}">
+      <span class="gallery-frame">${canvasFor(m.id, m.colors[color] || "#999999")}</span>
+      <span class="index-shade" id="shade-${id}">${esc(color || "Shade unconfirmed")}</span>
+      <span class="index-caption"><span class="index-name">${esc(m.name)}</span><span class="index-gauge" id="gauge-${id}">${diameterLabel(option.diameter_mm)} mm</span></span>
+    </button></h3></article>`;
 }
 
 function specRows(m, options) {
@@ -114,7 +105,7 @@ function specRows(m, options) {
           return `<td title="${estimate ? "Estimated" : "Published"}">${estimate ? "≈ " : ""}${esc(p.published_mm[key] ?? p.estimated_mm[key])}</td>`;
         })
         .join("");
-      return `<tr data-material="${esc(m.id)}"><th scope="row">${inspect(m, gauges[0])}</th>
+      return `<tr data-material="${esc(m.id)}"><th scope="row"><button class="inspect-package" ${inspectAttributes(m, gauges[0])}>${esc(m.name)}</button></th>
       <td>${gauges.map((o) => diameterLabel(o.diameter_mm)).join(" / ")} mm</td><td>${esc(packageLabel(p))}</td><td>${esc(net(p))}</td>${dims}</tr>`;
     })
     .join("");
@@ -125,6 +116,10 @@ export function showCatalog(use) {
     (a, b) =>
       Number(a === "Other") - Number(b === "Other") || a.localeCompare(b),
   );
+  const types = [
+    ...new Set(catalog.materials.map((m) => m.material).filter(Boolean)),
+  ];
+  const moreTypes = types.filter((type) => !commonTypes.includes(type)).sort();
   const root = q("#main");
   root.innerHTML =
     '<a class="catalog-parent" href="#library">← Filament library</a>' +
@@ -135,8 +130,13 @@ export function showCatalog(use) {
     ) +
     `<div class="section-title"><div class="index-count spool-count" role="status"></div>
       <div class="view-switch" role="group" aria-label="Catalog view"><button data-mode="models">Models</button><button data-mode="specs">Specifications</button></div></div>
-      <div class="filters"><label class="search">${icon("search", 17)}<input type="search" aria-label="Search materials" placeholder="Search materials, colors or product codes…"></label>
+      <div class="filters catalog-filters"><label class="search">${icon("search", 17)}<input type="search" aria-label="Search materials" placeholder="Search name or code"></label>
       <select aria-label="Filter by maker">${opt("", "All makers")}${makers.map((m) => opt(m, makerLabel(m))).join("")}</select>
+      <select aria-label="Filter by filament type">${opt("", "All filament types")}${commonTypes
+        .filter((type) => types.includes(type))
+        .map((type) => opt(type, type))
+        .join("")}
+        <optgroup label="Other filament types">${opt("other", "All other types")}${moreTypes.map((type) => opt(type, type)).join("")}</optgroup></select>
       <select aria-label="Filter by strand diameter">${opt("", "All diameters")}${[
         ...new Set(
           catalog.materials.flatMap((m) => m.options.map((o) => o.diameter_mm)),
@@ -153,10 +153,11 @@ export function showCatalog(use) {
       <div id="catalog-results"></div>`;
   const results = q("#catalog-results"),
     search = q(".search input", root),
-    [maker, diameter, format] = root.querySelectorAll(".filters select");
+    [maker, type, diameter, format] = root.querySelectorAll(".filters select");
   const modeButtons = root.querySelectorAll("[data-mode]");
   search.value = filters.query;
   maker.value = filters.maker;
+  type.value = filters.type;
   format.value = filters.format;
   diameter.value = filters.diameter;
 
@@ -169,6 +170,12 @@ export function showCatalog(use) {
     let count = 0;
     for (const m of catalog.materials) {
       if (filters.maker && filters.maker !== m.maker) continue;
+      if (
+        filters.type === "other"
+          ? commonTypes.includes(m.material)
+          : filters.type && filters.type !== m.material
+      )
+        continue;
       const options = m.options
         .map((o) => matchingOption(m, o, terms))
         .filter(Boolean);
@@ -176,7 +183,9 @@ export function showCatalog(use) {
       if (!groups.has(m.maker)) groups.set(m.maker, []);
       groups
         .get(m.maker)
-        .push(modelView ? modelCard(m, options, rows) : specRows(m, options));
+        .push(
+          modelView ? modelCard(m, options[0], rows) : specRows(m, options),
+        );
       count++;
     }
     for (const b of modeButtons)
@@ -214,6 +223,7 @@ export function showCatalog(use) {
     Object.assign(filters, {
       query: search.value,
       maker: maker.value,
+      type: type.value,
       format: format.value,
       diameter: diameter.value,
     });
@@ -221,6 +231,7 @@ export function showCatalog(use) {
   }
   search.oninput =
     maker.onchange =
+    type.onchange =
     diameter.onchange =
     format.onchange =
       filter;
@@ -233,20 +244,14 @@ export function showCatalog(use) {
     clearSamples();
     render();
   };
-  results.onchange = (e) => {
-    const group = e.target.closest("[data-package]");
-    if (!group) return;
-    selected.set(group.dataset.package, e.target.value);
-    render();
-    results
-      .querySelector(
-        `[data-package="${CSS.escape(group.dataset.package)}"] input:checked`,
-      )
-      ?.focus({ preventScroll: true });
-  };
   results.onclick = (e) => {
     if (e.target.closest("[data-clear]")) {
-      search.value = maker.value = diameter.value = format.value = "";
+      search.value =
+        maker.value =
+        type.value =
+        diameter.value =
+        format.value =
+          "";
       filter();
       search.focus();
       return;
@@ -260,7 +265,12 @@ export function showCatalog(use) {
         o.diameter_mm === Number(b.dataset.diameter),
     );
     const terms = searchable(filters.query).trim().split(/\s+/).filter(Boolean);
-    openCatalog(use, m.id, o, sampleColor(m, matchingOption(m, o, terms) || o));
+    openCatalog(
+      use,
+      m.id,
+      o,
+      b.dataset.shade ?? sampleColor(m, matchingOption(m, o, terms) || o),
+    );
   };
   render();
 }

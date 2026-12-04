@@ -32,7 +32,7 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 
 ## Filament catalog
 
-In **Filament library**, open the [Filament catalog](http://127.0.0.1:8765/#library/catalog). Search by maker, material line, shade or label code and filter by strand diameter. Each card represents one product line. Open it to inspect its colors, mounted spool or refill options, manufacturer links and published print settings. **Shuffle colors** picks fresh previews from the listed choices.
+In **Filament library**, open the [Filament catalog](http://127.0.0.1:8765/#library/catalog). Search by material line, shade or label code. Filter by maker, filament type, strand diameter or package format. Each card shows the sampled color above the material name and strand diameter. Click anywhere on the card to inspect color and package options, manufacturer links and published print settings. **Shuffle colors** picks fresh previews from the listed choices.
 
 **Use for new filament** opens a draft with the selected identity. The material becomes part of your library when you save it. Remaining grams and shelf location are optional inventory fields. You can edit the physical package independently if you mount a refill on another reel.
 

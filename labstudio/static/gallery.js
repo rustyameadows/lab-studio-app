@@ -198,23 +198,36 @@ export function mountModels(root, mode, rows = []) {
       item.pitch = Math.max(-1.45, Math.min(1.45, item.pitch + y));
       repaint(canvas);
     };
-    canvas.onpointerdown = (e) => {
+    const card = canvas.closest(".catalog-card-button");
+    const control = card || canvas;
+    let dragged = false;
+    control.onpointerdown = (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
       spinning = null;
-      canvas.setPointerCapture(e.pointerId);
+      dragged = false;
+      control.setPointerCapture(e.pointerId);
       drag = [e.clientX, e.clientY];
     };
-    canvas.onpointermove = (e) => {
-      if (!drag) return;
-      turn((e.clientX - drag[0]) * 0.013, (e.clientY - drag[1]) * 0.012);
+    control.onpointermove = (e) => {
+      if (!drag || !e.isPrimary) return;
+      const dx = e.clientX - drag[0],
+        dy = e.clientY - drag[1];
+      if (card && !dragged && Math.hypot(dx, dy) < 6) return;
+      dragged = true;
+      turn(dx * 0.013, dy * 0.012);
       drag = [e.clientX, e.clientY];
     };
-    canvas.onpointerup = canvas.onpointercancel = () => (drag = null);
+    control.onlostpointercapture = () => (drag = null);
+    if (card)
+      card.onclick = (e) => {
+        if (dragged && e.detail) e.stopPropagation();
+      };
     const reset = () => {
       [item.yaw, item.pitch] = startAngle;
       repaint(canvas);
     };
-    canvas.ondblclick = reset;
-    canvas.onkeydown = (e) => {
+    if (!card) canvas.ondblclick = reset;
+    control.onkeydown = (e) => {
       spinning = null;
       const arrows = {
         ArrowLeft: [-0.16, 0],
@@ -243,15 +256,10 @@ export function mountModels(root, mode, rows = []) {
   };
 }
 export function canvasFor(id, color, name) {
-  return (
-    '<canvas tabindex="0" data-id="' +
-    esc(id) +
-    '" data-color="' +
-    esc(color) +
-    '" aria-label="' +
-    esc(name) +
-    '. Drag or use arrow keys to rotate. Home resets the view."></canvas>'
-  );
+  const access = name
+    ? `tabindex="0" aria-label="${esc(name)}. Drag or use arrow keys to rotate. Home resets the view."`
+    : 'aria-hidden="true"';
+  return `<canvas ${access} data-id="${esc(id)}" data-color="${esc(color)}"></canvas>`;
 }
 export function mountGallery(root, mode, rows) {
   stopGallery();
