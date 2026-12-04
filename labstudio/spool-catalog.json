@@ -10752,7 +10752,7 @@
       },
       "options": [
         {
-          "profile_id": "bambu-spool-1000g",
+          "profile_id": "bambu-abs",
           "diameter_mm": 1.75,
           "colors": [
             "Absolute Black",
@@ -10791,6 +10791,9 @@
               "17101",
               "738885389516173377"
             ]
+          },
+          "package_photos": {
+            "bambu-lab-pla-pure-us-listing": "https://store.bblcdn.com/s7/default/d9169957dc2f414dbbf555a00afa7ac8/In_the_Box_3.jpg"
           }
         },
         {
