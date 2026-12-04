@@ -1,91 +1,335 @@
-import {api,esc,header,icon,idLabel,modal,notice,primary,q} from './ui.js';
-import {editRecord} from './forms.js';
-import {showBench} from './bench.js';
+import {
+  api,
+  esc,
+  header,
+  icon,
+  idLabel,
+  modal,
+  notice,
+  primary,
+  q,
+} from "./ui.js";
+import { editRecord } from "./forms.js";
+import { showBench } from "./bench.js";
 
-import {showPalettes} from './palettes.js';
+import { showPalettes } from "./palettes.js";
 
-const views = {library:'Filament library',palettes:'Palettes',bench:'Swatch bench',devices:'Devices',preferences:'Print preferences'};
-const state = {filaments:[],devices:[],preferences:[],palettes:[],query:'',material:'',swatch:'',selected:null};
-let view, ready=false, refreshNumber=0;
-const openEditor = (kind,row) => editRecord(kind,row,state,async()=>{await refresh();render();});
-q('#navigation').innerHTML=Object.entries(views).map(([key,label])=>'<a href="#'+key+'" data-view="'+key+'">'+icon(key)+'<span>'+label+'</span></a>').join('');
-q('[data-icon="link"]').innerHTML=icon('link',17);
-q('#connections').onclick=()=>modal('Studio connections','<div class="dialog-body"><h3>Host on Linux</h3><p>This window uses the studio at <code>'+esc(location.origin)+'</code>. Keep the host running to work from a second computer.</p><h3>Open from your Mac</h3><p>Forward a local port over SSH to the Linux host, then open the same loopback address on your Mac.</p><pre>ssh -NT -L 127.0.0.1:'+location.port+':127.0.0.1:'+location.port+' user@linux-host</pre><h3>Connect an agent</h3><p>The optional Lab Studio MCP bridge reads filament, palette, device and preference records. The repository includes setup instructions and a client configuration in <code>docs/connections.md</code>.</p></div>');
+const views = {
+  library: "Filament library",
+  palettes: "Palettes",
+  bench: "Swatch bench",
+  devices: "Devices",
+  preferences: "Print preferences",
+};
+const state = {
+  filaments: [],
+  devices: [],
+  preferences: [],
+  palettes: [],
+  query: "",
+  material: "",
+  swatch: "",
+  selected: null,
+};
+let view,
+  ready = false,
+  refreshNumber = 0;
+const openEditor = (kind, row) =>
+  editRecord(kind, row, state, async () => {
+    await refresh();
+    render();
+  });
+q("#navigation").innerHTML = Object.entries(views)
+  .map(
+    ([key, label]) =>
+      '<a href="#' +
+      key +
+      '" data-view="' +
+      key +
+      '">' +
+      icon(key) +
+      "<span>" +
+      label +
+      "</span></a>",
+  )
+  .join("");
+q('[data-icon="link"]').innerHTML = icon("link", 17);
+q("#connections").onclick = () =>
+  modal(
+    "Studio connections",
+    '<div class="dialog-body"><h3>Host on Linux</h3><p>This window uses the studio at <code>' +
+      esc(location.origin) +
+      "</code>. Keep the host running to work from a second computer.</p><h3>Open from your Mac</h3><p>Forward a local port over SSH to the Linux host, then open the same loopback address on your Mac.</p><pre>ssh -NT -L 127.0.0.1:" +
+      location.port +
+      ":127.0.0.1:" +
+      location.port +
+      " user@linux-host</pre><h3>Connect an agent</h3><p>The optional Lab Studio MCP bridge reads filament, palette, device and preference records. The repository includes setup instructions and a client configuration in <code>docs/connections.md</code>.</p></div>",
+  );
 
 async function refresh() {
-  const number=++refreshNumber;
-  const kinds=['filaments','devices','preferences','palettes'];
-  const result=await Promise.all(kinds.map(async k=>(await api(k)).json()));
-  if (number!==refreshNumber) return;
-  kinds.forEach((k,i)=>state[k]=result[i]);
-  ready=true;q('#light').className='online';q('#host-text').textContent='Host connected';
+  const number = ++refreshNumber;
+  const kinds = ["filaments", "devices", "preferences", "palettes"];
+  const result = await Promise.all(
+    kinds.map(async (k) => (await api(k)).json()),
+  );
+  if (number !== refreshNumber) return;
+  kinds.forEach((k, i) => (state[k] = result[i]));
+  ready = true;
+  q("#light").className = "online";
+  q("#host-text").textContent = "Host connected";
 }
 function errorView(err) {
-  q('#light').className='';q('#host-text').textContent='Host unavailable';
-  q('#main').innerHTML=header('STUDIO','Connection interrupted')+'<p>'+esc(err.message)+'</p><button id="retry" class="secondary">Reconnect</button>';
-  q('#retry').onclick=start;
+  q("#light").className = "";
+  q("#host-text").textContent = "Host unavailable";
+  q("#main").innerHTML =
+    header("STUDIO", "Connection interrupted") +
+    "<p>" +
+    esc(err.message) +
+    '</p><button id="retry" class="secondary">Reconnect</button>';
+  q("#retry").onclick = start;
 }
 async function start() {
-  try {await refresh();render();} catch(e) {errorView(e);}
+  try {
+    await refresh();
+    render();
+  } catch (e) {
+    errorView(e);
+  }
 }
 function render() {
-  view=location.hash.slice(1);
-  if (!Object.hasOwn(views,view)) view='library';
-  q('#dialog').close();
-  document.title=views[view]+' · Lab Studio';
-  document.querySelectorAll('nav a').forEach(a=>{
-    if (a.dataset.view===view) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
+  view = location.hash.slice(1);
+  if (!Object.hasOwn(views, view)) view = "library";
+  q("#dialog").close();
+  document.title = views[view] + " · Lab Studio";
+  document.querySelectorAll("nav a").forEach((a) => {
+    if (a.dataset.view === view) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
   });
-  if (view==='bench') showBench(state,openEditor);
-  else if (view==='palettes') showPalettes(state,()=>openEditor('filaments'),async()=>{await refresh();render();});
-  else if (view==='library') library();
+  if (view === "bench") showBench(state, openEditor);
+  else if (view === "palettes")
+    showPalettes(
+      state,
+      () => openEditor("filaments"),
+      async () => {
+        await refresh();
+        render();
+      },
+    );
+  else if (view === "library") library();
   else records(view);
 }
-const addBtn = label=>primary('new-record',label);
+const addBtn = (label) => primary("new-record", label);
 function library() {
-  const count=state.filaments.length;
-  const materials=[...new Set(state.filaments.map(r=>r.material))].sort();
-  if (!materials.includes(state.material)) state.material='';
-  q('#main').innerHTML=header('MATERIAL INVENTORY','Filament library',addBtn('Add filament'))+
-    '<section class="hero"><div class="hero-image"></div><div class="hero-copy"><div class="eyebrow"><i></i> SWATCH BENCH</div><h2>Your colors,<br><em>in print.</em></h2><p>Turn your filament collection into a set of physical color samples.</p><a href="#bench" class="hero-btn">Open swatch bench '+icon('arrow',16)+'</a></div></section>'+
-    '<section class="shelf"><div class="section-title"><h2>My spools</h2><span class="count">'+count+'</span></div>'+
-    '<div class="filters"><label class="search">'+icon('search',17)+'<input type="search" aria-label="Search filaments" placeholder="Search color, material, brand…" id="query" value="'+esc(state.query)+'"></label>'+
-    '<select aria-label="Filter by material" id="material"><option value="">All materials</option>'+materials.map(m=>'<option '+(m===state.material?'selected':'')+'>'+esc(m)+'</option>').join('')+'</select>'+
+  const count = state.filaments.length;
+  const materials = [...new Set(state.filaments.map((r) => r.material))].sort();
+  if (!materials.includes(state.material)) state.material = "";
+  q("#main").innerHTML =
+    header("MATERIAL INVENTORY", "Filament library", addBtn("Add filament")) +
+    '<section class="hero"><div class="hero-image"></div><div class="hero-copy"><div class="eyebrow"><i></i> SWATCH BENCH</div><h2>Print your<br><em>swatch library.</em></h2><p>Choose a sample style, add a label and export a set for your slicer.</p><a href="#bench" class="hero-btn">Open swatch bench ' +
+    icon("arrow", 16) +
+    "</a></div></section>" +
+    '<section class="shelf"><div class="section-title"><h2>My spools</h2><span class="count">' +
+    count +
+    "</span></div>" +
+    '<div class="filters"><label class="search">' +
+    icon("search", 17) +
+    '<input type="search" aria-label="Search filaments" placeholder="Search color, material, brand…" id="query" value="' +
+    esc(state.query) +
+    '"></label>' +
+    '<select aria-label="Filter by material" id="material"><option value="">All materials</option>' +
+    materials
+      .map(
+        (m) =>
+          "<option " +
+          (m === state.material ? "selected" : "") +
+          ">" +
+          esc(m) +
+          "</option>",
+      )
+      .join("") +
+    "</select>" +
     '<select aria-label="Filter by swatch status" id="swatch"><option value="">All swatch statuses</option><option value="todo">To swatch</option><option value="done">Swatched</option></select></div><div id="spools"></div></section>';
-  q('#new-record').onclick=()=>openEditor('filaments');q('#swatch').value=state.swatch;
-  const find=()=>{state.query=q('#query').value;state.material=q('#material').value;state.swatch=q('#swatch').value;renderSpools();};
-  q('#query').oninput=find;q('#material').onchange=find;q('#swatch').onchange=find;
+  q("#new-record").onclick = () => openEditor("filaments");
+  q("#swatch").value = state.swatch;
+  const find = () => {
+    state.query = q("#query").value;
+    state.material = q("#material").value;
+    state.swatch = q("#swatch").value;
+    renderSpools();
+  };
+  q("#query").oninput = find;
+  q("#material").onchange = find;
+  q("#swatch").onchange = find;
   renderSpools();
 }
-let searchVersion=0;
+let searchVersion = 0;
 async function renderSpools() {
-  const version=++searchVersion;
-  const root=q('#spools');
-  let rows=state.filaments;
+  const version = ++searchVersion;
+  const root = q("#spools");
+  let rows = state.filaments;
   if (state.query.trim() || state.material) {
-    const args=new URLSearchParams({q:state.query,material:state.material});
-    try {rows=await (await api('filaments?'+args)).json();}
-    catch(e){if (version===searchVersion) root.textContent=e.message;return;}
+    const args = new URLSearchParams({
+      q: state.query,
+      material: state.material,
+    });
+    try {
+      rows = await (await api("filaments?" + args)).json();
+    } catch (e) {
+      if (version === searchVersion) root.textContent = e.message;
+      return;
+    }
   }
-  if (version!==searchVersion || !root.isConnected) return;
-  rows=rows.filter(r=>!state.swatch || r.swatched===(state.swatch==='done'));
+  if (version !== searchVersion || !root.isConnected) return;
+  rows = rows.filter(
+    (r) => !state.swatch || r.swatched === (state.swatch === "done"),
+  );
   if (!rows.length) {
-    const empty=!state.filaments.length;
-    root.innerHTML='<div class="empty"><span class="empty-icon">'+icon(empty?'spool':'search',31)+'</span><h3>'+(empty?'Your shelf is ready':'No matching spools')+'</h3><p>'+(empty?'Add your first spool to start your filament library.':'Try a different search or clear your filters.')+'</p><button class="text-action" id="empty-action">'+(empty?'Add your first spool':'Clear filters')+' '+icon('arrow',15)+'</button></div>';
-    q('#empty-action').onclick=()=>{if(empty) openEditor('filaments');else {state.query='';state.material='';state.swatch='';library();}};return;
+    const empty = !state.filaments.length;
+    root.innerHTML =
+      '<div class="empty"><span class="empty-icon">' +
+      icon(empty ? "spool" : "search", 31) +
+      "</span><h3>" +
+      (empty ? "Your shelf is ready" : "No matching spools") +
+      "</h3><p>" +
+      (empty
+        ? "Add your first spool to start your filament library."
+        : "Try a different search or clear your filters.") +
+      '</p><button class="text-action" id="empty-action">' +
+      (empty ? "Add your first spool" : "Clear filters") +
+      " " +
+      icon("arrow", 15) +
+      "</button></div>";
+    q("#empty-action").onclick = () => {
+      if (empty) openEditor("filaments");
+      else {
+        state.query = "";
+        state.material = "";
+        state.swatch = "";
+        library();
+      }
+    };
+    return;
   }
-  root.innerHTML='<div class="table-wrap"><table><thead><tr><th>Spool</th><th>Material</th><th>Location</th><th>Remaining</th><th>Swatch</th></tr></thead><tbody>'+rows.map(r=>'<tr><td><button class="row-btn" data-id="'+r.id+'"><span class="mini-spool" style="--chip:'+esc(r.color)+'"></span><span><b>'+esc(r.name)+'</b><small>'+esc([idLabel(r.id),r.brand,r.finish].filter(Boolean).join(' · '))+'</small></span></button></td><td>'+esc(r.material)+'</td><td>'+esc(r.location||'—')+'</td><td>'+(r.grams===null?'—':r.grams+' g')+'</td><td><span class="status '+(r.swatched?'done':'')+'">'+(r.swatched?'Swatched':'To swatch')+'</span></td></tr>').join('')+'</tbody></table></div>';
-  root.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>openEditor('filaments',rows.find(r=>r.id===Number(el.dataset.id))));
+  root.innerHTML =
+    '<div class="table-wrap"><table><thead><tr><th>Spool</th><th>Material</th><th>Location</th><th>Remaining</th><th>Swatch</th></tr></thead><tbody>' +
+    rows
+      .map(
+        (r) =>
+          '<tr><td><button class="row-btn" data-id="' +
+          r.id +
+          '"><span class="mini-spool" style="--chip:' +
+          esc(r.color) +
+          '"></span><span><b>' +
+          esc(r.name) +
+          "</b><small>" +
+          esc([idLabel(r.id), r.brand, r.finish].filter(Boolean).join(" · ")) +
+          "</small></span></button></td><td>" +
+          esc(r.material) +
+          "</td><td>" +
+          esc(r.location || "—") +
+          "</td><td>" +
+          (r.grams === null ? "—" : r.grams + " g") +
+          '</td><td><span class="status ' +
+          (r.swatched ? "done" : "") +
+          '">' +
+          (r.swatched ? "Swatched" : "To swatch") +
+          "</span></td></tr>",
+      )
+      .join("") +
+    "</tbody></table></div>";
+  root.querySelectorAll("[data-id]").forEach(
+    (el) =>
+      (el.onclick = () =>
+        openEditor(
+          "filaments",
+          rows.find((r) => r.id === Number(el.dataset.id)),
+        )),
+  );
 }
 function records(kind) {
-  const device=kind==='devices',rows=state[kind];
-  q('#main').innerHTML=header(device?'STUDIO EQUIPMENT':'PRINTING NOTES',views[kind],addBtn(device?'Add printer':'Add preference'))+
-    '<p class="intro">'+(device?'Keep track of your Bambu Lab printers and where they live.':'Record the slicer settings, support choices and material preferences you use.')+'</p>'+
-    (rows.length?'<div class="records">'+rows.map(r=>'<button class="record" data-id="'+r.id+'"><span class="record-icon">'+icon(device?'devices':'preferences',23)+'</span><div><small>'+esc(device?'Bambu Lab · '+r.model:[r.category,r.material,r.printer].filter(Boolean).join(' · '))+'</small><h3>'+esc(r.name)+'</h3><p>'+esc(device?[r.location,r.notes].filter(Boolean).join(' · '):r.notes)+'</p></div>'+icon('edit',16)+'</button>').join('')+'</div>':
-    '<div class="empty"><span class="empty-icon">'+icon(kind,30)+'</span><h3>'+(device?'Register your first printer':'Save your first preference')+'</h3><p>'+(device?'Give it a nickname, model and a place in your studio.':'A note can apply to your whole studio, a material or a printer.')+'</p></div>');
-  q('#new-record').onclick=()=>openEditor(kind);
-  document.querySelectorAll('.record').forEach(el=>el.onclick=()=>openEditor(kind,rows.find(r=>r.id===Number(el.dataset.id))));
+  const device = kind === "devices",
+    rows = state[kind];
+  q("#main").innerHTML =
+    header(
+      device ? "STUDIO EQUIPMENT" : "PRINTING NOTES",
+      views[kind],
+      addBtn(device ? "Add printer" : "Add preference"),
+    ) +
+    '<p class="intro">' +
+    (device
+      ? "Keep track of your Bambu Lab printers and where they live."
+      : "Record the slicer settings, support choices and material preferences you use.") +
+    "</p>" +
+    (rows.length
+      ? '<div class="records">' +
+        rows
+          .map(
+            (r) =>
+              '<button class="record" data-id="' +
+              r.id +
+              '"><span class="record-icon">' +
+              icon(device ? "devices" : "preferences", 23) +
+              "</span><div><small>" +
+              esc(
+                device
+                  ? "Bambu Lab · " + r.model
+                  : [r.category, r.material, r.printer]
+                      .filter(Boolean)
+                      .join(" · "),
+              ) +
+              "</small><h3>" +
+              esc(r.name) +
+              "</h3><p>" +
+              esc(
+                device
+                  ? [r.location, r.notes].filter(Boolean).join(" · ")
+                  : r.notes,
+              ) +
+              "</p></div>" +
+              icon("edit", 16) +
+              "</button>",
+          )
+          .join("") +
+        "</div>"
+      : '<div class="empty"><span class="empty-icon">' +
+        icon(kind, 30) +
+        "</span><h3>" +
+        (device
+          ? "Register your first printer"
+          : "Save your first preference") +
+        "</h3><p>" +
+        (device
+          ? "Give it a nickname, model and a place in your studio."
+          : "A note can apply to your whole studio, a material or a printer.") +
+        "</p></div>");
+  q("#new-record").onclick = () => openEditor(kind);
+  document.querySelectorAll(".record").forEach(
+    (el) =>
+      (el.onclick = () =>
+        openEditor(
+          kind,
+          rows.find((r) => r.id === Number(el.dataset.id)),
+        )),
+  );
 }
-window.addEventListener('hashchange',()=>{if (ready){render();window.scrollTo(0,0);q('#main').focus({preventScroll:true});}});
-window.addEventListener('focus',()=>{if(ready && !q('#dialog').open && view!=='bench') refresh().then(()=>{if(!q('#dialog').open && view!=='bench' && document.activeElement?.tagName!=='INPUT')render();}).catch(errorView);});
+window.addEventListener("hashchange", () => {
+  if (ready) {
+    render();
+    window.scrollTo(0, 0);
+    q("#main").focus({ preventScroll: true });
+  }
+});
+window.addEventListener("focus", () => {
+  if (ready && !q("#dialog").open && view !== "bench")
+    refresh()
+      .then(() => {
+        if (
+          !q("#dialog").open &&
+          view !== "bench" &&
+          document.activeElement?.tagName !== "INPUT"
+        )
+          render();
+      })
+      .catch(errorView);
+});
 start();

@@ -1,49 +1,97 @@
 const paths = {
-  palettes:'<rect x="3" y="5" width="6" height="14" rx="1"/><path d="m10 6 4-1 4 13-5 1m2-14 4-1 3 11-3 1"/>',
-  library:'<path d="M4 5v14m4-14v14m4-15v15m3-14 4 13"/>',
-  bench:'<path d="m3 10 9-5 9 5-9 5zM3 14l9 5 9-5"/>',
-  devices:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M7 7h10m-5 0v4l-2 2m-3 4h10"/>',
-  preferences:'<path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
-  link:'<path d="m9 15 6-6m-5-3 2-2a5 5 0 0 1 7 7l-2 2m-3 5-2 2a5 5 0 0 1-7-7l2-2"/>',
-  plus:'<path d="M12 5v14M5 12h14"/>', arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
-  search:'<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
-  spool:'<ellipse cx="12" cy="12" rx="9" ry="8"/><ellipse cx="12" cy="12" rx="5" ry="4.5"/><circle cx="12" cy="12" r="1"/>',
-  x:'<path d="m6 6 12 12M6 18 18 6"/>',
-  download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
-  check:'<path d="m4 12 5 5L20 6"/>', camera:'<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3"/>',
-  sliders:'<path d="M3 7h18M3 17h18"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
-  rotate:'<path d="M19 11a7 7 0 1 0-2 6m2-13v7h-7"/>',
-  edit:'<path d="m4 16 12-12 4 4L8 20l-5 1zM13 7l4 4"/>',
-  shelf:'<path d="M3 19h18M5 6h3v10H5zm6 0h3v10h-3zm6 0 3 1-2 9-3-1z"/>'
+  palettes:
+    '<rect x="3" y="5" width="6" height="14" rx="1"/><path d="m10 6 4-1 4 13-5 1m2-14 4-1 3 11-3 1"/>',
+  library: '<path d="M4 5v14m4-14v14m4-15v15m3-14 4 13"/>',
+  bench: '<path d="m3 10 9-5 9 5-9 5zM3 14l9 5 9-5"/>',
+  devices:
+    '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M7 7h10m-5 0v4l-2 2m-3 4h10"/>',
+  preferences:
+    '<path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+  link: '<path d="m9 15 6-6m-5-3 2-2a5 5 0 0 1 7 7l-2 2m-3 5-2 2a5 5 0 0 1-7-7l2-2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
+  spool:
+    '<ellipse cx="12" cy="12" rx="9" ry="8"/><ellipse cx="12" cy="12" rx="5" ry="4.5"/><circle cx="12" cy="12" r="1"/>',
+  x: '<path d="m6 6 12 12M6 18 18 6"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3"/>',
+  sliders:
+    '<path d="M3 7h18M3 17h18"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+  rotate: '<path d="M19 11a7 7 0 1 0-2 6m2-13v7h-7"/>',
+  edit: '<path d="m4 16 12-12 4 4L8 20l-5 1zM13 7l4 4"/>',
+  shelf: '<path d="M3 19h18M5 6h3v10H5zm6 0h3v10h-3zm6 0 3 1-2 9-3-1z"/>',
 };
-export const icon = (name,size=20) => '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[name]+'</svg>';
-export function esc(value='') {
-  return String(value ?? '').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+export const icon = (name, size = 20) =>
+  '<svg width="' +
+  size +
+  '" height="' +
+  size +
+  '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  paths[name] +
+  "</svg>";
+export function esc(value = "") {
+  return String(value ?? "").replace(
+    /[&<>"']/g,
+    (ch) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        ch
+      ],
+  );
 }
-export const q = (selector,root=document) => root.querySelector(selector);
-export const idLabel = id => 'F-'+String(id).padStart(4,'0');
-export async function api(path,method='GET',body) {
-  const opts = {method};
-  if (body !== undefined) {opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(body);}
-  const res=await fetch('/api/v1/'+path,opts);
+export const q = (selector, root = document) => root.querySelector(selector);
+export const idLabel = (id) => "F-" + String(id).padStart(4, "0");
+export async function api(path, method = "GET", body) {
+  const opts = { method };
+  if (body !== undefined) {
+    opts.headers = { "Content-Type": "application/json" };
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch("/api/v1/" + path, opts);
   if (!res.ok) {
-    let msg = 'Request failed ('+res.status+').';
-    try {msg=(await res.json()).error || msg;} catch {}
+    let msg = "Request failed (" + res.status + ").";
+    try {
+      msg = (await res.json()).error || msg;
+    } catch {}
     throw new Error(msg);
   }
   return res;
 }
 let timer;
 export function notice(message) {
-  const box=q('#feedback'); box.textContent=message; box.classList.add('show');
-  clearTimeout(timer);timer=setTimeout(()=>box.classList.remove('show'),4500);
+  const box = q("#feedback");
+  box.textContent = message;
+  box.classList.add("show");
+  clearTimeout(timer);
+  timer = setTimeout(() => box.classList.remove("show"), 4500);
 }
-export function modal(title,html) {
-  q('#dialog-content').innerHTML='<div class="dialog-head"><h2>'+esc(title)+'</h2><button class="icon-btn" id="close" aria-label="Close">'+icon('x')+'</button></div>'+html;
-  q('#close').onclick=()=>q('#dialog').close();
-  if (!q('#dialog').open) q('#dialog').showModal();
+export function modal(title, html) {
+  q("#dialog-content").innerHTML =
+    '<div class="dialog-head"><h2>' +
+    esc(title) +
+    '</h2><button class="icon-btn" id="close" aria-label="Close">' +
+    icon("x") +
+    "</button></div>" +
+    html;
+  q("#close").onclick = () => q("#dialog").close();
+  if (!q("#dialog").open) q("#dialog").showModal();
 }
-export function header(kicker,title,button='') {
-  return '<header class="page-head"><div><div class="eyebrow">'+kicker+'</div><h1>'+title+'</h1></div>'+button+'</header>';
+export function header(kicker, title, button = "") {
+  return (
+    '<header class="page-head"><div><div class="eyebrow">' +
+    kicker +
+    "</div><h1>" +
+    title +
+    "</h1></div>" +
+    button +
+    "</header>"
+  );
 }
-export const primary = (id,label,which='plus') => '<button class="primary" id="'+id+'">'+icon(which,17)+label+'</button>';
+export const primary = (id, label, which = "plus") =>
+  '<button class="primary" id="' +
+  id +
+  '">' +
+  icon(which, 17) +
+  label +
+  "</button>";

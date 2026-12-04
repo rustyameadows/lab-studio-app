@@ -1,21 +1,32 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#f7f6f1">
-<title>Lab Studio</title>
-<link rel="stylesheet" href="/studio.css">
-<body>
-<div class="shell">
-  <aside class="rail">
-    <a class="brand" href="#library" aria-label="Lab Studio home"><span class="brand-mark" aria-hidden="true"><b></b><b></b><b></b></span><span>Lab Studio</span></a>
-    <nav aria-label="Studio workspace" id="navigation"></nav>
-    <div class="rail-foot"><button id="connections" class="plain"><span data-icon="link"></span>Connections</button><div class="host"><i id="light"></i><span id="host-text">Connecting</span></div></div>
-  </aside>
-  <main id="main" tabindex="-1"></main>
-</div>
-<dialog id="dialog"><div id="dialog-content"></div></dialog>
-<div id="feedback" role="status" aria-live="polite"></div>
-<script type="module" src="/app.js"></script>
-</body>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#f7f6f1" />
+  <title>Lab Studio</title>
+  <link rel="stylesheet" href="/studio.css" />
+  <body>
+    <div class="shell">
+      <aside class="rail">
+        <a class="brand" href="#library" aria-label="Lab Studio home"
+          ><span class="brand-mark" aria-hidden="true"
+            ><b></b><b></b><b></b></span
+          ><span>Lab Studio</span></a
+        >
+        <nav aria-label="Studio workspace" id="navigation"></nav>
+        <div class="rail-foot">
+          <button id="connections" class="plain">
+            <span data-icon="link"></span>Connections
+          </button>
+          <div class="host">
+            <i id="light"></i><span id="host-text">Connecting</span>
+          </div>
+        </div>
+      </aside>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <dialog id="dialog"><div id="dialog-content"></div></dialog>
+    <div id="feedback" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
 </html>

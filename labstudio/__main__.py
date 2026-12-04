@@ -1,4 +1,5 @@
 import argparse
+import errno
 import json
 import threading
 import webbrowser
@@ -11,50 +12,90 @@ from .store import default_database
 def desktop(url):
     try:
         import gi
+
         gi.require_version("Gtk", "3.0")
         gi.require_version("WebKit2", "4.1")
         from gi.repository import Gtk, WebKit2
+
         if not Gtk.init_check()[0]:
             raise RuntimeError("No graphical display")
     except (ImportError, ValueError, RuntimeError):
         return False
     window = Gtk.Window(title="Lab Studio")
     window.set_default_size(1280, 830)
-    view = WebKit2.WebView()
+    context = WebKit2.WebContext.new_ephemeral()
+    view = WebKit2.WebView.new_with_context(context)
+    view.get_settings().set_enable_media_stream(True)
+
+    def camera_permission(webview, request):
+        if not isinstance(request, WebKit2.UserMediaPermissionRequest):
+            return False
+        if webview.get_uri().split("#", 1)[0] != url + "/":
+            request.deny()
+            return True
+        prompt = Gtk.MessageDialog(
+            transient_for=window,
+            modal=True,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text="Use the camera for a spool label?",
+        )
+        answer = prompt.run()
+        prompt.destroy()
+        if answer == Gtk.ResponseType.YES:
+            request.allow()
+        else:
+            request.deny()
+        return True
+
+    view.connect("permission-request", camera_permission)
+
     def download_started(_context, download):
         from gi.repository import Gio
+
         def choose(_download, suggested):
-            dialog = Gtk.FileChooserNative.new("Save studio file", window, Gtk.FileChooserAction.SAVE, "Save", "Cancel")
+            dialog = Gtk.FileChooserNative.new(
+                "Save studio file", window, Gtk.FileChooserAction.SAVE, "Save", "Cancel"
+            )
             dialog.set_current_name(suggested)
             dialog.set_do_overwrite_confirmation(True)
             if dialog.run() == Gtk.ResponseType.ACCEPT:
                 download.set_allow_overwrite(True)
-                download.set_destination(Gio.File.new_for_path(dialog.get_filename()).get_uri())
+                download.set_destination(
+                    Gio.File.new_for_path(dialog.get_filename()).get_uri()
+                )
             else:
                 download.cancel()
             dialog.destroy()
             return True
+
         download.connect("decide-destination", choose)
-    view.get_context().connect("download-started", download_started)
+
+    download_handler = context.connect("download-started", download_started)
     window.add(view)
     window.connect("destroy", Gtk.main_quit)
     view.load_uri(url)
     window.show_all()
     Gtk.main()
+    context.disconnect(download_handler)
     return True
 
 
 def main():
     parser = argparse.ArgumentParser(description="Run the local Lab Studio workspace.")
-    parser.add_argument("mode", nargs="?", choices=["desktop", "serve", "browser"], default="desktop")
+    parser.add_argument(
+        "mode", nargs="?", choices=["desktop", "serve", "browser"], default="desktop"
+    )
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--database", default=str(default_database()))
+    parser.add_argument("--database", help="Path to a separate studio database")
     args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("Choose a port from 1 to 65535.")
     url = f"http://127.0.0.1:{args.port}"
     try:
-        server = make_server(args.database, args.port)
+        server = make_server(args.database or default_database(), args.port)
     except OSError as exc:
-        if args.mode == "serve":
+        if args.mode == "serve" or args.database or exc.errno != errno.EADDRINUSE:
             parser.exit(1, f"Could not start Lab Studio: {exc}\n")
         try:
             with urlopen(url + "/api/v1/health", timeout=1) as reply:

@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .store import Conflict, KINDS, Missing, Store
+from .store import KINDS, Conflict, Missing, Store
 
 STATIC = Path(__file__).with_name("static")
 MAX_BODY = 1_300_000
@@ -31,11 +31,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; "
-                         "media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
-                         "frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data: blob:; "
+            "media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+            "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+        )
         if filename:
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header(
+                "Content-Disposition", f'attachment; filename="{filename}"'
+            )
         self.end_headers()
         if stream:
             with body:
@@ -57,23 +62,32 @@ class Handler(BaseHTTPRequestHandler):
     def route(self):
         host = self.headers.get("Host", "")
         if not re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", host):
-            return self.reply(403, {"error":"Use the studio's loopback address."})
+            return self.reply(403, {"error": "Use the studio's loopback address."})
         if self.headers.get("Origin") not in (None, "http://" + host):
-            return self.reply(403, {"error":"Cross-origin requests are unavailable."})
+            return self.reply(403, {"error": "Cross-origin requests are unavailable."})
         url = urlsplit(self.path)
         path, params, method = url.path, parse_qs(url.query), self.command
         store = self.server.store
         if method == "GET":
             if path == "/api/v1/health":
-                return self.reply(200, {"service":"lab-studio", "api":1})
-            if path == "/" or re.fullmatch(r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico)", path):
+                return self.reply(200, {"service": "lab-studio", "api": 1})
+            if path == "/" or re.fullmatch(
+                r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico)", path
+            ):
                 asset = STATIC / ("index.html" if path == "/" else path[1:])
                 if asset.is_file():
-                    return self.reply(200, asset.read_bytes(), mimetypes.guess_type(asset.name)[0])
+                    return self.reply(
+                        200, asset.read_bytes(), mimetypes.guess_type(asset.name)[0]
+                    )
+        if path == "/api/v1/scan-label" and method == "POST":
+            from .barcodes import scan_label
+
+            return self.reply(200, {"value": scan_label(self.body().get("photo"))})
         prefix = "/api/v1/"
-        parts = path[len(prefix):].split("/") if path.startswith(prefix) else []
+        parts = path[len(prefix) :].split("/") if path.startswith(prefix) else []
         if parts and parts[0] == "exports" and method == "POST" and len(parts) == 2:
             from .swatches import export
+
             payload, mime, name = export(parts[1], self.body(), store)
             return self.reply(200, payload, mime, name)
         if not parts or parts[0] not in KINDS:
@@ -81,7 +95,12 @@ class Handler(BaseHTTPRequestHandler):
         kind = parts[0]
         if len(parts) == 1:
             if method == "GET":
-                return self.reply(200, store.list(kind, params.get("q",[""])[0], params.get("material",[""])[0]))
+                return self.reply(
+                    200,
+                    store.list(
+                        kind, params.get("q", [""])[0], params.get("material", [""])[0]
+                    ),
+                )
             if method == "POST":
                 return self.reply(201, store.save(kind, self.body()))
         if len(parts) >= 2 and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1]):
@@ -99,16 +118,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.route()
         except (ValueError, UnicodeError) as exc:
-            self.reply(400, {"error":str(exc)})
+            self.reply(400, {"error": str(exc)})
         except Missing:
-            self.reply(404, {"error":"Studio item not found."})
+            self.reply(404, {"error": "Studio item not found."})
         except Conflict as exc:
-            self.reply(409, {"error":str(exc)})
+            self.reply(409, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
             logging.exception("Studio request failed")
-            self.reply(500, {"error":"The studio could not complete this request."})
+            self.reply(500, {"error": "The studio could not complete this request."})
 
     do_GET = do_POST = do_PUT = do_DELETE = dispatch
 
@@ -117,7 +136,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(database, port):
-    store = Store(database)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.store = store
+    try:
+        server.store = Store(database)
+    except Exception:
+        server.server_close()
+        raise
     return server
