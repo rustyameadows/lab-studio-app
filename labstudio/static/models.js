@@ -45,7 +45,7 @@ varying float material;
 uniform vec3 filament, flange, binding;
 uniform mat3 rotation;
 uniform sampler2D faceArt;
-uniform float strand,roughness,isPaper,barrel,shellPass,printedFace;
+uniform float strand,roughness,isPaper,barrel,shellPass,printedFace,frosted;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 void main(){
   vec3 n=normalize(N);
@@ -61,7 +61,7 @@ void main(){
   if(face){
     vec2 uv=vec2(P.x*.5+.5,.5-P.y*.5);
     if(dot(N,rotation*vec3(0.,0.,1.))<0.)uv.x=1.-uv.x;
-    base=printedFace>.5 && P.z<0. ? flange : texture2D(faceArt,uv).rgb;
+    base=printedFace==1. && P.z<0. ? flange : texture2D(faceArt,uv).rgb;
     // Gentle molded dish and broad studio reflections over the flange.
     if(isPaper<.5)n=normalize(n+rotation*vec3(P.xy*.048,0.));
   }
@@ -91,7 +91,9 @@ void main(){
   float edge=pow(1.-clamp(n.z,0.,1.),4.);
   vec3 lit=base*(hemi+.68*direct+.22*bounce)*occlusion*(.98+.045*dot(P,vec3(-.4,.7,.2)));
   float gloss=(.07+.35*(1.-r))*(.75*topBox+.55*sideBox)+edge*(fiber?.022:.095);
-  gl_FragColor=vec4(lit+vec3(gloss),shellPass==2. ? mix(.16,.65,edge) : 1.);
+  float opacity = mix(frosted>.5 ? .58 : .16,.76,edge);
+  if(printedFace>1.5 && face && radius>.368 && radius<.875)opacity=1.;
+  gl_FragColor=vec4(lit+vec3(gloss),shellPass==2. ? opacity : 1.);
 }`;
 
 function webglRenderer() {
@@ -157,6 +159,7 @@ function webglRenderer() {
       "barrel",
       "shellPass",
       "printedFace",
+      "frosted",
     ].map((name) => [name, gl.getUniformLocation(program, name)]),
   );
   let previous = null,
@@ -201,8 +204,18 @@ function webglRenderer() {
     gl.uniform3fv(color, rgb);
     gl.uniformMatrix3fv(rotation, false, matrix);
     gl.uniform2f(scale, (2 * unit) / w, (2 * unit) / h);
-    const clear = mat?.profile.appearance.face === "ele-clear";
-    gl.uniform1f(uniform.printedFace, mat?.profile.appearance.ink ? 1 : 0);
+    const clear =
+      mat?.profile.appearance.transparent ||
+      mat?.profile.appearance.face === "ele-clear";
+    const appearance = mat?.profile.appearance;
+    gl.uniform1f(
+      uniform.printedFace,
+      appearance?.full_label ? 2 : appearance?.ink ? 1 : 0,
+    );
+    gl.uniform1f(
+      uniform.frosted,
+      appearance?.transparent && appearance.face === "perforated" ? 1 : 0,
+    );
     gl.uniform1f(uniform.shellPass, clear ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, data.length / 7);
     if (clear) {
@@ -236,7 +249,7 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
   // The windows and center bore stay open even without WebGL.
   let paperArt;
   const side = m[8] >= 0 ? 1 : -1;
-  if (mat?.paper && (side > 0 || !mat.profile.appearance.ink)) {
+  if (mat && (side > 0 || !mat.profile.appearance.ink)) {
     const texture = faceTexture(mat.profile);
     const origin = rotate(-side, 1, side * mat.half);
     paperArt = ctx.createPattern(texture, "no-repeat");
@@ -275,9 +288,14 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
       points,
       frontFace,
       alpha:
-        mat?.profile.appearance.face === "ele-clear" &&
+        (mat?.profile.appearance.transparent ||
+          mat?.profile.appearance.face === "ele-clear") &&
         (kind === 0 || kind === 5)
-          ? 0.25
+          ? mat.profile.appearance.face === "perforated"
+            ? 0.58
+            : mat.profile.appearance.full_label && frontFace
+              ? 0.9
+              : 0.25
           : 1,
       z: points[0][2] + points[1][2] + points[2][2],
       color:

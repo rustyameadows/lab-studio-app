@@ -53,7 +53,7 @@ export function faceTexture(profile) {
     ctx.fillStyle = app.ink === "dark" ? "#dfded7" : "#403a32";
     ctx.textAlign = "center";
     ctx.font = "bold 35px Arial, sans-serif";
-    if (app.face === "overture-card") {
+    if (app.face === "overture-card" && !app.label_color) {
       ctx.fillStyle = "#e7b75c";
       ctx.fillRect(7, 7, 498, 498);
       const ink = ctx.createLinearGradient(0, 50, 0, 290);
@@ -69,7 +69,22 @@ export function faceTexture(profile) {
       ctx.fill();
       ctx.fillStyle = "#f6f1e6";
     }
-    if (app.face === "panchroma-card") {
+    if (app.label_color) {
+      if (app.multicolor) {
+        const label = ctx.createLinearGradient(85, 70, 422, 95);
+        ["#78599a", "#3684a0", "#dfb458", "#d06f64"].forEach((v, i) =>
+          label.addColorStop(i / 3, v),
+        );
+        ctx.fillStyle = label;
+      } else ctx.fillStyle = app.label_color;
+      ctx.beginPath();
+      ctx.arc(256, 256, 238, -2.35, -0.79);
+      ctx.arc(256, 256, 116, -0.79, -2.35, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#faf7ef";
+    }
+    if (app.face === "panchroma-card" && !app.ink) {
       const ink = ctx.createConicGradient(0, 256, 256);
       [
         "#f19678",
@@ -87,7 +102,8 @@ export function faceTexture(profile) {
       ctx.fillStyle = "#fff";
     }
     ctx.fillText(
-      app.face === "panchroma-card" ? "Panchroma" : profile.maker,
+      app.brand_mark ||
+        (app.face === "panchroma-card" ? "Panchroma" : profile.maker),
       256,
       133,
     );
@@ -108,23 +124,45 @@ export function faceTexture(profile) {
       }
       ctx.restore();
     }
+    if (app.face === "poly-card") {
+      // The PolyFlex/PolyLite kraft face has a dark stepped gauge down the
+      // left side and a printed sweep just inside the lower rim.
+      ctx.fillStyle = "#393837";
+      ctx.beginPath();
+      ctx.moveTo(65, 206);
+      ctx.lineTo(121, 198);
+      ctx.lineTo(115, 244);
+      ctx.lineTo(124, 263);
+      ctx.lineTo(119, 283);
+      ctx.lineTo(131, 326);
+      ctx.lineTo(151, 365);
+      ctx.lineTo(91, 385);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#c0ab8b";
+      ctx.lineWidth = 2;
+      for (let tick = 0; tick < 12; tick++) {
+        const y = 218 + 12 * tick;
+        ctx.beginPath();
+        ctx.moveTo(84, y);
+        ctx.lineTo(tick % 3 === 0 ? 107 : 96, y - 3);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "#3b3937";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(50, 397);
+      ctx.bezierCurveTo(183, 437, 358, 458, 463, 361);
+      ctx.stroke();
+    }
     ctx.save();
     ctx.translate(334, 365);
     ctx.rotate(-0.15);
     ctx.fillStyle = "#e6dfcf";
-    ctx.fillRect(-65, -23, 130, 46);
+    if (app.face !== "poly-card") ctx.fillRect(-65, -23, 130, 46);
     ctx.fillStyle = "#363532";
     ctx.font = "bold 11px Arial";
-    ctx.fillText(
-      (app.face === "elegoo-card" ? "FILAMENT" : app.print_name) ||
-        (app.face === "poly-card"
-          ? "PolyLite PLA"
-          : app.face === "esun-card"
-            ? "PLA-Basic"
-            : "PLA"),
-      0,
-      -3,
-    );
+    ctx.fillText(app.print_name || "FILAMENT", 0, -3);
     ctx.font = "10px Arial";
     if (profile.net_g)
       ctx.fillText(
@@ -162,19 +200,43 @@ export function faceTexture(profile) {
     ctx.textAlign = "center";
     ctx.fillText("ELEGOO", 256, 120);
   }
-  if (app.face === "hatch") {
-    ctx.save();
-    ctx.translate(256, 131);
-    ctx.rotate(-0.06);
-    ctx.fillStyle = "#eeeeea";
-    ctx.fillRect(-97, -37, 194, 74);
-    ctx.fillStyle = "#242526";
+  if (["ribbed", "clear-disc"].includes(app.face)) {
+    ctx.strokeStyle = app.transparent ? "#b6b7bd" : "#45454a";
+    ctx.lineWidth = 4;
+    for (const radius of [118, 155, 238]) {
+      ctx.beginPath();
+      ctx.arc(256, 256, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const ribs = app.face === "ribbed" ? 20 : 8;
+    for (let i = 0; i < ribs; i++) {
+      const a = (i * 2 * Math.PI) / ribs;
+      ctx.beginPath();
+      ctx.moveTo(256 + 95 * Math.cos(a), 256 + 95 * Math.sin(a));
+      ctx.lineTo(256 + 239 * Math.cos(a), 256 + 239 * Math.sin(a));
+      ctx.stroke();
+    }
+  }
+  if (app.face === "hex-windows" || app.face === "radial-windows") {
+    ctx.fillStyle = "#e8e8e7";
+    ctx.font = "bold 15px Arial";
     ctx.textAlign = "center";
-    ctx.font = "bold 23px Arial";
-    ctx.fillText("HATCHBOX", 0, -5);
+    ctx.fillText(profile.maker, 118, 255);
+    ctx.font = "9px Arial";
+    ctx.fillText("3D FILAMENT", 118, 270);
+  }
+  if (app.full_label) {
+    ctx.fillStyle = "#333438";
+    ctx.beginPath();
+    ctx.arc(256, 256, 224, 0, 2 * Math.PI);
+    ctx.arc(256, 256, 94, 0, 2 * Math.PI, true);
+    ctx.fill();
+    ctx.fillStyle = "#f3f1eb";
+    ctx.textAlign = "center";
+    ctx.font = "bold 32px Arial";
+    ctx.fillText(profile.maker, 257, 119);
     ctx.font = "12px Arial";
-    ctx.fillText("PLA   ·   1 kg", 0, 19);
-    ctx.restore();
+    ctx.fillText("3D PRINTING FILAMENT", 257, 142);
   }
   if (app.tag) {
     ctx.strokeStyle = "#e6e4dd";

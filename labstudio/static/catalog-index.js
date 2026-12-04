@@ -47,7 +47,11 @@ function matchingOption(m, o, terms) {
       p.id,
       p.name,
       formats[p.format],
-      p.appearance.core === "none" ? "coreless" : p.appearance.core,
+      p.appearance.face === "unverified"
+        ? "unverified"
+        : p.appearance.core === "none"
+          ? "coreless"
+          : p.appearance.core,
       net(p),
       p.net_g,
       o.diameter_mm + " mm",
@@ -85,10 +89,12 @@ function modelCard(m, option, rows) {
     finish: m.finish,
   });
   const id = esc(m.id);
+  const unknown =
+    profileFor(option.profile_id).appearance.face === "unverified";
   return `<article class="index-card" data-material="${id}"><h3>
     <button class="catalog-card-button" ${inspectAttributes(m, option)} data-shade="${esc(color)}" aria-describedby="shade-${id} gauge-${id}">
       <span class="gallery-frame">${canvasFor(m.id, m.colors[color] || "#999999")}</span>
-      <span class="index-shade" id="shade-${id}">${esc(color || "Shade unconfirmed")}</span>
+      <span class="index-shade" id="shade-${id}"><span>${esc(color || "Shade unconfirmed")}</span>${unknown ? " · Reel unverified" : ""}</span>
       <span class="index-caption"><span class="index-name">${esc(m.name)}</span><span class="index-gauge" id="gauge-${id}">${diameterLabel(option.diameter_mm)} mm</span></span>
     </button></h3></article>`;
 }
@@ -100,7 +106,7 @@ function specRows(m, options) {
         gauges = options.filter((o) => o.profile_id === id);
       const dims = Object.keys(dimensionLabels)
         .map((key) => {
-          if (p.format === "unspecified") return "<td>—</td>";
+          if (p.appearance.face === "unverified") return "<td>—</td>";
           const estimate = p.published_mm[key] == null;
           return `<td title="${estimate ? "Estimated" : "Published"}">${estimate ? "≈ " : ""}${esc(p.published_mm[key] ?? p.estimated_mm[key])}</td>`;
         })

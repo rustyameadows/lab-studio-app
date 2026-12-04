@@ -153,6 +153,9 @@ export function mountModels(root, mode, rows = []) {
   for (const canvas of root.querySelectorAll("canvas")) {
     const row = byId.get(canvas.dataset.id) || {};
     const profile = profileFor(row.profile_id);
+    if (mode === "spools" && profile.appearance.face === "unverified") {
+      canvas.title = "Filament only · reel appearance unverified";
+    }
     const item = {
       row,
       profile,

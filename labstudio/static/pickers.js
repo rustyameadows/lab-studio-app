@@ -46,7 +46,7 @@ customElements.define(
 
 export function carrierArt(id) {
   const p = id && profileFor(id);
-  if (!p || p.format === "unspecified")
+  if (!p || p.format === "unspecified" || p.appearance.face === "unverified")
     return '<span class="carrier-symbol" aria-hidden="true">?</span>';
   if (
     p.format === "coil" ||

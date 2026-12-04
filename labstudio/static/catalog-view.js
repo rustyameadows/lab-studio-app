@@ -123,6 +123,21 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
     const links = Object.entries(selected.listings || {})
       .filter(([, colors]) => !name || colors.includes(name))
       .map(([id]) => id);
+    const references = links
+      .map((key) => selected.package_references?.[key])
+      .filter(Boolean);
+    const photo = references.find((ref) => ref.photo);
+    const photoLabels = {
+      "product-photo": "Manufacturer’s package photo",
+      "specified-family": "Manufacturer’s spool design",
+      "family-reference": "Spool family reference",
+      "listing-family": "Package shown on the listing",
+    };
+    const packageReference = photo
+      ? `<p><a href="${esc(photo.photo)}" target="_blank" rel="noopener noreferrer">${esc(photoLabels[photo.basis])}</a>${photo.source ? " · " + sourceLink(photo.source, "Manufacturer specification") : ""}</p>`
+      : references.some((ref) => ref.basis === "unverified")
+        ? "<p>Reel appearance unverified. The preview shows filament only.</p>"
+        : "";
     const sourceSettings = links.map(
       (key) => catalog.sources[key].print_settings,
     );
@@ -154,6 +169,7 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
       codes.length
         ? `<p>Product codes · ${codes.map(esc).join(" / ")}</p>`
         : "",
+      packageReference,
       selected.note ? `<p>${esc(selected.note)}</p>` : "",
       family
         ? `<details><summary>Manufacturer color chart (${Object.keys(family.colors).length})</summary><p>${Object.keys(family.colors).map(esc).join(" · ")}</p><p>${sourceLink(family.source)}</p></details>`
@@ -167,7 +183,7 @@ export function openCatalog(use, materialId, initialOption, initialColor) {
     ].join("");
   }
   function showPackageDetails(p) {
-    if (p.format === "unspecified") {
+    if (p.format === "unspecified" || p.appearance.face === "unverified") {
       q("#catalog-facts").innerHTML = "";
       return;
     }

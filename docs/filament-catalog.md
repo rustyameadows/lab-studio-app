@@ -27,6 +27,27 @@ Choose a named swatch to recolor the preview. Swatches with several published co
 
 ELEGOO package assignments follow the manufacturer's listing and variant photos. For example, PLA Matte has a kraft three-window cardboard reel and a separate white reusable spool, while PLA Basic has reusable-spool and refill options. Dark printed cardboard, clear molded reels and larger spools have separate profiles. Printed artwork and dimensions are illustrative where measurements are unavailable. [PLA Matte cardboard edition](https://us.elegoo.com/products/pla-matte-filament-1-75mm-colored-1kg) · [PLA Matte reusable edition](https://us.elegoo.com/products/pla-matte-reusable-spool) · [PLA Basic options](https://us.elegoo.com/products/pla-basic-filament-1-75mm-colored-1kg)
 
+## Reel appearance audit
+
+The December 4, 2026 review covers all 387 branded material lines. Each diameter and package option records a finding for each contributing manufacturer listing in `package_references`. The inspector links to a representative package photograph or to the pictured spool family and its specification. A reference can show a different filament color. Drawings approximate the photographs, including hub geometry, openings and printed graphics. Production runs can differ.
+
+| Maker | Material lines | Diameter and package options | With a reel or refill reference | Appearance unverified |
+| --- | ---: | ---: | ---: | ---: |
+| Bambu Lab | 48 | 78 | 74 | 4 |
+| ELEGOO | 41 | 49 | 49 | 0 |
+| eSUN | 76 | 100 | 95 | 5 |
+| HATCHBOX | 27 | 36 | 36 | 0 |
+| OVERTURE | 26 | 45 | 45 | 0 |
+| Polymaker | 80 | 161 | 161 | 0 |
+| Prusament | 23 | 34 | 28 | 6 |
+| SUNLU | 66 | 199 | 78 | 121 |
+
+Of the 136 unverified options, 119 are SUNLU diameter specifications without a documented retail pairing. A filament-only preview and an explicit label identify these cases and the remaining unresolved editions. The model view, empty carrier picker, saved library and exported catalog use the same profile assignments.
+
+Bambu's PLA Pure in-box photograph shows a light perforated reel and a separate paper-core refill. The PLA-CF gallery depicts translucent flanges. PPA-CF and PPS-CF have dark cardboard flanges with a kraft reverse. [PLA Pure packaging](https://store.bblcdn.com/s7/default/d9169957dc2f414dbbf555a00afa7ac8/In_the_Box_3.jpg) · [PLA-CF gallery](https://store.bblcdn.com/s7/default/76ac0e43dd454e57bad0a0b9c83d5b6d/Group2191.png)
+
+For HATCHBOX, individual color listings distinguish closed-face, clear, perforated and windowed reels. Polymaker listings distinguish kraft, dark Fiberon, Panchroma, specialty editions and molded large-format spools. The 750 g cardboard reel uses Polymaker’s published 50.6 mm width. Prusament listings identify the locking OpenPrintTag design and compatible refill separately from older paper-core editions. [Polymaker spool dimensions](https://wiki.polymaker.com/polymaker-products/about-polymaker/polymaker-faq) · [Prusament spool redesign](https://blog.prusa3d.com/the-openprinttag-is-here-a-brand-new-nfc-tag-standard-for-smart-filament-is-now-shipped-with-a-new-redesigned-prusament-spool_123878/)
+
 ## Printing and ownership
 
 The inspector links the manufacturer page or technical sheet for a product. Published nozzle and bed recommendations appear when they can be tied to the material or selected listing. Speed-dependent settings and equipment requirements can be checked in the linked guide. Printer, nozzle, build surface and the owner's calibration determine the final slicer settings.

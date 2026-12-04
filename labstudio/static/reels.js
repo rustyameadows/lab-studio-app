@@ -37,14 +37,79 @@ function apertures(face, bore) {
     const [x, y] = radial(radius, a);
     holes.push(circle(x, y, size, 12));
   };
-  if (["perforated", "honeycomb", "sunlu"].includes(face)) {
+  const addSlot = (r, a, length, width, rotation = a) => {
+    const [x, y] = radial(r, a);
+    holes.push(oblong(x, y, length, width, rotation));
+  };
+  const tieHoles = (count) => {
+    for (let i = 0; i < count; i++) addPolar(0.938, (i * TAU) / count, 0.02);
+  };
+  if (face === "hex-windows" || face === "radial-windows") {
+    const count = face === "hex-windows" ? 6 : 8;
+    for (let i = 0; i < count; i++) {
+      const a = (i * TAU) / count;
+      const corners =
+        face === "hex-windows"
+          ? [
+              [0.54, -0.12],
+              [0.66, -0.21],
+              [0.85, -0.18],
+              [0.91, 0],
+              [0.85, 0.18],
+              [0.6, 0.16],
+            ]
+          : [
+              [0.47, -0.08],
+              [0.86, -0.18],
+              [0.91, 0.16],
+              [0.47, 0.09],
+            ];
+      holes.push(corners.map((p) => rotate(p, a)));
+    }
+    tieHoles(6);
+  } else if (face === "lattice") {
+    // Concentric holes leave solid radial ribs between each pierced sector.
+    for (let ring = 0; ring < 7; ring++) {
+      const r = 0.46 + ring * 0.074;
+      const count = 6 * (ring + 5);
+      for (let i = 0; i < count; i++) {
+        const a = (TAU * (i + (ring % 2) / 2)) / count;
+        if (Math.abs(Math.sin(3 * a)) > 0.14)
+          addPolar(r, a, 0.027 + ring * 0.001);
+      }
+    }
+  } else if (
+    face === "printed-disc" ||
+    face === "sun-solid" ||
+    face === "ribbed" ||
+    face === "clear-disc"
+  ) {
+    if (face === "printed-disc") {
+      for (const a of [0.15, 2.37, 4.08, 5.72]) addPolar(0.935, a, 0.02);
+    } else tieHoles(face === "sun-solid" ? 3 : 6);
+    if (face === "printed-disc") {
+      addSlot(0.94, Math.PI / 2, 0.16, 0.035, 0);
+      addSlot(0.94, Math.PI, 0.16, 0.035, Math.PI / 2);
+    }
+  } else if (face === "fiberon-card" || face === "fiberon-large-card") {
+    if (face === "fiberon-card") {
+      addSlot(0.65, 0.48, 0.3, 0.11, 1.1);
+      addSlot(0.65, Math.PI - 0.48, 0.3, 0.11, -1.1);
+    } else addSlot(0.65, Math.PI, 0.25, 0.082, 0);
+    tieHoles(8);
+  } else if (face === "esun-slot-card") {
+    holes.push(oblong(0.65, 0, 0.24, 0.096));
+    tieHoles(4);
+  } else if (face === "plain-card") {
+    tieHoles(4);
+  } else if (["perforated", "honeycomb", "sunlu"].includes(face)) {
     const hex = face === "honeycomb",
-      pitch = hex ? 0.115 : 0.081,
-      inner = hex ? 0.48 : 0.35;
-    for (let row = -16; row <= 16; row++)
-      for (let col = -16; col <= 16; col++) {
-        const x = (col + (row % 2) * 0.5) * pitch,
-          y = row * pitch * 0.866,
+      pitch = hex ? 0.115 : face === "perforated" ? 0.052 : 0.081,
+      inner = hex || face === "perforated" ? 0.475 : 0.35;
+    for (let row = -22; row <= 22; row++)
+      for (let col = -22; col <= 22; col++) {
+        const x = (col + (face === "perforated" ? 0 : (row % 2) * 0.5)) * pitch,
+          y = row * pitch * (face === "perforated" ? 1 : 0.866),
           r = Math.hypot(x, y);
         if (r < inner || r > 0.94 - pitch * 0.44) continue;
         // Solid radial ribs and lands around the inspection ports.
@@ -54,12 +119,13 @@ function apertures(face, bore) {
         )
           continue;
         if (hex && x < 0 && Math.abs(y) < 0.065) continue;
-        if (face === "perforated" && Math.abs(x) < 0.045) continue;
+        if (face === "perforated" && y > 0.66 && y < 0.77 && Math.abs(x) < 0.31)
+          continue;
         holes.push(
           circle(
             x,
             y,
-            pitch * (hex ? 0.475 : 0.263),
+            pitch * (hex ? 0.475 : 0.24),
             hex ? 6 : 10,
             hex ? Math.PI / 6 : 0,
           ),
@@ -112,7 +178,21 @@ function apertures(face, bore) {
   } else if (face === "overture-card") {
     for (const a of [0.58, 2.56, 3.78, 5.7]) {
       const [x, y] = radial(0.66, a);
-      holes.push(oblong(x, y, 0.34, 0.16, a + Math.PI / 2));
+      holes.push(
+        [
+          [-0.13, -0.11],
+          [0.13, -0.11],
+          [0.16, -0.08],
+          [0.16, 0.08],
+          [0.13, 0.11],
+          [-0.13, 0.11],
+          [-0.16, 0.08],
+          [-0.16, -0.08],
+        ].map((p) => {
+          const [u, v] = rotate(p, a + Math.PI / 2);
+          return [x + u, y + v];
+        }),
+      );
     }
     holes.push(oblong(0, 0.88, 0.42, 0.055));
     for (const a of [0.17, 2.98, 3.43, 6.0]) addPolar(0.9, a, 0.024);
@@ -367,7 +447,7 @@ export function reelMesh(profile, diameter, remaining = null) {
         );
       }
   }
-  if (profile.format === "coil") {
+  if (profile.format === "coil" || app.face === "unverified") {
     looseCoil();
     return new Float32Array(verts);
   }
