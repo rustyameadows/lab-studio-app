@@ -4,6 +4,7 @@ import json
 import logging
 import mimetypes
 import re
+import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -20,7 +21,13 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body, allow_nan=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        stream = hasattr(body, "seek")
+        if stream:
+            size = body.seek(0, 2)
+            body.seek(0)
+        else:
+            size = len(body)
+        self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -30,7 +37,11 @@ class Handler(BaseHTTPRequestHandler):
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
-        self.wfile.write(body)
+        if stream:
+            with body:
+                shutil.copyfileobj(body, self.wfile)
+        else:
+            self.wfile.write(body)
 
     def body(self):
         if self.headers.get_content_type() != "application/json":
