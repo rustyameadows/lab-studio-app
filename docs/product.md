@@ -1,0 +1,22 @@
+# Lab Studio
+
+A personal studio should be able to answer “What green PETG do I actually own, where is it, and how do I like to print it?” A small physical swatch gives the answer a screen cannot give about finish, translucency and how a color looks in the room.
+
+## First session
+
+1. Register a Bambu Lab printer by nickname, model and location.
+2. Catalog a spool. Record its color name and material, then add the brand, finish, color chip, location, remaining grams and any product identifier or link available. A label photo helps with transcription. Confirm the entry before saving it.
+3. Find owned spools by material or by words such as “olive”, “matte” or a shelf name. A screen color is a memory aid. The physical swatch is the reference.
+4. Save a printing preference in the user's own words, such as a slicer preset for PETG or a support interface preference. Give it a scope and revise it as experience accumulates.
+5. Pick a swatch style, a short raised label and an optional sticker pocket. Export one STL or a set, slice locally, print a sample and mark the spool as swatched after checking it.
+6. Ask a connected agent the same questions about inventory, devices and preferences. Studio records are user observations. External research needs its own sources.
+
+## Product boundaries for the first cut
+
+Each entry is one owned spool. Two spools can share a product code and still have different remaining weights or locations. An empty studio begins with zero owned items. Entering inventory, recording preferences and downloading geometry must all work offline.
+
+Start with a manually maintained Bambu Lab device list. A registry is useful before discovery, telemetry, AMS synchronization or sending jobs. Paper printers, cutting machines and CNC devices follow the same studio concept once 3D printing works well.
+
+## Release check
+
+Follow the first session with fresh storage. Restart and find the same spool, query it through MCP, open its file in a slicer and print a single sample before printing a library. Test stand clearance with that sample. Track physical fit and actual color as hardware checks.
