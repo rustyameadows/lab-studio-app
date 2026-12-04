@@ -12,7 +12,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .catalog import MATERIAL_ALIASES, MATERIALS, PROFILES, packaging_fields
+from .catalog import (
+    MATERIAL_ALIASES,
+    MATERIALS,
+    PROFILES,
+    packaging_fields,
+    resolve_legacy_carrier,
+)
 
 KINDS = ("filaments", "devices", "preferences", "palettes")
 FIELDS = {
@@ -197,7 +203,7 @@ def stored_fields(body):
     fields = json.loads(body)
     if fields.get("material_id") in MATERIAL_ALIASES:
         fields["material_id"] = MATERIAL_ALIASES[fields["material_id"]]
-    return fields
+    return resolve_legacy_carrier(fields)
 
 
 class Store:
@@ -290,6 +296,8 @@ class Store:
                     for field in ("profile_id", "diameter_mm", "material_id"):
                         if field not in data and field in previous:
                             row[field] = previous[field]
+            if kind == "filaments":
+                resolve_legacy_carrier(row)
             body = json.dumps(row, ensure_ascii=False)
             if item is None:
                 cursor = db.execute(

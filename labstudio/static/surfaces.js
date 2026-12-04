@@ -31,6 +31,12 @@ export function faceTexture(profile) {
   ctx.fillStyle = app.tone || "#393a3b";
   ctx.fillRect(0, 0, 512, 512);
   if (paper) {
+    if (app.ink) {
+      ctx.fillStyle = app.ink === "dark" ? "#35353a" : "#edece7";
+      ctx.beginPath();
+      ctx.arc(256, 256, 249, 0, Math.PI * 2);
+      ctx.fill();
+    }
     let seed = 41;
     const rand = () =>
       (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
@@ -44,7 +50,7 @@ export function faceTexture(profile) {
       ctx.lineTo(x + rand() * 3 + 0.4, y + rand() * 1.4 - 0.7);
       ctx.stroke();
     }
-    ctx.fillStyle = "#403a32";
+    ctx.fillStyle = app.ink === "dark" ? "#dfded7" : "#403a32";
     ctx.textAlign = "center";
     ctx.font = "bold 35px Arial, sans-serif";
     if (app.face === "overture-card") {
@@ -87,6 +93,21 @@ export function faceTexture(profile) {
     );
     ctx.font = "12px Arial, sans-serif";
     ctx.fillText("3D PRINTING FILAMENT", 257, 154);
+    if (app.face === "elegoo-card") {
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.lineWidth = 2.5;
+      for (const [x, y, rad] of [
+        [419, 335, 105],
+        [496, 460, 138],
+        [433, 525, 93],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(x, y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     ctx.save();
     ctx.translate(334, 365);
     ctx.rotate(-0.15);
@@ -95,7 +116,7 @@ export function faceTexture(profile) {
     ctx.fillStyle = "#363532";
     ctx.font = "bold 11px Arial";
     ctx.fillText(
-      app.print_name ||
+      (app.face === "elegoo-card" ? "FILAMENT" : app.print_name) ||
         (app.face === "poly-card"
           ? "PolyLite PLA"
           : app.face === "esun-card"
@@ -105,7 +126,14 @@ export function faceTexture(profile) {
       -3,
     );
     ctx.font = "10px Arial";
-    ctx.fillText("NET WT   1 kg", 0, 13);
+    if (profile.net_g)
+      ctx.fillText(
+        profile.net_g === 1000
+          ? "NET WT   1 kg"
+          : "NET WT   " + profile.net_g + " g",
+        0,
+        13,
+      );
     ctx.restore();
     ctx.strokeStyle = "#514737";
     ctx.lineWidth = 1.5;

@@ -116,6 +116,16 @@ function apertures(face, bore) {
     }
     holes.push(oblong(0, 0.88, 0.42, 0.055));
     for (const a of [0.17, 2.98, 3.43, 6.0]) addPolar(0.9, a, 0.024);
+  } else if (face === "ele-large") {
+    for (let i = 0; i < 9; i++) {
+      const a = (i * TAU) / 9,
+        [x, y] = radial(0.67, a);
+      holes.push(oblong(x, y, 0.4, 0.15, a));
+      addPolar(0.91, a + 0.18, 0.027);
+    }
+  } else if (face === "ele-clear" || face === "ele-solid") {
+    holes.push(oblong(0.66, 0, 0.3, 0.064));
+    for (const a of [0.45, 2.62, 3.38, 5.78]) addPolar(0.93, a, 0.023);
   } else if (face === "ele-reuse") {
     holes.push(oblong(-0.66, -0.2, 0.34, 0.063, -0.1));
     for (const a of [0.72, 2.72, 4.35, 5.89]) addPolar(0.934, a, 0.024);
@@ -151,9 +161,11 @@ export function reelMesh(profile, diameter, remaining = null) {
   const wall = mounted ? (card ? 0.025 : 0.03) : 0,
     coilZ = half - wall - (mounted ? 0.013 : 0);
   const fill =
-    remaining == null || !profile.net_g
-      ? 1
-      : Math.min(1, Math.max(0, remaining / profile.net_g));
+    remaining === 0
+      ? 0
+      : remaining == null || !profile.net_g
+        ? 1
+        : Math.min(1, Math.max(0, remaining / profile.net_g));
   const maxRadius = mounted ? 0.945 : 0.995,
     radius = Math.sqrt(
       core * core + fill * (maxRadius * maxRadius - core * core),

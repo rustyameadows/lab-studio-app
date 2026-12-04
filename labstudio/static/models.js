@@ -45,13 +45,15 @@ varying float material;
 uniform vec3 filament, flange, binding;
 uniform mat3 rotation;
 uniform sampler2D faceArt;
-uniform float strand,roughness,isPaper,barrel;
+uniform float strand,roughness,isPaper,barrel,shellPass,printedFace;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 void main(){
   vec3 n=normalize(N);
   float radius=length(P.xy);
   bool winding=material>.5 && material<2.5;
   bool face=abs(material-5.)<.25;
+  bool shell=material<.5 || face;
+  if((shellPass==1. && shell) || (shellPass==2. && !shell))discard;
   bool fiber=abs(material-6.)<.25 || (isPaper>.5 && (face || abs(material-4.)<.25));
   bool strap=material>6.5;
   vec3 base=flange;
@@ -59,7 +61,7 @@ void main(){
   if(face){
     vec2 uv=vec2(P.x*.5+.5,.5-P.y*.5);
     if(dot(N,rotation*vec3(0.,0.,1.))<0.)uv.x=1.-uv.x;
-    base=texture2D(faceArt,uv).rgb;
+    base=printedFace>.5 && P.z<0. ? flange : texture2D(faceArt,uv).rgb;
     // Gentle molded dish and broad studio reflections over the flange.
     if(isPaper<.5)n=normalize(n+rotation*vec3(P.xy*.048,0.));
   }
@@ -89,7 +91,7 @@ void main(){
   float edge=pow(1.-clamp(n.z,0.,1.),4.);
   vec3 lit=base*(hemi+.68*direct+.22*bounce)*occlusion*(.98+.045*dot(P,vec3(-.4,.7,.2)));
   float gloss=(.07+.35*(1.-r))*(.75*topBox+.55*sideBox)+edge*(fiber?.022:.095);
-  gl_FragColor=vec4(lit+vec3(gloss),1.);
+  gl_FragColor=vec4(lit+vec3(gloss),shellPass==2. ? mix(.16,.65,edge) : 1.);
 }`;
 
 function webglRenderer() {
@@ -146,9 +148,16 @@ function webglRenderer() {
   );
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   const uniform = Object.fromEntries(
-    ["flange", "binding", "strand", "roughness", "isPaper", "barrel"].map(
-      (name) => [name, gl.getUniformLocation(program, name)],
-    ),
+    [
+      "flange",
+      "binding",
+      "strand",
+      "roughness",
+      "isPaper",
+      "barrel",
+      "shellPass",
+      "printedFace",
+    ].map((name) => [name, gl.getUniformLocation(program, name)]),
   );
   let previous = null,
     previousArt = null;
@@ -192,7 +201,24 @@ function webglRenderer() {
     gl.uniform3fv(color, rgb);
     gl.uniformMatrix3fv(rotation, false, matrix);
     gl.uniform2f(scale, (2 * unit) / w, (2 * unit) / h);
+    const clear = mat?.profile.appearance.face === "ele-clear";
+    gl.uniform1f(uniform.printedFace, mat?.profile.appearance.ink ? 1 : 0);
+    gl.uniform1f(uniform.shellPass, clear ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, data.length / 7);
+    if (clear) {
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(
+        gl.SRC_ALPHA,
+        gl.ONE_MINUS_SRC_ALPHA,
+        gl.ONE,
+        gl.ONE_MINUS_SRC_ALPHA,
+      );
+      gl.depthMask(false);
+      gl.uniform1f(uniform.shellPass, 2);
+      gl.drawArrays(gl.TRIANGLES, 0, data.length / 7);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
     ctx.drawImage(canvas, 0, 0, w, h);
     return true;
   };
@@ -213,8 +239,12 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
       rotate(data[i + k], data[i + k + 1], data[i + k + 2]),
     );
     const kind = data[i + 6],
-      base =
-        kind === 6
+      ink = kind === 5 && data[i + 2] > 0 && mat?.profile.appearance.ink,
+      base = ink
+        ? ink === "dark"
+          ? [0.22, 0.22, 0.24]
+          : [0.93, 0.92, 0.9]
+        : kind === 6
           ? [0.6, 0.47, 0.34]
           : kind === 7
             ? mat.band
@@ -227,6 +257,11 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
       Math.pow(Math.max(0, -0.2 * n[0] + 0.31 * n[1] + 0.93 * n[2]), 22) * 0.18;
     faces.push({
       points,
+      alpha:
+        mat?.profile.appearance.face === "ele-clear" &&
+        (kind === 0 || kind === 5)
+          ? 0.25
+          : 1,
       z: points[0][2] + points[1][2] + points[2][2],
       color:
         "rgb(" +
@@ -238,7 +273,9 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
   }
   faces.sort((a, b) => a.z - b.z);
   ctx.lineWidth = 0.55;
-  for (const { points, color } of faces) {
+  ctx.save();
+  for (const { points, color, alpha } of faces) {
+    ctx.globalAlpha = alpha;
     ctx.beginPath();
     points.forEach(([x, y], i) =>
       ctx[i ? "lineTo" : "moveTo"](w / 2 + x * s, h / 2 - y * s),
@@ -248,11 +285,20 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
     ctx.fill();
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 let accelerated;
-export function drawModel(canvas, data, hex, yaw, pitch, mat = null) {
-  const bounds = canvas.getBoundingClientRect();
+export function drawModel(
+  canvas,
+  data,
+  hex,
+  yaw,
+  pitch,
+  mat = null,
+  bounds = canvas.getBoundingClientRect(),
+  radius = 1,
+) {
   if (!bounds.width || !bounds.height) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2),
     w = Math.round(bounds.width * dpr),
@@ -275,19 +321,19 @@ export function drawModel(canvas, data, hex, yaw, pitch, mat = null) {
     sx = Math.sin(pitch),
     cx = Math.cos(pitch);
   const matrix = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
-  const scale = Math.min(w * 0.39, h * 0.405);
+  const scale = Math.min(w * 0.39, h * 0.405) / radius;
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   // Ground the reel and sample on the white viewing surface. Only the object
   // carries a material color; the contact shadow is neutral.
   const reel = Boolean(mat);
   const verticalExtent = reel
-    ? Math.hypot(matrix[1], matrix[4]) + mat.half * Math.abs(matrix[7])
+    ? radius * Math.hypot(matrix[1], matrix[4]) + mat.half * Math.abs(matrix[7])
     : 1.07 * Math.abs(matrix[1]) +
       0.6 * Math.abs(matrix[4]) +
       0.05 * Math.abs(matrix[7]);
   ctx.save();
   ctx.translate(w / 2 + scale * 0.1, h / 2 + scale * verticalExtent);
-  ctx.scale(scale, scale * 0.12);
+  ctx.scale(scale * radius, scale * radius * 0.12);
   const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
   shadow.addColorStop(0, "rgba(0,0,0,.24)");
   shadow.addColorStop(0.5, "rgba(0,0,0,.09)");

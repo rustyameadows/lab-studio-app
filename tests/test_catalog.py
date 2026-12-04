@@ -1,6 +1,12 @@
 import unittest
 
-from labstudio.catalog import CATALOG, MATERIALS, PROFILES, packaging_fields
+from labstudio.catalog import (
+    CATALOG,
+    MATERIALS,
+    PROFILES,
+    packaging_fields,
+    resolve_legacy_carrier,
+)
 
 
 class CatalogTest(unittest.TestCase):
@@ -33,7 +39,9 @@ class CatalogTest(unittest.TestCase):
                     self.assertNotIn(key, keys)
                     keys.add(key)
                     used.add(p["id"])
-        self.assertEqual(used, PROFILES.keys())
+        self.assertEqual(
+            used, {p["id"] for p in PROFILES.values() if not p.get("legacy")}
+        )
         for line in ("p-basic", "p-matte", "p-silk"):
             self.assertEqual(
                 {
@@ -42,6 +50,40 @@ class CatalogTest(unittest.TestCase):
                 },
                 {"spool", "refill"},
             )
+
+    def test_elegoo_carriers_follow_product_and_label(self):
+        def options(line):
+            return {o["profile_id"] for o in MATERIALS[line]["options"]}
+
+        self.assertEqual(options("ele-pla-matte"), {"elegoo-card", "elegoo-reuse"})
+        self.assertEqual(options("ele-basic"), {"elegoo-refill", "elegoo-reuse"})
+        self.assertEqual(options("ele-pla-silk"), {"elegoo-clear"})
+        self.assertEqual(options("ele-abs-cf"), {"elegoo-dark-card"})
+        old = {
+            "material_id": "ele-abs",
+            "profile_id": "ele-spool-1000g",
+            "name": "Black",
+            "diameter_mm": 1.75,
+        }
+        self.assertEqual(
+            resolve_legacy_carrier(old.copy())["profile_id"], "elegoo-card"
+        )
+        old.update(material_id="ele-pla-matte", name="Unknown label")
+        self.assertEqual(resolve_legacy_carrier(old)["profile_id"], "ele-spool-1000g")
+        old.update(name="Beige")
+        self.assertEqual(
+            resolve_legacy_carrier(old.copy())["profile_id"], "ele-spool-1000g"
+        )
+        for sku, expected in (
+            ("SPUS-EL-MAT-111", "elegoo-card"),
+            ("SPUS-EL-3DF-PMC1023", "elegoo-reuse"),
+        ):
+            self.assertEqual(
+                resolve_legacy_carrier({**old, "code": sku})["profile_id"], expected
+            )
+        self.assertEqual(
+            MATERIALS["generic"]["options"][0]["profile_id"], "generic-coil"
+        )
 
     def test_branded_options_have_color_evidence_and_valid_codes(self):
         makers = {m["maker"] for m in MATERIALS.values()} - {"Other"}

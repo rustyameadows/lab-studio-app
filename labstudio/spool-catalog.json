@@ -5193,7 +5193,7 @@
     {
       "id": "elegoo-card",
       "maker": "ELEGOO",
-      "name": "PLA · three-window cardboard",
+      "name": "Three-window cardboard reel",
       "format": "spool",
       "net_g": 1000,
       "diameters_mm": [
@@ -5207,9 +5207,10 @@
         "barrel": 90
       },
       "sources": [
-        "elegoo"
+        "elegoo",
+        "elegoo-abs"
       ],
-      "notes": "The PLA product page identifies three filament-level windows. The ten-roll listing contains individual 1 kg spools.",
+      "notes": "ELEGOO product photos show kraft cardboard flanges with three filament windows. Printing and label artwork vary by product and production run.",
       "appearance": {
         "face": "elegoo-card",
         "core": "cardboard",
@@ -5219,7 +5220,7 @@
     {
       "id": "elegoo-reuse",
       "maker": "ELEGOO",
-      "name": "PLA Basic · reusable spool",
+      "name": "White reusable spool",
       "format": "spool",
       "net_g": 1000,
       "diameters_mm": [
@@ -5898,12 +5899,13 @@
         "face": "spokes",
         "core": "plastic",
         "tone": "#303031"
-      }
+      },
+      "legacy": true
     },
     {
       "id": "ele-spool-750g",
       "maker": "ELEGOO",
-      "name": "Reel · 750 g",
+      "name": "Dark printed cardboard reel · 750 g",
       "format": "spool",
       "net_g": 750,
       "diameters_mm": [
@@ -5919,17 +5921,18 @@
       "sources": [
         "elegoo-pps-cf"
       ],
-      "notes": "Reference model. The product listing identifies the package. Its precise shape and dimensions have not been verified.",
+      "notes": "Dark printed three-window reel with kraft reverse, as pictured for PPS-CF. Dimensions are estimates.",
       "appearance": {
-        "face": "spokes",
-        "core": "plastic",
-        "tone": "#303031"
+        "face": "elegoo-card",
+        "tone": "#bd986d",
+        "core": "cardboard",
+        "ink": "dark"
       }
     },
     {
       "id": "ele-spool-3000g",
       "maker": "ELEGOO",
-      "name": "Reel · 3 kg",
+      "name": "Large slotted reel · 3 kg",
       "format": "spool",
       "net_g": 3000,
       "diameters_mm": [
@@ -5945,17 +5948,17 @@
       "sources": [
         "elegoo-pla"
       ],
-      "notes": "Reference model. The product listing identifies the package. Its precise shape and dimensions have not been verified.",
+      "notes": "Black large-format molded reel illustrated from the OrangeStorm Giga product photograph. Dimensions are estimates.",
       "appearance": {
-        "face": "spokes",
+        "face": "ele-large",
         "core": "plastic",
-        "tone": "#303031"
+        "tone": "#252526"
       }
     },
     {
       "id": "ele-spool-5000g",
       "maker": "ELEGOO",
-      "name": "Reel · 5 kg",
+      "name": "Large ribbed reel · 5 kg",
       "format": "spool",
       "net_g": 5000,
       "diameters_mm": [
@@ -5971,11 +5974,11 @@
       "sources": [
         "elegoo-rapid-pla-plus"
       ],
-      "notes": "Reference model. The product listing identifies the package. Its precise shape and dimensions have not been verified.",
+      "notes": "Black large-format molded reel illustrated from the OrangeStorm Giga product photograph. Dimensions are estimates.",
       "appearance": {
-        "face": "spokes",
+        "face": "ele-large",
         "core": "plastic",
-        "tone": "#303031"
+        "tone": "#252526"
       }
     },
     {
@@ -6920,6 +6923,112 @@
         "face": "spokes",
         "core": "plastic",
         "tone": "#303031"
+      }
+    },
+    {
+      "id": "elegoo-dark-card",
+      "maker": "ELEGOO",
+      "name": "Dark printed cardboard reel",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 63,
+        "bore": 53,
+        "barrel": 90
+      },
+      "sources": [
+        "elegoo-abs-cf"
+      ],
+      "notes": "Dark printed face, kraft reverse, and three inspection slots, as shown in ELEGOO’s product photos.",
+      "appearance": {
+        "face": "elegoo-card",
+        "tone": "#bd986d",
+        "core": "cardboard",
+        "ink": "dark"
+      }
+    },
+    {
+      "id": "elegoo-white-card",
+      "maker": "ELEGOO",
+      "name": "White printed cardboard reel",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 63,
+        "bore": 53,
+        "barrel": 90
+      },
+      "sources": [
+        "elegoo-pla-rfid-emoji-brand-edition"
+      ],
+      "notes": "The RFID brand edition has a white printed face on a cardboard reel. The illustration approximates the printed face.",
+      "appearance": {
+        "face": "elegoo-card",
+        "tone": "#bd986d",
+        "core": "cardboard",
+        "ink": "white"
+      }
+    },
+    {
+      "id": "elegoo-clear",
+      "maker": "ELEGOO",
+      "name": "Clear molded reel",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 66,
+        "bore": 55,
+        "barrel": 90
+      },
+      "sources": [
+        "elegoo-petg-glitter"
+      ],
+      "notes": "Clear plastic flanges with a molded center hub are visible on the manufacturer’s variant photos.",
+      "appearance": {
+        "face": "ele-clear",
+        "tone": "#dfdfe1",
+        "core": "plastic"
+      }
+    },
+    {
+      "id": "elegoo-solid",
+      "maker": "ELEGOO",
+      "name": "Black molded reel",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 66,
+        "bore": 55,
+        "barrel": 90
+      },
+      "sources": [
+        "elegoo-tpu-95a"
+      ],
+      "notes": "Black molded closed-face reel with a small viewing slot, as shown on ELEGOO TPU 95A.",
+      "appearance": {
+        "face": "ele-solid",
+        "tone": "#272729",
+        "core": "plastic"
       }
     }
   ],
@@ -12582,7 +12691,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "ABS Cyan",
@@ -12696,7 +12805,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black"
@@ -12735,7 +12844,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Blue",
@@ -12809,7 +12918,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Carbon Fiber Black",
@@ -12867,7 +12976,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black"
@@ -12900,7 +13009,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black"
@@ -12934,7 +13043,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Carbon Fiber Black"
@@ -12982,7 +13091,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black",
@@ -13043,7 +13152,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black",
@@ -13093,7 +13202,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Carbon Fiber Black"
@@ -13198,7 +13307,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-clear",
           "diameter_mm": 1.75,
           "colors": [
             "Glitter Black",
@@ -13292,7 +13401,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -13393,7 +13502,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black",
@@ -13505,7 +13614,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Translucent Amber",
@@ -13590,7 +13699,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Carbon Fiber Black",
@@ -13662,7 +13771,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Glass Fiber Black",
@@ -13866,7 +13975,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -13995,7 +14104,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-white-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -14437,7 +14546,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Rilievo Cyan",
@@ -14485,7 +14594,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Copper Filled"
@@ -14516,7 +14625,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-clear",
           "diameter_mm": 1.75,
           "colors": [
             "Galaxy Black",
@@ -14575,7 +14684,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-clear",
           "diameter_mm": 1.75,
           "colors": [
             "Glow Blue",
@@ -14647,7 +14756,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Marble",
@@ -14716,7 +14825,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -14728,6 +14837,86 @@
             "Mint Green",
             "Navy Blue",
             "Orange",
+            "Ruby Red",
+            "Sakura Pink",
+            "Slate Grey",
+            "Sunshine Yellow",
+            "Teal Green"
+          ],
+          "listings": {
+            "elegoo-pla-matte-2": [
+              "Navy Blue",
+              "Matte Black",
+              "Matte White",
+              "Ruby Red",
+              "Teal Green",
+              "Sunshine Yellow",
+              "Slate Grey",
+              "Lavender Purple",
+              "Sakura Pink",
+              "Ice Blue",
+              "Beige",
+              "Mint Green",
+              "Earth Brown",
+              "Orange"
+            ]
+          },
+          "codes": {
+            "Navy Blue": [
+              "SPUS-EL-MAT-104"
+            ],
+            "Matte Black": [
+              "SPUS-EL-MAT-101"
+            ],
+            "Matte White": [
+              "SPUS-EL-MAT-102"
+            ],
+            "Ruby Red": [
+              "SPUS-EL-MAT-103"
+            ],
+            "Teal Green": [
+              "SPUS-EL-MAT-105"
+            ],
+            "Sunshine Yellow": [
+              "SPUS-EL-MAT-106"
+            ],
+            "Slate Grey": [
+              "SPUS-EL-MAT-107"
+            ],
+            "Lavender Purple": [
+              "SPUS-EL-MAT-108"
+            ],
+            "Sakura Pink": [
+              "SPUS-EL-MAT-109"
+            ],
+            "Ice Blue": [
+              "SPUS-EL-MAT-110"
+            ],
+            "Beige": [
+              "SPUS-EL-MAT-111"
+            ],
+            "Mint Green": [
+              "SPUS-EL-MAT-112"
+            ],
+            "Earth Brown": [
+              "SPUS-EL-3DF-PM0736"
+            ],
+            "Orange": [
+              "SPUS-EL-3DF-PM0737"
+            ]
+          }
+        },
+        {
+          "profile_id": "elegoo-reuse",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Beige",
+            "Ice Blue",
+            "Lavender Purple",
+            "Matte Black",
+            "Matte White",
+            "Mint Green",
+            "Navy Blue",
             "Ruby Red",
             "Sakura Pink",
             "Slate Grey",
@@ -14748,78 +14937,44 @@
               "Ice Blue",
               "Beige",
               "Mint Green"
-            ],
-            "elegoo-pla-matte-2": [
-              "Navy Blue",
-              "Matte Black",
-              "Matte White",
-              "Ruby Red",
-              "Teal Green",
-              "Sunshine Yellow",
-              "Slate Grey",
-              "Lavender Purple",
-              "Sakura Pink",
-              "Ice Blue",
-              "Beige",
-              "Mint Green",
-              "Earth Brown",
-              "Orange"
             ]
           },
           "codes": {
             "Matte Black": [
-              "SPUS-EL-3DF-PMC1013",
-              "SPUS-EL-MAT-101"
+              "SPUS-EL-3DF-PMC1013"
             ],
             "Matte White": [
-              "SPUS-EL-3DF-PMC1014",
-              "SPUS-EL-MAT-102"
+              "SPUS-EL-3DF-PMC1014"
             ],
             "Slate Grey": [
-              "SPUS-EL-3DF-PMC1019",
-              "SPUS-EL-MAT-107"
+              "SPUS-EL-3DF-PMC1019"
             ],
             "Ruby Red": [
-              "SPUS-EL-3DF-PMC1015",
-              "SPUS-EL-MAT-103"
+              "SPUS-EL-3DF-PMC1015"
             ],
             "Navy Blue": [
-              "SPUS-EL-3DF-PMC1016",
-              "SPUS-EL-MAT-104"
+              "SPUS-EL-3DF-PMC1016"
             ],
             "Teal Green": [
-              "SPUS-EL-3DF-PMC1017",
-              "SPUS-EL-MAT-105"
+              "SPUS-EL-3DF-PMC1017"
             ],
             "Sunshine Yellow": [
-              "SPUS-EL-3DF-PMC1018",
-              "SPUS-EL-MAT-106"
+              "SPUS-EL-3DF-PMC1018"
             ],
             "Lavender Purple": [
-              "SPUS-EL-3DF-PMC1020",
-              "SPUS-EL-MAT-108"
+              "SPUS-EL-3DF-PMC1020"
             ],
             "Sakura Pink": [
-              "SPUS-EL-3DF-PMC1021",
-              "SPUS-EL-MAT-109"
+              "SPUS-EL-3DF-PMC1021"
             ],
             "Ice Blue": [
-              "SPUS-EL-3DF-PMC1022",
-              "SPUS-EL-MAT-110"
+              "SPUS-EL-3DF-PMC1022"
             ],
             "Beige": [
-              "SPUS-EL-3DF-PMC1023",
-              "SPUS-EL-MAT-111"
+              "SPUS-EL-3DF-PMC1023"
             ],
             "Mint Green": [
-              "SPUS-EL-3DF-PMC1024",
-              "SPUS-EL-MAT-112"
-            ],
-            "Earth Brown": [
-              "SPUS-EL-3DF-PM0736"
-            ],
-            "Orange": [
-              "SPUS-EL-3DF-PM0737"
+              "SPUS-EL-3DF-PMC1024"
             ]
           }
         }
@@ -14854,7 +15009,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-clear",
           "diameter_mm": 1.75,
           "colors": [
             "Metallic Blue",
@@ -14930,7 +15085,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -15140,7 +15295,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-dark-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -15295,7 +15450,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-clear",
           "diameter_mm": 1.75,
           "colors": [
             "Silk Black Green",
@@ -15460,7 +15615,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Sparkle Black",
@@ -15542,7 +15697,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Crytal White",
@@ -15621,7 +15776,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Light Brown",
@@ -15697,10 +15852,26 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
-            "Carbon Fiber Black",
+            "Carbon Fiber Black"
+          ],
+          "listings": {
+            "elegoo-pla-cf": [
+              "Carbon Fiber Black"
+            ]
+          },
+          "codes": {
+            "Carbon Fiber Black": [
+              "SPUS-EL-PCF-101"
+            ]
+          }
+        },
+        {
+          "profile_id": "elegoo-dark-card",
+          "diameter_mm": 1.75,
+          "colors": [
             "Carbon Fiber Blue",
             "Carbon Fiber Brown",
             "Carbon Fiber Green",
@@ -15710,7 +15881,6 @@
           ],
           "listings": {
             "elegoo-pla-cf": [
-              "Carbon Fiber Black",
               "Carbon Fiber Grey",
               "Carbon Fiber Red",
               "Carbon Fiber Blue",
@@ -15720,9 +15890,6 @@
             ]
           },
           "codes": {
-            "Carbon Fiber Black": [
-              "SPUS-EL-PCF-101"
-            ],
             "Carbon Fiber Grey": [
               "SPUS-EL-3DF-PCF0964"
             ],
@@ -15817,7 +15984,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -15960,7 +16127,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Beige",
@@ -16235,7 +16402,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black",
@@ -16284,7 +16451,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-card",
           "diameter_mm": 1.75,
           "colors": [
             "Black",
@@ -16353,7 +16520,7 @@
       },
       "options": [
         {
-          "profile_id": "ele-spool-1000g",
+          "profile_id": "elegoo-solid",
           "diameter_mm": 1.75,
           "colors": [
             "Black",
@@ -52661,6 +52828,37 @@
       },
       "options": [
         {
+          "profile_id": "generic-coil",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Grey",
+            "Blue",
+            "Orange",
+            "Green"
+          ],
+          "note": "Loose filament with no physical carrier."
+        },
+        {
+          "profile_id": "generic-coil",
+          "diameter_mm": 2.85,
+          "colors": [
+            "Grey",
+            "Blue",
+            "Orange",
+            "Green"
+          ]
+        },
+        {
+          "profile_id": "generic-coil",
+          "diameter_mm": 3,
+          "colors": [
+            "Grey",
+            "Blue",
+            "Orange",
+            "Green"
+          ]
+        },
+        {
           "profile_id": "generic-reel",
           "diameter_mm": 1.75,
           "colors": [
@@ -52681,18 +52879,8 @@
           ]
         },
         {
-          "profile_id": "generic-coil",
-          "diameter_mm": 1.75,
-          "colors": [
-            "Grey",
-            "Blue",
-            "Orange",
-            "Green"
-          ]
-        },
-        {
-          "profile_id": "generic-coil",
-          "diameter_mm": 2.85,
+          "profile_id": "generic-reel",
+          "diameter_mm": 3,
           "colors": [
             "Grey",
             "Blue",
