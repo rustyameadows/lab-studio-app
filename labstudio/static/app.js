@@ -14,6 +14,7 @@ import { showFilament } from "./filament-detail.js";
 import { showBench } from "./bench.js";
 
 import {
+  configureSwatchPreviews,
   emptyPreview,
   gallery,
   libraryViews,
@@ -97,11 +98,13 @@ async function refresh() {
   const number = ++refreshNumber;
   const kinds = ["filaments", "devices", "preferences", "palettes"];
   await loadCatalog();
-  const result = await Promise.all(
-    kinds.map(async (k) => (await api(k)).json()),
+  const [house, ...result] = await Promise.all(
+    ["swatch-style", ...kinds].map(async k => (await api(k)).json()),
   );
   if (number !== refreshNumber) return;
-  let changed = false;
+  let changed = state.house?.version !== house.version;
+  state.house = house;
+  configureSwatchPreviews(house);
   kinds.forEach((kind, i) => {
     const previous = state[kind];
     const rows = result[i];
@@ -159,7 +162,7 @@ function render() {
       a.setAttribute("aria-current", catalogPage ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
-  if (view === "bench") showBench(state, openEditor);
+  if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "palettes")
     showPalettes(
@@ -527,7 +530,6 @@ function applyRefresh() {
     needsRefreshRender &&
     !pointerDown &&
     !q("#dialog").open &&
-    view !== "bench" &&
     view !== "library/catalog" &&
     document.activeElement?.tagName !== "INPUT"
   )
@@ -558,7 +560,6 @@ window.addEventListener("focus", () => {
   if (
     ready &&
     !q("#dialog").open &&
-    view !== "bench" &&
     view !== "library/catalog"
   ) {
     refresh()

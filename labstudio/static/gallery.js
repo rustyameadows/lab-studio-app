@@ -33,6 +33,11 @@ export function setView(value) {
 
 let cleanup;
 const swatches = new Map();
+let houseStyle;
+export function configureSwatchPreviews(house) {
+  if (houseStyle?.version !== house.version) swatches.clear();
+  houseStyle = house;
+}
 function geometry(mode, id, row, profile) {
   if (mode === "spools") {
     return cachedReelMesh(profile, row.diameter_mm, row.grams);
@@ -43,10 +48,8 @@ function geometry(mode, id, row, profile) {
     swatches.set(
       label,
       api("exports/swatch", "POST", {
-        style: "index",
+        house_version: houseStyle?.version,
         text: label,
-        label: true,
-        sticker: false,
       })
         .then((r) => r.arrayBuffer())
         .then(swatchMesh)

@@ -229,6 +229,29 @@ class Store:
             db.execute("""CREATE INDEX IF NOT EXISTS prints_by_filament
                 ON filament_prints(filament_id, printed_on DESC, id DESC)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS swatch_style (
+                id INTEGER PRIMARY KEY CHECK(id=1), style TEXT NOT NULL, label INTEGER NOT NULL,
+                sticker INTEGER NOT NULL, version INTEGER NOT NULL)""")
+            db.execute("INSERT OR IGNORE INTO swatch_style VALUES (1, 'medallion', 1, 0, 1)")
+
+    def swatch_style(self):
+        with closing(self.connect()) as db:
+            row = dict(db.execute("SELECT style,label,sticker,version FROM swatch_style WHERE id=1").fetchone())
+            return {**row, "label": bool(row["label"]), "sticker": bool(row["sticker"])}
+
+    def save_swatch_style(self, data):
+        style, label, sticker, version = (data.get(k) for k in ("style", "label", "sticker", "version"))
+        if style not in ("medallion", "viewfinder") or type(label) is not bool or type(sticker) is not bool:
+            raise ValueError("Choose a house shape and valid marking options.")
+        if type(version) is not int:
+            raise ValueError("The house style revision is required.")
+        with closing(self.connect()) as db, db:
+            changed = db.execute("""UPDATE swatch_style SET style=?, label=?, sticker=?, version=version+1
+                                 WHERE id=1 AND version=?""", (style, label, sticker, version))
+            if not changed.rowcount:
+                raise Conflict("The house style changed in another window. Reopen it to see the latest settings.")
+        return {"style": style, "label": label, "sticker": sticker, "version": version + 1}
+
     def connect(self):
         conn = sqlite3.connect(self.path, timeout=8)
         conn.execute("PRAGMA foreign_keys=ON")

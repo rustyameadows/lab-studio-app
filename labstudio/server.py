@@ -88,6 +88,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"value": scan_label(self.body().get("photo"))})
         prefix = "/api/v1/"
         parts = path[len(prefix) :].split("/") if path.startswith(prefix) else []
+        if parts == ["slicer"]:
+            from .slicer import installed_slicer, open_swatch
+
+            if method == "GET":
+                return self.reply(200, {"name": installed_slicer()[1]})
+            if method == "POST":
+                return self.reply(200, open_swatch(store, self.body()))
+        if parts == ["swatch-style"]:
+            if method == "GET":
+                return self.reply(200, store.swatch_style())
+            if method == "PUT":
+                return self.reply(200, store.save_swatch_style(self.body()))
         if parts and parts[0] == "exports" and method == "POST" and len(parts) == 2:
             from .swatches import export
 

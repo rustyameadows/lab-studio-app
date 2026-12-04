@@ -27,7 +27,7 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
    Switch between **Spools**, **Spool shelf**, **Spool color wheel**, **Swatches**, **Colors** and **List**. The wheel arranges filament hues clockwise. Neutrals run from dark to light below the wheel on tall canvases. On wide canvases they stack beside it, filling the left strip first and then the right. Hover or focus a reel to spread its neighbors and see its label. Select a filament to inspect its model, swatch and label photo in a pop-up over the library. Choose **Edit filament** to switch that same pop-up to the editor. Use **Log a print** to save a project name, print date and optional photo of the finished result.
 3. In **Palettes**, pair two or more spools by color, material or both. Give them roles, relative parts and notes. Each palette stays linked to the spools on your shelf.
 4. Use **Print preferences** to keep slicer or support notes for a particular material, printer or the whole studio.
-5. In **Swatch bench**, choose an index card or key tag, adjust the raised label or sticker recess, and export a single STL or a ZIP for the whole collection. The ZIP includes a CSV mapping each file to its spool. Preview or download a sample before entering any inventory. Record its print status from the bench after printing.
+5. In **Swatch bench**, open **House style** to save a Medallion or Viewfinder for the whole studio. Raised filament IDs and sticker recesses are optional. Select a material in **To print** to preview it, download its STL or open it in an installed slicer on the Linux host. After printing, choose **Mark printed**. Under **Batch files & stand**, export the outstanding swatches or the entire library with a CSV index.
 6. Install the optional MCP bridge to let an agent query the same inventory, palettes, preferences and printers. [Agent connection example](docs/connections.md)
 
 ## Filament catalog
@@ -44,12 +44,12 @@ Studio data, label photos and photos of finished prints live together in `$XDG_D
 
 | Export | Dimensions in mm |
 | --- | --- |
-| Index card | 64 × 36 × 3, including relief |
-| Key tag | 56 × 26 × 3, with a 5 × 5 hanging hole |
+| Medallion | Ø 44 × 2.4, or 3 thick with raised ID |
+| Viewfinder | 48 × 60 × 2.4, or 3 thick with raised ID. Opening 40 × 40 |
 | Sticker pocket | 24 × 10, recessed 0.6 |
 | Six-slot stand | 66 × 43.8 × 13, with 3.8-wide slots |
 
-Import STLs as millimeters and place the flat side on the bed. The first cut passed closed-mesh checks and a Bambu Studio slicing check at 0.2 mm layer height for each style and the stand. Print one sample to check label readability, sticker dimensions and slot clearance on your machine.
+Import STLs as millimeters and place the flat side on the bed. The Medallion and Viewfinder pass closed-mesh checks and an offline Bambu Studio slice at 0.2 mm layer height. Print one sample to check label readability, sticker dimensions and slot clearance on your machine.
 
 ## Development
 

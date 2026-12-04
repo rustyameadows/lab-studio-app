@@ -39,7 +39,7 @@ Start the studio host or connect the tunnel first. For a client using the common
 }
 ```
 
-Reload the client. Ask “Which green PETG spools do I own, where are they, and what support preferences have I recorded?” The inventory tools are `find_filaments`, `list_printers`, `find_print_preferences` and `find_palettes`. They read the current host. Unrecorded preferences produce an empty result.
+Reload the client. Ask “Which green PETG spools do I own, where are they, and what support preferences have I recorded?” The inventory tools are `find_filaments`, `list_printers`, `find_print_preferences`, `get_swatch_style` and `find_palettes`. They read the current host. Unrecorded preferences produce an empty result.
 
 Ask “Which Polymaker packages in the catalog come in 2.85 mm?” The `find_spool_profiles` tool reads the reference catalog and returns profile IDs, manufacturer links, available diameters, published measurements and modeling estimates. A filament record's `profile_id` identifies its current physical package.
 

@@ -5,23 +5,27 @@ export function swatchMesh(buffer) {
     count = view.getUint32(80, true);
   const data = new Float32Array(count * 21);
   let dest = 0;
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < count; i++) {
     const offset = 84 + i * 50;
     const normal = [0, 4, 8].map((k) => view.getFloat32(offset + k, true));
     for (let v = 0; v < 3; v++) {
       const base = offset + 12 + v * 12;
-      data.set(
-        [
-          (view.getFloat32(base, true) - 32) / 30,
-          (view.getFloat32(base + 4, true) - 18) / 30,
-          (view.getFloat32(base + 8, true) - 1.5) / 30,
-          ...normal,
-          3,
-        ],
-        dest,
-      );
+      for (let axis = 0; axis < 3; axis++) {
+        const value = view.getFloat32(base + axis * 4, true);
+        low[axis] = Math.min(low[axis], value);
+        high[axis] = Math.max(high[axis], value);
+        data[dest + axis] = value;
+      }
+      data.set(normal, dest + 3);
+      data[dest + 6] = 3;
       dest += 7;
     }
+  }
+  const center = high.map((v, axis) => (v + low[axis]) / 2);
+  const radius = Math.max(high[0] - low[0], high[1] - low[1]) / 2;
+  for (let i = 0; i < data.length; i += 7) {
+    for (let axis = 0; axis < 3; axis++) data[i + axis] = (data[i + axis] - center[axis]) / radius;
   }
   return data;
 }
@@ -385,12 +389,15 @@ export function drawModel(
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   // Ground the reel and sample on the white viewing surface. Only the object
   // carries a material color; the contact shadow is neutral.
-  const reel = Boolean(mat);
-  const verticalExtent = reel
-    ? radius * Math.hypot(matrix[1], matrix[4]) + mat.half * Math.abs(matrix[7])
-    : 1.07 * Math.abs(matrix[1]) +
-      0.6 * Math.abs(matrix[4]) +
-      0.05 * Math.abs(matrix[7]);
+  let verticalExtent = 0;
+  if (mat) {
+    verticalExtent = radius * Math.hypot(matrix[1], matrix[4]) + mat.half * Math.abs(matrix[7]);
+  } else {
+    for (let i = 0; i < data.length; i += 7) {
+      verticalExtent = Math.max(verticalExtent, -(matrix[1] * data[i] +
+        matrix[4] * data[i + 1] + matrix[7] * data[i + 2]));
+    }
+  }
   ctx.save();
   ctx.translate(w / 2 + scale * 0.1, h / 2 + scale * verticalExtent);
   ctx.scale(scale * radius, scale * radius * 0.12);

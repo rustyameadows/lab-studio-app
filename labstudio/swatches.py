@@ -1,4 +1,4 @@
-"""Flat, orthogonal solids in millimeters. The same STL drives preview and export."""
+"""Flat-bottom solids in millimeters. The same STL drives preview and export."""
 
 import csv
 import io
@@ -6,9 +6,9 @@ import re
 import struct
 import tempfile
 import zipfile
-from math import sqrt
+from math import atan2, ceil, cos, pi, sin, sqrt, tau
 
-from .store import Missing
+from .store import Conflict, Missing
 
 # Three-column glyphs, each digit a three-bit scanline read from top to bottom.
 FONT = dict(
@@ -56,7 +56,7 @@ FONT = dict(
         ),
     )
 )
-CONFIGS = {"index": (64, 36), "tag": (56, 26)}
+CONFIGS = {"index": (64, 36), "tag": (56, 26), "medallion": (44, 44), "viewfinder": (48, 60)}
 BASE, RELIEF = 2.4, 0.6
 SLOT_WIDTH, SLOTS = 3.8, 6
 
@@ -144,11 +144,78 @@ def triangles(patches):
                         yield from quad((*a, lo), (*b, lo), (*b, hi), (*a, hi))
 
 
+def medallion_faces(patches):
+    # Match the marked rectangular core edge for edge with a circular outer band.
+    left, bottom, right, top, _ = patches[0]
+    for face in triangles(patches):
+        if any(all(p[axis] == edge for p in face) for axis, edge in
+               ((0, left), (0, right), (1, bottom), (1, top))):
+            continue
+        yield face
+    xs = sorted({round(x, 4) for p in patches for x in (p[0], p[2])})
+    ys = sorted({round(y, 4) for p in patches for y in (p[1], p[3])})
+    core = ([(x, bottom) for x in xs[:-1]] + [(right, y) for y in ys[:-1]] +
+            [(x, top) for x in reversed(xs[1:])] + [(left, y) for y in reversed(ys[1:])])
+    angles = [atan2(y - 22, x - 22) for x, y in core]
+
+    def rim(angle):
+        return (round(22 + 22 * cos(angle), 6), round(22 + 22 * sin(angle), 6))
+
+    for i, a in enumerate(core):
+        j = (i + 1) % len(core)
+        b = core[j]
+        delta = (angles[j] - angles[i]) % tau
+        # Include the cardinal points for an exact 44 mm outside diameter.
+        start, stop = angles[i], angles[i] + delta
+        steps = [k * pi / 64 for k in range(ceil(start * 64 / pi), ceil(stop * 64 / pi))
+                 if start + 1e-8 < k * pi / 64 < stop - 1e-8]
+        arc = [rim(start), *(rim(t) for t in steps), rim(angles[j])]
+        surface = [(a, arc[-1], b)]
+        for u, v in zip(arc, arc[1:]):
+            surface.append((a, u, v))
+            yield (*u, 0), (*v, 0), (*v, BASE)
+            yield (*u, 0), (*v, BASE), (*u, BASE)
+        for face in surface:
+            yield tuple((*p, BASE) for p in face)
+            yield tuple((*p, 0) for p in reversed(face))
+
+
+def swatch_stl(style, label, sticker):
+    if style in ("index", "tag"):
+        return stl(card(style, label, sticker))
+    width, height = CONFIGS[style]
+    if style == "medallion":
+        patches = [(8, 10, 36, 34, BASE)]
+        baseline, pocket_y = 11, 18
+    else:
+        # A square opening with a 4 mm frame and a wider foot for identification.
+        patches = [(0, 0, width, height, BASE), (4, 16, width - 4, height - 4, 0)]
+        baseline, pocket_y = (1, 5.6) if label and sticker else (6, 3)
+    if sticker:
+        patches.append((width / 2 - 12, pocket_y, width / 2 + 12, pocket_y + 10, BASE - RELIEF))
+    if label:
+        # Keep stable spool IDs centered and readable within a 26 mm marking area.
+        pixel = min(0.68, 26 / (4 * len(label) - 1))
+        left = (width - (4 * len(label) - 1) * pixel) / 2
+        for i, char in enumerate(label):
+            for line, mask in enumerate(FONT[char]):
+                y = baseline + (4 - line) * 0.85
+                for run in re.finditer("1+", f"{int(mask):03b}"):
+                    x = left + i * 4 * pixel
+                    patches.append((x + run.start() * pixel, y, x + run.end() * pixel,
+                                    y + 0.68, BASE + RELIEF))
+    return binary_stl(medallion_faces(patches) if style == "medallion" else triangles(patches))
+
+
 def stl(patches):
+    return binary_stl(triangles(patches))
+
+
+def binary_stl(faces):
     data = io.BytesIO()
     data.write(b"Lab Studio | millimeters".ljust(80, b" ") + bytes(4))
     count = 0
-    for a, b, c in triangles(patches):
+    for a, b, c in faces:
         u = [b[k] - a[k] for k in range(3)]
         v = [c[k] - a[k] for k in range(3)]
         n = (
@@ -180,6 +247,11 @@ def options(data):
 def export(action, data, store):
     if action == "stand":
         return stl(stand()), "model/stl", "lab-studio-six-slot-stand.stl"
+    if "style" not in data:
+        house = store.swatch_style()
+        if "house_version" in data and data["house_version"] != house["version"]:
+            raise Conflict("The house style changed. Refresh the studio to use the latest style.")
+        data = {**house, **data}
     style, show_label, sticker = options(data)
     if action == "swatch":
         label = data.get("text", "SAMPLE")
@@ -189,13 +261,19 @@ def export(action, data, store):
             )
         name = label.strip().replace(" ", "-") if show_label else ""
         return (
-            stl(card(style, label if show_label else "", sticker)),
+            swatch_stl(style, label if show_label else "", sticker),
             "model/stl",
             f"{name or 'blank'}-{style}.stl",
         )
     if action != "library":
         raise Missing()
     rows = store.list("filaments")
+    if type(data.get("pending_only", False)) is not bool:
+        raise ValueError("Choose a valid print queue filter.")
+    if data.get("pending_only"):
+        rows = [row for row in rows if not row["swatched"]]
+        if not rows:
+            raise ValueError("All library swatches are marked printed.")
     if not rows:
         raise ValueError("Add a spool before exporting the library.")
     buf = tempfile.SpooledTemporaryFile(max_size=2_000_000)
@@ -219,7 +297,7 @@ def export(action, data, store):
                 label = label_text(row)
                 filename = f"{label}-{style}.stl"
                 archive.writestr(
-                    filename, stl(card(style, label if show_label else "", sticker))
+                    filename, swatch_stl(style, label if show_label else "", sticker)
                 )
                 values = [
                     row[key]

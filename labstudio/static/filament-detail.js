@@ -56,7 +56,7 @@ export function showFilament(
           ${row.url ? `<div><dt>Product link</dt><dd><a class="detail-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">Product page ↗</a></dd></div>` : ""}
         </dl>
         ${row.notes ? `<section class="filament-notes"><h3>Notes</h3><p>${esc(row.notes)}</p></section>` : ""}
-        <div class="filament-swatch"><div><h3>Physical swatch</h3><p>${row.swatched ? "Marked as printed" : "To swatch"}</p></div><a class="secondary" id="filament-bench" href="#bench">Design swatch</a></div>
+        <div class="filament-swatch"><div><h3>Physical swatch</h3><p>${row.swatched ? "Marked as printed" : "To swatch"}</p></div><a class="secondary" id="filament-bench" href="#bench">Open in swatch bench</a></div>
       </div>
     </div>
     <section class="filament-prints"><div class="section-title"><h2>Print history</h2><button class="secondary" id="log-print">${icon("plus", 15)}Log a print</button></div>
