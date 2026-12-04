@@ -21,3 +21,7 @@ Start with a manually maintained Bambu Lab device list. A registry is useful bef
 ## Release check
 
 Follow the first session with fresh storage. Restart and find the same spool, query it through MCP, open its file in a slicer and print a single sample before printing a library. Test stand clearance with that sample. Track physical fit and actual color as hardware checks.
+
+## Viewing the library
+
+Use a white canvas, black controls, Helvetica Neue or a system sans-serif, and the actual material colors. Keep the little filament rolls in the compact list. Spools and Swatches offer larger, lit models with drag and keyboard rotation. Colors presents flat chips for comparing hues. Palette strips show the proportions the owner recorded. A new studio can preview an unowned neutral sample while its inventory count stays at zero.

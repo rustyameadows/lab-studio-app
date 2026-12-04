@@ -67,7 +67,7 @@ function filamentForm(row, state) {
     }) +
     field("brand", "Brand", row.brand, { list: "brands" }) +
     field("finish", "Finish", row.finish, { list: "finishes" }) +
-    field("color", "Display color", row.color || "#aa6046", { type: "color" }) +
+    field("color", "Display color", row.color || "#888888", { type: "color" }) +
     field("grams", "Remaining (g)", row.grams, { type: "number" }) +
     field("location", "Shelf or bin", row.location, { wide: true }) +
     "</div>" +

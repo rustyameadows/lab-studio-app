@@ -21,7 +21,7 @@ export function showBench(state, openEditor) {
       "</option>",
   );
   q("#main").innerHTML =
-    header("PRINTABLE SAMPLES", "Swatch bench") +
+    header("Swatch bench") +
     '<div class="bench-layout"><section class="viewer"><div class="viewer-top"><span class="eyebrow">MODEL PREVIEW</span><button class="icon-btn" id="rotate" aria-label="Rotate preview">' +
     icon("rotate", 17) +
     '</button></div><canvas id="model" aria-label="Rotatable preview of the printable swatch"></canvas><div class="viewer-foot"><span id="dimensions"></span><span>Drag to rotate</span></div></section>' +
@@ -70,7 +70,7 @@ export function showBench(state, openEditor) {
     text: label.checked ? text.value : "",
     sticker: sticker.checked,
   });
-  const color = () => current()?.color || "#da8456";
+  const color = () => current()?.color || "#bbbbbb";
   function draw() {
     if (!canvas.isConnected) return;
     const rect = canvas.getBoundingClientRect(),

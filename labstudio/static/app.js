@@ -12,6 +12,14 @@ import {
 import { editRecord } from "./forms.js";
 import { showBench } from "./bench.js";
 
+import {
+  emptyPreview,
+  gallery,
+  libraryViews,
+  savedView,
+  setView,
+  stopGallery,
+} from "./gallery.js";
 import { showPalettes } from "./palettes.js";
 
 const views = {
@@ -30,6 +38,7 @@ const state = {
   material: "",
   swatch: "",
   selected: null,
+  display: savedView(),
 };
 let view,
   ready = false,
@@ -82,7 +91,7 @@ function errorView(err) {
   q("#light").className = "";
   q("#host-text").textContent = "Host unavailable";
   q("#main").innerHTML =
-    header("STUDIO", "Connection interrupted") +
+    header("Connection interrupted") +
     "<p>" +
     esc(err.message) +
     '</p><button id="retry" class="secondary">Reconnect</button>';
@@ -97,6 +106,7 @@ async function start() {
   }
 }
 function render() {
+  stopGallery();
   view = location.hash.slice(1);
   if (!Object.hasOwn(views, view)) view = "library";
   q("#dialog").close();
@@ -124,13 +134,12 @@ function library() {
   const materials = [...new Set(state.filaments.map((r) => r.material))].sort();
   if (!materials.includes(state.material)) state.material = "";
   q("#main").innerHTML =
-    header("MATERIAL INVENTORY", "Filament library", addBtn("Add filament")) +
-    '<section class="hero"><div class="hero-image"></div><div class="hero-copy"><div class="eyebrow"><i></i> SWATCH BENCH</div><h2>Print your<br><em>swatch library.</em></h2><p>Choose a sample style, add a label and export a set for your slicer.</p><a href="#bench" class="hero-btn">Open swatch bench ' +
-    icon("arrow", 16) +
-    "</a></div></section>" +
-    '<section class="shelf"><div class="section-title"><h2>My spools</h2><span class="count">' +
+    header("Filament library", addBtn("Add filament")) +
+    '<section class="shelf"><div class="section-title"><div class="spool-count">' +
     count +
-    "</span></div>" +
+    " " +
+    (count === 1 ? "spool" : "spools") +
+    '</div><div id="view-switch" role="group" aria-label="Library view"></div></div>' +
     '<div class="filters"><label class="search">' +
     icon("search", 17) +
     '<input type="search" aria-label="Search filaments" placeholder="Search color, material, brand…" id="query" value="' +
@@ -149,6 +158,32 @@ function library() {
       .join("") +
     "</select>" +
     '<select aria-label="Filter by swatch status" id="swatch"><option value="">All swatch statuses</option><option value="todo">To swatch</option><option value="done">Swatched</option></select></div><div id="spools"></div></section>';
+  const switcher = q("#view-switch");
+  switcher.innerHTML = Object.entries(libraryViews)
+    .map(
+      ([id, label]) =>
+        '<button type="button" data-view="' + id + '">' + label + "</button>",
+    )
+    .join("");
+  function syncView() {
+    switcher
+      .querySelectorAll("button")
+      .forEach((button) =>
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.view === state.display),
+        ),
+      );
+  }
+  switcher.onclick = (e) => {
+    const value = e.target.closest("button")?.dataset.view;
+    if (!value || value === state.display) return;
+    state.display = value;
+    setView(value);
+    syncView();
+    renderSpools();
+  };
+  syncView();
   q("#new-record").onclick = () => openEditor("filaments");
   q("#swatch").value = state.swatch;
   const find = () => {
@@ -183,16 +218,26 @@ async function renderSpools() {
   rows = rows.filter(
     (r) => !state.swatch || r.swatched === (state.swatch === "done"),
   );
+  stopGallery();
   if (!rows.length) {
+    if (
+      !state.filaments.length &&
+      ["spools", "swatches"].includes(state.display)
+    ) {
+      emptyPreview(root, state.display, () => openEditor("filaments"));
+      return;
+    }
     const empty = !state.filaments.length;
     root.innerHTML =
       '<div class="empty"><span class="empty-icon">' +
-      icon(empty ? "spool" : "search", 31) +
+      (empty
+        ? '<span class="mini-spool empty-roll"></span>'
+        : icon("search", 28)) +
       "</span><h3>" +
-      (empty ? "Your shelf is ready" : "No matching spools") +
+      (empty ? "No spools yet" : "No matching spools") +
       "</h3><p>" +
       (empty
-        ? "Add your first spool to start your filament library."
+        ? "Start with its color and material. You can add a photo of the spool label, too."
         : "Try a different search or clear your filters.") +
       '</p><button class="text-action" id="empty-action">' +
       (empty ? "Add your first spool" : "Clear filters") +
@@ -208,6 +253,10 @@ async function renderSpools() {
         library();
       }
     };
+    return;
+  }
+  if (state.display !== "list") {
+    gallery(root, rows, state.display, (row) => openEditor("filaments", row));
     return;
   }
   root.innerHTML =
@@ -250,11 +299,7 @@ function records(kind) {
   const device = kind === "devices",
     rows = state[kind];
   q("#main").innerHTML =
-    header(
-      device ? "STUDIO EQUIPMENT" : "PRINTING NOTES",
-      views[kind],
-      addBtn(device ? "Add printer" : "Add preference"),
-    ) +
+    header(views[kind], addBtn(device ? "Add printer" : "Add preference")) +
     '<p class="intro">' +
     (device
       ? "Keep track of your Bambu Lab printers and where they live."

@@ -24,6 +24,7 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 
 1. Open **Devices** and register a Bambu Lab printer by nickname, model and location. Device entries are maintained by hand.
 2. In **Filament library**, add a spool with its color name and material. Include its location, remaining grams, brand, product URL or code. Attach a label photo or use the camera. The app reads a barcode with the browser’s BarcodeDetector or, when installed on the Linux host, GStreamer’s offline zbar plugin. A matching product code or URL lets you reuse a known spool’s details. New products are entered by hand.
+   Switch between **Spools**, **Swatches**, **Colors** and **List**. Drag a lit model or focus it and use the arrow keys to rotate. Home resets its orientation.
 3. In **Palettes**, pair two or more spools by color, material or both. Give them roles, relative parts and notes. Each palette stays linked to the spools on your shelf.
 4. Use **Print preferences** to keep slicer or support notes for a particular material, printer or the whole studio.
 5. In **Swatch bench**, choose an index card or key tag, adjust the raised label or sticker recess, and export a single STL or a ZIP for the whole collection. The ZIP includes a CSV mapping each file to its spool. Preview or download a sample before entering any inventory. Record its print status from the bench after printing.

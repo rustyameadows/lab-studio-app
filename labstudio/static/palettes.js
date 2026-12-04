@@ -31,7 +31,6 @@ export function showPalettes(state, addSpool, reload) {
     available = state.filaments.length >= 2;
   q("#main").innerHTML =
     header(
-      "STUDIO COLLECTION",
       "Palettes",
       primary("new-palette", available ? "New palette" : "Add filament"),
     ) +
@@ -51,7 +50,18 @@ export function showPalettes(state, addSpool, reload) {
               esc(r.name) +
               "</h2><p>" +
               esc(
-                r.members.map((m) => m.name + " · " + m.material).join(" / "),
+                r.members
+                  .map((m) =>
+                    [
+                      m.name,
+                      m.material,
+                      m.role,
+                      m.parts + (m.parts === 1 ? " part" : " parts"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  )
+                  .join(" / "),
               ) +
               "</p>" +
               (r.notes

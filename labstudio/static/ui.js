@@ -77,13 +77,11 @@ export function modal(title, html) {
   q("#close").onclick = () => q("#dialog").close();
   if (!q("#dialog").open) q("#dialog").showModal();
 }
-export function header(kicker, title, button = "") {
+export function header(title, button = "") {
   return (
-    '<header class="page-head"><div><div class="eyebrow">' +
-    kicker +
-    "</div><h1>" +
-    title +
-    "</h1></div>" +
+    '<header class="page-head"><h1>' +
+    esc(title) +
+    "</h1>" +
     button +
     "</header>"
   );
