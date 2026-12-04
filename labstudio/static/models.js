@@ -232,6 +232,25 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
     m[1] * x + m[4] * y + m[7] * z,
     m[2] * x + m[5] * y + m[8] * z,
   ];
+  // Project the printed face into the same plane as its die-cut triangles.
+  // The windows and center bore stay open even without WebGL.
+  let paperArt;
+  const side = m[8] >= 0 ? 1 : -1;
+  if (mat?.paper && (side > 0 || !mat.profile.appearance.ink)) {
+    const texture = faceTexture(mat.profile);
+    const origin = rotate(-side, 1, side * mat.half);
+    paperArt = ctx.createPattern(texture, "no-repeat");
+    paperArt.setTransform(
+      new DOMMatrix([
+        (2 * side * s * m[0]) / texture.width,
+        (-2 * side * s * m[1]) / texture.width,
+        (-2 * s * m[3]) / texture.height,
+        (2 * s * m[4]) / texture.height,
+        w / 2 + s * origin[0],
+        h / 2 - s * origin[1],
+      ]),
+    );
+  }
   for (let i = 0; i < data.length; i += 21) {
     const n = rotate(data[i + 3], data[i + 4], data[i + 5]);
     if (n[2] < -0.01) continue;
@@ -239,12 +258,8 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
       rotate(data[i + k], data[i + k + 1], data[i + k + 2]),
     );
     const kind = data[i + 6],
-      ink = kind === 5 && data[i + 2] > 0 && mat?.profile.appearance.ink,
-      base = ink
-        ? ink === "dark"
-          ? [0.22, 0.22, 0.24]
-          : [0.93, 0.92, 0.9]
-        : kind === 6
+      base =
+        kind === 6
           ? [0.6, 0.47, 0.34]
           : kind === 7
             ? mat.band
@@ -255,8 +270,10 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
       0.4 + 0.7 * Math.max(0, -0.38 * n[0] + 0.55 * n[1] + 0.74 * n[2]);
     const shine =
       Math.pow(Math.max(0, -0.2 * n[0] + 0.31 * n[1] + 0.93 * n[2]), 22) * 0.18;
+    const frontFace = kind === 5 && side * data[i + 2] > 0;
     faces.push({
       points,
+      frontFace,
       alpha:
         mat?.profile.appearance.face === "ele-clear" &&
         (kind === 0 || kind === 5)
@@ -264,14 +281,18 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
           : 1,
       z: points[0][2] + points[1][2] + points[2][2],
       color:
-        "rgb(" +
-        base
-          .map((c) => Math.min(255, Math.round(255 * (c * light + shine))))
-          .join(",") +
-        ")",
+        paperArt && frontFace
+          ? paperArt
+          : "rgb(" +
+            base
+              .map((c) => Math.min(255, Math.round(255 * (c * light + shine))))
+              .join(",") +
+            ")",
     });
   }
-  faces.sort((a, b) => a.z - b.z);
+  // All windings lie behind the near flange. Its long die-cut triangles can
+  // cross many shorter strand triangles when sorted by centroid depth alone.
+  faces.sort((a, b) => Number(a.frontFace) - Number(b.frontFace) || a.z - b.z);
   ctx.lineWidth = 0.55;
   ctx.save();
   for (const { points, color, alpha } of faces) {
