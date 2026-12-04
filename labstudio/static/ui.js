@@ -66,16 +66,24 @@ export function notice(message) {
   clearTimeout(timer);
   timer = setTimeout(() => box.classList.remove("show"), 4500);
 }
-export function modal(title, html) {
+export function modal(title, html, actions = "") {
   q("#dialog-content").innerHTML =
-    '<div class="dialog-head"><h2>' +
+    '<div class="dialog-head"><h2 id="dialog-title">' +
     esc(title) +
-    '</h2><button class="icon-btn" id="close" aria-label="Close">' +
+    "</h2>" +
+    actions +
+    '<button class="icon-btn" id="close" aria-label="Close">' +
     icon("x") +
     "</button></div>" +
     html;
   q("#close").onclick = () => q("#dialog").close();
-  if (!q("#dialog").open) q("#dialog").showModal();
+  const dialog = q("#dialog");
+  dialog.scrollTop = 0;
+  if (!dialog.open) dialog.showModal();
+  else
+    (dialog.querySelector("[autofocus]") || q("#close")).focus({
+      preventScroll: true,
+    });
 }
 export function header(title, button = "") {
   return (

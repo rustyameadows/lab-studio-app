@@ -1,23 +1,32 @@
 import { diameterLabel, materialFor, profileFor } from "./catalog-data.js";
-import { canvasFor, mountGallery, stopGallery } from "./gallery.js";
+import { canvasFor, mountModels } from "./gallery.js";
 import { fileImage, photoCanvas } from "./photos.js";
-import { api, esc, header, icon, idLabel, modal, notice, q } from "./ui.js";
+import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
 
 function fact(label, value) {
   return value ? `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>` : "";
 }
 
-export function showFilament(row, initialPreview, edit, selectForBench) {
+export function showFilament(
+  row,
+  initialPreview,
+  edit,
+  selectForBench,
+  opening,
+  animate = false,
+) {
   const line = materialFor(row.material_id);
   const profile = profileFor(row.profile_id);
   const views = { spools: "Spool", swatches: "Swatch" };
   if (row.has_photo) views.photo = "Label photo";
   const editButton = `<button class="primary" id="edit-filament">${icon("edit", 16)}Edit filament</button>`;
-  const root = q("#main");
-  root.innerHTML =
-    `<a class="catalog-parent filament-back" href="#library">← Filament library</a>` +
-    header(row.name, editButton) +
-    `<div class="filament-overview">
+  const dialog = q("#dialog");
+  const root = q("#dialog-content");
+  const entrance = animate && !dialog.open;
+  dialog.classList.toggle("filament-enter", entrance);
+  modal(
+    row.name,
+    `<div class="dialog-body filament-detail"><div class="filament-overview">
       <section class="filament-media" aria-label="Filament preview">
         <div class="preview-bar"><div class="view-switch" role="group" aria-label="Preview">
           ${Object.entries(views)
@@ -47,17 +56,35 @@ export function showFilament(row, initialPreview, edit, selectForBench) {
       </div>
     </div>
     <section class="filament-prints"><div class="section-title"><h2>Print history</h2><button class="secondary" id="log-print">${icon("plus", 15)}Log a print</button></div>
-      <div class="print-list" aria-live="polite">Loading prints…</div></section>`;
-  q("#edit-filament").onclick = edit;
+      <div class="print-list" aria-live="polite">Loading prints…</div></section></div>`,
+    editButton,
+  );
+  let unmount,
+    currentPreview = initialPreview;
+  function dispose() {
+    unmount?.();
+    unmount = null;
+    dialog.classList.remove("filament-enter");
+    dialog.removeEventListener("close", dispose);
+  }
+  dialog.addEventListener("close", dispose);
+  const back = () => showFilament(row, currentPreview, edit, selectForBench);
+  q("#edit-filament").onclick = () => {
+    dispose();
+    edit();
+    q("#record-form input[name=name]")?.focus({ preventScroll: true });
+  };
   q("#filament-bench").onclick = selectForBench;
   const stage = q("#filament-stage");
   const modes = root.querySelectorAll("[data-preview]");
   function preview(mode) {
+    unmount?.();
+    unmount = null;
+    currentPreview = mode;
     modes.forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.preview === mode)),
     );
     if (mode === "photo") {
-      stopGallery();
       stage.innerHTML = `<img alt="${esc(row.name)} spool label" src="/api/v1/filaments/${row.id}/photo?v=${row.version}">`;
     } else {
       stage.innerHTML = canvasFor(
@@ -65,7 +92,12 @@ export function showFilament(row, initialPreview, edit, selectForBench) {
         row.color,
         row.name + " " + views[mode].toLowerCase(),
       );
-      mountGallery(stage, mode, [row]);
+      unmount = mountModels(
+        stage,
+        mode,
+        [row],
+        mode === initialPreview ? opening : undefined,
+      );
     }
   }
   modes.forEach((b) => (b.onclick = () => preview(b.dataset.preview)));
@@ -102,24 +134,27 @@ export function showFilament(row, initialPreview, edit, selectForBench) {
         const name = entry.querySelector("h3").textContent;
         const thumb = entry.querySelector(".print-thumbnail");
         if (thumb)
-          thumb.onclick = () =>
+          thumb.onclick = () => {
+            dispose();
             modal(
               name,
-              `<div class="dialog-body"><img class="print-photo" src="${photoUrl(id)}" alt="${esc(name)} printed in ${esc(row.name)}"></div>`,
+              `<div class="dialog-body"><img class="print-photo" src="${photoUrl(id)}" alt="${esc(name)} printed in ${esc(row.name)}"></div><div class="dialog-foot"><button class="secondary" id="print-back">Back to filament</button></div>`,
             );
+            q("#print-back").onclick = back;
+          };
         entry.querySelector(".remove-print").onclick = () => {
+          dispose();
           modal(
             "Remove print?",
             `<div class="dialog-body"><p>Remove ${esc(name)} from this filament’s history?</p><p class="error" role="alert"></p></div><div class="dialog-foot"><button class="secondary" id="cancel-print">Cancel</button><button class="primary" id="confirm-print">Remove print</button></div>`,
           );
-          q("#cancel-print").onclick = () => q("#dialog").close();
+          q("#cancel-print").onclick = back;
           const confirm = q("#confirm-print");
           confirm.onclick = async () => {
             confirm.disabled = true;
             try {
               await api(endpoint + "/" + id, "DELETE");
-              if (confirm.isConnected) q("#dialog").close();
-              if (list.isConnected) await loadPrints();
+              if (confirm.isConnected && dialog.open) back();
             } catch (err) {
               if (confirm.isConnected)
                 q(".error", q("#dialog")).textContent = err.message;
@@ -135,11 +170,14 @@ export function showFilament(row, initialPreview, edit, selectForBench) {
       }
     }
   }
-  q("#log-print").onclick = () => logPrint(row, endpoint, loadPrints);
+  q("#log-print").onclick = () => {
+    dispose();
+    logPrint(row, endpoint, back);
+  };
   loadPrints();
 }
 
-function logPrint(row, endpoint, refresh) {
+function logPrint(row, endpoint, back) {
   const now = new Date();
   const today = [
     now.getFullYear(),
@@ -153,8 +191,9 @@ function logPrint(row, endpoint, refresh) {
     <label class="field"><span>Print name</span><input name="name" required maxlength="120" autofocus></label>
     <label class="field"><span>Print date</span><input name="printed_on" type="date" required value="${today}"></label>
     <label class="field"><span>Photo of the print (optional)</span><input name="photo" type="file" accept="image/*"></label>
-    <p class="error" role="alert"></p></div><div class="dialog-foot"><button class="primary save" type="submit">Save print</button></div></form>`,
+    <p class="error" role="alert"></p></div><div class="dialog-foot"><button class="secondary" id="cancel-log" type="button">Cancel</button><button class="primary save" type="submit">Save print</button></div></form>`,
   );
+  q("#cancel-log").onclick = back;
   const form = q("#print-form");
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -174,8 +213,7 @@ function logPrint(row, endpoint, refresh) {
         );
       if (!form.isConnected || !q("#dialog").open) return;
       await api(endpoint, "POST", payload);
-      if (form.isConnected && q("#dialog").open) q("#dialog").close();
-      await refresh();
+      if (form.isConnected && q("#dialog").open) back();
       notice("Print logged.");
     } catch (err) {
       q(".error", form).textContent = err.message;

@@ -1,5 +1,5 @@
 import { api, esc, icon, idLabel } from "./ui.js";
-import { drawModel, swatchMesh } from "./models.js";
+import { drawModel, modelScale, swatchMesh } from "./models.js";
 
 import { materialFor, profileFor } from "./catalog-data.js";
 import { cachedReelMesh } from "./reels.js";
@@ -62,11 +62,27 @@ export function stopGallery() {
   cleanup = null;
 }
 
-export function mountModels(root, mode, rows = []) {
+const drawnPoses = new WeakMap();
+export function mountModels(root, mode, rows = [], opening) {
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   const models = new Map(),
-    startAngle = mode === "spools" ? [-0.68, -0.28] : [-0.32, -0.49];
+    startAngle =
+      opening?.pose || (mode === "spools" ? [-0.68, -0.28] : [-0.32, -0.49]);
   let frame = 0;
+  const entrance =
+    opening?.source &&
+    root
+      .closest(".filament-enter")
+      ?.getAnimations()
+      .find((animation) => animation.animationName === "filament-appear");
+  let showingSnapshot = Boolean(entrance);
+  if (entrance)
+    entrance.finished
+      .catch(() => {})
+      .then(() => {
+        showingSnapshot = false;
+        for (const canvas of models.keys()) repaint(canvas);
+      });
   const hoverMotion = matchMedia(
     "(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)",
   );
@@ -81,6 +97,7 @@ export function mountModels(root, mode, rows = []) {
   }
   function paint(now) {
     frame = 0;
+    if (showingSnapshot) return;
     if (spinning) {
       const item = models.get(spinning);
       if (
@@ -100,7 +117,7 @@ export function mountModels(root, mode, rows = []) {
     }
     for (const target of dirty) {
       const item = models.get(target);
-      if (item?.data && item.visible && target.isConnected)
+      if (item?.data && item.visible && target.isConnected) {
         drawModel(
           target,
           item.data,
@@ -109,6 +126,8 @@ export function mountModels(root, mode, rows = []) {
           item.pitch,
           item.surface,
         );
+        drawnPoses.set(target, [item.yaw, item.pitch]);
+      }
     }
     dirty.clear();
     if (spinning) frame = requestAnimationFrame(paint);
@@ -164,6 +183,37 @@ export function mountModels(root, mode, rows = []) {
       visible: false,
     };
     models.set(canvas, item);
+    // Reuse the exact pixels the user clicked until the larger preview is drawn.
+    const source = opening?.source;
+    if (source) {
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+      canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      const zoom =
+        modelScale(canvas.width, canvas.height) /
+        modelScale(source.width, source.height);
+      const w = zoom * source.width,
+        h = zoom * source.height;
+      canvas
+        .getContext("2d")
+        .drawImage(
+          source,
+          (canvas.width - w) / 2,
+          (canvas.height - h) / 2,
+          w,
+          h,
+        );
+    } else if (root.closest("dialog[open]") && mode === "spools") {
+      item.data = geometry(mode, row.id, row, profile);
+      drawModel(
+        canvas,
+        item.data,
+        canvas.dataset.color,
+        item.yaw,
+        item.pitch,
+        item.surface,
+      );
+    }
     resized.observe(canvas);
     visible.observe(canvas);
     let drag = null;
@@ -202,6 +252,7 @@ export function mountModels(root, mode, rows = []) {
     let dragged = false;
     control.onpointerdown = (e) => {
       if (e.button !== 0 || !e.isPrimary) return;
+      showingSnapshot = false;
       spinning = null;
       dragged = false;
       control.setPointerCapture(e.pointerId);
@@ -227,6 +278,7 @@ export function mountModels(root, mode, rows = []) {
     };
     if (!card) canvas.ondblclick = reset;
     control.onkeydown = (e) => {
+      showingSnapshot = false;
       spinning = null;
       const arrows = {
         ArrowLeft: [-0.16, 0],
@@ -332,10 +384,19 @@ export function gallery(root, rows, mode, open) {
       .join("") +
     "</div>";
   root.querySelector(".gallery").onclick = (event) => {
-    const button = event.target
-      .closest(".gallery-card")
-      ?.querySelector("[data-open]");
-    if (button) open(rows.find((s) => s.id === Number(button.dataset.open)));
+    const card = event.target.closest(".gallery-card");
+    if (card) {
+      const source = card.querySelector("canvas");
+      const pose = drawnPoses.get(source);
+      open(
+        rows.find(
+          (s) =>
+            s.id === Number(card.querySelector("[data-open]").dataset.open),
+        ),
+        pose && { pose, source },
+        event.detail > 0,
+      );
+    }
   };
   if (!flat) mountGallery(root, mode, rows);
 }

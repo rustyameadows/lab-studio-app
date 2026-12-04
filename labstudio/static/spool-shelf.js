@@ -58,9 +58,10 @@ export function mountSpoolShelf(root, rows, open, describe) {
     dragged = false,
     pointerType = "",
     orbiting = false;
+  let inspecting = false;
 
   function queuePaint() {
-    if (!frame && visible.size && !document.hidden)
+    if (!inspecting && !frame && visible.size && !document.hidden)
       frame = requestAnimationFrame(paint);
   }
   function paint(now) {
@@ -133,7 +134,7 @@ export function mountSpoolShelf(root, rows, open, describe) {
     items.slice(first, first + columns).forEach(position);
   }
   function reveal(item, via) {
-    if (active === item && interaction === via) return;
+    if (inspecting || (active === item && interaction === via)) return;
     const old = active;
     const animate = !reduce.matches && (via || interaction) === "hover";
     stage.classList.toggle("shelf-motion", animate);
@@ -151,6 +152,35 @@ export function mountSpoolShelf(root, rows, open, describe) {
     positionRow(old);
     positionRow(item);
     queuePaint();
+  }
+  function inspect(item, pointer) {
+    if (inspecting) return;
+    inspecting = true;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    const transitions = stage.getAnimations({ subtree: true });
+    transitions.forEach((animation) => animation.pause());
+    item.turn = null;
+    const dialog = document.querySelector("#dialog");
+    dialog.addEventListener(
+      "close",
+      () => {
+        inspecting = false;
+        transitions.forEach((animation) => animation.play());
+        if (interaction === "hover" && !item.button.matches(":hover"))
+          reveal(null, "");
+        else queuePaint();
+      },
+      { once: true, signal: events.signal },
+    );
+    open(
+      item.row,
+      {
+        pose: [item.yaw, item.pitch],
+        source: item.painted ? item.canvas : null,
+      },
+      pointer,
+    );
   }
 
   function layout() {
@@ -217,7 +247,13 @@ export function mountSpoolShelf(root, rows, open, describe) {
         dy = event.clientY - drag.y;
       if (!dragged && Math.hypot(dx, dy) < 4) return;
       dragged = true;
-      if (drag.preview) return;
+      if (drag.preview) {
+        if (Math.abs(dy) > Math.abs(dx)) return;
+        const { yaw, pitch } = drag.item;
+        reveal(drag.item, "touch");
+        Object.assign(drag.item, { yaw, pitch });
+        drag.preview = false;
+      }
       orbiting = true;
       const item = drag.item;
       item.turn = null;
@@ -242,12 +278,7 @@ export function mountSpoolShelf(root, rows, open, describe) {
       dragged
     )
       return;
-    if (drag.preview) reveal(drag.item, "touch");
-    else {
-      const row = drag.item.row;
-      reveal(null, "");
-      open(row);
-    }
+    inspect(drag.item, true);
   });
   listen(stage, "lostpointercapture", (event) => {
     if (drag?.id !== event.pointerId) return;
@@ -264,8 +295,7 @@ export function mountSpoolShelf(root, rows, open, describe) {
   listen(stage, "click", (event) => {
     const item = hit(event.target);
     if (!item || (event.detail && (dragged || pointerType === "touch"))) return;
-    reveal(null, "");
-    open(item.row);
+    inspect(item, event.detail > 0);
   });
   listen(stage, "focusin", (event) => {
     if (event.target.matches(":focus-visible"))

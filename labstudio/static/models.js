@@ -327,6 +327,9 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
   ctx.restore();
 }
 
+export const modelScale = (width, height) =>
+  Math.min(width * 0.39, height * 0.405);
+
 let accelerated;
 export function drawModel(
   canvas,
@@ -360,7 +363,7 @@ export function drawModel(
     sx = Math.sin(pitch),
     cx = Math.cos(pitch);
   const matrix = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
-  const scale = Math.min(w * 0.39, h * 0.405) / radius;
+  const scale = modelScale(w, h) / radius;
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   // Ground the reel and sample on the white viewing surface. Only the object
   // carries a material color; the contact shadow is neutral.

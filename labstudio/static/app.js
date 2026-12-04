@@ -47,21 +47,25 @@ const state = {
 let view,
   ready = false,
   refreshNumber = 0;
+let libraryReturn;
 const openEditor = (kind, row) =>
   editRecord(kind, row, state, async () => {
+    if (view === "library" && row?.id)
+      libraryReturn = { id: row.id, y: window.scrollY };
     await refresh();
-    if (
-      row?.id &&
-      location.hash === "#library/filament/" + row.id &&
-      !state.filaments.some((f) => f.id === row.id)
-    )
-      location.replace("#library");
-    else render();
+    render();
   });
-let libraryReturn;
-function openFilament(row) {
-  libraryReturn = { id: row.id, y: window.scrollY };
-  location.hash = "library/filament/" + row.id;
+function openFilament(row, opening, animate = false) {
+  showFilament(
+    row,
+    state.display === "swatches" ? "swatches" : "spools",
+    () => openEditor("filaments", row),
+    () => {
+      state.selected = row.id;
+    },
+    opening,
+    animate,
+  );
 }
 q("#navigation").innerHTML = Object.entries(views)
   .map(
@@ -98,10 +102,25 @@ async function refresh() {
     kinds.map(async (k) => (await api(k)).json()),
   );
   if (number !== refreshNumber) return;
-  kinds.forEach((k, i) => (state[k] = result[i]));
+  let changed = false;
+  kinds.forEach((kind, i) => {
+    const previous = state[kind];
+    const rows = result[i];
+    if (
+      rows.length !== previous.length ||
+      rows.some(
+        (row, j) =>
+          row.id !== previous[j].id || row.version !== previous[j].version,
+      )
+    ) {
+      state[kind] = rows;
+      changed = true;
+    }
+  });
   ready = true;
   q("#light").className = "online";
   q("#host-text").textContent = "Host connected";
+  return changed;
 }
 function errorView(err) {
   q("#light").className = "";
@@ -122,6 +141,7 @@ async function start() {
   }
 }
 function render() {
+  needsRefreshRender = false;
   stopGallery();
   view = location.hash.slice(1);
   if (view === "catalog") {
@@ -129,44 +149,19 @@ function render() {
     view = "library/catalog";
   }
   const catalogPage = view === "library/catalog";
-  const detailPage = /^library\/filament\/([1-9]\d*)$/.exec(view);
-  const filament =
-    detailPage &&
-    state.filaments.find((row) => row.id === Number(detailPage[1]));
-  if (!catalogPage && !detailPage && !Object.hasOwn(views, view))
-    view = "library";
+  const oldDetail = /^library\/filament\/([1-9]\d*)$/.exec(view);
+  if (oldDetail) history.replaceState(null, "", "#library");
+  if (!catalogPage && !Object.hasOwn(views, view)) view = "library";
   q("#dialog").close();
   document.title =
-    (catalogPage
-      ? "Filament catalog"
-      : detailPage
-        ? filament?.name || "Filament unavailable"
-        : views[view]) + " · Lab Studio";
+    (catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
   document.querySelectorAll("nav a").forEach((a) => {
-    if (a.dataset.view === (catalogPage || detailPage ? "library" : view))
-      a.setAttribute(
-        "aria-current",
-        catalogPage || detailPage ? "location" : "page",
-      );
+    if (a.dataset.view === (catalogPage ? "library" : view))
+      a.setAttribute("aria-current", catalogPage ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
   if (view === "bench") showBench(state, openEditor);
-  else if (detailPage) {
-    if (filament)
-      showFilament(
-        filament,
-        state.display === "swatches" ? "swatches" : "spools",
-        () => openEditor("filaments", filament),
-        () => {
-          state.selected = filament.id;
-        },
-      );
-    else
-      q("#main").innerHTML =
-        header("Filament unavailable") +
-        '<a class="secondary" href="#library">Back to filament library</a>';
-  } else if (catalogPage)
-    showCatalog((draft) => openEditor("filaments", draft));
+  else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "palettes")
     showPalettes(
       state,
@@ -176,8 +171,14 @@ function render() {
         render();
       },
     );
-  else if (view === "library") library();
-  else records(view);
+  else if (view === "library") {
+    library();
+    if (oldDetail) {
+      const row = state.filaments.find((f) => f.id === Number(oldDetail[1]));
+      if (row) openFilament(row);
+      else notice("This filament is no longer in the library.");
+    }
+  } else records(view);
 }
 const addBtn = (label) => primary("new-record", label);
 
@@ -301,6 +302,12 @@ function library() {
   q("#new-record").onclick = () => openEditor("filaments");
   q("#swatch").value = state.swatch;
   const find = () => {
+    if (
+      state.query === q("#query").value &&
+      state.material === q("#material").value &&
+      state.swatch === q("#swatch").value
+    )
+      return;
     state.query = q("#query").value;
     state.material = q("#material").value;
     state.swatch = q("#swatch").value;
@@ -311,7 +318,8 @@ function library() {
   q("#swatch").onchange = find;
   renderSpools();
 }
-let searchVersion = 0;
+let searchVersion = 0,
+  filteredLibrary;
 async function renderSpools() {
   const version = ++searchVersion;
   const root = q("#spools");
@@ -322,13 +330,31 @@ async function renderSpools() {
       material: state.material,
     });
     try {
-      rows = await (await api("filaments?" + args)).json();
+      const key = args.toString();
+      const source = state.filaments;
+      if (filteredLibrary?.source === source && filteredLibrary.key === key) {
+        rows = filteredLibrary.rows;
+      } else {
+        rows = await (await api("filaments?" + args)).json();
+        if (version === searchVersion) filteredLibrary = { source, key, rows };
+      }
     } catch (e) {
       if (version === searchVersion) root.textContent = e.message;
       return;
     }
   }
   if (version !== searchVersion || !root.isConnected) return;
+  const dialog = q("#dialog");
+  if (dialog.open && root.firstElementChild) {
+    dialog.addEventListener(
+      "close",
+      () => {
+        if (version === searchVersion && root.isConnected) renderSpools();
+      },
+      { once: true },
+    );
+    return;
+  }
   rows = rows.filter(
     (r) => !state.swatch || r.swatched === (state.swatch === "done"),
   );
@@ -408,6 +434,8 @@ async function renderSpools() {
         rows.find(
           (r) => r.id === Number(row.querySelector("button").dataset.id),
         ),
+        undefined,
+        event.detail > 0,
       );
   };
   restoreLibraryPosition(root);
@@ -490,26 +518,56 @@ window.addEventListener("hashchange", () => {
   if (ready) {
     render();
     window.scrollTo(0, 0);
-    q("#main").focus({ preventScroll: true });
+    if (!q("#dialog").open) q("#main").focus({ preventScroll: true });
   }
 });
+let needsRefreshRender = false;
+let pointerDown = false;
+function applyRefresh() {
+  if (
+    needsRefreshRender &&
+    !pointerDown &&
+    !q("#dialog").open &&
+    view !== "bench" &&
+    view !== "library/catalog" &&
+    document.activeElement?.tagName !== "INPUT"
+  )
+    render();
+}
+document.addEventListener(
+  "pointerdown",
+  () => {
+    pointerDown = true;
+  },
+  true,
+);
+for (const event of ["pointerup", "pointercancel"]) {
+  document.addEventListener(
+    event,
+    () => {
+      pointerDown = false;
+      if (needsRefreshRender) requestAnimationFrame(applyRefresh);
+    },
+    true,
+  );
+}
+window.addEventListener("blur", () => {
+  pointerDown = false;
+});
+q("#dialog").addEventListener("close", applyRefresh);
 window.addEventListener("focus", () => {
   if (
     ready &&
     !q("#dialog").open &&
     view !== "bench" &&
     view !== "library/catalog"
-  )
+  ) {
     refresh()
-      .then(() => {
-        if (
-          !q("#dialog").open &&
-          view !== "bench" &&
-          view !== "library/catalog" &&
-          document.activeElement?.tagName !== "INPUT"
-        )
-          render();
+      .then((changed) => {
+        needsRefreshRender ||= Boolean(changed);
+        applyRefresh();
       })
       .catch(errorView);
+  }
 });
 start();
