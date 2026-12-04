@@ -51,6 +51,36 @@ class CatalogTest(unittest.TestCase):
                 {"spool", "refill"},
             )
 
+    def test_every_branded_pack_has_a_reviewed_appearance(self):
+        for material in MATERIALS.values():
+            if material["maker"] == "Other":
+                continue
+            for option in material["options"]:
+                profile = PROFILES[option["profile_id"]]
+                with self.subTest(material=material["id"], package=profile["id"]):
+                    self.assertNotEqual(profile["appearance"]["face"], "spokes")
+                    refs = option["package_references"]
+                    self.assertEqual(set(refs), set(option["listings"]))
+                    for ref in refs.values():
+                        if ref["basis"] == "unverified":
+                            self.assertEqual(profile["appearance"]["face"], "unverified")
+                            self.assertNotIn("photo", ref)
+                        else:
+                            self.assertNotEqual(profile["appearance"]["face"], "unverified")
+                            self.assertTrue(ref["photo"].startswith("https://"))
+                            if "source" in ref:
+                                self.assertIn(ref["source"], CATALOG["sources"])
+
+    def test_saved_placeholder_resolves_by_material_and_retains_the_shade(self):
+        for material, shade, sku, old, expected in (
+            ("bambu-pla-pure", "Apricot", "17300", "bambu-spool-1000g", "bambu-abs"),
+            ("bambu-pla-cf", "Iris Purple", "14700", "bambu-spool-1000g", "bambu-smoke-1000g"),
+            ("poly-polyflex-tpu95", "Blue", "", "poly-spool-750g", "polymaker-card-750g"),
+        ):
+            fields = dict(material_id=material, name=shade, code=sku, profile_id=old, diameter_mm=1.75)
+            self.assertEqual(resolve_legacy_carrier(fields.copy()), {**fields, "profile_id": expected})
+        self.assertEqual(PROFILES["polymaker-card-750g"]["published_mm"]["width"], 50.6)
+
     def test_elegoo_carriers_follow_product_and_label(self):
         def options(line):
             return {o["profile_id"] for o in MATERIALS[line]["options"]}
