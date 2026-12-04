@@ -141,23 +141,106 @@ function render() {
   else records(view);
 }
 const addBtn = (label) => primary("new-record", label);
+
+function bindLibraryViewPicker() {
+  const picker = q("#view-picker");
+  const trigger = picker.querySelector("summary");
+  const buttons = [...picker.querySelectorAll("[data-view]")];
+  let openedByHover = false;
+
+  picker.onpointerenter = (event) => {
+    if (event.pointerType === "mouse" && !picker.open) {
+      openedByHover = true;
+      picker.open = true;
+    }
+  };
+  picker.onpointerleave = (event) => {
+    if (
+      event.pointerType === "mouse" &&
+      openedByHover &&
+      !buttons.includes(document.activeElement)
+    )
+      picker.open = false;
+    openedByHover = false;
+  };
+  trigger.onclick = (event) => {
+    // A mouse click on a hover-open picker keeps it open for selection.
+    if (event.detail && openedByHover && picker.open) event.preventDefault();
+    openedByHover = false;
+  };
+  picker.onfocusout = (event) => {
+    if (!picker.contains(event.relatedTarget)) picker.open = false;
+  };
+  picker.onkeydown = (event) => {
+    const index = buttons.indexOf(document.activeElement);
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    picker.open = true;
+    openedByHover = false;
+    let next;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = buttons.length - 1;
+    else if (index < 0)
+      next = buttons.findIndex((b) => b.dataset.view === state.display);
+    else
+      next =
+        (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) %
+        buttons.length;
+    buttons[next].focus();
+  };
+  for (const button of buttons) {
+    button.onclick = () => {
+      trigger.focus();
+      picker.open = false;
+      openedByHover = false;
+      if (button.dataset.view === state.display) return;
+      state.display = button.dataset.view;
+      setView(state.display);
+      q("#view-name").textContent = libraryViews[state.display];
+      for (const option of buttons)
+        option.setAttribute("aria-pressed", String(option === button));
+      renderSpools();
+    };
+  }
+}
+
+document.addEventListener("pointerdown", (event) => {
+  const picker = q("#view-picker[open]");
+  if (picker && !picker.contains(event.target)) picker.open = false;
+});
+document.addEventListener("keydown", (event) => {
+  const picker = q("#view-picker[open]");
+  if (picker && event.key === "Escape") {
+    if (picker.contains(document.activeElement))
+      picker.querySelector("summary").focus();
+    picker.open = false;
+  }
+});
+
 function library() {
   const count = state.filaments.length;
   const materials = [...new Set(state.filaments.map((r) => r.material))].sort();
   if (!materials.includes(state.material)) state.material = "";
   q("#main").innerHTML =
-    header(
-      "Filament library",
-      '<div class="library-actions"><a id="filament-catalog" class="secondary" href="#library/catalog">Filament catalog</a>' +
-        addBtn("Add filament") +
-        "</div>",
-    ) +
-    '<section class="shelf"><div class="section-title"><div class="spool-count">' +
-    count +
-    " " +
-    (count === 1 ? "spool" : "spools") +
-    '</div><div id="view-switch" class="view-switch" role="group" aria-label="Library view"></div></div>' +
-    '<div class="filters"><label class="search">' +
+    `<header class="page-head library-head">
+      <h1>Filament library <span class="library-total">${count}<span class="sr-only"> ${count === 1 ? "spool" : "spools"}</span></span></h1>
+      <div class="library-actions">
+        <details id="view-picker" class="view-picker">
+          <summary class="secondary"><span class="sr-only">Library view, </span><span id="view-name">${libraryViews[state.display]}</span></summary>
+          <div class="view-options" role="group" aria-label="Library views">
+            ${Object.entries(libraryViews)
+              .map(
+                ([id, name]) =>
+                  `<button type="button" data-view="${id}" aria-pressed="${id === state.display}">${name}</button>`,
+              )
+              .join("")}
+          </div>
+        </details>
+        <a id="filament-catalog" class="secondary" href="#library/catalog">Filament catalog</a>
+        ${addBtn("Add filament")}
+      </div>
+    </header>` +
+    '<section class="shelf"><div class="filters"><label class="search">' +
     icon("search", 17) +
     '<input type="search" aria-label="Search filaments" placeholder="Search color, material, brand…" id="query" value="' +
     esc(state.query) +
@@ -175,32 +258,7 @@ function library() {
       .join("") +
     "</select>" +
     '<select aria-label="Filter by swatch status" id="swatch"><option value="">All swatch statuses</option><option value="todo">To swatch</option><option value="done">Swatched</option></select></div><div id="spools"></div></section>';
-  const switcher = q("#view-switch");
-  switcher.innerHTML = Object.entries(libraryViews)
-    .map(
-      ([id, label]) =>
-        '<button type="button" data-view="' + id + '">' + label + "</button>",
-    )
-    .join("");
-  function syncView() {
-    switcher
-      .querySelectorAll("button")
-      .forEach((button) =>
-        button.setAttribute(
-          "aria-pressed",
-          String(button.dataset.view === state.display),
-        ),
-      );
-  }
-  switcher.onclick = (e) => {
-    const value = e.target.closest("button")?.dataset.view;
-    if (!value || value === state.display) return;
-    state.display = value;
-    setView(value);
-    syncView();
-    renderSpools();
-  };
-  syncView();
+  bindLibraryViewPicker();
   q("#new-record").onclick = () => openEditor("filaments");
   q("#swatch").value = state.swatch;
   const find = () => {

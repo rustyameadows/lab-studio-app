@@ -281,12 +281,29 @@ export function emptyPreview(root, mode, add) {
   root.querySelector("#empty-action").onclick = add;
   mountGallery(root, mode);
 }
+function filamentDetails(row) {
+  const material = materialFor(row.material_id);
+  const name = material?.name || row.material;
+  const maker =
+    material?.maker || (row.profile_id && profileFor(row.profile_id).maker);
+  const finishInName = name
+    ?.toLowerCase()
+    .split(/[\s-]+/)
+    .includes(row.finish?.toLowerCase());
+  return [
+    name,
+    row.diameter_mm && row.diameter_mm + " mm",
+    row.brand || (maker !== "Other" && maker),
+    !finishInName && row.finish,
+    row.location,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function gallery(root, rows, mode, open) {
   const flat = mode === "colors";
   root.innerHTML =
-    (flat
-      ? ""
-      : '<p class="gallery-help">Drag a model to rotate. Select its name to edit the spool.</p>') +
     '<div class="gallery">' +
     rows
       .map(
@@ -308,26 +325,7 @@ export function gallery(root, rows, mode, open) {
           "</b><small>" +
           idLabel(s.id) +
           '</small></button><div class="gallery-detail">' +
-          esc(
-            [
-              materialFor(s.material_id)?.name || s.material,
-              s.diameter_mm ? s.diameter_mm + " mm" : "",
-              s.profile_id &&
-              s.brand &&
-              s.brand !== profileFor(s.profile_id).maker
-                ? s.brand
-                : "",
-              s.profile_id
-                ? profileFor(s.profile_id).maker +
-                  " · " +
-                  profileFor(s.profile_id).name
-                : s.brand,
-              s.finish,
-              s.location,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-          ) +
+          esc(filamentDetails(s)) +
           "</div></article>",
       )
       .join("") +
