@@ -19,7 +19,14 @@ class CatalogTest(unittest.TestCase):
                     self.assertEqual(p["maker"], m["maker"])
                     if p["diameters_mm"]:
                         self.assertIn(opt["diameter_mm"], p["diameters_mm"])
-                    self.assertTrue(opt["colors"])
+                    if opt.get("line_specification"):
+                        self.assertEqual(opt["colors"], [])
+                        self.assertEqual(p["format"], "unspecified")
+                        self.assertIn(
+                            opt["diameter_mm"], m["family_reference"]["diameters_mm"]
+                        )
+                    else:
+                        self.assertTrue(opt["colors"])
                     for name in opt["colors"]:
                         self.assertRegex(m["colors"][name], r"^#[0-9A-Fa-f]{6}$")
                     key = (p["id"], opt["diameter_mm"])
@@ -35,6 +42,63 @@ class CatalogTest(unittest.TestCase):
                 },
                 {"spool", "refill"},
             )
+
+    def test_branded_options_have_color_evidence_and_valid_codes(self):
+        makers = {m["maker"] for m in MATERIALS.values()} - {"Other"}
+        self.assertEqual(
+            makers,
+            {
+                "Bambu Lab",
+                "ELEGOO",
+                "eSUN",
+                "HATCHBOX",
+                "OVERTURE",
+                "Polymaker",
+                "Prusament",
+                "SUNLU",
+            },
+        )
+        for m in MATERIALS.values():
+            if m["maker"] == "Other":
+                continue
+            with self.subTest(material=m["id"]):
+                self.assertTrue(m["material"])
+                self.assertEqual(
+                    set(m["colors"]), {n for o in m["options"] for n in o["colors"]}
+                )
+                for o in m["options"]:
+                    self.assertEqual(
+                        set(o["colors"]),
+                        {n for names in o["listings"].values() for n in names},
+                    )
+                    self.assertLessEqual(o["listings"].keys(), set(m["sources"]))
+                    self.assertLessEqual(o.get("codes", {}).keys(), set(o["colors"]))
+                for n in m["colors"]:
+                    basis = m.get("color_origins", {}).get(n, m["color_basis"])
+                    self.assertIn(
+                        basis, ("manufacturer", "sampled", "estimate", "unavailable")
+                    )
+                if m.get("guide_source"):
+                    self.assertIn(m["guide_source"], m["sources"])
+                for low, high in m.get("print_settings", {}).values():
+                    self.assertTrue(0 <= low <= high < 600)
+
+    def test_strand_diameter_is_specific_to_the_product_and_color(self):
+        soft = MATERIALS["bambu-tpu-75a"]
+        self.assertEqual({o["diameter_mm"] for o in soft["options"]}, {2.85})
+        self.assertEqual(soft["colors"]["Grass Green"], "#7CCC6C")
+        self.assertIn("56501", soft["options"][0]["codes"]["Grass Green"])
+        self.assertEqual(soft["print_settings"]["nozzle_c"], [200, 250])
+        hatch = MATERIALS["hatch-pla"]["options"]
+        large = next(o for o in hatch if o["diameter_mm"] == 3.0)
+        self.assertIn("Black", large["colors"])
+        self.assertNotIn("Baby Blue", large["colors"])
+        self.assertIn(
+            2.85, {o["diameter_mm"] for o in MATERIALS["polylite"]["options"]}
+        )
+        self.assertEqual(
+            {o["diameter_mm"] for o in MATERIALS["b-basic"]["options"]}, {1.75}
+        )
 
     def test_profiles_have_unique_ids_dimensions_and_resolvable_sources(self):
         self.assertEqual(len(CATALOG["profiles"]), len(PROFILES))
@@ -54,3 +118,30 @@ class CatalogTest(unittest.TestCase):
                     self.assertTrue(
                         CATALOG["sources"][source]["url"].startswith("https://")
                     )
+
+    def test_family_chart_preserves_unconfirmed_gauge_color_pairings(self):
+        line = MATERIALS["sun-pla"]
+        family = line["family_reference"]
+        self.assertEqual(family["diameters_mm"], [1.75, 2.85, 3.0])
+        self.assertIn("Olive Green", family["colors"])
+        self.assertIn(family["source"], line["sources"])
+        for option in line["options"]:
+            if option["diameter_mm"] in (2.85, 3.0):
+                self.assertTrue(option["line_specification"])
+                self.assertEqual(option["colors"], [])
+
+    def test_hatchbox_nozzle_setting_references_the_selected_product(self):
+        line = MATERIALS["hatch-pla"]
+        sources = CATALOG["sources"]
+        black = [
+            sources[key]
+            for option in line["options"]
+            if option["diameter_mm"] == 1.75
+            for key, names in option["listings"].items()
+            if "Black" in names
+        ]
+        self.assertTrue(
+            any(
+                s.get("print_settings", {}).get("nozzle_c") == [180, 220] for s in black
+            )
+        )
