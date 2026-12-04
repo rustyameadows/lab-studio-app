@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -185,7 +185,7 @@ def decode_photo(value):
     if value is None:
         return None
     if not isinstance(value, str) or not value.startswith("data:image/jpeg;base64,"):
-        raise ValueError("Use a JPEG label photo.")
+        raise ValueError("Use a JPEG photo.")
     try:
         photo = base64.b64decode(value.split(",", 1)[1], validate=True)
     except (ValueError, binascii.Error):
@@ -222,6 +222,12 @@ class Store:
                 spool_id INTEGER NOT NULL REFERENCES records(id) ON DELETE RESTRICT,
                 role TEXT NOT NULL, parts INTEGER NOT NULL,
                 PRIMARY KEY(palette_id, position), UNIQUE(palette_id, spool_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS filament_prints (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filament_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, printed_on TEXT NOT NULL, photo BLOB)""")
+            db.execute("""CREATE INDEX IF NOT EXISTS prints_by_filament
+                ON filament_prints(filament_id, printed_on DESC, id DESC)""")
 
     def connect(self):
         conn = sqlite3.connect(self.path, timeout=8)
@@ -275,6 +281,66 @@ class Store:
             if row is None or row[0] is None:
                 raise Missing()
             return row[0]
+
+    def list_prints(self, filament_id):
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            if not db.execute(
+                "SELECT 1 FROM records WHERE kind='filaments' AND id=?", (filament_id,)
+            ).fetchone():
+                raise Missing()
+            return [
+                {**dict(r), "has_photo": bool(r["has_photo"])}
+                for r in db.execute(
+                    """SELECT id, name, printed_on, photo IS NOT NULL AS has_photo
+                   FROM filament_prints WHERE filament_id=? ORDER BY printed_on DESC, id DESC""",
+                    (filament_id,),
+                )
+            ]
+
+    def log_print(self, filament_id, data):
+        name = data.get("name")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
+            raise ValueError("Enter a print name of up to 120 characters.")
+        day = data.get("printed_on")
+        try:
+            if date.fromisoformat(day).isoformat() != day:
+                raise ValueError()
+        except (TypeError, ValueError):
+            raise ValueError("Enter a valid print date.") from None
+        photo = decode_photo(data.get("photo"))
+        with closing(self.connect()) as db, db:
+            cursor = db.execute(
+                """INSERT INTO filament_prints(filament_id,name,printed_on,photo)
+                   SELECT id,?,?,? FROM records WHERE id=? AND kind='filaments'""",
+                (name.strip(), day, photo, filament_id),
+            )
+            if not cursor.rowcount:
+                raise Missing()
+            return {
+                "id": cursor.lastrowid,
+                "name": name.strip(),
+                "printed_on": day,
+                "has_photo": photo is not None,
+            }
+
+    def print_photo(self, filament_id, print_id):
+        with closing(self.connect()) as db:
+            row = db.execute(
+                "SELECT photo FROM filament_prints WHERE filament_id=? AND id=?",
+                (filament_id, print_id),
+            ).fetchone()
+            if row is None or row[0] is None:
+                raise Missing()
+            return row[0]
+
+    def remove_print(self, filament_id, print_id):
+        with closing(self.connect()) as db, db:
+            if not db.execute(
+                "DELETE FROM filament_prints WHERE filament_id=? AND id=?",
+                (filament_id, print_id),
+            ).rowcount:
+                raise Missing()
 
     def save(self, kind, data, item=None):
         row = validate(kind, data)

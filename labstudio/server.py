@@ -110,6 +110,21 @@ class Handler(BaseHTTPRequestHandler):
             item = int(parts[1])
             if parts[2:] == ["photo"] and kind == "filaments" and method == "GET":
                 return self.reply(200, store.photo(item), "image/jpeg")
+            if kind == "filaments" and parts[2:3] == ["prints"]:
+                if len(parts) == 3:
+                    if method == "GET":
+                        return self.reply(200, store.list_prints(item))
+                    if method == "POST":
+                        return self.reply(201, store.log_print(item, self.body()))
+                elif re.fullmatch(r"[1-9][0-9]{0,17}", parts[3]):
+                    print_id = int(parts[3])
+                    if len(parts) == 4 and method == "DELETE":
+                        store.remove_print(item, print_id)
+                        return self.reply(204)
+                    if parts[4:] == ["photo"] and method == "GET":
+                        return self.reply(
+                            200, store.print_photo(item, print_id), "image/jpeg"
+                        )
             if len(parts) == 2 and method == "PUT":
                 return self.reply(200, store.save(kind, self.body(), item))
             if len(parts) == 2 and method == "DELETE":

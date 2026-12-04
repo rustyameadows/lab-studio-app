@@ -39,6 +39,41 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(Missing):
             self.store.remove("filaments", b["id"], b["version"])
 
+    def test_print_history_and_photos_belong_to_the_filament(self):
+        spool = self.store.save("filaments", self.spool)
+        other = self.store.save("filaments", self.spool)["id"]
+        item = spool["id"]
+        entry = {
+            "name": "Cable guide",
+            "printed_on": "2026-01-17",
+            "photo": "data:image/jpeg;base64,/9j/2Q==",
+        }
+        photo_print = self.store.log_print(item, entry)
+        earlier = self.store.log_print(
+            item, {"name": "Test cube", "printed_on": "2026-01-12"}
+        )
+        reopened = Store(self.path)
+        self.assertEqual(reopened.list_prints(item), [photo_print, earlier])
+        self.assertEqual(
+            reopened.print_photo(item, photo_print["id"]), b"\xff\xd8\xff\xd9"
+        )
+        self.assertEqual(reopened.list_prints(other), [])
+        with self.assertRaises(Missing):
+            reopened.print_photo(other, photo_print["id"])
+        with self.assertRaises(Missing):
+            reopened.remove_print(other, photo_print["id"])
+        with self.assertRaises(ValueError):
+            reopened.log_print(item, dict(entry, printed_on="2026-02-30"))
+        with self.assertRaises(ValueError):
+            reopened.log_print(item, dict(entry, photo="not a photo"))
+        reopened.remove_print(item, earlier["id"])
+        self.assertEqual(reopened.list_prints(item), [photo_print])
+        reopened.remove("filaments", item, spool["version"])
+        with self.assertRaises(Missing):
+            reopened.print_photo(item, photo_print["id"])
+        with self.assertRaises(Missing):
+            reopened.log_print(item, entry)
+
     def test_package_is_independent_of_filament_and_survives_older_clients(self):
         selected = self.store.save(
             "filaments",
