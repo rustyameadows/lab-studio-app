@@ -1,116 +1,4 @@
-// Interleaved position, surface normal and material index for each triangle vertex.
-// The reel is measured in radii. Swatch geometry is read from the actual STL export.
-const TAU = Math.PI * 2;
-const segments = 72;
-export function reelMesh() {
-  const data = [];
-  const at = (r, a, z) => [r * Math.cos(a), r * Math.sin(a), z];
-  function vertex(p, n, kind) {
-    data.push(...p, ...n, kind);
-  }
-  function quad(p, n, kind) {
-    for (const i of [0, 1, 2, 0, 2, 3]) vertex(p[i], n[i], kind);
-  }
-  function shell(r0, z0, r1, z1, kind, inward = false) {
-    const dr = r1 - r0,
-      dz = z1 - z0,
-      len = Math.hypot(dr, dz),
-      sign = inward ? -1 : 1;
-    const normal = (a) => [
-      (sign * dz * Math.cos(a)) / len,
-      (sign * dz * Math.sin(a)) / len,
-      (-sign * dr) / len,
-    ];
-    for (let i = 0; i < segments; i++) {
-      const a = (i * TAU) / segments,
-        b = ((i + 1) * TAU) / segments;
-      quad(
-        [at(r0, a, z0), at(r0, b, z0), at(r1, b, z1), at(r1, a, z1)],
-        [normal(a), normal(b), normal(b), normal(a)],
-        kind,
-      );
-    }
-  }
-  function faceRing(inner, outer, z, sign, kind) {
-    const n = [0, 0, sign];
-    for (let i = 0; i < segments; i++) {
-      const a = (i * TAU) / segments,
-        b = ((i + 1) * TAU) / segments;
-      quad(
-        [at(inner, a, z), at(outer, a, z), at(outer, b, z), at(inner, b, z)],
-        [n, n, n, n],
-        kind,
-      );
-    }
-  }
-  function ring(inner, outer, z0, z1) {
-    const bevel = 0.012;
-    shell(outer - bevel, z0, outer, z0 + bevel, 0);
-    shell(outer, z0 + bevel, outer, z1 - bevel, 0);
-    shell(outer, z1 - bevel, outer - bevel, z1, 0);
-    shell(inner, z0, inner, z1, 0, true);
-    faceRing(inner, outer - bevel, z1, 1, 0);
-    faceRing(inner, outer - bevel, z0, -1, 0);
-  }
-  // Convex spokes taper toward the outer flange; the gaps expose the wound reel.
-  function spoke(a, z0, z1) {
-    const pts = [
-      [0.27, -0.114],
-      [0.96, -0.087],
-      [0.96, 0.087],
-      [0.27, 0.114],
-    ].map(([x, y]) => [
-      x * Math.cos(a) - y * Math.sin(a),
-      x * Math.sin(a) + y * Math.cos(a),
-    ]);
-    for (const [z, sign] of [
-      [z1, 1],
-      [z0, -1],
-    ]) {
-      quad(
-        pts.map((p) => [...p, z]),
-        Array(4).fill([0, 0, sign]),
-        0,
-      );
-    }
-    for (let j = 0; j < 4; j++) {
-      const p = pts[j],
-        q = pts[(j + 1) % 4],
-        dx = q[0] - p[0],
-        dy = q[1] - p[1],
-        len = Math.hypot(dx, dy);
-      quad(
-        [
-          [...p, z0],
-          [...q, z0],
-          [...q, z1],
-          [...p, z1],
-        ],
-        Array(4).fill([dy / len, -dx / len, 0]),
-        0,
-      );
-    }
-  }
-  shell(0.218, -0.46, 0.218, 0.46, 0, true);
-  // Individual windings keep their rounded highlights in the software renderer too.
-  for (let i = 0; i < 28; i++) {
-    const z = -0.392 + i * 0.028;
-    shell(0.897, z, 0.9, z + 0.009, 1);
-    shell(0.9, z + 0.009, 0.901, z + 0.019, 1);
-    shell(0.901, z + 0.019, 0.897, z + 0.028, 1);
-  }
-  for (const side of [-1, 1]) {
-    const z = side * 0.405;
-    faceRing(0.256, 0.902, z, side, 2);
-    const lo = side > 0 ? 0.414 : -0.463,
-      hi = side > 0 ? 0.463 : -0.414;
-    ring(0.923, 1, lo, hi);
-    ring(0.218, 0.337, lo, hi);
-    for (let k = 0; k < 5; k++)
-      spoke((k * TAU) / 5 + 0.25, lo + 0.008, hi - 0.008);
-  }
-  return new Float32Array(data);
-}
+import { faceTexture } from "./surfaces.js";
 
 export function swatchMesh(buffer) {
   const view = new DataView(buffer),
@@ -154,30 +42,50 @@ const fragmentSource = `
 precision highp float;
 varying vec3 N,P;
 varying float material;
-uniform vec3 filament;
+uniform vec3 filament, flange, binding;
 uniform mat3 rotation;
+uniform sampler2D faceArt;
+uniform float strand,roughness,isPaper,barrel;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 void main(){
   vec3 n=normalize(N);
   float radius=length(P.xy);
-  bool coil=material>1.5 && material<2.5;
-  float occlusion=1.;
-  if(coil){
-    // Fine circular turns catch light along the radial axis of the front face.
-    n=normalize(n+rotation*vec3(normalize(P.xy)*sin(radius*245.)*.12,0.));
-    float spoke=abs(sin((atan(P.y,P.x)-.25)*2.5))*radius;
-    occlusion=(.81+.19*smoothstep(.325,.41,radius))*(.88+.12*smoothstep(.14,.35,spoke));
+  bool winding=material>.5 && material<2.5;
+  bool face=abs(material-5.)<.25;
+  bool fiber=abs(material-6.)<.25 || (isPaper>.5 && (face || abs(material-4.)<.25));
+  bool strap=material>6.5;
+  vec3 base=flange;
+  float r=.35,occlusion=1.;
+  if(face){
+    vec2 uv=vec2(P.x*.5+.5,.5-P.y*.5);
+    if(dot(N,rotation*vec3(0.,0.,1.))<0.)uv.x=1.-uv.x;
+    base=texture2D(faceArt,uv).rgb;
   }
-  vec3 keyDir=normalize(vec3(-.48,.74,.64));
-  vec3 fillDir=normalize(vec3(.75,.20,.35));
-  float key=max(dot(n,keyDir),0.);
-  float fill=max(dot(n,fillDir),0.);
-  float rim=pow(1.-clamp(n.z,0.,1.),3.);
-  bool plastic=material<.5;
-  vec3 base=plastic?vec3(.16):filament;
-  float shine=pow(max(dot(n,normalize(keyDir+vec3(0.,0.,1.))),0.),plastic?24.:18.);
-  float softbox=pow(max(dot(n,normalize(fillDir+vec3(0.,0.,1.))),0.),36.);
-  float grain=coil?(.985+.015*cos(radius*245.)):1.;
-  gl_FragColor=vec4(occlusion*base*grain*(.24+.79*key+.19*fill)+vec3(shine*(plastic?.34:.18)+softbox*.14+rim*.08),1.);
+  if(winding || abs(material-3.)<.25){base=filament;r=roughness;}
+  if(abs(material-2.)<.25){
+    float spiral=radius/strand-atan(P.y,P.x)/6.2831853;
+    n=normalize(n+rotation*vec3(normalize(P.xy)*sin(spiral*6.2831853)*.31,0.));
+    occlusion=.78+.22*smoothstep(barrel,barrel+.13,radius);
+  }
+  if(abs(material-6.)<.25)base=vec3(.60,.47,.34);
+  if(fiber){
+    r=.84;
+    if(!face){
+      float layers=sin(P.z*3100.+.7*sin(atan(P.y,P.x)*27.));
+      base*=.89+.075*layers+.05*hash(floor(P.xy*440.+P.z*183.));
+    }
+  }
+  if(strap){base=mix(filament,binding,.75);r=.22;}
+  vec3 key=normalize(vec3(-.43,.78,.69)),fill=normalize(vec3(.78,.19,.48));
+  float direct=max(dot(n,key),0.), bounce=max(dot(n,fill),0.);
+  float hemi=.18+.12*(.5+.5*n.y);
+  vec3 reflected=reflect(vec3(0.,0.,-1.),n);
+  float sideBox=pow(max(dot(reflected,normalize(vec3(.83,.29,.48))),0.),mix(55.,5.,r));
+  float topBox=pow(max(dot(reflected,normalize(vec3(-.45,.76,.48))),0.),mix(42.,4.,r));
+  float edge=pow(1.-clamp(n.z,0.,1.),4.);
+  vec3 lit=base*(hemi+.68*direct+.22*bounce)*occlusion;
+  float gloss=(.07+.35*(1.-r))*(.75*topBox+.55*sideBox)+edge*(fiber?.022:.095);
+  gl_FragColor=vec4(lit+vec3(gloss),1.);
 }`;
 
 function webglRenderer() {
@@ -219,8 +127,28 @@ function webglRenderer() {
     color = gl.getUniformLocation(program, "filament");
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0, 0, 0, 0);
-  let previous = null;
-  return (ctx, data, rgb, matrix, unit, w, h) => {
+  const faceMap = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, faceMap);
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA,
+    1,
+    1,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    new Uint8Array([70, 70, 70, 255]),
+  );
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  const uniform = Object.fromEntries(
+    ["flange", "binding", "strand", "roughness", "isPaper", "barrel"].map(
+      (name) => [name, gl.getUniformLocation(program, name)],
+    ),
+  );
+  let previous = null,
+    previousArt = null;
+  return (ctx, data, rgb, matrix, unit, w, h, mat) => {
     if (gl.isContextLost()) return false;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
@@ -232,6 +160,29 @@ function webglRenderer() {
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
       previous = data;
     }
+    if (mat && previousArt !== mat.profile.id) {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        faceTexture(mat.profile),
+      );
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        gl.LINEAR_MIPMAP_LINEAR,
+      );
+      previousArt = mat.profile.id;
+    }
+    gl.uniform3fv(uniform.flange, mat?.flange || [0.17, 0.17, 0.17]);
+    gl.uniform3fv(uniform.binding, mat?.band || [1, 1, 1]);
+    gl.uniform1f(uniform.strand, mat?.pitch || 0.0175);
+    gl.uniform1f(uniform.roughness, mat?.roughness ?? 0.4);
+    gl.uniform1f(uniform.isPaper, mat?.paper ? 1 : 0);
+    gl.uniform1f(uniform.barrel, mat?.barrel || 0.45);
     gl.uniform3fv(color, rgb);
     gl.uniformMatrix3fv(rotation, false, matrix);
     gl.uniform2f(scale, (2 * unit) / w, (2 * unit) / h);
@@ -242,7 +193,7 @@ function webglRenderer() {
 }
 
 // Canvas fallback uses the same triangles, camera and directional lighting.
-function software(ctx, data, rgb, m, s, w, h) {
+function software(ctx, data, rgb, m, s, w, h, mat) {
   const faces = [];
   const rotate = (x, y, z) => [
     m[0] * x + m[3] * y + m[6] * z,
@@ -256,7 +207,14 @@ function software(ctx, data, rgb, m, s, w, h) {
       rotate(data[i + k], data[i + k + 1], data[i + k + 2]),
     );
     const kind = data[i + 6],
-      base = kind === 0 ? [0.105, 0.105, 0.105] : rgb;
+      base =
+        kind === 6
+          ? [0.6, 0.47, 0.34]
+          : kind === 7
+            ? mat.band
+            : kind === 0 || kind === 4 || kind === 5
+              ? mat.flange
+              : rgb;
     const light =
       0.4 + 0.7 * Math.max(0, -0.38 * n[0] + 0.55 * n[1] + 0.74 * n[2]);
     const shine =
@@ -287,7 +245,7 @@ function software(ctx, data, rgb, m, s, w, h) {
 }
 
 let accelerated;
-export function drawModel(canvas, data, hex, yaw, pitch) {
+export function drawModel(canvas, data, hex, yaw, pitch, mat = null) {
   const bounds = canvas.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2),
@@ -308,9 +266,9 @@ export function drawModel(canvas, data, hex, yaw, pitch) {
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   // Ground the reel and sample on the white viewing surface. Only the object
   // carries a material color; the contact shadow is neutral.
-  const reel = data[6] !== 3;
+  const reel = Boolean(mat);
   const verticalExtent = reel
-    ? Math.hypot(matrix[1], matrix[4]) + 0.46 * Math.abs(matrix[7])
+    ? Math.hypot(matrix[1], matrix[4]) + mat.half * Math.abs(matrix[7])
     : 1.07 * Math.abs(matrix[1]) +
       0.6 * Math.abs(matrix[4]) +
       0.05 * Math.abs(matrix[7]);
@@ -325,6 +283,6 @@ export function drawModel(canvas, data, hex, yaw, pitch) {
   ctx.fillRect(-1, -1, 2, 2);
   ctx.restore();
   if (accelerated === undefined) accelerated = webglRenderer();
-  if (!accelerated?.(ctx, data, rgb, matrix, scale, w, h))
-    software(ctx, data, rgb, matrix, scale, w, h);
+  if (!accelerated?.(ctx, data, rgb, matrix, scale, w, h, mat))
+    software(ctx, data, rgb, matrix, scale, w, h, mat);
 }

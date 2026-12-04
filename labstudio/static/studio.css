@@ -1081,3 +1081,98 @@ legend {
     font-size: 13px;
   }
 }
+.library-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.catalog-dialog {
+  width: min(900px, 96vw);
+}
+.catalog-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 1.15fr);
+  gap: 24px;
+  padding: 22px;
+}
+.catalog-spec > .field,
+.catalog-spec > .form-grid {
+  margin-bottom: 12px;
+}
+.catalog-model {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid black;
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+}
+.catalog-model canvas {
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+  cursor: grab;
+}
+.catalog-model canvas:active {
+  cursor: grabbing;
+}
+#catalog-stage {
+  aspect-ratio: 1.12;
+  min-width: 0;
+}
+.catalog-model figcaption {
+  font-size: 11px;
+  border-top: 1px solid;
+  padding: 8px 10px;
+}
+.package-kind {
+  font-weight: 600;
+  text-transform: capitalize;
+}
+#catalog-facts {
+  font-size: 13px;
+}
+#catalog-facts p {
+  margin: 7px 0;
+}
+#catalog-facts table {
+  margin: 14px 0;
+  font-size: 12px;
+}
+#catalog-facts td,
+#catalog-facts th {
+  font-size: 12px;
+  padding: 5px 3px;
+}
+#catalog-facts details {
+  font-size: 12px;
+}
+#catalog-facts ul {
+  padding-left: 17px;
+}
+#catalog-facts a {
+  text-decoration: underline;
+}
+@media (max-width: 680px) {
+  .catalog-layout {
+    grid-template-columns: 1fr;
+    padding: 14px;
+    gap: 12px;
+  }
+  .catalog-model {
+    grid-row: 1;
+  }
+  .catalog-model #catalog-stage {
+    height: 175px;
+    aspect-ratio: auto;
+  }
+  .library-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .library-actions .secondary {
+    padding: 7px;
+    font-size: 12px;
+  }
+}

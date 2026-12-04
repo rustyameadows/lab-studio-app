@@ -1,5 +1,9 @@
 import { api, esc, icon, idLabel } from "./ui.js";
-import { drawModel, reelMesh, swatchMesh } from "./models.js";
+import { drawModel, swatchMesh } from "./models.js";
+
+import { profileFor } from "./catalog-data.js";
+import { reelMesh } from "./reels.js";
+import { surface } from "./surfaces.js";
 
 export const libraryViews = {
   spools: "Spools",
@@ -24,10 +28,18 @@ export function setView(value) {
   }
 }
 
-let reel, cleanup;
+let cleanup;
+const reels = new Map();
 const swatches = new Map();
-function geometry(mode, id) {
-  if (mode === "spools") return (reel ??= reelMesh());
+function geometry(mode, id, row, profile) {
+  if (mode === "spools") {
+    const key = [profile.id, row.diameter_mm, row.grams].join("/");
+    if (!reels.has(key)) {
+      if (reels.size >= 8) reels.delete(reels.keys().next().value);
+      reels.set(key, reelMesh(profile, row.diameter_mm, row.grams));
+    }
+    return reels.get(key);
+  }
   const label = id ? idLabel(id) : "SAMPLE";
   if (!swatches.has(label)) {
     if (swatches.size >= 32) swatches.delete(swatches.keys().next().value);
@@ -54,7 +66,8 @@ export function stopGallery() {
   cleanup = null;
 }
 
-function mountModels(root, mode) {
+export function mountModels(root, mode, rows = []) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
   const models = new Map(),
     startAngle = mode === "spools" ? [-0.68, -0.28] : [-0.32, -0.49];
   let frame = 0;
@@ -73,6 +86,7 @@ function mountModels(root, mode) {
             target.dataset.color,
             item.yaw,
             item.pitch,
+            item.surface,
           );
       }
       dirty.clear();
@@ -90,7 +104,12 @@ function mountModels(root, mode) {
         item.visible = entry.isIntersecting;
         if (!item.visible) return;
         try {
-          item.data ??= await geometry(mode, Number(canvas.dataset.id));
+          item.data ??= await geometry(
+            mode,
+            Number(canvas.dataset.id),
+            item.row,
+            item.profile,
+          );
           repaint(canvas);
         } catch {
           if (canvas.isConnected)
@@ -104,7 +123,19 @@ function mountModels(root, mode) {
     { rootMargin: "120px" },
   );
   for (const canvas of root.querySelectorAll("canvas")) {
-    const item = { yaw: startAngle[0], pitch: startAngle[1], visible: false };
+    const row = byId.get(Number(canvas.dataset.id)) || {};
+    const profile = profileFor(row.profile_id);
+    const item = {
+      row,
+      profile,
+      surface:
+        mode === "spools"
+          ? surface(profile, row.diameter_mm, row.finish)
+          : null,
+      yaw: startAngle[0],
+      pitch: startAngle[1],
+      visible: false,
+    };
     models.set(canvas, item);
     resized.observe(canvas);
     visible.observe(canvas);
@@ -146,7 +177,7 @@ function mountModels(root, mode) {
       }
     };
   }
-  cleanup = () => {
+  return () => {
     visible.disconnect();
     resized.disconnect();
     cancelAnimationFrame(frame);
@@ -154,7 +185,7 @@ function mountModels(root, mode) {
     models.clear();
   };
 }
-function canvasFor(id, color, name) {
+export function canvasFor(id, color, name) {
   return (
     '<canvas tabindex="0" data-id="' +
     id +
@@ -176,7 +207,7 @@ export function emptyPreview(root, mode, add) {
     noun +
     " · Drag to rotate</figcaption></figure></div>";
   root.querySelector("#empty-action").onclick = add;
-  mountModels(root, mode);
+  cleanup = mountModels(root, mode);
 }
 export function gallery(root, rows, mode, open) {
   const flat = mode === "colors";
@@ -205,7 +236,21 @@ export function gallery(root, rows, mode, open) {
           "</b><small>" +
           idLabel(s.id) +
           '</small></button><div class="gallery-detail">' +
-          esc([s.material, s.finish, s.location].filter(Boolean).join(" · ")) +
+          esc(
+            [
+              s.material,
+              s.diameter_mm ? s.diameter_mm + " mm" : "",
+              s.profile_id
+                ? profileFor(s.profile_id).maker +
+                  " · " +
+                  profileFor(s.profile_id).name
+                : s.brand,
+              s.finish,
+              s.location,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ) +
           "</div></article>",
       )
       .join("") +
@@ -217,5 +262,5 @@ export function gallery(root, rows, mode, open) {
         (el.onclick = () =>
           open(rows.find((s) => s.id === Number(el.dataset.open)))),
     );
-  if (!flat) mountModels(root, mode);
+  if (!flat) cleanup = mountModels(root, mode, rows);
 }

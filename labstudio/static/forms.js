@@ -1,5 +1,8 @@
 import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
 
+import { catalog } from "./catalog-data.js";
+import { packageOptions } from "./catalog-view.js";
+
 const titles = {
   filaments: "filament",
   devices: "printer",
@@ -67,6 +70,12 @@ function filamentForm(row, state) {
     }) +
     field("brand", "Brand", row.brand, { list: "brands" }) +
     field("finish", "Finish", row.finish, { list: "finishes" }) +
+    '<label class="field"><span>Physical package</span><select name="profile_id">' +
+    packageOptions(row.profile_id) +
+    "</select></label>" +
+    '<label class="field"><span>Strand diameter (mm)</span><input type="number" name="diameter_mm" step="any" min="0.5" max="5" list="strand-sizes" placeholder="Unknown" value="' +
+    esc(row.diameter_mm) +
+    '"></label>' +
     field("color", "Display color", row.color || "#888888", { type: "color" }) +
     field("grams", "Remaining (g)", row.grams, { type: "number" }) +
     field("location", "Shelf or bin", row.location, { wide: true }) +
@@ -80,7 +89,11 @@ function filamentForm(row, state) {
       "PA",
       ...state.filaments.map((r) => r.material),
     ]) +
-    list("brands", ["Bambu Lab", ...state.filaments.map((r) => r.brand)]) +
+    list("strand-sizes", [1.75, 2.85]) +
+    list("brands", [
+      ...catalog.profiles.map((p) => p.maker).filter((m) => m !== "Other"),
+      ...state.filaments.map((r) => r.brand),
+    ]) +
     list("finishes", ["Matte", "Silk", "Gloss", "Translucent", "Metallic"]) +
     '<details class="intake" ' +
     (!row.id ? "open" : "") +
@@ -214,6 +227,8 @@ export function editRecord(kind, row = {}, state, updated) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     if (kind === "filaments") {
+      data.diameter_mm =
+        data.diameter_mm === "" ? null : Number(data.diameter_mm);
       data.grams = data.grams === "" ? null : Number(data.grams);
       data.swatched = form.elements.swatched.checked;
       const image = photo();
@@ -299,6 +314,7 @@ function setupPhoto(form, row, state) {
         "url",
       ])
         form.elements[key].value = found[key];
+      form.elements.diameter_mm.value = found.diameter_mm ?? "";
       hint.textContent =
         "Product details copied. Check this spool’s weight and location.";
     };

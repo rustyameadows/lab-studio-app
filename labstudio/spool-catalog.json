@@ -1,7 +1,7 @@
 {
   "version": 1,
   "reviewed": "2026-12-04",
-  "dimension_key": "Millimeters. outer = flange diameter (or coil envelope), width = axial width, bore = center hole, barrel = outer diameter of winding core. Estimated values are drawing inputs.",
+  "dimension_key": "Millimeters. outer = flange diameter (or coil envelope), width = axial width, bore = center hole, barrel = winding core outside diameter. Estimated values are drawing inputs.",
   "sources": {
     "bambu-spool": {
       "title": "Reusable spool · product photographs",
@@ -62,6 +62,26 @@
     "elegoo": {
       "title": "PLA · three inspection windows and cardboard packaging",
       "url": "https://www.elegoo.com/products/pla-filament-1-75mm-4-colors-10kg"
+    },
+    "overture-pla": {
+      "title": "High Speed PLA · retail spool photographs",
+      "url": "https://overture3d.com/products/overture-pla"
+    },
+    "hatch-pla": {
+      "title": "Natural PLA · 1.75 mm, 1 kg spool",
+      "url": "https://www.hatchbox3d.com/products/3d-pla-1kg1-75-nat"
+    },
+    "hatch-refill": {
+      "title": "White PLA · 1.75 mm, 1 kg refill",
+      "url": "https://www.hatchbox3d.com/products/3d-rs-pla1kg-wht"
+    },
+    "ele-reuse": {
+      "title": "Reusable spool · product geometry",
+      "url": "https://us.elegoo.com/products/reusable-spool"
+    },
+    "ele-refill": {
+      "title": "PLA Basic · refill and with-spool options",
+      "url": "https://us.elegoo.com/products/pla-basic-filament-1-75mm-colored-1kg"
     }
   },
   "profiles": [
@@ -444,6 +464,138 @@
         "face": "elegoo-card",
         "core": "cardboard",
         "tone": "#bd986d"
+      }
+    },
+    {
+      "id": "elegoo-reuse",
+      "maker": "ELEGOO",
+      "name": "PLA Basic · reusable spool",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 66,
+        "bore": 55,
+        "barrel": 90
+      },
+      "sources": [
+        "ele-reuse",
+        "ele-refill"
+      ],
+      "notes": "Light molded flanges with a narrow inspection slot and ribs. The carrier opens with a twist.",
+      "appearance": {
+        "face": "ele-reuse",
+        "core": "plastic",
+        "tone": "#d7d7d4"
+      }
+    },
+    {
+      "id": "elegoo-refill",
+      "maker": "ELEGOO",
+      "name": "PLA Basic refill",
+      "format": "refill",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 189,
+        "width": 61,
+        "bore": 82,
+        "barrel": 88
+      },
+      "sources": [
+        "ele-refill"
+      ],
+      "notes": "The product photograph shows a cardboard sleeve and blue retaining bands on the bare winding.",
+      "appearance": {
+        "face": "none",
+        "core": "cardboard",
+        "ties": 4,
+        "band": "#4264a6"
+      }
+    },
+    {
+      "id": "overture-pla",
+      "maker": "OVERTURE",
+      "name": "High Speed PLA · printed cardboard",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 65,
+        "bore": 55,
+        "barrel": 90
+      },
+      "sources": [
+        "overture-pla"
+      ],
+      "notes": "Printed blue and ochre face with viewing windows and a kraft edge. This rendering follows the photographed High Speed PLA package.",
+      "appearance": {
+        "face": "overture-card",
+        "core": "cardboard",
+        "tone": "#ba9168"
+      }
+    },
+    {
+      "id": "hatch-pla",
+      "maker": "HATCHBOX",
+      "name": "Standard PLA · 1 kg reel",
+      "format": "spool",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 200,
+        "width": 65,
+        "bore": 55,
+        "barrel": 90
+      },
+      "sources": [
+        "hatch-pla"
+      ],
+      "notes": "1 kg mounted PLA format. The flanges, openings and printed label are an illustrative reconstruction.",
+      "appearance": {
+        "face": "hatch",
+        "core": "plastic",
+        "tone": "#252629"
+      }
+    },
+    {
+      "id": "hatch-refill",
+      "maker": "HATCHBOX",
+      "name": "PLA refill · 1 kg",
+      "format": "refill",
+      "net_g": 1000,
+      "diameters_mm": [
+        1.75
+      ],
+      "published_mm": {},
+      "estimated_mm": {
+        "outer": 190,
+        "width": 61,
+        "bore": 82,
+        "barrel": 88
+      },
+      "sources": [
+        "hatch-refill"
+      ],
+      "notes": "1 kg refill sold without a spool. Sleeve proportions and retaining bands are illustrative.",
+      "appearance": {
+        "face": "none",
+        "core": "cardboard",
+        "ties": 3
       }
     },
     {

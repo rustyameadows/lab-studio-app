@@ -1,0 +1,326 @@
+// Dimensions are millimeters in the manifest. Normalize by the outer radius only
+// after choosing the physical envelope, so the strand pitch scales with the reel.
+import earcut from "./earcut.js";
+
+const TAU = 2 * Math.PI;
+const radial = (r, a) => [r * Math.cos(a), r * Math.sin(a)];
+const rotate = ([x, y], a) => [
+  x * Math.cos(a) - y * Math.sin(a),
+  x * Math.sin(a) + y * Math.cos(a),
+];
+const circle = (x, y, r, n = 16, phase = 0) =>
+  Array.from({ length: n }, (_, i) => [
+    x + r * Math.cos((TAU * i) / n + phase),
+    y + r * Math.sin((TAU * i) / n + phase),
+  ]);
+function oblong(x, y, length, width, angle = 0) {
+  const end = (length - width) / 2,
+    points = [];
+  for (let side = 0; side < 2; side++)
+    for (let i = 0; i <= 8; i++) {
+      const a = side * Math.PI - Math.PI / 2 + (i * Math.PI) / 8;
+      const [u, v] = rotate(
+        [
+          end * (side ? -1 : 1) + (Math.cos(a) * width) / 2,
+          (Math.sin(a) * width) / 2,
+        ],
+        angle,
+      );
+      points.push([x + u, y + v]);
+    }
+  return points;
+}
+
+function apertures(face, bore) {
+  const holes = [circle(0, 0, bore, 80)];
+  const addPolar = (radius, a, size) => {
+    const [x, y] = radial(radius, a);
+    holes.push(circle(x, y, size, 12));
+  };
+  if (["perforated", "honeycomb", "sunlu"].includes(face)) {
+    const hex = face === "honeycomb",
+      pitch = hex ? 0.115 : 0.081,
+      inner = hex ? 0.48 : 0.35;
+    for (let row = -16; row <= 16; row++)
+      for (let col = -16; col <= 16; col++) {
+        const x = (col + (row % 2) * 0.5) * pitch,
+          y = row * pitch * 0.866,
+          r = Math.hypot(x, y);
+        if (r < inner || r > 0.94 - pitch * 0.44) continue;
+        // Solid radial ribs and lands around the inspection ports.
+        if (
+          face === "sunlu" &&
+          Math.abs(Math.sin(1.5 * Math.atan2(y, x))) < 0.44
+        )
+          continue;
+        if (hex && x < 0 && Math.abs(y) < 0.065) continue;
+        if (face === "perforated" && Math.abs(x) < 0.045) continue;
+        holes.push(
+          circle(
+            x,
+            y,
+            pitch * (hex ? 0.475 : 0.263),
+            hex ? 6 : 10,
+            hex ? Math.PI / 6 : 0,
+          ),
+        );
+      }
+    if (face === "sunlu") {
+      for (let i = 0; i < 3; i++) {
+        const a = (i * TAU) / 3;
+        const points = [];
+        for (let j = 0; j <= 8; j++)
+          points.push(radial(0.92, a - 0.19 + (j * 0.38) / 8));
+        for (let j = 0; j <= 8; j++)
+          points.push(radial(0.49, a + 0.15 - (j * 0.3) / 8));
+        holes.push(points);
+      }
+    }
+  } else if (face === "poly-card") {
+    holes.push(oblong(-0.57, 0.2, 0.23, 0.085, -0.38));
+    for (const a of [0.12, 1.49, 2.92, 4.62, 5.67]) addPolar(0.88, a, 0.019);
+    addPolar(0.53, -1.4, 0.044);
+  } else if (face === "elegoo-card") {
+    for (let i = 0; i < 3; i++) {
+      const a = (TAU * i) / 3 + 0.28,
+        [x, y] = radial(0.68, a);
+      holes.push(oblong(x, y, 0.41, 0.095, a));
+      addPolar(0.91, a + 0.35, 0.022);
+    }
+  } else if (face === "esun-card") {
+    for (let i = 0; i < 3; i++) {
+      addPolar(0.69, (i * TAU) / 3 + 0.36, 0.065);
+      addPolar(0.91, (i * TAU) / 3 + 0.51, 0.022);
+    }
+  } else if (face === "overture-card") {
+    for (const a of [0.58, 2.56, 3.78, 5.7]) {
+      const [x, y] = radial(0.66, a);
+      holes.push(oblong(x, y, 0.34, 0.16, a + Math.PI / 2));
+    }
+    holes.push(oblong(0, 0.88, 0.42, 0.055));
+    for (const a of [0.17, 2.98, 3.43, 6.0]) addPolar(0.9, a, 0.024);
+  } else if (face === "ele-reuse") {
+    holes.push(oblong(-0.66, -0.2, 0.34, 0.063, -0.1));
+    for (const a of [0.72, 2.72, 4.35, 5.89]) addPolar(0.934, a, 0.024);
+  } else if (face === "hatch") {
+    for (const a of [0.34, 2.44, 4.52]) addPolar(0.72, a, 0.085);
+    for (const a of [0.12, 2.17, 4.32]) addPolar(0.92, a, 0.023);
+  } else if (face === "spokes") {
+    for (let i = 0; i < 5; i++) {
+      const a = (i * TAU) / 5,
+        points = [];
+      for (let j = 0; j <= 12; j++)
+        points.push(radial(0.94, a + 0.1 + (j * (TAU / 5 - 0.2)) / 12));
+      for (let j = 0; j <= 12; j++)
+        points.push(
+          radial(0.35, a + TAU / 5 - 0.17 - (j * (TAU / 5 - 0.34)) / 12),
+        );
+      holes.push(points);
+    }
+  }
+  return holes;
+}
+
+export function reelMesh(profile, diameter, remaining = null) {
+  const dim = { ...profile.estimated_mm, ...profile.published_mm },
+    app = profile.appearance;
+  const half = dim.width / dim.outer,
+    bore = dim.bore / dim.outer,
+    core = dim.barrel / dim.outer;
+  const strand =
+    (2 * (diameter || profile.diameters_mm[0] || 1.75)) / dim.outer;
+  const card = app.face.endsWith("card"),
+    mounted = profile.format === "spool";
+  const wall = mounted ? (card ? 0.025 : 0.03) : 0,
+    coilZ = half - wall - (mounted ? 0.013 : 0);
+  const fill =
+    remaining == null || !profile.net_g
+      ? 1
+      : Math.min(1, Math.max(0, remaining / profile.net_g));
+  const maxRadius = mounted ? 0.945 : 0.995,
+    radius = Math.sqrt(
+      core * core + fill * (maxRadius * maxRadius - core * core),
+    );
+  const verts = [];
+  const quad = (ps, ns, kind) => {
+    for (const i of [0, 1, 2, 0, 2, 3]) verts.push(...ps[i], ...ns[i], kind);
+  };
+  function lathe(r0, z0, r1, z1, kind, inward = false) {
+    const dz = z1 - z0,
+      dr = r1 - r0,
+      len = Math.hypot(dz, dr);
+    if (!len) return;
+    const n = (a) => [
+      ((inward ? -1 : 1) * dz * Math.cos(a)) / len,
+      ((inward ? -1 : 1) * dz * Math.sin(a)) / len,
+      ((inward ? 1 : -1) * dr) / len,
+    ];
+    for (let i = 0; i < 80; i++) {
+      const a = (TAU * i) / 80,
+        b = (TAU * (i + 1)) / 80;
+      quad(
+        [
+          [...radial(r0, a), z0],
+          [...radial(r0, b), z0],
+          [...radial(r1, b), z1],
+          [...radial(r1, a), z1],
+        ],
+        [n(a), n(b), n(b), n(a)],
+        kind,
+      );
+    }
+  }
+  function flange(side, loops, triangles) {
+    const outer = side * half,
+      inner = side * (half - wall);
+    const pts = loops.flat();
+    for (const [z, normal, kind] of [
+      [outer, side, 5],
+      [inner, -side, card ? 4 : 0],
+    ]) {
+      for (const index of triangles)
+        verts.push(...pts[index], z, 0, 0, normal, kind);
+    }
+    for (const [loopIndex, loop] of loops.entries()) {
+      for (let i = 0; i < loop.length; i++) {
+        const p = loop[i],
+          q = loop[(i + 1) % loop.length],
+          dx = q[0] - p[0],
+          dy = q[1] - p[1],
+          len = Math.hypot(dx, dy);
+        const sign = loopIndex === 0 ? 1 : -1,
+          n = [(sign * dy) / len, (-sign * dx) / len, 0];
+        quad(
+          [
+            [...p, inner],
+            [...q, inner],
+            [...q, outer],
+            [...p, outer],
+          ],
+          Array(4).fill(n),
+          card ? 4 : 0,
+        );
+      }
+    }
+    if (!card) {
+      const edge = 0.008;
+      lathe(0.987, outer, 1, outer - side * edge, 0, side > 0);
+      lathe(bore, outer, bore + 0.012, outer + side * 0.008, 0, side > 0);
+    }
+  }
+  function bindings() {
+    for (let i = 0; i < app.ties; i++) {
+      const a = (TAU * (i + 0.17)) / app.ties,
+        band = 0.039;
+      const ring = [
+        [core - 0.008, -coilZ],
+        [core, -coilZ - 0.006],
+        [radius, -coilZ - 0.006],
+        [radius + 0.006, -coilZ + 0.016],
+        [radius + 0.006, coilZ - 0.016],
+        [radius, coilZ + 0.006],
+        [core, coilZ + 0.006],
+        [core - 0.008, coilZ],
+      ];
+      const point = (r, z, side) => [
+        r * Math.cos(a) - side * band * Math.sin(a),
+        r * Math.sin(a) + side * band * Math.cos(a),
+        z,
+      ];
+      ring.forEach(([r, z], j) => {
+        const [rr, zz] = ring[(j + 1) % ring.length],
+          dr = rr - r,
+          dz = zz - z,
+          len = Math.hypot(dr, dz);
+        const n = [
+          (dz * Math.cos(a)) / len,
+          (dz * Math.sin(a)) / len,
+          -dr / len,
+        ];
+        quad(
+          [
+            point(r, z, -1),
+            point(r, z, 1),
+            point(rr, zz, 1),
+            point(rr, zz, -1),
+          ],
+          Array(4).fill(n),
+          7,
+        );
+      });
+    }
+  }
+  function looseCoil() {
+    const count = 6.4,
+      N = 500,
+      strandRadius = strand * 0.5;
+    const position = (t, a) => {
+      const phi = t * TAU * count,
+        r = 0.91 + 0.037 * Math.sin(t * TAU * 2.3) + strandRadius * Math.cos(a);
+      return [
+        ...radial(r, phi),
+        half * (t * 2 - 1) +
+          0.025 * Math.sin(phi + 0.3) +
+          strandRadius * Math.sin(a),
+      ];
+    };
+    const normal = (t, a) => [
+      ...radial(Math.cos(a), t * TAU * count),
+      Math.sin(a),
+    ];
+    for (let i = 0; i < N; i++)
+      for (let j = 0; j < 6; j++) {
+        const t = i / N,
+          u = (i + 1) / N,
+          a = (j * TAU) / 6,
+          b = ((j + 1) * TAU) / 6;
+        quad(
+          [position(t, a), position(u, a), position(u, b), position(t, b)],
+          [normal(t, a), normal(u, a), normal(u, b), normal(t, b)],
+          1,
+        );
+      }
+  }
+  if (profile.format === "coil") {
+    looseCoil();
+    return new Float32Array(verts);
+  }
+  if (mounted) {
+    const loops = [circle(0, 0, 1, 96), ...apertures(app.face, bore)];
+    const starts = [];
+    let total = loops[0].length;
+    for (const loop of loops.slice(1)) {
+      starts.push(total);
+      total += loop.length;
+    }
+    const indices = earcut(loops.flat(2), starts);
+    flange(1, loops, indices);
+    flange(-1, loops, indices);
+  }
+  if (app.core !== "none") {
+    const tubeBore = mounted ? bore : Math.min(bore, core - 0.01),
+      coreKind = app.core === "cardboard" ? 6 : 0;
+    lathe(tubeBore, -half, tubeBore, half, coreKind, true);
+    lathe(core, -coilZ, core, coilZ, coreKind);
+    for (const side of [-1, 1])
+      lathe(tubeBore, side * coilZ, core, side * coilZ, coreKind, side > 0);
+  }
+  if (fill > 0) {
+    // Rounded outer turns pitch by the selected strand diameter. Phase variation
+    // in the shader connects the visible side tracks into a winding.
+    const count = Math.max(1, Math.round((2 * coilZ) / strand)),
+      step = (2 * coilZ) / count;
+    for (let i = 0; i < count; i++) {
+      const z = -coilZ + i * step,
+        low = radius - strand * 0.22;
+      lathe(low, z, radius, z + step * 0.26, 1);
+      lathe(radius, z + step * 0.26, radius, z + step * 0.74, 1);
+      lathe(radius, z + step * 0.74, low, z + step, 1);
+    }
+    for (const side of [-1, 1])
+      lathe(core, side * coilZ, radius, side * coilZ, 2, side > 0);
+    if (app.core === "none") lathe(core, -coilZ, core, coilZ, 2, true);
+    if (!mounted) bindings();
+  }
+  return new Float32Array(verts);
+}

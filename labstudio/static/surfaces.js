@@ -1,0 +1,151 @@
+// Original face printing and paper fibers are generated in the app. No external
+// image or font requests are needed for a studio to work offline.
+const textures = new Map();
+const rgb = (hex) =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+export function surface(profile, diameter, finish = "") {
+  const dim = { ...profile.estimated_mm, ...profile.published_mm };
+  const app = profile.appearance;
+  return {
+    profile,
+    flange: rgb(app.tone || "#414044"),
+    band: rgb(app.band || "#dedcd0"),
+    pitch: ((diameter || profile.diameters_mm[0] || 1.75) * 2) / dim.outer,
+    half: dim.width / dim.outer,
+    barrel: dim.barrel / dim.outer,
+    paper: app.face.endsWith("card"),
+    roughness: /silk|gloss|metal/i.test(finish)
+      ? 0.19
+      : /matte/i.test(finish)
+        ? 0.58
+        : 0.35,
+  };
+}
+export function faceTexture(profile) {
+  if (textures.has(profile.id)) return textures.get(profile.id);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext("2d"),
+    app = profile.appearance,
+    paper = app.face.endsWith("card");
+  ctx.fillStyle = app.tone || "#393a3b";
+  ctx.fillRect(0, 0, 512, 512);
+  if (paper) {
+    let seed = 41;
+    const rand = () =>
+      (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
+    for (let i = 0; i < 31000; i++) {
+      const x = rand() * 512,
+        y = rand() * 512;
+      ctx.strokeStyle =
+        rand() > 0.51 ? "rgba(255,248,218,.16)" : "rgba(53,33,15,.13)";
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + rand() * 3 + 0.4, y + rand() * 1.4 - 0.7);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#403a32";
+    ctx.textAlign = "center";
+    ctx.font = "bold 35px Arial, sans-serif";
+    if (app.face === "overture-card") {
+      ctx.fillStyle = "#e7b75c";
+      ctx.fillRect(7, 7, 498, 498);
+      const ink = ctx.createLinearGradient(0, 50, 0, 290);
+      ink.addColorStop(0, "#405b9b");
+      ink.addColorStop(0.6, "#595a98");
+      ink.addColorStop(1, "#cc826c");
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(512, 0);
+      ctx.lineTo(512, 306);
+      ctx.bezierCurveTo(310, 240, 240, 350, 0, 265);
+      ctx.fill();
+      ctx.fillStyle = "#f6f1e6";
+    }
+    ctx.fillText(profile.maker, 256, 133);
+    ctx.font = "12px Arial, sans-serif";
+    ctx.fillText("3D PRINTING FILAMENT", 257, 154);
+    ctx.save();
+    ctx.translate(334, 365);
+    ctx.rotate(-0.15);
+    ctx.fillStyle = "#e6dfcf";
+    ctx.fillRect(-65, -23, 130, 46);
+    ctx.fillStyle = "#363532";
+    ctx.font = "bold 11px Arial";
+    ctx.fillText(
+      app.face === "poly-card"
+        ? "PolyLite PLA"
+        : app.face === "esun-card"
+          ? "PLA-Basic"
+          : "PLA",
+      0,
+      -3,
+    );
+    ctx.font = "10px Arial";
+    ctx.fillText("NET WT   1 kg", 0, 13);
+    ctx.restore();
+    ctx.strokeStyle = "#514737";
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 13; i++) {
+      const a = 2.97 + i * 0.032;
+      ctx.beginPath();
+      ctx.moveTo(256 + 203 * Math.cos(a), 256 + 203 * Math.sin(a));
+      ctx.lineTo(
+        256 + (i % 3 === 0 ? 188 : 195) * Math.cos(a),
+        256 + (i % 3 === 0 ? 188 : 195) * Math.sin(a),
+      );
+      ctx.stroke();
+    }
+  }
+  if (app.face === "ele-reuse") {
+    ctx.strokeStyle = "#c8c8c5";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(63, 304);
+    ctx.lineTo(183, 83);
+    ctx.lineTo(327, 83);
+    ctx.lineTo(453, 304);
+    ctx.stroke();
+    ctx.fillStyle = "#bdbdbb";
+    ctx.font = "bold 19px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText("ELEGOO", 256, 120);
+  }
+  if (app.face === "hatch") {
+    ctx.save();
+    ctx.translate(256, 131);
+    ctx.rotate(-0.06);
+    ctx.fillStyle = "#eeeeea";
+    ctx.fillRect(-97, -37, 194, 74);
+    ctx.fillStyle = "#242526";
+    ctx.textAlign = "center";
+    ctx.font = "bold 23px Arial";
+    ctx.fillText("HATCHBOX", 0, -5);
+    ctx.font = "12px Arial";
+    ctx.fillText("PLA   ·   1 kg", 0, 19);
+    ctx.restore();
+  }
+  if (app.tag) {
+    ctx.strokeStyle = "#e6e4dd";
+    ctx.lineWidth = 23;
+    ctx.beginPath();
+    ctx.arc(256, 256, 89, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(256, 256);
+    ctx.fillStyle = "#181819";
+    ctx.font = "bold 11px Arial";
+    ctx.textAlign = "center";
+    const word = "PRUSAMENT";
+    for (let i = 0; i < word.length; i++) {
+      ctx.save();
+      ctx.rotate((i - 4) * 0.105);
+      ctx.fillText(word[i], 0, -86);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  textures.set(profile.id, canvas);
+  return canvas;
+}

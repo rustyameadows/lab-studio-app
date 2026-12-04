@@ -22,6 +22,9 @@ import {
 } from "./gallery.js";
 import { showPalettes } from "./palettes.js";
 
+import { loadCatalog } from "./catalog-data.js";
+import { openCatalog } from "./catalog-view.js";
+
 const views = {
   library: "Filament library",
   palettes: "Palettes",
@@ -78,6 +81,7 @@ q("#connections").onclick = () =>
 async function refresh() {
   const number = ++refreshNumber;
   const kinds = ["filaments", "devices", "preferences", "palettes"];
+  await loadCatalog();
   const result = await Promise.all(
     kinds.map(async (k) => (await api(k)).json()),
   );
@@ -134,7 +138,12 @@ function library() {
   const materials = [...new Set(state.filaments.map((r) => r.material))].sort();
   if (!materials.includes(state.material)) state.material = "";
   q("#main").innerHTML =
-    header("Filament library", addBtn("Add filament")) +
+    header(
+      "Filament library",
+      '<div class="library-actions"><button id="spool-catalog" class="secondary">Spool catalog</button>' +
+        addBtn("Add filament") +
+        "</div>",
+    ) +
     '<section class="shelf"><div class="section-title"><div class="spool-count">' +
     count +
     " " +
@@ -158,6 +167,8 @@ function library() {
       .join("") +
     "</select>" +
     '<select aria-label="Filter by swatch status" id="swatch"><option value="">All swatch statuses</option><option value="todo">To swatch</option><option value="done">Swatched</option></select></div><div id="spools"></div></section>';
+  q("#spool-catalog").onclick = () =>
+    openCatalog((draft) => openEditor("filaments", draft));
   const switcher = q("#view-switch");
   switcher.innerHTML = Object.entries(libraryViews)
     .map(
