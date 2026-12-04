@@ -47,7 +47,7 @@ export function catalogDraft(material, option, name, color, code = "") {
     brand: material.maker === "Other" ? "" : material.maker,
     material: material.material,
     finish: material.finish,
-    profile_id: profile.id,
+    profile_id: profile.format === "unspecified" ? "" : profile.id,
     diameter_mm: option.diameter_mm,
     name,
     color,
