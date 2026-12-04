@@ -349,6 +349,7 @@ export function drawModel(
   mat = null,
   bounds = canvas.getBoundingClientRect(),
   radius = 1,
+  roll = 0,
 ) {
   if (!bounds.width || !bounds.height) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2),
@@ -372,6 +373,14 @@ export function drawModel(
     sx = Math.sin(pitch),
     cx = Math.cos(pitch);
   const matrix = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
+  if (roll) {
+    const c = Math.cos(roll), s = Math.sin(roll);
+    for (let i = 0; i < matrix.length; i += 3) {
+      const x = matrix[i], y = matrix[i + 1];
+      matrix[i] = c * x + s * y;
+      matrix[i + 1] = c * y - s * x;
+    }
+  }
   const scale = modelScale(w, h) / radius;
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   // Ground the reel and sample on the white viewing surface. Only the object

@@ -1,4 +1,4 @@
-import { paintedPose } from "./gallery.js";
+import { paintedPose, returnPosePainter } from "./gallery.js";
 import { copyModel, modelScale } from "./models.js";
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -47,8 +47,10 @@ export function filamentMotion(dialog, opening, initialMode, animate) {
   const origin = opening?.source;
   let flight, landing, fade, closing;
   let backdropPress = false;
+  let poseFrame = 0;
 
   function settle() {
+    cancelAnimationFrame(poseFrame);
     flight?.canvas.remove();
     flight?.animation.cancel();
     flight = null;
@@ -99,10 +101,7 @@ export function filamentMotion(dialog, opening, initialMode, animate) {
       const pose = mode === initialMode && paintedPose(preview);
       const bitmap = flight?.canvas || (pose ? preview : origin);
       const returningFromOtherPreview = !flight && !pose;
-      if (bitmap === preview) {
-        copyModel(preview, origin);
-        opening.land?.(pose);
-      }
+      const paintPose = bitmap === preview && returnPosePainter(preview, opening.pose);
       settle();
       origin.classList.add("filament-origin");
       if (!returningFromOtherPreview) {
@@ -110,6 +109,20 @@ export function filamentMotion(dialog, opening, initialMode, animate) {
         landing.classList.add("filament-landing");
       }
       flight = fly(dialog, bitmap, from, to, duration, returningFromOtherPreview);
+      if (paintPose) {
+        const { canvas, animation } = flight;
+        // Recover the clicked orientation in flight. Match the source pixels for the landing.
+        function align() {
+          const progress = Math.min(1, (animation.currentTime || 0) / (duration * 0.78));
+          if (progress < 1) {
+            paintPose(canvas, progress);
+            poseFrame = requestAnimationFrame(align);
+          } else {
+            copyModel(origin, canvas);
+          }
+        }
+        poseFrame = requestAnimationFrame(align);
+      }
     } else {
       settle();
       if (origin?.classList.contains("filament-origin")) {

@@ -9,6 +9,7 @@ import { mountSpoolShelf } from "./spool-shelf.js";
 export const libraryViews = {
   spools: "Spools",
   shelf: "Spool shelf",
+  wheel: "Spool color wheel",
   swatches: "Swatches",
   colors: "Colors",
   list: "List",
@@ -66,6 +67,25 @@ const paintedModels = new WeakMap();
 export function paintedPose(canvas) {
   return paintedModels.get(canvas)?.pose;
 }
+// Use the same mesh, lighting and shortest angular path as the interactive preview.
+export function returnPosePainter(preview, targetPose) {
+  const item = paintedModels.get(preview);
+  if (!item?.data || !item.pose || !targetPose) return;
+  const mesh = item.data;
+  const start = [...item.pose];
+  const arc = start.map((angle, i) => {
+    const delta = (targetPose[i] ?? 0) - angle;
+    return Math.atan2(Math.sin(delta), Math.cos(delta));
+  });
+  if (arc.every(angle => Math.abs(angle) < 0.002)) return;
+  return (canvas, progress) => {
+    const t = progress * progress * (3 - 2 * progress);
+    const [yaw, pitch, roll] = start.map((angle, i) => angle + arc[i] * t);
+    drawModel(canvas, mesh, preview.dataset.color, yaw, pitch, item.surface,
+      canvas.getBoundingClientRect(), 1, roll);
+  };
+}
+
 export function mountModels(root, mode, rows = [], opening, entrance) {
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   const models = new Map(),
@@ -121,9 +141,9 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
           target.dataset.color,
           item.yaw,
           item.pitch,
-          item.surface,
+          item.surface, undefined, 1, item.roll,
         );
-        item.pose = [item.yaw, item.pitch];
+        item.pose = [item.yaw, item.pitch, item.roll];
         paintedModels.set(target, item);
       }
     }
@@ -178,6 +198,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
           : null,
       yaw: startAngle[0],
       pitch: startAngle[1],
+      roll: startAngle[2] ?? 0,
       visible: false,
     };
     models.set(canvas, item);
@@ -198,7 +219,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
         canvas.dataset.color,
         item.yaw,
         item.pitch,
-        item.surface,
+        item.surface, undefined, 1, item.roll,
       );
     }
     resized.observe(canvas);
@@ -337,9 +358,9 @@ function filamentDetails(row) {
 }
 
 export function gallery(root, rows, mode, open) {
-  if (mode === "shelf") {
+  if (mode === "shelf" || mode === "wheel") {
     stopGallery();
-    cleanup = mountSpoolShelf(root, rows, open, filamentDetails);
+    cleanup = mountSpoolShelf(root, rows, open, filamentDetails, mode);
     return;
   }
   const flat = mode === "colors";
@@ -380,13 +401,7 @@ export function gallery(root, rows, mode, open) {
           (s) =>
             s.id === Number(card.querySelector("[data-open]").dataset.open),
         ),
-        item && {
-          pose: item.pose, source,
-          land(pose) {
-            [item.yaw, item.pitch] = pose;
-            item.pose = pose;
-          },
-        },
+        item && { pose: [...item.pose], source },
         event.detail > 0,
       );
     }

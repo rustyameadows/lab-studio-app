@@ -31,7 +31,9 @@ test("a reel returns to its slot after a full or interrupted opening", async () 
     ]);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
     const page = await browser.newPage({ viewport: { width: 1200, height: 820 } });
-    await page.addInitScript(() => localStorage.setItem("lab-studio.library-view", "shelf"));
+    await page.addInitScript(() => {
+      if (!localStorage.getItem("lab-studio.library-view")) localStorage.setItem("lab-studio.library-view", "shelf");
+    });
     await page.goto("http://127.0.0.1:" + port + "/#library");
     const reel = page.locator(".shelf-reel");
     await reel.hover();
@@ -77,6 +79,67 @@ test("a reel returns to its slot after a full or interrupted opening", async () 
       await page.locator("#dialog").waitFor({ state: "hidden" });
       assert.ok(await reel.evaluate(el => el === document.activeElement));
       assert.equal(await page.locator(".filament-lift, .filament-origin").count(), 0);
+    }
+
+    // Drag both models to distinct angles. The source must survive the round trip
+    // pixel-for-pixel until the shelf is free to close around it.
+    for (const mode of ["shelf", "wheel"]) {
+      await page.evaluate(mode => localStorage.setItem("lab-studio.library-view", mode), mode);
+      await page.reload();
+      const button = page.locator(".shelf-reel").first();
+      await button.hover();
+      const center = await button.boundingBox();
+      const x = center.x + center.width / 2, y = center.y + center.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 30, y + 16, { steps: 4 });
+      await page.mouse.up();
+      await button.click();
+      const dialog = page.locator("#dialog");
+      await dialog.waitFor();
+      await dialog.locator(".filament-lift").waitFor({ state: "detached" });
+      const source = page.locator(".filament-origin");
+      const clicked = await source.evaluate(c => c.toDataURL());
+      const preview = page.locator("#filament-stage canvas");
+      const original = await preview.evaluate(async c => (await import("/gallery.js")).paintedPose(c));
+      await preview.focus();
+      for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+      await page.waitForFunction(async yaw => {
+        const pose = (await import("/gallery.js")).paintedPose(document.querySelector("#filament-stage canvas"));
+        return Math.abs(pose[0] - yaw) > 0.8;
+      }, original[0]);
+      const result = await page.evaluate(async () => {
+        const dialog = document.querySelector("#dialog");
+        const source = document.querySelector(".filament-origin");
+        dialog.querySelector("#close").click();
+        const lift = dialog.querySelector(".filament-lift");
+        const anim = lift.getAnimations()[0];
+        anim.pause();
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const sample = async t => {
+          anim.currentTime = t;
+          await frame();
+          const c = document.createElement("canvas");
+          c.width = c.height = 64;
+          c.getContext("2d").drawImage(lift, 0, 0, 64, 64);
+          return c.toDataURL();
+        };
+        const start = await sample(0), middle = await sample(95);
+        const last = await sample(235);
+        const expected = document.createElement("canvas");
+        expected.width = lift.width;
+        expected.height = lift.height;
+        (await import("/models.js")).copyModel(source, expected);
+        const aligned = expected.toDataURL() === lift.toDataURL();
+        const pixels = source.toDataURL();
+        anim.finish();
+        return { moving: start !== middle && middle !== last, aligned, pixels };
+      });
+      assert.ok(result.moving, mode + " should turn as it travels");
+      assert.ok(result.aligned, mode + " must finish turning before landing");
+      assert.equal(result.pixels, clicked, mode + " must land at the clicked orientation");
+      await dialog.waitFor({ state: "hidden" });
+      await page.waitForFunction(() => !document.querySelector(".shelf-reel.is-active"));
     }
   } finally {
     await browser?.close();

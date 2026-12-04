@@ -1,6 +1,7 @@
 import { profileFor } from "./catalog-data.js";
 import { drawModel } from "./models.js";
 import { cachedReelMesh } from "./reels.js";
+import { layoutWheel, spreadWheel, wheelGroups } from "./spool-wheel.js";
 import { surface } from "./surfaces.js";
 import { esc, idLabel } from "./ui.js";
 
@@ -10,36 +11,56 @@ const turnTime = 250;
 const tau = 2 * Math.PI;
 const arc = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
-export function mountSpoolShelf(root, rows, open, describe) {
+export function mountSpoolShelf(root, rows, open, describe, mode = "shelf") {
+  const wheel = mode === "wheel";
   root.innerHTML = `<div class="spool-shelf">
     <span id="shelf-controls" class="sr-only">Drag or use arrow keys to rotate. Home resets the angle. Activate to view filament details.</span>
-    <div class="shelf-reels" role="group" aria-label="Spool shelf"></div></div>`;
-  const stage = root.querySelector(".shelf-reels");
-  stage.innerHTML = rows
-    .map((row) => {
+    <div class="${wheel ? "wheel-stage" : "shelf-reels"}" role="group" aria-label="${wheel ? "Spool color wheel" : "Spool shelf"}"></div></div>`;
+  const stage = root.querySelector("[role=group]");
+  const groups = wheel ? wheelGroups(rows) : [{ rows }];
+  const items = [];
+  for (const [g, group] of groups.entries()) {
+    const node = group.node = wheel ? document.createElement("div") : stage;
+    if (wheel) {
+      node.className = group.ring ? "wheel-ring" : "wheel-neutrals";
+      node.setAttribute("role", "group");
+      node.setAttribute("aria-label", group.ring ? "Chromatic spools" : "Neutral spools");
+      stage.append(node);
+    }
+    node.innerHTML = group.rows.map(row => {
       const detail = describe(row);
       return `<button type="button" class="shelf-reel" data-open="${row.id}" aria-label="${esc([row.name, detail, idLabel(row.id)].filter(Boolean).join(", "))}" aria-describedby="shelf-controls">
-      <canvas aria-hidden="true"></canvas>
-      <span class="shelf-caption" aria-hidden="true"><strong>${esc(row.name)}</strong><small>${esc(detail)}</small></span>
-    </button>`;
-    })
-    .join("");
-  const items = [...stage.children].map((button, index) => {
-    const row = rows[index],
-      profile = profileFor(row.profile_id);
-    return {
-      row,
-      button,
-      index,
-      canvas: button.querySelector("canvas"),
-      surface: surface(profile, row.diameter_mm, row.finish),
-      mesh: null,
-      ...rest,
-      turn: null,
-      dirty: true,
-      painted: 0,
-    };
-  });
+        <canvas aria-hidden="true"></canvas>
+        ${wheel ? "" : `<span class="shelf-caption" aria-hidden="true"><strong>${esc(row.name)}</strong><small>${esc(detail)}</small></span>`}
+      </button>`;
+    }).join("");
+    group.items = [...node.children].map((button, i) => {
+      const row = group.rows[i], profile = profileFor(row.profile_id);
+      const item = {
+        row, button, group, index: items.length, canvas: button.querySelector("canvas"),
+        surface: surface(profile, row.diameter_mm, row.finish),
+        mesh: null, ...rest, roll: 0, turn: null, dirty: true, painted: 0,
+      };
+      if (wheel) {
+        item.roll = group.ring ? i / group.rows.length * tau : 0;
+        item.yaw = -1.49;
+      }
+      item.rest = { yaw: item.yaw, pitch: item.pitch, roll: item.roll };
+      items.push(item);
+      return item;
+    });
+    if (wheel) {
+      const prev = groups[g - 1];
+      if (!group.ring && prev) group.label = prev.label;
+      else {
+        group.label = document.createElement("div");
+        group.label.className = "wheel-label";
+        group.label.setAttribute("aria-hidden", "true");
+        group.label.innerHTML = "<strong></strong><small></small>";
+        node.append(group.label);
+      }
+    }
+  }
   const byButton = new Map(items.map((item) => [item.button, item]));
   const hit = (target) => byButton.get(target.closest(".shelf-reel"));
   const visible = new Set();
@@ -58,7 +79,7 @@ export function mountSpoolShelf(root, rows, open, describe) {
     dragged = false,
     pointerType = "",
     orbiting = false;
-  let inspecting = false;
+  let inspecting = false, returningFocus = null;
 
   function queuePaint() {
     if (!inspecting && !frame && visible.size && !document.hidden)
@@ -79,12 +100,13 @@ export function mountSpoolShelf(root, rows, open, describe) {
         continue;
       }
       if (item.turn) {
-        const { start, pose, yawArc, pitchArc } = item.turn;
+        const { start, pose, yawArc, pitchArc, rollArc } = item.turn;
         const t = Math.max(0, Math.min(1, (now - start) / turnTime));
         // Start turning while the neighbors slide away, then settle into the gap.
         const remaining = 1 - t * t * (3 - 2 * t);
         item.yaw = pose.yaw - yawArc * remaining;
         item.pitch = pose.pitch - pitchArc * remaining;
+        item.roll = pose.roll - rollArc * remaining;
         if (t === 1) item.turn = null;
       } else if (spin) {
         item.yaw += (Math.min(100, now - item.painted) * tau) / 24000;
@@ -102,24 +124,28 @@ export function mountSpoolShelf(root, rows, open, describe) {
         item.row.color,
         item.yaw,
         item.pitch,
-        item.surface,
+        item.surface, undefined, 1, item.roll,
       );
+      item.lastPose = [item.yaw, item.pitch, item.roll];
       if (item.turn || spin) queuePaint();
     }
   }
   function turn(item, pose, animate) {
+    pose = { roll: 0, ...pose };
     item.turn = animate
       ? {
           pose,
           start: performance.now(),
           yawArc: arc(item.yaw, pose.yaw),
           pitchArc: arc(item.pitch, pose.pitch),
+          rollArc: arc(item.roll, pose.roll),
         }
       : null;
     if (!animate) Object.assign(item, pose);
     item.dirty = true;
   }
   function position(item) {
+    if (wheel) return spreadWheel(item, active);
     const column = item.index % columns;
     const sameRow =
       active &&
@@ -130,6 +156,7 @@ export function mountSpoolShelf(root, rows, open, describe) {
   }
   function positionRow(item) {
     if (!item) return;
+    if (wheel) return item.group.items.forEach(position);
     const first = item.index - (item.index % columns);
     items.slice(first, first + columns).forEach(position);
   }
@@ -140,16 +167,23 @@ export function mountSpoolShelf(root, rows, open, describe) {
     stage.classList.toggle("shelf-motion", animate);
     if (old) {
       old.button.classList.remove("is-active");
-      if (old !== item) turn(old, rest, animate);
+      if (old !== item) turn(old, old.rest, animate);
+      old.group.label?.classList.remove("visible");
     }
     active = item;
     interaction = via;
     orbiting = false;
     if (item) {
       item.button.classList.add("is-active");
+      const label = item.group.label;
+      if (label) {
+        label.firstElementChild.textContent = item.row.name;
+        label.lastElementChild.textContent = describe(item.row);
+        label.classList.add("visible");
+      }
       turn(item, presented, animate);
     }
-    positionRow(old);
+    if (!wheel || old?.group !== item?.group) positionRow(old);
     positionRow(item);
     queuePaint();
   }
@@ -161,15 +195,18 @@ export function mountSpoolShelf(root, rows, open, describe) {
     const transitions = stage.getAnimations({ subtree: true });
     transitions.forEach((animation) => animation.pause());
     item.turn = null;
+    if (item.lastPose) [item.yaw, item.pitch, item.roll] = item.lastPose;
     const dialog = document.querySelector("#dialog");
     function release() {
       dialog.removeEventListener("beforetoggle", onToggle);
       dialog.removeEventListener("close", onClose);
       inspecting = false;
       transitions.forEach((animation) => animation.play());
-      if (interaction === "hover" && !item.button.matches(":hover"))
-        reveal(null, "");
-      else queuePaint();
+      // Native close restores focus to the trigger. It must not reopen the slot.
+      returningFocus = item.button;
+      requestAnimationFrame(() => { returningFocus = null; });
+      reveal(null, "");
+      queuePaint();
     }
     function onToggle(event) {
       if (event.newState === "closed") release();
@@ -182,18 +219,23 @@ export function mountSpoolShelf(root, rows, open, describe) {
     open(
       item.row,
       {
-        pose: [item.yaw, item.pitch],
+        pose: item.lastPose || [item.yaw, item.pitch, item.roll],
         source: item.painted ? item.canvas : null,
-        land(pose) {
-          [item.yaw, item.pitch] = pose;
-          item.dirty = true;
-        },
       },
       pointer,
     );
   }
 
   function layout() {
+    if (wheel) {
+      layoutWheel(groups);
+      for (const item of items) {
+        position(item);
+        item.dirty = true;
+      }
+      queuePaint();
+      return;
+    }
     const width = stage.clientWidth,
       height = items[0].button.offsetHeight;
     if (!width || !height) return;
@@ -214,6 +256,7 @@ export function mountSpoolShelf(root, rows, open, describe) {
   }
   const resize = new ResizeObserver(layout);
   resize.observe(stage);
+  if (wheel) resize.observe(groups[0].node);
   layout();
   const observer = new IntersectionObserver(
     (entries) => {
@@ -308,7 +351,7 @@ export function mountSpoolShelf(root, rows, open, describe) {
     inspect(item, event.detail > 0);
   });
   listen(stage, "focusin", (event) => {
-    if (event.target.matches(":focus-visible"))
+    if (event.target !== returningFocus && event.target.matches(":focus-visible"))
       reveal(hit(event.target), "keyboard");
   });
   listen(stage, "focusout", (event) => {
