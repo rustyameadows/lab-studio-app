@@ -1,0 +1,183 @@
+"""Studio records and optimistic concurrency, shared by the local API clients."""
+
+import base64
+import binascii
+import colorsys
+import json
+import os
+import re
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+KINDS = ("filaments", "devices", "preferences")
+FIELDS = {
+    "filaments": ("name", "material", "brand", "finish", "color", "location", "code", "url", "notes"),
+    "devices": ("name", "model", "location", "notes"),
+    "preferences": ("name", "category", "material", "printer", "notes"),
+}
+CATEGORIES = ("Slicer", "Supports", "Material", "Other")
+
+
+class Missing(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+def default_database():
+    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return base / "lab-studio-app" / "studio.sqlite3"
+
+
+def color_family(color):
+    r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    if l < .08:
+        return "black"
+    if l > .94:
+        return "white"
+    if s < .13:
+        return "gray grey silver"
+    hue = h * 360
+    if hue < 42 and l < .36 and hue > 8:
+        return "brown"
+    if (hue < 20 or hue > 310) and l > .68:
+        return "pink"
+    for limit, family in [(15,"red"), (45,"orange"), (68,"yellow"), (160,"green"),
+                          (190,"teal cyan"), (258,"blue"), (300,"purple"), (345,"pink")]:
+        if hue < limit:
+            return family
+    return "red"
+
+
+def matches(row, query, material=""):
+    if material and row.get("material", "").casefold() != material.casefold():
+        return False
+    words = [str(row.get(key, "")) for key in
+             ("name","material","brand","finish","location","code","color","model","category","printer","notes")]
+    if "color" in row:
+        words.append(color_family(row["color"]))
+    haystack = " ".join(words).casefold()
+    return all(token in haystack for token in query.casefold().split())
+
+
+def validate(kind, data):
+    if kind not in KINDS or not isinstance(data, dict):
+        raise ValueError("Expected a studio record.")
+    row = {}
+    for field in FIELDS[kind]:
+        value = data.get(field, "")
+        limit = 2000 if field in ("notes", "url") else 120
+        if not isinstance(value, str) or len(value) > limit:
+            raise ValueError(f"Check the {field} field (maximum {limit} characters).")
+        row[field] = value.strip()
+    required = {"filaments": ("name","material"), "devices": ("name","model"),
+                "preferences": ("name","notes","category")}[kind]
+    for field in required:
+        if not row[field]:
+            raise ValueError(f"Enter a {field}.")
+    if kind == "preferences" and row["category"] not in CATEGORIES:
+        raise ValueError("Choose a preference category.")
+    if kind == "devices":
+        row["brand"] = "Bambu Lab"
+    if kind == "filaments":
+        row["color"] = row["color"] or "#888888"
+        if not re.fullmatch(r"#[a-fA-F0-9]{6}", row["color"]):
+            raise ValueError("Choose a valid display color.")
+        if row["url"]:
+            parts = urlsplit(row["url"])
+            if parts.scheme not in ("https","http") or not parts.hostname or parts.username or parts.password:
+                raise ValueError("Enter a product URL beginning with https:// or http://.")
+        grams = data.get("grams")
+        if grams is not None and (type(grams) is not int or not 0 <= grams <= 100000):
+            raise ValueError("Remaining grams must be a whole number from 0 to 100000.")
+        row["grams"] = grams
+        row["swatched"] = data.get("swatched", False)
+        if type(row["swatched"]) is not bool:
+            raise ValueError("Choose a valid swatch status.")
+    return row
+
+
+def decode_photo(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.startswith("data:image/jpeg;base64,"):
+        raise ValueError("Use a JPEG label photo.")
+    try:
+        photo = base64.b64decode(value.split(",", 1)[1], validate=True)
+    except (ValueError, binascii.Error):
+        raise ValueError("Invalid photo data.") from None
+    if not photo.startswith(b"\xff\xd8\xff") or not photo.endswith(b"\xff\xd9") or len(photo) > 900_000:
+        raise ValueError("Use a JPEG smaller than 900 KB.")
+    return photo
+
+
+class Store:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(self.connect()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""CREATE TABLE IF NOT EXISTS records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, version INTEGER NOT NULL,
+                updated TEXT NOT NULL, body TEXT NOT NULL, photo BLOB)""")
+
+    def connect(self):
+        conn = sqlite3.connect(self.path, timeout=8)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def list(self, kind, query="", material=""):
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT id, version, updated, body, photo IS NOT NULL AS has_photo
+                                FROM records WHERE kind=? ORDER BY id""", (kind,))
+            result = [dict(json.loads(r["body"]), id=r["id"], version=r["version"],
+                           updated=r["updated"], has_photo=bool(r["has_photo"])) for r in rows]
+        return [row for row in result if matches(row, query, material)]
+
+    def photo(self, item):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT photo FROM records WHERE kind='filaments' AND id=?", (item,)).fetchone()
+            if row is None or row[0] is None:
+                raise Missing()
+            return row[0]
+
+    def save(self, kind, data, item=None):
+        row = validate(kind, data)
+        body = json.dumps(row, ensure_ascii=False)
+        photo = decode_photo(data.get("photo")) if kind == "filaments" else None
+        updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with closing(self.connect()) as db, db:
+            if item is None:
+                cursor = db.execute("INSERT INTO records(kind,version,updated,body,photo) VALUES(?,1,?,?,?)",
+                                    (kind, updated, body, photo))
+                item, version = cursor.lastrowid, 1
+            else:
+                version = data.get("version")
+                if type(version) is not int:
+                    raise ValueError("The record revision is required.")
+                cursor = db.execute("""UPDATE records SET body=?,updated=?,version=version+1,
+                    photo=CASE WHEN ? THEN ? ELSE photo END WHERE kind=? AND id=? AND version=?""",
+                    (body, updated, "photo" in data, photo, kind, item, version))
+                self.check_change(db, cursor, kind, item)
+                version += 1
+            has_photo = db.execute("SELECT photo IS NOT NULL FROM records WHERE id=?", (item,)).fetchone()[0]
+        return dict(row, id=item, version=version, updated=updated, has_photo=bool(has_photo))
+
+    @staticmethod
+    def check_change(db, cursor, kind, item):
+        if cursor.rowcount:
+            return
+        if not db.execute("SELECT 1 FROM records WHERE kind=? AND id=?", (kind,item)).fetchone():
+            raise Missing()
+        raise Conflict()
+
+    def remove(self, kind, item, version):
+        with closing(self.connect()) as db, db:
+            cursor = db.execute("DELETE FROM records WHERE kind=? AND id=? AND version=?", (kind,item,version))
+            self.check_change(db, cursor, kind, item)
