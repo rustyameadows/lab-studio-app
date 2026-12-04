@@ -1,5 +1,5 @@
 import { api, esc, icon, idLabel } from "./ui.js";
-import { drawModel, modelScale, swatchMesh } from "./models.js";
+import { copyModel, drawModel, swatchMesh } from "./models.js";
 
 import { materialFor, profileFor } from "./catalog-data.js";
 import { cachedReelMesh } from "./reels.js";
@@ -62,7 +62,10 @@ export function stopGallery() {
   cleanup = null;
 }
 
-const drawnPoses = new WeakMap();
+const paintedModels = new WeakMap();
+export function paintedPose(canvas) {
+  return paintedModels.get(canvas)?.pose;
+}
 export function mountModels(root, mode, rows = [], opening, entrance) {
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   const models = new Map(),
@@ -120,7 +123,8 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
           item.pitch,
           item.surface,
         );
-        drawnPoses.set(target, [item.yaw, item.pitch]);
+        item.pose = [item.yaw, item.pitch];
+        paintedModels.set(target, item);
       }
     }
     dirty.clear();
@@ -183,20 +187,9 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
       const dpr = Math.min(devicePixelRatio || 1, 2);
       canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
       canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-      const zoom =
-        modelScale(canvas.width, canvas.height) /
-        modelScale(source.width, source.height);
-      const w = zoom * source.width,
-        h = zoom * source.height;
-      canvas
-        .getContext("2d")
-        .drawImage(
-          source,
-          (canvas.width - w) / 2,
-          (canvas.height - h) / 2,
-          w,
-          h,
-        );
+      copyModel(source, canvas);
+      item.pose = startAngle;
+      paintedModels.set(canvas, item);
     } else if (root.closest("dialog[open]") && mode === "spools") {
       item.data = geometry(mode, row.id, row, profile);
       drawModel(
@@ -381,13 +374,19 @@ export function gallery(root, rows, mode, open) {
     const card = event.target.closest(".gallery-card");
     if (card) {
       const source = card.querySelector("canvas");
-      const pose = drawnPoses.get(source);
+      const item = paintedModels.get(source);
       open(
         rows.find(
           (s) =>
             s.id === Number(card.querySelector("[data-open]").dataset.open),
         ),
-        pose && { pose, source },
+        item && {
+          pose: item.pose, source,
+          land(pose) {
+            [item.yaw, item.pitch] = pose;
+            item.pose = pose;
+          },
+        },
         event.detail > 0,
       );
     }

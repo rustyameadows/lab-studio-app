@@ -1,6 +1,6 @@
 import { diameterLabel, materialFor, profileFor } from "./catalog-data.js";
 import { canvasFor, mountModels } from "./gallery.js";
-import { modelScale } from "./models.js";
+import { filamentMotion } from "./filament-motion.js";
 import { fileImage, photoCanvas } from "./photos.js";
 import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
 
@@ -10,69 +10,12 @@ function fact(label, value) {
   return value ? `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>` : "";
 }
 
-// Carry the painted reel above the sheet so it can cross the dialog's edges.
-function liftPreview(dialog, source, target) {
-  const from = source.getBoundingClientRect();
-  const to = target.getBoundingClientRect();
-  if (
-    !from.width || !from.height || !to.width || !to.height ||
-    from.bottom <= 0 || from.top >= innerHeight
-  ) return;
-
-  const panel = dialog.getBoundingClientRect();
-  const dx = from.left + from.width / 2 - to.left - to.width / 2;
-  const dy = from.top + from.height / 2 - to.top - to.height / 2;
-  const scale =
-    modelScale(to.width, to.height) / modelScale(from.width, from.height);
-  const reel = document.createElement("canvas");
-  reel.className = "filament-lift";
-  reel.setAttribute("aria-hidden", "true");
-  reel.width = source.width;
-  reel.height = source.height;
-  reel.getContext("2d").drawImage(source, 0, 0);
-  Object.assign(reel.style, {
-    left: (to.left - panel.left + (to.width - from.width) / 2) + "px",
-    top: (to.top - panel.top + (to.height - from.height) / 2) + "px",
-    width: from.width + "px",
-    height: from.height + "px",
-  });
-  dialog.append(reel);
-  source.classList.add("filament-origin");
-  target.classList.add("filament-landing");
-  const motion = reel.animate(
-    [
-      { transform: `translate(${dx}px, ${dy}px) scale(1)` },
-      { transform: `translate(0, 0) scale(${scale})` },
-    ],
-    { duration: 360, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-  );
-  const events = new AbortController();
-  function settle() {
-    if (events.signal.aborted) return;
-    events.abort();
-    reel.remove();
-    target.classList.remove("filament-landing");
-    motion.cancel();
-  }
-  motion.finished.then(settle, settle);
-  // Let a second action take over immediately, including a resize or scrolling the sheet.
-  for (const name of ["pointerdown", "keydown", "wheel"]) {
-    dialog.addEventListener(name, settle, {
-      capture: true, passive: true, signal: events.signal,
-    });
-  }
-  window.addEventListener("resize", settle, { signal: events.signal });
-  reducedMotion.addEventListener("change", settle, { signal: events.signal });
-  return { motion, settle };
-}
-
 export function showFilament(
   row,
   initialPreview,
   edit,
   selectForBench,
-  opening,
-  animate = false,
+  { opening, animate = false, motion } = {},
 ) {
   const line = materialFor(row.material_id);
   const profile = profileFor(row.profile_id);
@@ -82,6 +25,7 @@ export function showFilament(
   const dialog = q("#dialog");
   const root = q("#dialog-content");
   const entrance = animate && !dialog.open && !reducedMotion.matches;
+  motion ??= filamentMotion(dialog, opening, initialPreview, animate);
   dialog.classList.toggle("filament-enter", entrance);
   dialog.classList.toggle("filament-sheet-only", entrance && !opening?.source);
   modal(
@@ -121,7 +65,6 @@ export function showFilament(
   );
   root.scrollTop = 0;
   let unmount,
-    lift,
     currentPreview = initialPreview;
   function releaseSheetHeight() {
     root.style.removeProperty("--filament-sheet-height");
@@ -129,7 +72,7 @@ export function showFilament(
   }
   function dispose() {
     releaseSheetHeight();
-    lift?.settle();
+    motion.settle();
     opening?.source?.classList.remove("filament-origin");
     unmount?.();
     unmount = null;
@@ -145,18 +88,17 @@ export function showFilament(
   }
   dialog.addEventListener("beforetoggle", onToggle);
   dialog.addEventListener("close", onClose);
-  const back = () => showFilament(row, currentPreview, edit, selectForBench);
+  const back = () => showFilament(row, currentPreview, edit, selectForBench, { motion });
   q("#edit-filament").onclick = () => {
     dispose();
-    edit();
+    edit(motion.dismiss);
     q("#record-form input[name=name]")?.focus({ preventScroll: true });
   };
   q("#filament-bench").onclick = selectForBench;
   const stage = q("#filament-stage");
   const modes = root.querySelectorAll("[data-preview]");
   function preview(mode, from) {
-    lift?.settle();
-    lift = null;
+    motion.settle();
     unmount?.();
     unmount = null;
     currentPreview = mode;
@@ -171,9 +113,8 @@ export function showFilament(
         row.color,
         row.name + " " + views[mode].toLowerCase(),
       );
-      if (entrance && from?.source)
-        lift = liftPreview(dialog, from.source, stage.querySelector("canvas"));
-      unmount = mountModels(stage, mode, [row], from, lift?.motion);
+      const lift = entrance && from?.source && motion.enter(stage.querySelector("canvas"));
+      unmount = mountModels(stage, mode, [row], from, lift);
     }
   }
   modes.forEach((b) => (b.onclick = () => preview(b.dataset.preview)));

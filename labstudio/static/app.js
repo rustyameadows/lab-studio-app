@@ -48,23 +48,22 @@ let view,
   ready = false,
   refreshNumber = 0;
 let libraryReturn;
-const openEditor = (kind, row) =>
+const openEditor = (kind, row, dismiss) =>
   editRecord(kind, row, state, async () => {
     if (view === "library" && row?.id)
       libraryReturn = { id: row.id, y: window.scrollY };
     await refresh();
     render();
-  });
+  }, dismiss);
 function openFilament(row, opening, animate = false) {
   showFilament(
     row,
     state.display === "swatches" ? "swatches" : "spools",
-    () => openEditor("filaments", row),
+    (dismiss) => openEditor("filaments", row, dismiss),
     () => {
       state.selected = row.id;
     },
-    opening,
-    animate,
+    { opening, animate },
   );
 }
 q("#navigation").innerHTML = Object.entries(views)

@@ -147,7 +147,7 @@ function filamentForm(row, state) {
     "> Physical swatch printed</label>"
   );
 }
-export function editRecord(kind, row = {}, state, updated) {
+export function editRecord(kind, row = {}, state, updated, dismiss) {
   const title = titles[kind];
   let content;
   if (kind === "filaments") content = filamentForm(row, state);
@@ -356,7 +356,8 @@ export function editRecord(kind, row = {}, state, updated) {
         row.id ? "PUT" : "POST",
         data,
       );
-      dialog.close();
+      if (dismiss) await dismiss();
+      else dialog.close();
       await updated();
       notice("Saved " + title + ".");
     } catch (err) {

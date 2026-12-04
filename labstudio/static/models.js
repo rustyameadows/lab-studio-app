@@ -330,6 +330,15 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
 export const modelScale = (width, height) =>
   Math.min(width * 0.39, height * 0.405);
 
+export function copyModel(source, target) {
+  const scale = modelScale(target.width, target.height) / modelScale(source.width, source.height);
+  const width = source.width * scale;
+  const height = source.height * scale;
+  const ctx = target.getContext("2d");
+  ctx.clearRect(0, 0, target.width, target.height);
+  ctx.drawImage(source, (target.width - width) / 2, (target.height - height) / 2, width, height);
+}
+
 let accelerated;
 export function drawModel(
   canvas,

@@ -1727,6 +1727,13 @@ carrier-preview img {
   @keyframes filament-sheet-appear {
     from { opacity: 0; transform: scale(0.96); }
   }
+  #dialog.filament-returning::backdrop {
+    animation: filament-backdrop-out var(--filament-exit-time) ease-out both;
+  }
+  @keyframes filament-backdrop-out {
+    from { opacity: var(--filament-backdrop-opacity); }
+    to { opacity: 0; }
+  }
 }
 .filament-lift {
   position: absolute;

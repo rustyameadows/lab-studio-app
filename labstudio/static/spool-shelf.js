@@ -162,22 +162,32 @@ export function mountSpoolShelf(root, rows, open, describe) {
     transitions.forEach((animation) => animation.pause());
     item.turn = null;
     const dialog = document.querySelector("#dialog");
-    dialog.addEventListener(
-      "close",
-      () => {
-        inspecting = false;
-        transitions.forEach((animation) => animation.play());
-        if (interaction === "hover" && !item.button.matches(":hover"))
-          reveal(null, "");
-        else queuePaint();
-      },
-      { once: true, signal: events.signal },
-    );
+    function release() {
+      dialog.removeEventListener("beforetoggle", onToggle);
+      dialog.removeEventListener("close", onClose);
+      inspecting = false;
+      transitions.forEach((animation) => animation.play());
+      if (interaction === "hover" && !item.button.matches(":hover"))
+        reveal(null, "");
+      else queuePaint();
+    }
+    function onToggle(event) {
+      if (event.newState === "closed") release();
+    }
+    function onClose() {
+      if (!dialog.open) release();
+    }
+    listen(dialog, "beforetoggle", onToggle);
+    listen(dialog, "close", onClose);
     open(
       item.row,
       {
         pose: [item.yaw, item.pitch],
         source: item.painted ? item.canvas : null,
+        land(pose) {
+          [item.yaw, item.pitch] = pose;
+          item.dirty = true;
+        },
       },
       pointer,
     );
