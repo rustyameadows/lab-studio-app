@@ -1690,7 +1690,17 @@ carrier-preview img {
 }
 #dialog:has(.filament-detail) {
   width: min(960px, 94vw);
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+#dialog:has(.filament-detail) #dialog-content {
+  max-height: min(90vh, var(--filament-sheet-height, 90vh));
+  overflow: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
+  background: var(--paper);
+  border: 1px solid var(--ink);
 }
 #dialog:has(.filament-detail) .dialog-head h2 {
   min-width: 0;
@@ -1701,13 +1711,30 @@ carrier-preview img {
   flex-shrink: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .filament-enter[open], .filament-enter[open]::backdrop {
-    animation: filament-appear 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  .filament-enter[open] #dialog-content {
+    animation: filament-appear 240ms cubic-bezier(0.23, 1, 0.32, 1) 70ms backwards;
+  }
+  .filament-enter[open]::backdrop {
+    animation: filament-appear 240ms cubic-bezier(0.23, 1, 0.32, 1) 40ms backwards;
+  }
+  .filament-sheet-only[open] #dialog-content {
+    animation: filament-sheet-appear 220ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   @keyframes filament-appear {
     from { opacity: 0; }
     to { opacity: 1; }
   }
+  @keyframes filament-sheet-appear {
+    from { opacity: 0; transform: scale(0.96); }
+  }
+}
+.filament-lift {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+}
+body:has(#dialog[open]) .filament-origin, .filament-landing {
+  opacity: 0;
 }
 .filament-overview {
   display: grid;
@@ -1727,7 +1754,7 @@ carrier-preview img {
   font-variant-numeric: tabular-nums;
 }
 #filament-stage {
-  height: clamp(275px, 32vw, 372px);
+  height: clamp(275px, min(32vw, 52vh), 424px);
   aspect-ratio: auto;
 }
 #filament-stage canvas {

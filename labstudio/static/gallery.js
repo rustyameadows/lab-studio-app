@@ -63,18 +63,12 @@ export function stopGallery() {
 }
 
 const drawnPoses = new WeakMap();
-export function mountModels(root, mode, rows = [], opening) {
+export function mountModels(root, mode, rows = [], opening, entrance) {
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   const models = new Map(),
     startAngle =
       opening?.pose || (mode === "spools" ? [-0.68, -0.28] : [-0.32, -0.49]);
   let frame = 0;
-  const entrance =
-    opening?.source &&
-    root
-      .closest(".filament-enter")
-      ?.getAnimations()
-      .find((animation) => animation.animationName === "filament-appear");
   let showingSnapshot = Boolean(entrance);
   if (entrance)
     entrance.finished
