@@ -1,0 +1,2 @@
+# Optional agent bridge. The host and desktop window do not import this SDK.
+mcp==1.30.0
