@@ -1,6 +1,12 @@
 import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
 
-import { catalog, materialFor } from "./catalog-data.js";
+import {
+  catalog,
+  materialFor,
+  packageLabel,
+  profileFor,
+  variantsByCode,
+} from "./catalog-data.js";
 import { packageOptions } from "./catalog-view.js";
 
 const titles = {
@@ -92,9 +98,13 @@ function filamentForm(row, state) {
     esc(row.diameter_mm) +
     '"></label>' +
     field("color", "Display color", row.color || "#888888", { type: "color" }) +
-    field("grams", "Remaining (g)", row.grams, { type: "number" }) +
-    field("location", "Shelf or bin", row.location, { wide: true }) +
     "</div>" +
+    '<details class="intake"' +
+    (row.grams != null || row.location ? " open" : "") +
+    '><summary>Inventory details</summary><div class="form-grid">' +
+    field("location", "Shelf or bin", row.location) +
+    field("grams", "Remaining (g)", row.grams, { type: "number" }) +
+    "</div></details>" +
     list("materials", [
       "PLA",
       "PETG",
@@ -104,7 +114,14 @@ function filamentForm(row, state) {
       "PA",
       ...state.filaments.map((r) => r.material),
     ]) +
-    list("strand-sizes", [1.75, 2.85]) +
+    list(
+      "strand-sizes",
+      [
+        ...new Set(
+          catalog.materials.flatMap((m) => m.options.map((o) => o.diameter_mm)),
+        ),
+      ].sort((a, b) => a - b),
+    ) +
     list("brands", [
       ...catalog.profiles.map((p) => p.maker).filter((m) => m !== "Other"),
       ...state.filaments.map((r) => r.brand),
@@ -222,9 +239,8 @@ export function editRecord(kind, row = {}, state, updated) {
       fields.brand.value = line.maker;
       fields.material.value = line.material;
       fields.finish.value = line.finish;
-      if (!fields.profile_id.value)
-        fields.profile_id.value = line.options[0].profile_id;
-      if (!fields.diameter_mm.value)
+      const diameters = new Set(line.options.map((o) => o.diameter_mm));
+      if (!fields.diameter_mm.value && diameters.size === 1)
         fields.diameter_mm.value = line.options[0].diameter_mm;
     };
   }
@@ -323,6 +339,28 @@ function setupPhoto(form, row, state) {
         ((code && code === r.code) || (url && url === r.url)),
     );
     match.replaceChildren();
+    for (const draft of variantsByCode(code)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "text-action";
+      button.textContent = [
+        draft.brand,
+        materialFor(draft.material_id).name,
+        draft.name,
+        draft.diameter_mm + " mm",
+        draft.profile_id ? packageLabel(profileFor(draft.profile_id)) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      button.onclick = () => {
+        for (const [key, value] of Object.entries(draft))
+          form.elements[key].value = value;
+        hint.textContent =
+          "Catalog details copied. Review the label before saving.";
+        match.replaceChildren();
+      };
+      match.append(button);
+    }
     if (!found) return;
     const button = document.createElement("button");
     button.type = "button";
@@ -346,7 +384,7 @@ function setupPhoto(form, row, state) {
       form.elements.diameter_mm.value = found.diameter_mm ?? "";
       form.elements.material_id.value = found.material_id || "";
       hint.textContent =
-        "Product details copied. Check this spool’s weight and location.";
+        "Product details copied. Review the label before saving.";
     };
     match.append(button);
   }

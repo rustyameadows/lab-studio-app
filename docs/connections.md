@@ -45,4 +45,6 @@ Ask “Which Polymaker packages in the catalog come in 2.85 mm?” The `find_spo
 
 The bridge uses the [official Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk) over stdio. A distributable plugin and automatic discovery are on the roadmap.
 
-Use `find_catalog_materials` for questions such as “Which Panchroma Matte PLA colors are listed as refills?” The results include the named options for each package and diameter, display hex values, and manufacturer references.
+Use `find_catalog_materials` to identify a label before checking ownership. For example, `{"query":"Bambu 56501 2.85mm"}` returns TPU 75A in Grass Green with its manufacturer reference and published nozzle and bed ranges. You can also ask “Which Panchroma Matte colors are listed as refills?” Use `offset` and `limit` to page through broader matches. Results include named colors, their display-color provenance and product codes where known. A `family_reference` groups manufacturer chart colors and diameters when their exact pairings are unconfirmed. Product-specific settings can also appear on a matched source.
+
+Use `find_filaments` for “Which of those do I own?” and `find_print_preferences` for settings the owner has recorded. A catalog lookup works with an empty studio. It makes no changes to ownership, quantities or printer settings.

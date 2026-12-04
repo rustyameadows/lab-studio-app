@@ -147,7 +147,7 @@ export function reelMesh(profile, diameter, remaining = null) {
   const strand =
     (2 * (diameter || profile.diameters_mm[0] || 1.75)) / dim.outer;
   const card = app.face.endsWith("card"),
-    mounted = profile.format === "spool";
+    mounted = profile.format === "spool" || profile.format === "unspecified";
   const wall = mounted ? (card ? 0.025 : 0.03) : 0,
     coilZ = half - wall - (mounted ? 0.013 : 0);
   const fill =

@@ -5,7 +5,7 @@ A personal studio should be able to answer “What green PETG do I actually own,
 ## First session
 
 1. Register a Bambu Lab printer by nickname, model and location.
-2. Catalog a spool. Record its color name and material, then add the brand, finish, color chip, location, remaining grams and any product identifier or link available. A label photo helps with transcription. Confirm the entry before saving it.
+2. Identify the filament by maker, product line, shade, strand diameter or label code. Save it to the library when the label matches. Location and remaining grams are optional inventory details. A label photo helps with transcription. Confirm the entry before saving it.
 3. Find owned spools by material or by words such as “olive”, “matte” or a shelf name. A screen color is a memory aid. The physical swatch is the reference.
 4. Build a palette of two or more owned spools. Save a color pairing, a material pairing or both. Name the roles, relative parts and what you like about the combination.
 5. Save a printing preference in the user's own words, such as a slicer preset for PETG or a support interface preference. Give it a scope and revise it as experience accumulates.
@@ -14,7 +14,7 @@ A personal studio should be able to answer “What green PETG do I actually own,
 
 ## Product boundaries for the first cut
 
-Each entry is one owned spool. Two spools can share a product code and still have different remaining weights or locations. An empty studio begins with zero owned items. Entering inventory, recording preferences and downloading geometry must all work offline.
+The manufacturer catalog describes filament products and their published print settings. A library entry records one owned spool. Two spools can share a product code and still have different remaining weights or locations. An empty studio begins with zero owned items. Entering inventory, recording preferences and downloading geometry must all work offline.
 
 Start with a manually maintained Bambu Lab device list. A registry is useful before discovery, telemetry, AMS synchronization or sending jobs. Paper printers, cutting machines and CNC devices follow the same studio concept once 3D printing works well.
 

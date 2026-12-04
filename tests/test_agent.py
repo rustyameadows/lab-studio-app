@@ -78,6 +78,21 @@ class AgentTest(unittest.TestCase):
                             {"query": "polymaker 2.85"},
                             "published_mm",
                         ),
+                        (
+                            "find_catalog_materials",
+                            {"query": "Bambu 56501 2.85mm"},
+                            "Grass Green",
+                        ),
+                        (
+                            "find_catalog_materials",
+                            {"query": "HATCHBOX 3.00mm black"},
+                            "3.0",
+                        ),
+                        (
+                            "find_catalog_materials",
+                            {"query": "SUNLU PLA 3.00mm olive green"},
+                            "line_specification",
+                        ),
                         ("find_palettes", {"query": "green shell"}, "Olive and oat"),
                         (
                             "find_print_preferences",

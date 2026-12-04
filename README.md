@@ -23,7 +23,7 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 ## A first session
 
 1. Open **Devices** and register a Bambu Lab printer by nickname, model and location. Device entries are maintained by hand.
-2. In **Filament library**, add a spool with its color name and material. Include its location, remaining grams, brand, product URL or code. Attach a label photo or use the camera. The app reads a barcode with the browser’s BarcodeDetector or, when installed on the Linux host, GStreamer’s offline zbar plugin. A matching product code or URL lets you reuse a known spool’s details. New products are entered by hand.
+2. In **Filament library**, add a spool with its color name and material. Brand, product URL and code help identify it. Open **Inventory details** if you want to record its location or remaining grams. Attach a label photo or use the camera. The app reads a barcode with the browser’s BarcodeDetector or, when installed on the Linux host, GStreamer’s offline zbar plugin. An exact catalog code suggests matching variants. A matching code or URL can also reuse an owned spool’s details. You can enter an unfamiliar label by hand.
    Switch between **Spools**, **Swatches**, **Colors** and **List**. Drag a lit model or focus it and use the arrow keys to rotate. Home resets its orientation.
 3. In **Palettes**, pair two or more spools by color, material or both. Give them roles, relative parts and notes. Each palette stays linked to the spools on your shelf.
 4. Use **Print preferences** to keep slicer or support notes for a particular material, printer or the whole studio.
@@ -32,11 +32,11 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 
 ## Filament catalog
 
-In **Filament library**, open the [Filament catalog](http://127.0.0.1:8765/#library/catalog). Each card represents a manufacturer's material line. Pick a mounted spool or refill where offered. Hover to turn the model, drag to inspect it, or open its name to choose a strand diameter and named color. **Shuffle colors** picks new previews from the listed options. Manufacturer hex values and approximate display colors are labeled in the inspector. The offline selection covers documented variants, including older packaging, and does not track retail stock.
+In **Filament library**, open the [Filament catalog](http://127.0.0.1:8765/#library/catalog). Search by maker, material line, shade or label code and filter by strand diameter. Each card represents one product line. Open it to inspect its colors, mounted spool or refill options, manufacturer links and published print settings. **Shuffle colors** picks fresh previews from the listed choices.
 
-Switch to **Specifications** to compare package dimensions. **Use for new filament** copies the selected product, color, diameter and package into an inventory draft. If you mount a refill on another reel, edit its **Physical package** independently.
+**Use for new filament** opens a draft with the selected identity. The material becomes part of your library when you save it. Remaining grams and shelf location are optional inventory fields. You can edit the physical package independently if you mount a refill on another reel.
 
-The [offline manifest](labstudio/spool-catalog.json) covers selected retail reels and refills from eight manufacturers, plus a generic reel and a loose sample coil. Each branded entry links to manufacturer references. Published dimensions and visual estimates are recorded separately. Face patterns and label layouts are modeled from references and can vary by production run. The windings use the selected strand diameter, and the roll shrinks as you record remaining grams on a package of known capacity. Other clients can read the same JSON at `GET /api/v1/filament-catalog`.
+The [manufacturer audit](docs/filament-catalog.md) describes the eight makers, the sizes and colors covered, and how to interpret the settings and previews. Drag the model to rotate it. Open **Specifications** to compare published and estimated package measurements. Clients can read the [offline manifest](labstudio/spool-catalog.json) at `GET /api/v1/filament-catalog`.
 
 ## Files and print dimensions
 

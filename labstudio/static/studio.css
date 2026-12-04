@@ -1307,3 +1307,15 @@ a.secondary:hover {
 .catalog-parent:hover {
   text-decoration: underline;
 }
+
+#catalog-identity {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#catalog-identity p {
+  margin: 8px 0;
+}
+#catalog-identity a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
