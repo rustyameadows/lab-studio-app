@@ -67,7 +67,7 @@ export function stopGallery() {
 }
 
 export function mountModels(root, mode, rows = []) {
-  const byId = new Map(rows.map((row) => [row.id, row]));
+  const byId = new Map(rows.map((row) => [String(row.id), row]));
   const models = new Map(),
     startAngle = mode === "spools" ? [-0.68, -0.28] : [-0.32, -0.49];
   let frame = 0;
@@ -102,11 +102,14 @@ export function mountModels(root, mode, rows = []) {
           item = models.get(canvas);
         if (!item) return;
         item.visible = entry.isIntersecting;
-        if (!item.visible) return;
+        if (!item.visible) {
+          item.data = null;
+          return;
+        }
         try {
           item.data ??= await geometry(
             mode,
-            Number(canvas.dataset.id),
+            item.row.id,
             item.row,
             item.profile,
           );
@@ -123,7 +126,7 @@ export function mountModels(root, mode, rows = []) {
     { rootMargin: "120px" },
   );
   for (const canvas of root.querySelectorAll("canvas")) {
-    const row = byId.get(Number(canvas.dataset.id)) || {};
+    const row = byId.get(canvas.dataset.id) || {};
     const profile = profileFor(row.profile_id);
     const item = {
       row,
@@ -188,13 +191,17 @@ export function mountModels(root, mode, rows = []) {
 export function canvasFor(id, color, name) {
   return (
     '<canvas tabindex="0" data-id="' +
-    id +
+    esc(id) +
     '" data-color="' +
     esc(color) +
     '" aria-label="' +
     esc(name) +
     '. Drag or use arrow keys to rotate. Home resets the view."></canvas>'
   );
+}
+export function mountGallery(root, mode, rows) {
+  stopGallery();
+  cleanup = mountModels(root, mode, rows);
 }
 export function emptyPreview(root, mode, add) {
   const noun = mode === "spools" ? "spool" : "swatch";
@@ -207,7 +214,7 @@ export function emptyPreview(root, mode, add) {
     noun +
     " · Drag to rotate</figcaption></figure></div>";
   root.querySelector("#empty-action").onclick = add;
-  cleanup = mountModels(root, mode);
+  mountGallery(root, mode);
 }
 export function gallery(root, rows, mode, open) {
   const flat = mode === "colors";
@@ -240,7 +247,9 @@ export function gallery(root, rows, mode, open) {
             [
               s.material,
               s.diameter_mm ? s.diameter_mm + " mm" : "",
-              s.profile_id && s.brand && s.brand !== profileFor(s.profile_id).maker
+              s.profile_id &&
+              s.brand &&
+              s.brand !== profileFor(s.profile_id).maker
                 ? s.brand
                 : "",
               s.profile_id
@@ -265,5 +274,5 @@ export function gallery(root, rows, mode, open) {
         (el.onclick = () =>
           open(rows.find((s) => s.id === Number(el.dataset.open)))),
     );
-  if (!flat) cleanup = mountModels(root, mode, rows);
+  if (!flat) mountGallery(root, mode, rows);
 }

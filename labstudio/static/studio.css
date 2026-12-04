@@ -258,25 +258,25 @@ main {
   letter-spacing: -0.035em;
   font-weight: 600;
 }
-#view-switch {
+.view-switch {
   display: flex;
   flex-wrap: wrap;
   border: 1px solid;
 }
-#view-switch button {
+.view-switch button {
   padding: 7px 13px;
   font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
 }
-#view-switch button + button {
+.view-switch button + button {
   border-left: 1px solid;
 }
-#view-switch button[aria-pressed="true"] {
+.view-switch button[aria-pressed="true"] {
   color: #fff;
   background: #000;
 }
-#view-switch button:focus-visible {
+.view-switch button:focus-visible {
   outline-offset: 1px;
 }
 .filters {
@@ -1007,7 +1007,7 @@ legend {
     padding: 7px 6px;
     font-size: 11px;
   }
-  #view-switch button {
+  .view-switch button {
     padding: 7px 8px;
   }
   .gallery {
@@ -1173,5 +1173,103 @@ legend {
   .library-actions .secondary {
     padding: 7px;
     font-size: 12px;
+  }
+}
+
+/* The index and personal library share the same model viewer and controls. */
+a.secondary:hover {
+  background: #000;
+  color: #fff;
+}
+.maker-section {
+  border-top: 1px solid;
+  padding: 18px 0 30px;
+}
+.maker-section h2 {
+  font-size: clamp(24px, 2.1vw, 32px);
+}
+.index-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+}
+.index-card {
+  min-width: 0;
+}
+.index-card .gallery-frame {
+  height: clamp(150px, 15vw, 220px);
+  aspect-ratio: auto;
+}
+.index-card h3 {
+  border-top: 1px solid;
+}
+.inspect-package {
+  text-align: left;
+  padding: 0;
+}
+.inspect-package:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.index-card .inspect-package {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 0 4px;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.index-card .inspect-package svg {
+  align-self: center;
+}
+.index-card p,
+.index-specs > p {
+  font-size: 12px;
+}
+.index-specs > p {
+  margin: 0 0 12px;
+}
+.index-specs table {
+  min-width: 760px;
+  font-variant-numeric: tabular-nums;
+}
+.index-specs [scope="rowgroup"] {
+  font-size: 21px;
+  padding: 22px 0 8px;
+  letter-spacing: -0.035em;
+}
+.index-specs [scope="row"] {
+  width: 23%;
+  font-weight: 500;
+  font-size: 13px;
+}
+.index-specs td {
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .index-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+@media (max-width: 480px) {
+  .index-card h3 {
+    font-size: 15px;
+  }
+  .index-card .gallery-frame {
+    height: 138px;
+  }
+  .index-card p {
+    font-size: 11px;
+  }
+  .catalog-download {
+    padding: 6px 8px;
+    min-height: 34px;
+    font-size: 12px;
+  }
+  .maker-section {
+    padding: 14px 0 22px;
   }
 }

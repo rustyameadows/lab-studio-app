@@ -23,10 +23,11 @@ import {
 import { showPalettes } from "./palettes.js";
 
 import { loadCatalog } from "./catalog-data.js";
-import { openCatalog } from "./catalog-view.js";
+import { showCatalog } from "./catalog-index.js";
 
 const views = {
   library: "Filament library",
+  catalog: "Spool catalog",
   palettes: "Palettes",
   bench: "Swatch bench",
   devices: "Devices",
@@ -120,6 +121,8 @@ function render() {
     else a.removeAttribute("aria-current");
   });
   if (view === "bench") showBench(state, openEditor);
+  else if (view === "catalog")
+    showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "palettes")
     showPalettes(
       state,
@@ -140,7 +143,7 @@ function library() {
   q("#main").innerHTML =
     header(
       "Filament library",
-      '<div class="library-actions"><button id="spool-catalog" class="secondary">Spool catalog</button>' +
+      '<div class="library-actions"><a id="spool-catalog" class="secondary" href="#catalog">Spool catalog</a>' +
         addBtn("Add filament") +
         "</div>",
     ) +
@@ -148,7 +151,7 @@ function library() {
     count +
     " " +
     (count === 1 ? "spool" : "spools") +
-    '</div><div id="view-switch" role="group" aria-label="Library view"></div></div>' +
+    '</div><div id="view-switch" class="view-switch" role="group" aria-label="Library view"></div></div>' +
     '<div class="filters"><label class="search">' +
     icon("search", 17) +
     '<input type="search" aria-label="Search filaments" placeholder="Search color, material, brand…" id="query" value="' +
@@ -167,8 +170,6 @@ function library() {
       .join("") +
     "</select>" +
     '<select aria-label="Filter by swatch status" id="swatch"><option value="">All swatch statuses</option><option value="todo">To swatch</option><option value="done">Swatched</option></select></div><div id="spools"></div></section>';
-  q("#spool-catalog").onclick = () =>
-    openCatalog((draft) => openEditor("filaments", draft));
   const switcher = q("#view-switch");
   switcher.innerHTML = Object.entries(libraryViews)
     .map(
@@ -376,12 +377,13 @@ window.addEventListener("hashchange", () => {
   }
 });
 window.addEventListener("focus", () => {
-  if (ready && !q("#dialog").open && view !== "bench")
+  if (ready && !q("#dialog").open && view !== "bench" && view !== "catalog")
     refresh()
       .then(() => {
         if (
           !q("#dialog").open &&
           view !== "bench" &&
+          view !== "catalog" &&
           document.activeElement?.tagName !== "INPUT"
         )
           render();

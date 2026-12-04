@@ -4,6 +4,13 @@ import { esc, modal, q } from "./ui.js";
 
 const opt = (v, t) => '<option value="' + esc(v) + '">' + esc(t) + "</option>";
 const makers = () => [...new Set(catalog.profiles.map((p) => p.maker))];
+export const previewColor = "#478778";
+export const dimensionLabels = {
+  outer: "Outside diameter",
+  width: "Width",
+  bore: "Center opening",
+  barrel: "Core diameter",
+};
 export function packageOptions(id) {
   return (
     '<option value="">Unknown / generic reel</option>' +
@@ -31,9 +38,9 @@ export function packageOptions(id) {
       .join("")
   );
 }
-export function openCatalog(use) {
+export function openCatalog(use, selectedId) {
   modal(
-    "Spool catalog",
+    "Package details",
     '<div class="catalog-layout"><div class="catalog-spec">' +
       '<label class="field"><span>Manufacturer</span><select id="catalog-maker">' +
       makers()
@@ -42,7 +49,9 @@ export function openCatalog(use) {
       "</select></label>" +
       '<label class="field"><span>Package</span><select id="catalog-package"></select></label>' +
       '<div class="form-grid"><label class="field"><span>Preview diameter</span><select id="catalog-diameter"></select></label>' +
-      '<label class="field"><span>Preview color</span><input type="color" id="catalog-color" value="#478778"></label></div>' +
+      '<label class="field"><span>Preview color</span><input type="color" id="catalog-color" value="' +
+      previewColor +
+      '"></label></div>' +
       '<div id="catalog-facts"></div></div><figure class="catalog-model"><div id="catalog-stage"></div><figcaption>Drag to rotate · Arrow keys for fine adjustments</figcaption></figure></div>' +
       '<div class="dialog-foot"><button type="button" id="use-package" class="primary save">Use for new filament</button></div>',
   );
@@ -66,18 +75,15 @@ export function openCatalog(use) {
     const p = profileFor(pack.value);
     const options = p.diameters_mm.length ? p.diameters_mm : [1.75, 2.85];
     diam.innerHTML = options.map((v) => opt(v, v + " mm")).join("");
-    const dimensions = ["outer", "width", "bore", "barrel"]
-      .map((key) => {
+    const dimensions = Object.entries(dimensionLabels)
+      .map(([key, label]) => {
         const measured = p.published_mm[key] != null,
           v = p.published_mm[key] ?? p.estimated_mm[key];
         return (
           "<tr><th>" +
-          {
-            outer: "Outside diameter",
-            width: "Width",
-            bore: "Center opening",
-            barrel: p.appearance.core === "none" ? "Winding inner diameter" : "Core diameter",
-          }[key] +
+          (key === "barrel" && p.appearance.core === "none"
+            ? "Winding inner diameter"
+            : label) +
           "</th><td>" +
           v +
           " mm</td><td>" +
@@ -100,7 +106,21 @@ export function openCatalog(use) {
       esc(p.notes) +
       '</p><table aria-label="Package dimensions"><tbody>' +
       dimensions +
-      "</tbody></table>" +
+      '</tbody></table><p class="catalog-construction">' +
+      esc(
+        [
+          p.appearance.core === "none"
+            ? "Coreless"
+            : p.appearance.core[0].toUpperCase() +
+              p.appearance.core.slice(1) +
+              " core",
+          p.appearance.ties ? p.appearance.ties + " retaining bands" : "",
+          p.appearance.tag ? "Tag ring" : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ) +
+      "</p>" +
       (p.sources.length
         ? "<details><summary>Manufacturer references</summary><ul>" +
           p.sources
@@ -119,11 +139,12 @@ export function openCatalog(use) {
         : "");
     preview();
   }
-  function selectMaker() {
+  function selectMaker(id) {
     pack.innerHTML = catalog.profiles
       .filter((p) => p.maker === maker.value)
       .map((p) => opt(p.id, p.name))
       .join("");
+    if (id) pack.value = id;
     selectPackage();
   }
   function dispose() {
@@ -132,7 +153,7 @@ export function openCatalog(use) {
     dialog.removeEventListener("close", dispose);
   }
   dialog.addEventListener("close", dispose);
-  maker.onchange = selectMaker;
+  maker.onchange = () => selectMaker();
   pack.onchange = selectPackage;
   diam.onchange = preview;
   color.onchange = preview;
@@ -146,5 +167,6 @@ export function openCatalog(use) {
       color: color.value,
     });
   };
-  selectMaker();
+  if (selectedId) maker.value = profileFor(selectedId).maker;
+  selectMaker(selectedId);
 }
