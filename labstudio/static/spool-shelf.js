@@ -10,15 +10,15 @@ const turnTime = 250;
 const tau = 2 * Math.PI;
 const arc = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
-export function mountSpoolShelf(root, rows, edit, describe) {
+export function mountSpoolShelf(root, rows, open, describe) {
   root.innerHTML = `<div class="spool-shelf">
-    <span id="shelf-controls" class="sr-only">Drag or use arrow keys to rotate. Home resets the angle. Activate to edit.</span>
+    <span id="shelf-controls" class="sr-only">Drag or use arrow keys to rotate. Home resets the angle. Activate to view filament details.</span>
     <div class="shelf-reels" role="group" aria-label="Spool shelf"></div></div>`;
   const stage = root.querySelector(".shelf-reels");
   stage.innerHTML = rows
     .map((row) => {
       const detail = describe(row);
-      return `<button type="button" class="shelf-reel" aria-label="${esc([row.name, detail, idLabel(row.id)].filter(Boolean).join(", "))}" aria-describedby="shelf-controls">
+      return `<button type="button" class="shelf-reel" data-open="${row.id}" aria-label="${esc([row.name, detail, idLabel(row.id)].filter(Boolean).join(", "))}" aria-describedby="shelf-controls">
       <canvas aria-hidden="true"></canvas>
       <span class="shelf-caption" aria-hidden="true"><strong>${esc(row.name)}</strong><small>${esc(detail)}</small></span>
     </button>`;
@@ -246,7 +246,7 @@ export function mountSpoolShelf(root, rows, edit, describe) {
     else {
       const row = drag.item.row;
       reveal(null, "");
-      edit(row);
+      open(row);
     }
   });
   listen(stage, "lostpointercapture", (event) => {
@@ -265,7 +265,7 @@ export function mountSpoolShelf(root, rows, edit, describe) {
     const item = hit(event.target);
     if (!item || (event.detail && (dragged || pointerType === "touch"))) return;
     reveal(null, "");
-    edit(item.row);
+    open(item.row);
   });
   listen(stage, "focusin", (event) => {
     if (event.target.matches(":focus-visible"))

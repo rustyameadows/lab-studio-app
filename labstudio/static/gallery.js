@@ -197,7 +197,7 @@ export function mountModels(root, mode, rows = []) {
       item.pitch = Math.max(-1.45, Math.min(1.45, item.pitch + y));
       repaint(canvas);
     };
-    const card = canvas.closest(".catalog-card-button");
+    const card = canvas.closest(".catalog-card-button, .gallery-model-button");
     const control = card || canvas;
     let dragged = false;
     control.onpointerdown = (e) => {
@@ -315,10 +315,10 @@ export function gallery(root, rows, mode, open) {
               s.id +
               '" style="background:' +
               esc(s.color) +
-              '" aria-label="Edit ' +
+              '" aria-label="View ' +
               esc(s.name) +
               '"></button>'
-            : canvasFor(s.id, s.color, s.name)) +
+            : `<button type="button" class="gallery-model-button" data-open="${s.id}" aria-label="View ${esc(s.name)}">${canvasFor(s.id, s.color)}</button>`) +
           '</div><button class="gallery-info" data-open="' +
           s.id +
           '"><b>' +
@@ -331,12 +331,11 @@ export function gallery(root, rows, mode, open) {
       )
       .join("") +
     "</div>";
-  root
-    .querySelectorAll("[data-open]")
-    .forEach(
-      (el) =>
-        (el.onclick = () =>
-          open(rows.find((s) => s.id === Number(el.dataset.open)))),
-    );
+  root.querySelector(".gallery").onclick = (event) => {
+    const button = event.target
+      .closest(".gallery-card")
+      ?.querySelector("[data-open]");
+    if (button) open(rows.find((s) => s.id === Number(button.dataset.open)));
+  };
   if (!flat) mountGallery(root, mode, rows);
 }

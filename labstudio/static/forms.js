@@ -1,3 +1,4 @@
+import { fileImage, photoCanvas } from "./photos.js";
 import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
 
 import {
@@ -458,16 +459,8 @@ function setupPhoto(form, row, state) {
     match.append(button);
   }
   form.elements.code.oninput = form.elements.url.oninput = lookup;
-  async function capture(source, w, h) {
-    if (!w || !h)
-      throw new Error("Wait for the camera or choose a label photo.");
-    const scale = Math.min(1, 1000 / Math.max(w, h)),
-      canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(w * scale));
-    canvas.height = Math.max(1, Math.round(h * scale));
-    canvas
-      .getContext("2d")
-      .drawImage(source, 0, 0, canvas.width, canvas.height);
+  async function capture(source) {
+    const canvas = photoCanvas(source);
     photo = canvas.toDataURL("image/jpeg", 0.78);
     showPhoto(photo);
     stop();
@@ -530,22 +523,15 @@ function setupPhoto(form, row, state) {
     }
   };
   q("#snap").onclick = () =>
-    capture(video, video.videoWidth, video.videoHeight).catch(
-      (e) => (hint.textContent = e.message),
-    );
+    capture(video).catch((e) => (hint.textContent = e.message));
   q("#upload").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const url = URL.createObjectURL(file),
-      img = new Image();
     try {
-      img.src = url;
-      await img.decode();
-      if (!cancelled) await capture(img, img.naturalWidth, img.naturalHeight);
+      const img = await fileImage(file);
+      if (!cancelled) await capture(img);
     } catch (err) {
-      hint.textContent = "Could not open this photo. Try a JPEG or PNG.";
-    } finally {
-      URL.revokeObjectURL(url);
+      hint.textContent = err.message;
     }
   };
   q("#clear-photo").onclick = () => {

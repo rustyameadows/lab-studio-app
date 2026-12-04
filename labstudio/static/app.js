@@ -10,6 +10,7 @@ import {
   q,
 } from "./ui.js";
 import { editRecord } from "./forms.js";
+import { showFilament } from "./filament-detail.js";
 import { showBench } from "./bench.js";
 
 import {
@@ -49,8 +50,19 @@ let view,
 const openEditor = (kind, row) =>
   editRecord(kind, row, state, async () => {
     await refresh();
-    render();
+    if (
+      row?.id &&
+      location.hash === "#library/filament/" + row.id &&
+      !state.filaments.some((f) => f.id === row.id)
+    )
+      location.replace("#library");
+    else render();
   });
+let libraryReturn;
+function openFilament(row) {
+  libraryReturn = { id: row.id, y: window.scrollY };
+  location.hash = "library/filament/" + row.id;
+}
 q("#navigation").innerHTML = Object.entries(views)
   .map(
     ([key, label]) =>
@@ -117,17 +129,44 @@ function render() {
     view = "library/catalog";
   }
   const catalogPage = view === "library/catalog";
-  if (!catalogPage && !Object.hasOwn(views, view)) view = "library";
+  const detailPage = /^library\/filament\/([1-9]\d*)$/.exec(view);
+  const filament =
+    detailPage &&
+    state.filaments.find((row) => row.id === Number(detailPage[1]));
+  if (!catalogPage && !detailPage && !Object.hasOwn(views, view))
+    view = "library";
   q("#dialog").close();
   document.title =
-    (catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
+    (catalogPage
+      ? "Filament catalog"
+      : detailPage
+        ? filament?.name || "Filament unavailable"
+        : views[view]) + " · Lab Studio";
   document.querySelectorAll("nav a").forEach((a) => {
-    if (a.dataset.view === (catalogPage ? "library" : view))
-      a.setAttribute("aria-current", catalogPage ? "location" : "page");
+    if (a.dataset.view === (catalogPage || detailPage ? "library" : view))
+      a.setAttribute(
+        "aria-current",
+        catalogPage || detailPage ? "location" : "page",
+      );
     else a.removeAttribute("aria-current");
   });
   if (view === "bench") showBench(state, openEditor);
-  else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
+  else if (detailPage) {
+    if (filament)
+      showFilament(
+        filament,
+        state.display === "swatches" ? "swatches" : "spools",
+        () => openEditor("filaments", filament),
+        () => {
+          state.selected = filament.id;
+        },
+      );
+    else
+      q("#main").innerHTML =
+        header("Filament unavailable") +
+        '<a class="secondary" href="#library">Back to filament library</a>';
+  } else if (catalogPage)
+    showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "palettes")
     showPalettes(
       state,
@@ -331,7 +370,8 @@ async function renderSpools() {
     return;
   }
   if (state.display !== "list") {
-    gallery(root, rows, state.display, (row) => openEditor("filaments", row));
+    gallery(root, rows, state.display, openFilament);
+    restoreLibraryPosition(root);
     return;
   }
   root.innerHTML =
@@ -361,14 +401,28 @@ async function renderSpools() {
       )
       .join("") +
     "</tbody></table></div>";
-  root.querySelectorAll("[data-id]").forEach(
-    (el) =>
-      (el.onclick = () =>
-        openEditor(
-          "filaments",
-          rows.find((r) => r.id === Number(el.dataset.id)),
-        )),
-  );
+  root.querySelector("tbody").onclick = (event) => {
+    const row = event.target.closest("tr");
+    if (row)
+      openFilament(
+        rows.find(
+          (r) => r.id === Number(row.querySelector("button").dataset.id),
+        ),
+      );
+  };
+  restoreLibraryPosition(root);
+}
+function restoreLibraryPosition(root) {
+  if (!libraryReturn) return;
+  const { id, y } = libraryReturn;
+  libraryReturn = null;
+  requestAnimationFrame(() => {
+    if (!root.isConnected) return;
+    root
+      .querySelector(`button[data-open="${id}"], button[data-id="${id}"]`)
+      ?.focus({ preventScroll: true });
+    window.scrollTo(0, y);
+  });
 }
 function records(kind) {
   const device = kind === "devices",

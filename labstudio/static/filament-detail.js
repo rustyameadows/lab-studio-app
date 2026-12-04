@@ -1,0 +1,186 @@
+import { diameterLabel, materialFor, profileFor } from "./catalog-data.js";
+import { canvasFor, mountGallery, stopGallery } from "./gallery.js";
+import { fileImage, photoCanvas } from "./photos.js";
+import { api, esc, header, icon, idLabel, modal, notice, q } from "./ui.js";
+
+function fact(label, value) {
+  return value ? `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>` : "";
+}
+
+export function showFilament(row, initialPreview, edit, selectForBench) {
+  const line = materialFor(row.material_id);
+  const profile = profileFor(row.profile_id);
+  const views = { spools: "Spool", swatches: "Swatch" };
+  if (row.has_photo) views.photo = "Label photo";
+  const editButton = `<button class="primary" id="edit-filament">${icon("edit", 16)}Edit filament</button>`;
+  const root = q("#main");
+  root.innerHTML =
+    `<a class="catalog-parent filament-back" href="#library">← Filament library</a>` +
+    header(row.name, editButton) +
+    `<div class="filament-overview">
+      <section class="filament-media" aria-label="Filament preview">
+        <div class="preview-bar"><div class="view-switch" role="group" aria-label="Preview">
+          ${Object.entries(views)
+            .map(
+              ([mode, label]) =>
+                `<button type="button" data-preview="${mode}" aria-pressed="${mode === "spools"}">${label}</button>`,
+            )
+            .join("")}
+        </div><span>${idLabel(row.id)}</span></div>
+        <div id="filament-stage" class="gallery-frame"></div>
+      </section>
+      <div class="filament-specs">
+        <h2>Filament details</h2>
+        <dl>${fact("Maker", row.brand || (line?.maker !== "Other" && line?.maker))}
+          ${fact("Material", line?.name || row.material)}
+          ${line && row.material && row.material !== line.name ? fact("Material type", row.material) : ""}
+          ${fact("Diameter", row.diameter_mm && diameterLabel(row.diameter_mm) + " mm")}
+          ${fact("Finish", row.finish)}
+          <div><dt>Display color</dt><dd><i class="detail-color" style="background:${esc(row.color)}"></i>${esc(row.color.toUpperCase())}</dd></div>
+          ${fact("Packaging", profile.id ? profile.name : "Unspecified")}
+          ${fact("Product ID", row.code)}
+          ${fact("Location", row.location)}
+          ${row.url ? `<div><dt>Product link</dt><dd><a class="detail-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">Product page ↗</a></dd></div>` : ""}
+        </dl>
+        ${row.notes ? `<section class="filament-notes"><h3>Notes</h3><p>${esc(row.notes)}</p></section>` : ""}
+        <div class="filament-swatch"><div><h3>Physical swatch</h3><p>${row.swatched ? "Marked as printed" : "To swatch"}</p></div><a class="secondary" id="filament-bench" href="#bench">Design swatch</a></div>
+      </div>
+    </div>
+    <section class="filament-prints"><div class="section-title"><h2>Print history</h2><button class="secondary" id="log-print">${icon("plus", 15)}Log a print</button></div>
+      <div class="print-list" aria-live="polite">Loading prints…</div></section>`;
+  q("#edit-filament").onclick = edit;
+  q("#filament-bench").onclick = selectForBench;
+  const stage = q("#filament-stage");
+  const modes = root.querySelectorAll("[data-preview]");
+  function preview(mode) {
+    modes.forEach((b) =>
+      b.setAttribute("aria-pressed", String(b.dataset.preview === mode)),
+    );
+    if (mode === "photo") {
+      stopGallery();
+      stage.innerHTML = `<img alt="${esc(row.name)} spool label" src="/api/v1/filaments/${row.id}/photo?v=${row.version}">`;
+    } else {
+      stage.innerHTML = canvasFor(
+        row.id,
+        row.color,
+        row.name + " " + views[mode].toLowerCase(),
+      );
+      mountGallery(stage, mode, [row]);
+    }
+  }
+  modes.forEach((b) => (b.onclick = () => preview(b.dataset.preview)));
+  preview(initialPreview);
+
+  const list = q(".print-list", root);
+  const endpoint = "filaments/" + row.id + "/prints";
+  const photoUrl = (id) => "/api/v1/" + endpoint + "/" + id + "/photo";
+  let printRequest = 0;
+  async function loadPrints() {
+    const request = ++printRequest;
+    try {
+      const prints = await (await api(endpoint)).json();
+      if (!list.isConnected || request !== printRequest) return;
+      list.innerHTML = prints.length
+        ? prints
+            .map((entry) => {
+              const day = new Date(
+                entry.printed_on + "T12:00:00",
+              ).toLocaleDateString(undefined, {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              });
+              return `<article class="print-entry" data-print="${entry.id}">
+          ${entry.has_photo ? `<button class="print-thumbnail" aria-label="View photo of ${esc(entry.name)}"><img loading="lazy" alt="" src="${photoUrl(entry.id)}"></button>` : ""}
+          <div><h3>${esc(entry.name)}</h3><time datetime="${esc(entry.printed_on)}">${esc(day)}</time></div>
+          <button class="plain remove-print" aria-label="Remove ${esc(entry.name)} from print history">Remove</button></article>`;
+            })
+            .join("")
+        : "<p>No prints logged yet.</p>";
+      list.querySelectorAll(".print-entry").forEach((entry) => {
+        const id = entry.dataset.print;
+        const name = entry.querySelector("h3").textContent;
+        const thumb = entry.querySelector(".print-thumbnail");
+        if (thumb)
+          thumb.onclick = () =>
+            modal(
+              name,
+              `<div class="dialog-body"><img class="print-photo" src="${photoUrl(id)}" alt="${esc(name)} printed in ${esc(row.name)}"></div>`,
+            );
+        entry.querySelector(".remove-print").onclick = () => {
+          modal(
+            "Remove print?",
+            `<div class="dialog-body"><p>Remove ${esc(name)} from this filament’s history?</p><p class="error" role="alert"></p></div><div class="dialog-foot"><button class="secondary" id="cancel-print">Cancel</button><button class="primary" id="confirm-print">Remove print</button></div>`,
+          );
+          q("#cancel-print").onclick = () => q("#dialog").close();
+          const confirm = q("#confirm-print");
+          confirm.onclick = async () => {
+            confirm.disabled = true;
+            try {
+              await api(endpoint + "/" + id, "DELETE");
+              if (confirm.isConnected) q("#dialog").close();
+              if (list.isConnected) await loadPrints();
+            } catch (err) {
+              if (confirm.isConnected)
+                q(".error", q("#dialog")).textContent = err.message;
+              confirm.disabled = false;
+            }
+          };
+        };
+      });
+    } catch (err) {
+      if (list.isConnected && request === printRequest) {
+        list.innerHTML = `<p role="alert">${esc(err.message)} <button class="text-action">Retry</button></p>`;
+        list.querySelector("button").onclick = loadPrints;
+      }
+    }
+  }
+  q("#log-print").onclick = () => logPrint(row, endpoint, loadPrints);
+  loadPrints();
+}
+
+function logPrint(row, endpoint, refresh) {
+  const now = new Date();
+  const today = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+  modal(
+    "Log a print",
+    `<form id="print-form"><div class="dialog-body">
+    <p>${esc(row.name)} · ${idLabel(row.id)}</p>
+    <label class="field"><span>Print name</span><input name="name" required maxlength="120" autofocus></label>
+    <label class="field"><span>Print date</span><input name="printed_on" type="date" required value="${today}"></label>
+    <label class="field"><span>Photo of the print (optional)</span><input name="photo" type="file" accept="image/*"></label>
+    <p class="error" role="alert"></p></div><div class="dialog-foot"><button class="primary save" type="submit">Save print</button></div></form>`,
+  );
+  const form = q("#print-form");
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const save = q(".save", form);
+    if (save.disabled) return;
+    save.disabled = true;
+    const payload = {
+      name: form.elements.name.value,
+      printed_on: form.elements.printed_on.value,
+    };
+    const file = form.elements.photo.files[0];
+    try {
+      if (file)
+        payload.photo = photoCanvas(await fileImage(file)).toDataURL(
+          "image/jpeg",
+          0.78,
+        );
+      if (!form.isConnected || !q("#dialog").open) return;
+      await api(endpoint, "POST", payload);
+      if (form.isConnected && q("#dialog").open) q("#dialog").close();
+      await refresh();
+      notice("Print logged.");
+    } catch (err) {
+      q(".error", form).textContent = err.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+}
