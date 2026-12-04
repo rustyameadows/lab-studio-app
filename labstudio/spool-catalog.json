@@ -1519,6 +1519,10 @@
       "title": "eSUN · PLA-Marble",
       "url": "https://www.esun3d.com/emarble-product"
     },
+    "esun-petg-luminous-retail-listing": {
+      "title": "eSUN · PETG-Luminous retail listing",
+      "url": "https://esun3dstore.com/products/petg-luminous"
+    },
     "esun-pla-chameleon-retail-listing": {
       "title": "eSUN · PLA-Chameleon retail listing",
       "url": "https://esun3dstore.com/products/epla-chameleon"
@@ -1546,6 +1550,14 @@
     "esun-epaht-cf-technical-data-sheet": {
       "title": "eSUN · ePAHT-CF technical data sheet",
       "url": "https://www.esun3d.com/uploads/eSUN_ePAHT-CF-Filament_TDS_V4.0.pdf"
+    },
+    "esun-petg-clear-material-guide": {
+      "title": "eSUN · PETG-Clear material guide",
+      "url": "https://www.esun3d.com/petg-clear-product"
+    },
+    "esun-petg-clear": {
+      "title": "eSUN · PETG-Clear",
+      "url": "https://us.esun3dstore.com/products/esun-petg-clear-175mm-3d-filament-1kg"
     },
     "apple-sauce-pla-filament-1-75mm-1kg-spool": {
       "title": "APPLE SAUCE PLA FILAMENT - 1.75MM, 1KG SPOOL",
@@ -18024,6 +18036,73 @@
       "color_basis": "manufacturer"
     },
     {
+      "id": "esun-petg-clear",
+      "maker": "eSUN",
+      "name": "PETG-Clear",
+      "material": "PETG",
+      "finish": "",
+      "sources": [
+        "esun-petg-clear",
+        "esun-petg-clear-material-guide"
+      ],
+      "colors": {
+        "Translucent Light Purple": "#463C9D",
+        "Translucent Blue": "#01458E",
+        "Translucent Orange": "#D65400",
+        "Clear": "#DEDBCC",
+        "Translucent Light Blue": "#0053B0",
+        "Translucent Green": "#A8E6CF",
+        "Translucent Red": "#7C1317",
+        "Translucent Light Pink": "#E298B3",
+        "Translucent Light Green": "#05A59B",
+        "Translucent Light Orange": "#FFBD3A"
+      },
+      "options": [
+        {
+          "profile_id": "esun-spool-1000g",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Clear",
+            "Translucent Blue",
+            "Translucent Green",
+            "Translucent Light Blue",
+            "Translucent Light Green",
+            "Translucent Light Orange",
+            "Translucent Light Pink",
+            "Translucent Light Purple",
+            "Translucent Orange",
+            "Translucent Red"
+          ],
+          "listings": {
+            "esun-petg-clear": [
+              "Translucent Light Purple",
+              "Translucent Blue",
+              "Translucent Orange",
+              "Clear",
+              "Translucent Light Blue",
+              "Translucent Green",
+              "Translucent Red",
+              "Translucent Light Pink",
+              "Translucent Light Green",
+              "Translucent Light Orange"
+            ]
+          }
+        }
+      ],
+      "guide_source": "esun-petg-clear-material-guide",
+      "print_settings": {
+        "nozzle_c": [
+          240,
+          260
+        ],
+        "bed_c": [
+          75,
+          90
+        ]
+      },
+      "color_basis": "manufacturer"
+    },
+    {
       "id": "esun-petg-esd",
       "maker": "eSUN",
       "name": "PETG-ESD",
@@ -18065,13 +18144,28 @@
       "material": "PETG",
       "finish": "",
       "sources": [
-        "esun-petg-luminous-refilament"
+        "esun-petg-luminous-refilament",
+        "esun-petg-luminous-retail-listing"
       ],
       "colors": {
         "Luminous Blue": "#CCC1AD",
         "Luminous Green": "#BDBDA1"
       },
       "options": [
+        {
+          "profile_id": "esun-spool-1000g",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Luminous Blue",
+            "Luminous Green"
+          ],
+          "listings": {
+            "esun-petg-luminous-retail-listing": [
+              "Luminous Blue",
+              "Luminous Green"
+            ]
+          }
+        },
         {
           "profile_id": "esun-refill-1000g",
           "diameter_mm": 1.75,
@@ -45925,29 +46019,65 @@
       "material": "PETG",
       "finish": "",
       "sources": [
-        "sunlu-petg-2-0"
+        "sunlu-petg-2-0",
+        "sunlu",
+        "sunlu-petg2-0-material-guide"
       ],
       "colors": {
-        "Peach Pink": "#D995AD",
-        "Yellow": "#F0CB24",
-        "Green": "#2C8752",
-        "Sunny Orange": "#F88B38",
-        "White": "#F3F0E9",
-        "Blush Pink": "#D995AD",
+        "Peach Pink": "#FF9A8D",
+        "Yellow": "#FEDD00",
+        "Green": "#1DAA27",
+        "Sunny Orange": "#FF6A14",
+        "White": "#EFF0F1",
+        "Blush Pink": "#F9C5C2",
         "Beige(Skin)": "#DDAE89",
-        "Vivid yellow": "#EBCE3C",
-        "Magenta": "#C42E8B",
+        "Vivid yellow": "#F1C400",
+        "Magenta": "#D9027D",
         "Lavender Purple(Purple)": "#875BA2",
-        "Aqua Blue": "#5EBDDB",
-        "Black": "#242427",
-        "Grey": "#969698",
-        "Red": "#C83036",
+        "Aqua Blue": "#00ADAD",
+        "Black": "#000000",
+        "Grey": "#75787B",
+        "Red": "#CD001A",
         "Blue(Klein Blue)": "#336AAD",
-        "Bone White": "#E8E1CF",
-        "Coffee Brown": "#72513D",
-        "Cyan": "#35B7CC",
+        "Bone White": "#EEE7D4",
+        "Coffee Brown": "#362111",
+        "Cyan": "#00A3E0",
         "Oak(Wood)": "#AE845D",
-        "Oliver Green": "#4C8D63"
+        "Oliver Green": "#4C8D63",
+        "Orange(Sunny Orange)": "#DE782E",
+        "Vivid Yellow": "#F1C400",
+        "Lavender Purple": "#685BC7",
+        "Azure Blue": "#2D73AD",
+        "Oak": "#C2B29A",
+        "Skin (Beige)": "#CEBA9B"
+      },
+      "color_origins": {
+        "Peach Pink": "manufacturer",
+        "Yellow": "manufacturer",
+        "Green": "manufacturer",
+        "Sunny Orange": "manufacturer",
+        "White": "manufacturer",
+        "Blush Pink": "manufacturer",
+        "Beige(Skin)": "estimate",
+        "Vivid yellow": "manufacturer",
+        "Magenta": "manufacturer",
+        "Lavender Purple(Purple)": "estimate",
+        "Aqua Blue": "manufacturer",
+        "Black": "manufacturer",
+        "Grey": "manufacturer",
+        "Red": "manufacturer",
+        "Blue(Klein Blue)": "estimate",
+        "Bone White": "manufacturer",
+        "Coffee Brown": "manufacturer",
+        "Cyan": "manufacturer",
+        "Oak(Wood)": "estimate",
+        "Oliver Green": "estimate",
+        "Orange(Sunny Orange)": "estimate",
+        "Vivid Yellow": "manufacturer",
+        "Lavender Purple": "manufacturer",
+        "Azure Blue": "estimate",
+        "Oak": "manufacturer",
+        "Skin (Beige)": "estimate"
       },
       "options": [
         {
@@ -46081,9 +46211,208 @@
               "DLZ-EU-SL-PETG2.0-OG-1KG"
             ]
           }
+        },
+        {
+          "profile_id": "sun-spec-only",
+          "diameter_mm": 2.85,
+          "colors": [],
+          "listings": {
+            "sunlu-petg2-0-material-guide": []
+          },
+          "line_specification": true,
+          "note": "SUNLU lists this strand diameter. The manufacturer color chart applies to the material line. Color and package combinations for this diameter are unconfirmed."
+        },
+        {
+          "profile_id": "sun-spec-only",
+          "diameter_mm": 3.0,
+          "colors": [],
+          "listings": {
+            "sunlu-petg2-0-material-guide": []
+          },
+          "line_specification": true,
+          "note": "SUNLU lists this strand diameter. The manufacturer color chart applies to the material line. Color and package combinations for this diameter are unconfirmed."
+        },
+        {
+          "profile_id": "sunlu-refill",
+          "diameter_mm": 1.75,
+          "colors": [
+            "Azure Blue",
+            "Black",
+            "Blush Pink",
+            "Bone White",
+            "Coffee Brown",
+            "Cyan",
+            "Green",
+            "Grey",
+            "Lavender Purple",
+            "Magenta",
+            "Oak",
+            "Orange(Sunny Orange)",
+            "Peach Pink",
+            "Red",
+            "Skin (Beige)",
+            "Vivid Yellow",
+            "White",
+            "Yellow"
+          ],
+          "listings": {
+            "sunlu": [
+              "Black",
+              "White",
+              "Orange(Sunny Orange)",
+              "Yellow",
+              "Vivid Yellow",
+              "Peach Pink",
+              "Green",
+              "Blush Pink",
+              "Lavender Purple",
+              "Azure Blue",
+              "Cyan",
+              "Grey",
+              "Oak",
+              "Bone White",
+              "Red",
+              "Skin (Beige)",
+              "Coffee Brown",
+              "Magenta"
+            ]
+          },
+          "codes": {
+            "Black": [
+              "DLZ-EU-SL-PETG-V2-BK-RF-1KG"
+            ],
+            "White": [
+              "DLZ-EU-SL-PETG-V2-WT-RF-1KG"
+            ],
+            "Orange(Sunny Orange)": [
+              "DLZ-EU-SL-PETG-V2-SO-RF-1KG"
+            ],
+            "Yellow": [
+              "DLZ-EU-SL-PETG-V2-YL-RF-1KG"
+            ],
+            "Vivid Yellow": [
+              "DLZ-EU-SL-PETG-V2-VY-RF-1KG"
+            ],
+            "Peach Pink": [
+              "DLZ-EU-SL-PETG-V2-PEP-RF-1KG"
+            ],
+            "Green": [
+              "DLZ-EU-SL-PETG-V2-GN-RF-1KG"
+            ],
+            "Blush Pink": [
+              "DLZ-EU-SL-PETG-V2-BPK-RF-1KG"
+            ],
+            "Lavender Purple": [
+              "DLZ-EU-SL-PETG-V2-LP-RF-1KG"
+            ],
+            "Azure Blue": [
+              "DLZ-EU-SL-PETG-V2-ABL-RF-1KG"
+            ],
+            "Cyan": [
+              "DLZ-EU-SL-PETG-V2-CY-RF-1KG"
+            ],
+            "Grey": [
+              "DLZ-EU-SL-PETG-V2-GY-RF-1KG"
+            ],
+            "Oak": [
+              "DLZ-EU-SL-PETG-V2-OK-RF-1KG"
+            ],
+            "Bone White": [
+              "DLZ-EU-SL-PETG-V2-BWT-RF-1KG"
+            ],
+            "Red": [
+              "DLZ-EU-SL-PETG-V2-RD-RF-1KG"
+            ],
+            "Skin (Beige)": [
+              "DLZ-EU-SL-PETG-V2-SK-RF-1KG"
+            ],
+            "Coffee Brown": [
+              "DLZ-EU-SL-PETG-V2-CBN-RF-1KG"
+            ],
+            "Magenta": [
+              "DLZ-EU-SL-PETG-V2-MAG-RF-1KG"
+            ]
+          }
         }
       ],
-      "color_basis": "estimate"
+      "guide_source": "sunlu-petg2-0-material-guide",
+      "family_reference": {
+        "source": "sunlu-petg2-0-material-guide",
+        "diameters_mm": [
+          1.75,
+          2.85,
+          3.0
+        ],
+        "colors": {
+          "white": [
+            "#EFF0F1"
+          ],
+          "Beige": [
+            "#F3DFD5"
+          ],
+          "Olive Green": [
+            "#5A6D3D"
+          ],
+          "Bone White": [
+            "#EEE7D4"
+          ],
+          "Black": [
+            "#000000"
+          ],
+          "Red": [
+            "#CD001A"
+          ],
+          "Aqua Blue": [
+            "#00ADAD"
+          ],
+          "Yellow": [
+            "#FEDD00"
+          ],
+          "Grey": [
+            "#75787B"
+          ],
+          "Coffee Brown": [
+            "#362111"
+          ],
+          "Klein Blue": [
+            "#1729AB"
+          ],
+          "Green": [
+            "#1DAA27"
+          ],
+          "Vivid Yellow": [
+            "#F1C400"
+          ],
+          "Magenta": [
+            "#D9027D"
+          ],
+          "Cyan": [
+            "#00A3E0"
+          ],
+          "Peach Pink": [
+            "#FF9A8D"
+          ],
+          "Oak": [
+            "#C2B29A"
+          ],
+          "Lavender Purple": [
+            "#685BC7"
+          ],
+          "Blush Pink": [
+            "#F9C5C2"
+          ],
+          "Sunny Orange": [
+            "#FF6A14"
+          ]
+        }
+      },
+      "print_settings": {
+        "bed_c": [
+          70,
+          80
+        ]
+      },
+      "color_basis": "mixed"
     },
     {
       "id": "sun-petg-glow-in-the-dark",
@@ -46545,259 +46874,6 @@
         ]
       },
       "color_basis": "manufacturer"
-    },
-    {
-      "id": "sun-petg2-0",
-      "maker": "SUNLU",
-      "name": "PETG2.0",
-      "material": "PETG",
-      "finish": "",
-      "sources": [
-        "sunlu",
-        "sunlu-petg2-0-material-guide"
-      ],
-      "colors": {
-        "Black": "#000000",
-        "White": "#EFF0F1",
-        "Orange(Sunny Orange)": "#DE782E",
-        "Yellow": "#FEDD00",
-        "Vivid Yellow": "#F1C400",
-        "Peach Pink": "#FF9A8D",
-        "Green": "#1DAA27",
-        "Blush Pink": "#F9C5C2",
-        "Lavender Purple": "#685BC7",
-        "Azure Blue": "#2D73AD",
-        "Cyan": "#00A3E0",
-        "Grey": "#75787B",
-        "Oak": "#C2B29A",
-        "Bone White": "#EEE7D4",
-        "Red": "#CD001A",
-        "Skin (Beige)": "#CEBA9B",
-        "Coffee Brown": "#362111",
-        "Magenta": "#D9027D"
-      },
-      "color_origins": {
-        "Black": "manufacturer",
-        "White": "manufacturer",
-        "Orange(Sunny Orange)": "estimate",
-        "Yellow": "manufacturer",
-        "Vivid Yellow": "manufacturer",
-        "Peach Pink": "manufacturer",
-        "Green": "manufacturer",
-        "Blush Pink": "manufacturer",
-        "Lavender Purple": "manufacturer",
-        "Azure Blue": "estimate",
-        "Cyan": "manufacturer",
-        "Grey": "manufacturer",
-        "Oak": "manufacturer",
-        "Bone White": "manufacturer",
-        "Red": "manufacturer",
-        "Skin (Beige)": "estimate",
-        "Coffee Brown": "manufacturer",
-        "Magenta": "manufacturer"
-      },
-      "options": [
-        {
-          "profile_id": "sun-spec-only",
-          "diameter_mm": 2.85,
-          "colors": [],
-          "listings": {
-            "sunlu-petg2-0-material-guide": []
-          },
-          "line_specification": true,
-          "note": "SUNLU lists this strand diameter. The manufacturer color chart applies to the material line. Color and package combinations for this diameter are unconfirmed."
-        },
-        {
-          "profile_id": "sun-spec-only",
-          "diameter_mm": 3.0,
-          "colors": [],
-          "listings": {
-            "sunlu-petg2-0-material-guide": []
-          },
-          "line_specification": true,
-          "note": "SUNLU lists this strand diameter. The manufacturer color chart applies to the material line. Color and package combinations for this diameter are unconfirmed."
-        },
-        {
-          "profile_id": "sunlu-refill",
-          "diameter_mm": 1.75,
-          "colors": [
-            "Azure Blue",
-            "Black",
-            "Blush Pink",
-            "Bone White",
-            "Coffee Brown",
-            "Cyan",
-            "Green",
-            "Grey",
-            "Lavender Purple",
-            "Magenta",
-            "Oak",
-            "Orange(Sunny Orange)",
-            "Peach Pink",
-            "Red",
-            "Skin (Beige)",
-            "Vivid Yellow",
-            "White",
-            "Yellow"
-          ],
-          "listings": {
-            "sunlu": [
-              "Black",
-              "White",
-              "Orange(Sunny Orange)",
-              "Yellow",
-              "Vivid Yellow",
-              "Peach Pink",
-              "Green",
-              "Blush Pink",
-              "Lavender Purple",
-              "Azure Blue",
-              "Cyan",
-              "Grey",
-              "Oak",
-              "Bone White",
-              "Red",
-              "Skin (Beige)",
-              "Coffee Brown",
-              "Magenta"
-            ]
-          },
-          "codes": {
-            "Black": [
-              "DLZ-EU-SL-PETG-V2-BK-RF-1KG"
-            ],
-            "White": [
-              "DLZ-EU-SL-PETG-V2-WT-RF-1KG"
-            ],
-            "Orange(Sunny Orange)": [
-              "DLZ-EU-SL-PETG-V2-SO-RF-1KG"
-            ],
-            "Yellow": [
-              "DLZ-EU-SL-PETG-V2-YL-RF-1KG"
-            ],
-            "Vivid Yellow": [
-              "DLZ-EU-SL-PETG-V2-VY-RF-1KG"
-            ],
-            "Peach Pink": [
-              "DLZ-EU-SL-PETG-V2-PEP-RF-1KG"
-            ],
-            "Green": [
-              "DLZ-EU-SL-PETG-V2-GN-RF-1KG"
-            ],
-            "Blush Pink": [
-              "DLZ-EU-SL-PETG-V2-BPK-RF-1KG"
-            ],
-            "Lavender Purple": [
-              "DLZ-EU-SL-PETG-V2-LP-RF-1KG"
-            ],
-            "Azure Blue": [
-              "DLZ-EU-SL-PETG-V2-ABL-RF-1KG"
-            ],
-            "Cyan": [
-              "DLZ-EU-SL-PETG-V2-CY-RF-1KG"
-            ],
-            "Grey": [
-              "DLZ-EU-SL-PETG-V2-GY-RF-1KG"
-            ],
-            "Oak": [
-              "DLZ-EU-SL-PETG-V2-OK-RF-1KG"
-            ],
-            "Bone White": [
-              "DLZ-EU-SL-PETG-V2-BWT-RF-1KG"
-            ],
-            "Red": [
-              "DLZ-EU-SL-PETG-V2-RD-RF-1KG"
-            ],
-            "Skin (Beige)": [
-              "DLZ-EU-SL-PETG-V2-SK-RF-1KG"
-            ],
-            "Coffee Brown": [
-              "DLZ-EU-SL-PETG-V2-CBN-RF-1KG"
-            ],
-            "Magenta": [
-              "DLZ-EU-SL-PETG-V2-MAG-RF-1KG"
-            ]
-          }
-        }
-      ],
-      "guide_source": "sunlu-petg2-0-material-guide",
-      "family_reference": {
-        "source": "sunlu-petg2-0-material-guide",
-        "diameters_mm": [
-          1.75,
-          2.85,
-          3.0
-        ],
-        "colors": {
-          "white": [
-            "#EFF0F1"
-          ],
-          "Beige": [
-            "#F3DFD5"
-          ],
-          "Olive Green": [
-            "#5A6D3D"
-          ],
-          "Bone White": [
-            "#EEE7D4"
-          ],
-          "Black": [
-            "#000000"
-          ],
-          "Red": [
-            "#CD001A"
-          ],
-          "Aqua Blue": [
-            "#00ADAD"
-          ],
-          "Yellow": [
-            "#FEDD00"
-          ],
-          "Grey": [
-            "#75787B"
-          ],
-          "Coffee Brown": [
-            "#362111"
-          ],
-          "Klein Blue": [
-            "#1729AB"
-          ],
-          "Green": [
-            "#1DAA27"
-          ],
-          "Vivid Yellow": [
-            "#F1C400"
-          ],
-          "Magenta": [
-            "#D9027D"
-          ],
-          "Cyan": [
-            "#00A3E0"
-          ],
-          "Peach Pink": [
-            "#FF9A8D"
-          ],
-          "Oak": [
-            "#C2B29A"
-          ],
-          "Lavender Purple": [
-            "#685BC7"
-          ],
-          "Blush Pink": [
-            "#F9C5C2"
-          ],
-          "Sunny Orange": [
-            "#FF6A14"
-          ]
-        }
-      },
-      "print_settings": {
-        "bed_c": [
-          70,
-          80
-        ]
-      },
-      "color_basis": "mixed"
     },
     {
       "id": "sun-pla",
@@ -52627,5 +52703,8 @@
       ]
     }
   ],
+  "material_aliases": {
+    "sun-petg2-0": "sun-petg-2-0"
+  },
   "verified_on": "2026-12-04"
 }

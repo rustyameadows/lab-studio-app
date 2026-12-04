@@ -1,6 +1,6 @@
 import unittest
 
-from labstudio.catalog import CATALOG, MATERIALS, PROFILES
+from labstudio.catalog import CATALOG, MATERIALS, PROFILES, packaging_fields
 
 
 class CatalogTest(unittest.TestCase):
@@ -129,6 +129,15 @@ class CatalogTest(unittest.TestCase):
             if option["diameter_mm"] in (2.85, 3.0):
                 self.assertTrue(option["line_specification"])
                 self.assertEqual(option["colors"], [])
+
+    def test_maker_spelling_changes_preserve_the_line_and_its_formats(self):
+        canonical = packaging_fields({"material_id": "sun-petg2-0"})["material_id"]
+        self.assertEqual(canonical, "sun-petg-2-0")
+        for line in (canonical, "esun-petg-luminous"):
+            formats = {
+                PROFILES[o["profile_id"]]["format"] for o in MATERIALS[line]["options"]
+            }
+            self.assertLessEqual({"spool", "refill"}, formats)
 
     def test_hatchbox_nozzle_setting_references_the_selected_product(self):
         line = MATERIALS["hatch-pla"]

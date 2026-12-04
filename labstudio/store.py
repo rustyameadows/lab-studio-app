@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .catalog import MATERIALS, PROFILES, packaging_fields
+from .catalog import MATERIAL_ALIASES, MATERIALS, PROFILES, packaging_fields
 
 KINDS = ("filaments", "devices", "preferences", "palettes")
 FIELDS = {
@@ -193,6 +193,13 @@ def decode_photo(value):
     return photo
 
 
+def stored_fields(body):
+    fields = json.loads(body)
+    if fields.get("material_id") in MATERIAL_ALIASES:
+        fields["material_id"] = MATERIAL_ALIASES[fields["material_id"]]
+    return fields
+
+
 class Store:
     def __init__(self, path):
         self.path = Path(path)
@@ -226,7 +233,7 @@ class Store:
             )
             result = [
                 dict(
-                    json.loads(r["body"]),
+                    stored_fields(r["body"]),
                     id=r["id"],
                     version=r["version"],
                     updated=r["updated"],
@@ -279,7 +286,7 @@ class Store:
                     "SELECT body FROM records WHERE kind=? AND id=?", (kind, item)
                 ).fetchone()
                 if old:
-                    previous = json.loads(old[0])
+                    previous = stored_fields(old[0])
                     for field in ("profile_id", "diameter_mm", "material_id"):
                         if field not in data and field in previous:
                             row[field] = previous[field]

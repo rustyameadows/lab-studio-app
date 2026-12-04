@@ -6,11 +6,14 @@ from pathlib import Path
 CATALOG = json.loads(Path(__file__).with_name("spool-catalog.json").read_text())
 PROFILES = {entry["id"]: entry for entry in CATALOG["profiles"]}
 MATERIALS = {entry["id"]: entry for entry in CATALOG["materials"]}
+MATERIAL_ALIASES = CATALOG.get("material_aliases", {})
 
 
 def packaging_fields(data):
     profile = data.get("profile_id", "")
     material = data.get("material_id", "")
+    if isinstance(material, str):
+        material = MATERIAL_ALIASES.get(material, material)
     diameter = data.get("diameter_mm")
     if not isinstance(profile, str) or (profile and profile not in PROFILES):
         raise ValueError("Choose a package from the filament catalog.")
