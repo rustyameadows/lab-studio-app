@@ -240,6 +240,9 @@ export function gallery(root, rows, mode, open) {
             [
               s.material,
               s.diameter_mm ? s.diameter_mm + " mm" : "",
+              s.profile_id && s.brand && s.brand !== profileFor(s.profile_id).maker
+                ? s.brand
+                : "",
               s.profile_id
                 ? profileFor(s.profile_id).maker +
                   " · " +

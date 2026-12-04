@@ -66,15 +66,18 @@ export function openCatalog(use) {
     const p = profileFor(pack.value);
     const options = p.diameters_mm.length ? p.diameters_mm : [1.75, 2.85];
     diam.innerHTML = options.map((v) => opt(v, v + " mm")).join("");
-    const dimensions = ["outer", "width", "bore"]
+    const dimensions = ["outer", "width", "bore", "barrel"]
       .map((key) => {
         const measured = p.published_mm[key] != null,
           v = p.published_mm[key] ?? p.estimated_mm[key];
         return (
           "<tr><th>" +
-          { outer: "Outside diameter", width: "Width", bore: "Center opening" }[
-            key
-          ] +
+          {
+            outer: "Outside diameter",
+            width: "Width",
+            bore: "Center opening",
+            barrel: p.appearance.core === "none" ? "Winding inner diameter" : "Core diameter",
+          }[key] +
           "</th><td>" +
           v +
           " mm</td><td>" +
@@ -86,7 +89,10 @@ export function openCatalog(use) {
     q("#catalog-facts").innerHTML =
       '<p class="package-kind">' +
       esc(
-        [p.format, p.net_g ? p.net_g + " g net" : ""]
+        [
+          p.format[0].toUpperCase() + p.format.slice(1),
+          p.net_g ? p.net_g + " g net" : "",
+        ]
           .filter(Boolean)
           .join(" · "),
       ) +

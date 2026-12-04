@@ -60,11 +60,15 @@ void main(){
     vec2 uv=vec2(P.x*.5+.5,.5-P.y*.5);
     if(dot(N,rotation*vec3(0.,0.,1.))<0.)uv.x=1.-uv.x;
     base=texture2D(faceArt,uv).rgb;
+    // Gentle molded dish and broad studio reflections over the flange.
+    if(isPaper<.5)n=normalize(n+rotation*vec3(P.xy*.048,0.));
   }
   if(winding || abs(material-3.)<.25){base=filament;r=roughness;}
   if(abs(material-2.)<.25){
-    float spiral=radius/strand-atan(P.y,P.x)/6.2831853;
-    n=normalize(n+rotation*vec3(normalize(P.xy)*sin(spiral*6.2831853)*.31,0.));
+    bool innerWall=abs(dot(N,rotation*vec3(0.,0.,1.)))<.4;
+    float spiral=(innerWall?P.z:radius)/strand-atan(P.y,P.x)/6.2831853;
+    vec3 slope=innerWall?vec3(0.,0.,1.):vec3(normalize(P.xy),0.);
+    n=normalize(n+rotation*slope*sin(spiral*6.2831853)*.31);
     occlusion=.78+.22*smoothstep(barrel,barrel+.13,radius);
   }
   if(abs(material-6.)<.25)base=vec3(.60,.47,.34);
@@ -83,7 +87,7 @@ void main(){
   float sideBox=pow(max(dot(reflected,normalize(vec3(.83,.29,.48))),0.),mix(55.,5.,r));
   float topBox=pow(max(dot(reflected,normalize(vec3(-.45,.76,.48))),0.),mix(42.,4.,r));
   float edge=pow(1.-clamp(n.z,0.,1.),4.);
-  vec3 lit=base*(hemi+.68*direct+.22*bounce)*occlusion;
+  vec3 lit=base*(hemi+.68*direct+.22*bounce)*occlusion*(.98+.045*dot(P,vec3(-.4,.7,.2)));
   float gloss=(.07+.35*(1.-r))*(.75*topBox+.55*sideBox)+edge*(fiber?.022:.095);
   gl_FragColor=vec4(lit+vec3(gloss),1.);
 }`;
@@ -150,11 +154,13 @@ function webglRenderer() {
     previousArt = null;
   return (ctx, data, rgb, matrix, unit, w, h, mat) => {
     if (gl.isContextLost()) return false;
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+    // Downsample small previews so close windings do not form moiré bands.
+    const samples = w <= 640 && h <= 640 ? 2 : 1;
+    if (canvas.width !== w * samples || canvas.height !== h * samples) {
+      canvas.width = w * samples;
+      canvas.height = h * samples;
     }
-    gl.viewport(0, 0, w, h);
+    gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (previous !== data) {
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
@@ -187,7 +193,7 @@ function webglRenderer() {
     gl.uniformMatrix3fv(rotation, false, matrix);
     gl.uniform2f(scale, (2 * unit) / w, (2 * unit) / h);
     gl.drawArrays(gl.TRIANGLES, 0, data.length / 7);
-    ctx.drawImage(canvas, 0, 0);
+    ctx.drawImage(canvas, 0, 0, w, h);
     return true;
   };
 }
@@ -257,6 +263,13 @@ export function drawModel(canvas, data, hex, yaw, pitch, mat = null) {
   }
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, w, h);
+  if (!data.length) {
+    ctx.fillStyle = "#222";
+    ctx.font = 14 * dpr + "px Helvetica, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Empty refill · 0 g", w / 2, h / 2);
+    return;
+  }
   const sy = Math.sin(yaw),
     cy = Math.cos(yaw),
     sx = Math.sin(pitch),

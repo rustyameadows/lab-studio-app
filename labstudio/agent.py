@@ -35,8 +35,25 @@ def records(kind, query="", material=""):
 
 @mcp.tool(annotations=READ)
 def find_filaments(query: str = "", material: str = "") -> list[dict]:
-    """Find owned spools by color family, name, product code, finish or location. Material is an optional exact filter."""
+    """Find owned spools by color, name, product code, package, diameter, finish or location. Material is an optional exact filter."""
     return records("filaments", query, material)
+
+
+@mcp.tool(annotations=READ)
+def find_spool_profiles(query: str = "") -> list[dict]:
+    """Look up reference packages by maker, package name, format, ID or strand diameter. Includes source links and labeled estimates."""
+    catalog = records("spool-catalog")
+    terms = query.casefold().split()
+    result = []
+    for profile in catalog["profiles"]:
+        names = [profile[k] for k in ("maker", "name", "format", "id")]
+        names.extend(f"{v} mm" for v in profile["diameters_mm"])
+        haystack = " ".join(names).casefold()
+        if all(term in haystack for term in terms):
+            entry = {k: v for k, v in profile.items() if k != "appearance"}
+            entry["sources"] = [catalog["sources"][key] for key in profile["sources"]]
+            result.append(entry)
+    return result
 
 
 @mcp.tool(annotations=READ)

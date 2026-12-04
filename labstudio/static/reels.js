@@ -173,39 +173,96 @@ export function reelMesh(profile, diameter, remaining = null) {
   function flange(side, loops, triangles) {
     const outer = side * half,
       inner = side * (half - wall);
-    const pts = loops.flat();
-    for (const [z, normal, kind] of [
-      [outer, side, 5],
-      [inner, -side, card ? 4 : 0],
-    ]) {
-      for (const index of triangles)
-        verts.push(...pts[index], z, 0, 0, normal, kind);
-    }
-    for (const [loopIndex, loop] of loops.entries()) {
+    const bevel = card ? 0.0018 : 0.0035;
+    const normals = loops.map((loop, j) =>
+      loop.map((p, i) => {
+        const before = loop[(i + loop.length - 1) % loop.length],
+          after = loop[(i + 1) % loop.length];
+        const dx = after[0] - before[0],
+          dy = after[1] - before[1],
+          len = Math.hypot(dx, dy),
+          sign = j === 0 ? 1 : -1;
+        return [(sign * dy) / len, (-sign * dx) / len];
+      }),
+    );
+    const faceLoops = loops.map((loop, j) =>
+      loop.map((p, i) => [
+        p[0] - normals[j][i][0] * bevel,
+        p[1] - normals[j][i][1] * bevel,
+      ]),
+    );
+    const front = faceLoops.flat(),
+      back = loops.flat();
+    for (const index of triangles)
+      verts.push(...front[index], outer, 0, 0, side, 5);
+    for (const index of triangles)
+      verts.push(...back[index], inner, 0, 0, -side, card ? 4 : 0);
+    for (const [j, loop] of loops.entries()) {
       for (let i = 0; i < loop.length; i++) {
-        const p = loop[i],
-          q = loop[(i + 1) % loop.length],
-          dx = q[0] - p[0],
-          dy = q[1] - p[1],
-          len = Math.hypot(dx, dy);
-        const sign = loopIndex === 0 ? 1 : -1,
-          n = [(sign * dy) / len, (-sign * dx) / len, 0];
+        const next = (i + 1) % loop.length,
+          p = loop[i],
+          q = loop[next];
+        const n = [...normals[j][i], 0],
+          nn = [...normals[j][next], 0];
+        const lip = outer - side * bevel;
         quad(
           [
             [...p, inner],
             [...q, inner],
-            [...q, outer],
-            [...p, outer],
+            [...q, lip],
+            [...p, lip],
           ],
-          Array(4).fill(n),
+          [n, nn, nn, n],
+          card ? 4 : 0,
+        );
+        quad(
+          [
+            [...p, lip],
+            [...q, lip],
+            [...faceLoops[j][next], outer],
+            [...faceLoops[j][i], outer],
+          ],
+          [n, nn, [0, 0, side], [0, 0, side]],
           card ? 4 : 0,
         );
       }
     }
-    if (!card) {
-      const edge = 0.008;
-      lathe(0.987, outer, 1, outer - side * edge, 0, side > 0);
-      lathe(bore, outer, bore + 0.012, outer + side * 0.008, 0, side > 0);
+  }
+  function outerWinding() {
+    const turns = Math.max(1, Math.floor((2 * coilZ) / strand)),
+      N = turns * 64,
+      step = (2 * coilZ) / turns;
+    const rootRadius = radius - strand * 0.43;
+    lathe(rootRadius, -coilZ, rootRadius, coilZ, 1);
+    // One continuous outer strand. Its tangent advances one pitch per turn.
+    let last = null;
+    for (let i = 0; i <= N; i++) {
+      const angle = (i * TAU) / 64,
+        c = Math.cos(angle),
+        s = Math.sin(angle);
+      const z = -coilZ + step * 0.48 + (i / N) * (2 * coilZ - step * 0.96);
+      const ring = [];
+      for (let j = 0; j <= 6; j++) {
+        const a = -Math.PI / 2 + (j * Math.PI) / 6,
+          cr = Math.cos(a),
+          sr = Math.sin(a);
+        const r = rootRadius + strand * 0.43 * cr;
+        ring.push({
+          p: [r * c, r * s, z + step * 0.5 * sr],
+          n: [c * cr, s * cr, sr],
+        });
+      }
+      if (last) {
+        for (let j = 0; j < 6; j++) {
+          const corners = [last[j], ring[j], ring[j + 1], last[j + 1]];
+          quad(
+            corners.map((v) => v.p),
+            corners.map((v) => v.n),
+            1,
+          );
+        }
+      }
+      last = ring;
     }
   }
   function bindings() {
@@ -306,17 +363,7 @@ export function reelMesh(profile, diameter, remaining = null) {
       lathe(tubeBore, side * coilZ, core, side * coilZ, coreKind, side > 0);
   }
   if (fill > 0) {
-    // Rounded outer turns pitch by the selected strand diameter. Phase variation
-    // in the shader connects the visible side tracks into a winding.
-    const count = Math.max(1, Math.round((2 * coilZ) / strand)),
-      step = (2 * coilZ) / count;
-    for (let i = 0; i < count; i++) {
-      const z = -coilZ + i * step,
-        low = radius - strand * 0.22;
-      lathe(low, z, radius, z + step * 0.26, 1);
-      lathe(radius, z + step * 0.26, radius, z + step * 0.74, 1);
-      lathe(radius, z + step * 0.74, low, z + step, 1);
-    }
+    outerWinding();
     for (const side of [-1, 1])
       lathe(core, side * coilZ, radius, side * coilZ, 2, side > 0);
     if (app.core === "none") lathe(core, -coilZ, core, coilZ, 2, true);

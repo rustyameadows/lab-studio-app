@@ -27,6 +27,19 @@ def desktop(url):
     view = WebKit2.WebView.new_with_context(context)
     view.get_settings().set_enable_media_stream(True)
 
+    def open_reference(_view, decision, kind):
+        if kind != WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            return False
+        action = decision.get_navigation_action()
+        uri = action.get_request().get_uri()
+        if action.is_user_gesture() and uri.startswith(("https://", "http://")):
+            webbrowser.open(uri)
+            decision.ignore()
+            return True
+        return False
+
+    view.connect("decide-policy", open_reference)
+
     def camera_permission(webview, request):
         if not isinstance(request, WebKit2.UserMediaPermissionRequest):
             return False

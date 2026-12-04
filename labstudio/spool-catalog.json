@@ -82,6 +82,10 @@
     "ele-refill": {
       "title": "PLA Basic · refill and with-spool options",
       "url": "https://us.elegoo.com/products/pla-basic-filament-1-75mm-colored-1kg"
+    },
+    "sunlu-design": {
+      "title": "Third-generation spool · diameter specifications",
+      "url": "https://de.store.sunlu.com/en/blogs/news/sunlu-wiederverwendbare-spule-der-dritten-generation-eine-neue-wahl-fur-umweltfreundliches-langlebiges-und-effizientes-filament-management"
     }
   },
   "profiles": [
@@ -344,15 +348,17 @@
       "diameters_mm": [
         1.75
       ],
-      "published_mm": {},
-      "estimated_mm": {
+      "published_mm": {
         "outer": 200,
+        "bore": 55
+      },
+      "estimated_mm": {
         "width": 66,
-        "bore": 55,
         "barrel": 90
       },
       "sources": [
-        "sunlu"
+        "sunlu",
+        "sunlu-design"
       ],
       "notes": "Perforated plastic faces with broad tapered viewing windows and a center boss. This is the third-generation design.",
       "appearance": {

@@ -30,6 +30,12 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 5. In **Swatch bench**, choose an index card or key tag, adjust the raised label or sticker recess, and export a single STL or a ZIP for the whole collection. The ZIP includes a CSV mapping each file to its spool. Preview or download a sample before entering any inventory. Record its print status from the bench after printing.
 6. Install the optional MCP bridge to let an agent query the same inventory, palettes, preferences and printers. [Agent connection example](docs/connections.md)
 
+## Spool catalog
+
+In **Filament library → Spool catalog**, choose a manufacturer and package, then rotate the model or change its color and strand diameter. **Use for new filament** starts an inventory entry. To record a refill you have mounted, edit its **Physical package** while keeping its filament brand.
+
+The [offline manifest](labstudio/spool-catalog.json) covers selected retail reels and refills from eight manufacturers, plus a generic reel and a loose sample coil. Each branded entry links to manufacturer references. Published dimensions and visual estimates are recorded separately. Face patterns and label layouts are modeled from references and can vary by production run. The windings use the selected strand diameter, and the roll shrinks as you record remaining grams on a package of known capacity. Other clients can read the same JSON at `GET /api/v1/spool-catalog`.
+
 ## Files and print dimensions
 
 Studio data and label photos live together in `$XDG_DATA_HOME/lab-studio-app/studio.sqlite3`, defaulting to `~/.local/share/lab-studio-app/studio.sqlite3`. To back up, quit the host and copy its data directory. To use a separate database or port, run `./lab-studio serve --database /path/to/test.sqlite3 --port 8766`.

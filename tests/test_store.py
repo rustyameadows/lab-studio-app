@@ -39,6 +39,39 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(Missing):
             self.store.remove("filaments", b["id"], b["version"])
 
+    def test_package_is_independent_of_filament_and_survives_older_clients(self):
+        selected = self.store.save(
+            "filaments",
+            dict(
+                self.spool,
+                brand="My refill",
+                profile_id="polymaker-card",
+                diameter_mm=2.85,
+            ),
+        )
+        store = Store(self.path)
+        self.assertEqual(
+            store.list("filaments", "Polymaker 2.85")[0]["brand"], "My refill"
+        )
+        older = dict(self.spool, version=selected["version"])
+        edited = store.save("filaments", older, selected["id"])
+        self.assertEqual(
+            (edited["profile_id"], edited["diameter_mm"]), ("polymaker-card", 2.85)
+        )
+        reset = store.save(
+            "filaments", dict(edited, profile_id="", diameter_mm=None), edited["id"]
+        )
+        self.assertEqual((reset["profile_id"], reset["diameter_mm"]), ("", None))
+
+    def test_rejects_unknown_profiles_and_invalid_strand_sizes(self):
+        for fields in (
+            {"profile_id": "missing"},
+            {"diameter_mm": -1},
+            {"diameter_mm": True},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.store.save("filaments", dict(self.spool, **fields))
+
     def test_palette_preserves_order_and_reads_current_spool_details(self):
         a = self.store.save("filaments", self.spool)
         b = self.store.save("filaments", dict(self.spool, name="Linen", material="PLA"))

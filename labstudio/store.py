@@ -265,10 +265,16 @@ class Store:
         photo = decode_photo(data.get("photo")) if kind == "filaments" else None
         updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with closing(self.connect()) as db, db:
-            if kind == "filaments" and item is not None and not {"profile_id", "diameter_mm"} <= data.keys():
+            if (
+                kind == "filaments"
+                and item is not None
+                and not {"profile_id", "diameter_mm"} <= data.keys()
+            ):
                 # Clients predating the catalog do not send packaging fields.
                 db.execute("BEGIN IMMEDIATE")
-                old = db.execute("SELECT body FROM records WHERE kind=? AND id=?", (kind, item)).fetchone()
+                old = db.execute(
+                    "SELECT body FROM records WHERE kind=? AND id=?", (kind, item)
+                ).fetchone()
                 if old:
                     previous = json.loads(old[0])
                     for field in ("profile_id", "diameter_mm"):
