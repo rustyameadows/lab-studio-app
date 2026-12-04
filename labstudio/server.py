@@ -66,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET":
             if path == "/api/v1/health":
                 return self.reply(200, {"service":"lab-studio", "api":1})
-            if path == "/" or re.fullmatch(r"/[a-z][a-z0-9-]*\.(html|css|js|png|ico)", path):
+            if path == "/" or re.fullmatch(r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico)", path):
                 asset = STATIC / ("index.html" if path == "/" else path[1:])
                 if asset.is_file():
                     return self.reply(200, asset.read_bytes(), mimetypes.guess_type(asset.name)[0])

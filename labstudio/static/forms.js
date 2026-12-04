@@ -1,0 +1,129 @@
+import {api,esc,icon,idLabel,modal,notice,q} from './ui.js';
+
+const titles={filaments:'filament',devices:'printer',preferences:'preference'};
+function field(key,title,value='',options={}) {
+  const {type='text',required=false,wide=false,list='',hint='',limit=120}=options;
+  const attrs=' name="'+key+'" '+(required?'required ':'')+'maxlength="'+limit+'" '+(list?'list="'+list+'" ':'');
+  const input=type==='textarea'?'<textarea rows="3"'+attrs+'>'+esc(value)+'</textarea>':
+    '<input type="'+type+'"'+attrs+'value="'+esc(value)+'" '+(type==='number'?'min="0" max="100000" step="1"':'')+'>';
+  return '<label class="field '+(wide?'wide':'')+'"><span>'+title+'</span>'+input+(hint?'<small>'+hint+'</small>':'')+'</label>';
+}
+function list(id,values) {
+  return '<datalist id="'+id+'">'+[...new Set(values.filter(Boolean))].map(v=>'<option value="'+esc(v)+'"></option>').join('')+'</datalist>';
+}
+function filamentForm(row,state) {
+  return '<div class="form-grid">'+
+    field('name','Color / spool name',row.name,{required:true})+
+    field('material','Material',row.material,{required:true,list:'materials'})+
+    field('brand','Brand',row.brand,{list:'brands'})+field('finish','Finish',row.finish,{list:'finishes'})+
+    field('color','Display color',row.color||'#aa6046',{type:'color'})+field('grams','Remaining (g)',row.grams,{type:'number'})+
+    field('location','Shelf or bin',row.location,{wide:true})+
+    '</div>'+list('materials',['PLA','PETG','ABS','ASA','TPU','PA',...state.filaments.map(r=>r.material)])+
+    list('brands',['Bambu Lab',...state.filaments.map(r=>r.brand)])+list('finishes',['Matte','Silk','Gloss','Translucent','Metallic'])+
+    '<details class="intake" '+(!row.id?'open':'')+'><summary>Label, product link or ID</summary><div class="form-grid">'+
+    field('code','Barcode / product ID',row.code)+field('url','Product URL',row.url,{type:'url',limit:2000})+
+    '<div class="wide" id="match"></div></div><div class="photo-row"><button type="button" class="secondary" id="camera">'+icon('camera',15)+'Use camera</button><label class="file-btn">Choose label photo<input id="upload" type="file" accept="image/*"></label><button type="button" class="plain" id="clear-photo" hidden>Remove photo</button></div>'+
+    '<p class="hint" id="capture-hint">Check the label and confirm its details before saving.</p><video id="video" autoplay muted playsinline hidden></video><button type="button" id="snap" class="secondary" hidden>Capture label</button><img id="photo" alt="Spool label" hidden></details>'+
+    field('notes','Notes',row.notes,{type:'textarea',limit:2000})+
+    '<label class="toggle"><input type="checkbox" name="swatched" '+(row.swatched?'checked':'')+'> Physical swatch printed</label>';
+}
+export function editRecord(kind,row={},state,updated) {
+  const title=titles[kind];
+  let content;
+  if (kind==='filaments') content=filamentForm(row,state);
+  else if (kind==='devices') content='<div class="form-grid">'+field('name','Printer nickname',row.name,{required:true})+
+    field('model','Bambu Lab model',row.model,{required:true,list:'models'})+field('location','Location',row.location,{wide:true})+
+    field('notes','Notes',row.notes,{type:'textarea',wide:true,limit:2000})+'</div>'+list('models',['A1','A1 mini','P1S','P1P','X1 Carbon','X1E','H2D',...state.devices.map(r=>r.model)]);
+  else content='<div class="form-grid">'+field('name','Preference name',row.name,{required:true,wide:true})+
+    '<label class="field"><span>Category</span><select name="category">'+['Slicer','Supports','Material','Other'].map(v=>'<option '+(row.category===v?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
+    field('material','Material (optional)',row.material,{list:'pref-materials'})+
+    field('printer','Printer (optional)',row.printer,{list:'printers',wide:true})+
+    field('notes','What do you prefer?',row.notes,{required:true,type:'textarea',wide:true,limit:2000})+'</div>'+
+    list('printers',state.devices.map(r=>r.name))+list('pref-materials',state.filaments.map(r=>r.material));
+  modal((row.id?'Edit ':'Add ')+title,'<form id="record-form"><div class="dialog-body">'+content+'<p class="error" id="form-error" role="alert"></p></div><div class="dialog-foot">'+
+    (row.id?'<button class="danger" type="button" id="remove">Delete</button>':'')+
+    (kind==='filaments'&&row.id?'<button class="plain" type="button" id="to-bench">Design swatch</button>':'')+
+    '<button class="primary save" type="submit">Save '+title+'</button></div></form>');
+  const form=q('#record-form'),dialog=q('#dialog');
+  const photo=kind==='filaments'?setupPhoto(form,row,state):()=>undefined;
+  if (row.id && kind==='filaments') q('#to-bench').onclick=()=>{state.selected=row.id;dialog.close();location.hash='bench';};
+  if (row.id) q('#remove').onclick=async event=>{
+    if (event.target.dataset.confirm!=='yes'){
+      event.target.dataset.confirm='yes';event.target.textContent='Confirm delete';return;
+    }
+    event.target.disabled=true;
+    try {await api(kind+'/'+row.id+'?version='+row.version,'DELETE');dialog.close();await updated();notice('Deleted '+title+'.');}
+    catch(e){q('#form-error').textContent=e.message;event.target.disabled=false;}
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const data=Object.fromEntries(new FormData(form));
+    if (kind==='filaments') {
+      data.grams=data.grams===''?null:Number(data.grams);
+      data.swatched=form.elements.swatched.checked;
+      const image=photo();if (image!==undefined)data.photo=image;
+    }
+    if(row.id)data.version=row.version;
+    const save=q('.save',form);save.disabled=true;
+    try {
+      await api(kind+(row.id?'/'+row.id:''),row.id?'PUT':'POST',data);
+      dialog.close();await updated();notice('Saved '+title+'.');
+    } catch(err){q('#form-error').textContent=err.message;}
+    finally {save.disabled=false;}
+  };
+}
+function setupPhoto(form,row,state) {
+  const preview=q('#photo'), video=q('#video'),hint=q('#capture-hint'),match=q('#match');
+  let photo,stream,cancelled=false,generation=0;
+  const stop=()=>{stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.hidden=true;q('#snap',form).hidden=true;};
+  q('#dialog').addEventListener('close',()=>{cancelled=true;stop();},{once:true});
+  function showPhoto(src) {
+    preview.hidden=!src;q('#clear-photo').hidden=!src;
+    if(src)preview.src=src;else preview.removeAttribute('src');
+  }
+  if (row.has_photo)showPhoto('/api/v1/filaments/'+row.id+'/photo?v='+row.version);
+  function lookup(){
+    const code=form.elements.code.value.trim(),url=form.elements.url.value.trim();
+    const found=state.filaments.find(r=>r.id!==row.id && ((code&&code===r.code)||(url&&url===r.url)));
+    match.replaceChildren();
+    if (!found)return;
+    const button=document.createElement('button');button.type='button';button.className='text-action';
+    button.textContent='Use saved product details from '+idLabel(found.id)+' · '+found.name;
+    button.onclick=()=>{for(const key of ['name','material','color','brand','finish','code','url']) form.elements[key].value=found[key];hint.textContent='Product details copied. Check this spool’s weight and location.';};
+    match.append(button);
+  }
+  form.elements.code.oninput=form.elements.url.oninput=lookup;
+  async function capture(source,w,h) {
+    if(!w||!h)throw new Error('Wait for the camera or choose a label photo.');
+    const scale=Math.min(1,1000/Math.max(w,h)), canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+    canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);
+    photo=canvas.toDataURL('image/jpeg',.78);showPhoto(photo);stop();
+    hint.textContent='Label attached. Enter the details you can read on it.';
+    const token=++generation;
+    if ('BarcodeDetector' in window) try {
+      const results=await new window.BarcodeDetector().detect(canvas);
+      if (!cancelled && generation===token && results[0]?.rawValue){
+        const value=results[0].rawValue,key=/^https?:\/\//i.test(value)?'url':'code';
+        form.elements[key].value=value;hint.textContent='Code captured. Review the product details before saving.';lookup();
+      }
+    }catch{/* The attached photo remains available for transcription. */}
+  }
+  q('#camera').onclick=async()=>{
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable here. Choose a label photo instead.');
+      stop();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+      if(cancelled){stop();return;}
+      video.srcObject=stream;video.hidden=false;q('#snap').hidden=false;await video.play();hint.textContent='Frame the spool label, then capture it.';
+    }catch(e){stop();hint.textContent='Camera unavailable. Choose a label photo or enter the details by hand.';}
+  };
+  q('#snap').onclick=()=>capture(video,video.videoWidth,video.videoHeight).catch(e=>hint.textContent=e.message);
+  q('#upload').onchange=async e=>{
+    const file=e.target.files[0];if (!file)return;
+    const url=URL.createObjectURL(file), img=new Image();
+    try {img.src=url;await img.decode();if (!cancelled)await capture(img,img.naturalWidth,img.naturalHeight);}
+    catch(err){hint.textContent='Could not open this photo. Try a JPEG or PNG.';}finally{URL.revokeObjectURL(url);}
+  };
+  q('#clear-photo').onclick=()=>{generation++;photo=null;showPhoto(null);q('#upload').value='';hint.textContent='Label photo removed.';};
+  return ()=>photo;
+}
