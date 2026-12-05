@@ -19,8 +19,8 @@ export function openStandMaker(state, download) {
       <div class="stand-stage"></div>
       <p class="stand-measure" aria-live="polite"></p>
       <div class="stand-controls">
-        <label><span id="stand-layout-label">Layout</span><select name="layout" aria-labelledby="stand-layout-label"><option value="strip">Strip</option><option value="radial">Radial</option><option value="stacked">Stacked</option></select></label>
-        <label data-control="capacity" hidden><span id="stand-capacity-label">Capacity</span><select name="capacity" aria-labelledby="stand-capacity-label">
+        <label><span id="stand-layout-label">Layout</span><select name="layout" required aria-labelledby="stand-layout-label"><option value="strip">Strip</option><option value="radial">Radial</option><option value="stacked">Stacked</option></select></label>
+        <label data-control="capacity" hidden><span id="stand-capacity-label">Capacity</span><select name="capacity" required aria-labelledby="stand-capacity-label">
           <option value="6">6 slots</option><option value="12">12 slots</option><option value="24">24 slots</option><option value="48">48 slots</option></select></label>
         <label data-control="count"><span id="stand-count-label">Slots</span><input name="count" type="number" min="1" max="48" required aria-labelledby="stand-count-label"></label>
         <label data-control="stacks">Stacks<input name="stacks" type="number" min="1" max="4" required></label>
@@ -82,12 +82,13 @@ export function openStandMaker(state, download) {
     buttons();
     error.textContent = "";
     if (!form.checkValidity()) {
-      const invalid = form.querySelector("input:invalid");
+      const invalid = form.querySelector(":invalid");
       measure.textContent = invalid.validationMessage;
       return;
     }
     measure.textContent = "Updating preview…";
     const fill = radial ? controls.fill.value : (controls.samples.checked ? "full" : "empty");
+    const layoutName = layout.selectedOptions[0].textContent;
     const request = {...payload(), fill, filament_ids: fill === "empty" ? [] : samples.map(s => s.id)};
     timer = setTimeout(async () => {
       try {
@@ -99,8 +100,8 @@ export function openStandMaker(state, download) {
         const pose = paintedPose(q("canvas",stage));
         if (lastLayout && pose) poses[lastLayout] = pose;
         stop?.();
-        lastLayout = layout.value;
-        stage.innerHTML = canvasFor(0, "#494949", layout.selectedOptions[0].textContent + " stand for " + shape.name);
+        lastLayout = request.stand.layout;
+        stage.innerHTML = canvasFor(0, "#494949", layoutName + " stand for " + shape.name);
         stop = mountModels(stage, "swatches", [], {pose:poses[lastLayout] || [-0.56, radial ? 1.32 : 0.58, 0], palette, loadMesh:() => mesh});
         const count = request.stand.count * (stacked ? request.stand.stacks : 1);
         const filled = fill === "empty" ? 0 : fill === "half" ? Math.ceil(count / 2) : count;
