@@ -59,7 +59,7 @@ Studio data, label photos and photos of finished prints live together in `$XDG_D
 | Sticker pocket | 24 × 10, recessed 0.6 |
 | Swatch stand | Shown live for the selected shape, layout, and capacity |
 
-In **Swatch bench → Stand maker**, choose **Strip** for upright slots in a row, **Radial** for slots around a ring, or **Stacked** for one to four open-top holders. Set the slot count or the number of swatches per stack. Slot spacing controls the gap between upright swatches. Fit clearance is the total extra space around a chip. The preview shows the finished dimensions in millimeters. **Save settings** remembers the design for the studio. **Download STL** and **Open in slicer** use the current design immediately.
+In **Swatch bench → Stand maker**, choose **Strip** for upright slots in a row, **Radial** for slots around a ring, or **Stacked** for one to four open-top holders. Set the slot count or the number of swatches per stack. The radial stand is a single low ring with inclined slots. Its 1.2 mm default spacing packs the swatches around a compact hub. In the radial preview, **Full** shows every slot occupied, **Half full** fills alternating slots, and **Empty** reveals the holder. Slot spacing controls the gap between upright swatches. Fit clearance is the total extra space around a chip. The preview shows the finished dimensions in millimeters. **Save settings** remembers the design for the studio. **Download STL** and **Open in slicer** use the current design immediately.
 
 Import STLs as millimeters and place the flat side on the bed. All four swatch shapes pass closed-mesh checks and an offline Bambu Studio slice at 0.2 mm layer height. Print one sample to check label readability, sticker dimensions and slot clearance on your machine.
 

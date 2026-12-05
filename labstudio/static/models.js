@@ -26,7 +26,9 @@ export function swatchMesh(buffer, kit = false) {
   const center = high.map((v, axis) => (v + low[axis]) / 2);
   const extent = high.map((v, axis) => v - low[axis]);
   // Reserve room for the depth of the filled stand as it rotates.
-  const radius = (kit ? Math.hypot(...extent) * 0.88 : Math.max(extent[0], extent[1])) / 2;
+  // The radial rack fits a cylinder around the upright axis, including during a drag.
+  const radius = kit === "radial" ? Math.hypot(Math.max(extent[0], extent[2]), extent[1]) / 2
+    : (kit ? Math.hypot(...extent) * 0.88 : Math.max(extent[0], extent[1])) / 2;
   for (let i = 0; i < data.length; i += 7) {
     for (let axis = 0; axis < 3; axis++) data[i + axis] = (data[i + axis] - center[axis]) / radius;
   }

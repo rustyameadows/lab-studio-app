@@ -607,7 +607,7 @@ def get_stand_style() -> dict[str, Any]:
 @mcp.tool(annotations=EDIT)
 def set_stand_style(version: Id, stand: StandOptions) -> dict[str, Any]:
     """Save a strip, radial rack, or one to four stacks for this studio."""
-    return request("stand-style", "PUT", {"version":version, **stand.model_dump()})
+    return request("stand-style", "PUT", {"version":version, **stand.model_dump(exclude_none=True)})
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
@@ -617,7 +617,7 @@ def open_stand_in_slicer(
     """Open the saved or draft stand in the host slicer. Pass the current swatch style version."""
     data = {"kind": "stand", "house_version": version}
     if stand is not None:
-        data["stand"] = stand.model_dump()
+        data["stand"] = stand.model_dump(exclude_none=True)
     if shape is not None:
         data["style"] = shape
     return request("slicer", "POST", data)
@@ -651,7 +651,7 @@ def export_swatches(
     if stand is not None:
         if kind != "stand":
             raise ValueError("Stand options apply to stand exports.")
-        data["stand"] = stand.model_dump()
+        data["stand"] = stand.model_dump(exclude_none=True)
     if fields is not None:
         data["fields"] = fields
     if mark_face is not None:

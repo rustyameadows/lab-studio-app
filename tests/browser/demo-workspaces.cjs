@@ -359,9 +359,18 @@ test("stand maker previews, exports and saves fitted stands on a narrow screen",
     await open.click();
     const layout = page.getByRole("combobox", { name: "Layout" });
     await layout.selectOption("radial");
+    const fill = page.getByRole("combobox", { name: "Preview fill" });
+    for (const slots of [24, 48]) {
+      await page.getByLabel("Slots", {exact:true}).fill(String(slots));
+      await page.getByText(`${slots} of ${slots} slots filled`, {exact:false}).waitFor();
+      await fill.selectOption("half");
+      await page.getByText(`${slots / 2} of ${slots} slots filled`, {exact:false}).waitFor();
+      await fill.selectOption("empty");
+      await page.getByText(`0 of ${slots} slots filled`, {exact:false}).waitFor();
+      await fill.selectOption("full");
+    }
     await page.getByLabel("Slots", {exact:true}).fill("7");
-    await page.getByLabel("Show swatches").uncheck();
-    await page.getByText(/mm · 7 swatches/).waitFor();
+    await page.getByText(/7 of 7 slots filled/).waitFor();
     const [file] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("dialog").getByRole("button", {name:"Download STL", exact:true}).click(),

@@ -12,6 +12,8 @@ from .swatches import BASE, CONFIGS, RELIEF, binary_stl, join_stls, swatch_stl
 
 FLOOR = 2.4
 WALL = 2.4
+RADIAL_LEAN = math.radians(35)
+RADIAL_SPACING = 1.2
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,8 @@ class StandSettings:
             or values.keys() - cls.__dataclass_fields__.keys()
         ):
             raise ValueError("Choose valid stand settings.")
+        if values.get("layout") == "radial":
+            values = {"spacing_mm": RADIAL_SPACING, **values}
         s = cls(**values)
         if s.layout not in ("strip", "radial", "stacked"):
             raise ValueError("Choose a strip, radial or stacked stand.")
@@ -39,7 +43,12 @@ class StandSettings:
             if type(value) is not int or not lo <= value <= hi:
                 raise ValueError(f"{name} must be a whole number from {lo} to {hi}.")
         for name, value, lo, hi in (
-            ("Spacing", s.spacing_mm, 2, 15),
+            (
+                "Spacing",
+                s.spacing_mm,
+                RADIAL_SPACING if s.layout == "radial" else 2,
+                15,
+            ),
             ("Clearance", s.clearance_mm, 0.2, 2),
         ):
             if type(value) not in (int, float) or not lo <= value <= hi:
@@ -53,6 +62,7 @@ class Seat:
     y: float
     z: float
     angle: float = 0
+    lean: float = 0
 
 
 def box(width, depth, radius=0):
@@ -76,32 +86,54 @@ def strip(width, slot, grip, s):
     return floor, floor - openings, grip, seats
 
 
-def radial(width, slot, grip, s):
+def radial(width, thickness, grip, s):
     m, _ = kernel()
-    pocket_length = width + s.clearance_mm
-    # At the inner edge, adjacent pockets still have the requested spacing.
-    inner = max(8, (slot + s.spacing_mm) / (2 * math.tan(math.pi / max(3, s.count))))
-    center = inner + pocket_length / 2 + WALL
-    shell = box(pocket_length + 2 * WALL, slot + 2 * WALL, 1.5).translate((center, 0))
-    pocket = box(pocket_length, slot).translate((center, 0))
-    angles = [360 * i / s.count for i in range(s.count)]
-    shells = union([shell.rotate(a) for a in angles])
-    openings = union([pocket.rotate(a) for a in angles])
-    # One continuous band ties the radial feet together; wedges remain open.
-    ring_radius = center - pocket_length / 4
-    ring = m.CrossSection.circle(ring_radius + 3, 128) - m.CrossSection.circle(
-        ring_radius - 3, 128
+    length = width + s.clearance_mm
+    cosine, sine = math.cos(RADIAL_LEAN), math.sin(RADIAL_LEAN)
+    slope = math.tan(RADIAL_LEAN)
+    # Clearance is measured normal to the swatch, not horizontally across the inclined slot.
+    mouth = (thickness + s.clearance_mm) / cosine
+    inner = max(4, (mouth + s.spacing_mm) / (2 * math.tan(math.pi / max(3, s.count))))
+    radius = inner + length / 2
+    outer = math.hypot(inner + length, slope * grip + mouth / 2) + WALL
+    bore = max(1.5, inner - WALL)
+    height = grip + FLOOR
+    bevel = min(0.8, (inner - bore) / 2)
+    profile = m.CrossSection(
+        [
+            [
+                (bore, 0),
+                (outer - bevel, 0),
+                (outer, bevel),
+                (outer, height - bevel),
+                (outer - bevel, height),
+                (bore + bevel, height),
+                (bore, height - bevel),
+            ]
+        ]
     )
-    seats = [
-        Seat(
-            center * math.cos(math.radians(a)),
-            center * math.sin(math.radians(a)),
-            FLOOR,
-            a,
+    body = profile.revolve(192)
+    cutter = box(length, mouth).translate((radius, 0)).extrude(grip + 0.1)
+    cutter = cutter.transform([[1, 0, 0, 0], [0, 1, slope, 0], [0, 0, 1, FLOOR]])
+    angles = [360 * i / s.count for i in range(s.count)]
+    pockets = [cutter.rotate((0, 0, angle)) for angle in angles]
+    # Rest the low corner on the pocket floor and center each chip in the same
+    # sloping plane as its cutter. The preview and the STL share these seats.
+    lift = thickness * sine / 2
+    tangent = lift * slope
+    seats = []
+    for angle in angles:
+        a = math.radians(angle)
+        seats.append(
+            Seat(
+                radius * math.cos(a) - tangent * math.sin(a),
+                radius * math.sin(a) + tangent * math.cos(a),
+                FLOOR + lift,
+                angle,
+                RADIAL_LEAN,
+            )
         )
-        for a in angles
-    ]
-    return shells + ring, shells - openings, grip, seats
+    return m.Manifold.batch_boolean([body, *pockets], m.OpType.Subtract), seats
 
 
 def stacked(mesh, width, depth, thickness, s):
@@ -142,6 +174,44 @@ def facet_type():
     )
 
 
+def radial_sample(blob, seats):
+    """Reduce subpixel detail on dense rings while retaining every occupied seat."""
+    _, np = kernel()
+    facets = np.frombuffer(blob, dtype=facet_type(), offset=84)
+    target = max(1, 120_000 // seats)
+    if len(facets) <= target:
+        return blob
+
+    # Cluster vertices in print coordinates before placing copies around the
+    # ring. Keep more resolution through the thickness for lettering and lips.
+    points, inverse = np.unique(
+        facets["vertices"].reshape(-1, 3), axis=0, return_inverse=True
+    )
+    triangles = inverse.reshape(-1, 3)
+    lower = points.min(axis=0)
+    extent = points.max(axis=0) - lower
+    step = max(extent[:2]) / 400
+    for _ in range(12):
+        pitch = np.array([step, step, min(step, extent[2] / 16)])
+        cells = np.rint((points - lower) / np.maximum(pitch, 1e-12)).astype(np.int64)
+        _, clusters, counts = np.unique(
+            cells, axis=0, return_inverse=True, return_counts=True
+        )
+        clusters = clusters.ravel()
+        indices = clusters[triangles]
+        a, b, c = indices.T
+        keep = (a != b) & (b != c) & (c != a)
+        if keep.sum() <= target or step >= max(extent[:2]) / 4:
+            break
+        step *= 1.7
+    centers = np.column_stack(
+        [np.bincount(clusters, weights=v) / counts for v in points.T]
+    )
+    result = facets[keep].copy()
+    result["vertices"] = centers[indices[keep]]
+    return blob[:80] + len(result).to_bytes(4, "little") + result.tobytes()
+
+
 def placed_sample(blob, seat, width, depth, thickness, flat):
     _, np = kernel()
     facets = np.frombuffer(blob, dtype=facet_type(), offset=84).copy()
@@ -149,7 +219,11 @@ def placed_sample(blob, seat, width, depth, thickness, flat):
     c, s = math.cos(a), math.sin(a)
     yaw = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
     upright = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
-    basis = yaw if flat else yaw @ upright
+    if seat.lean:
+        sine, cosine = math.sin(seat.lean), math.cos(seat.lean)
+        basis = yaw @ [[1, 0, 0], [0, sine, -cosine], [0, cosine, sine]]
+    else:
+        basis = yaw if flat else yaw @ upright
     origin = (width / 2, depth / 2, 0) if flat else (width / 2, 0, thickness / 2)
     # The kit renderer uses Y-up; the downloadable stand always uses Z-up.
     camera = upright.T
@@ -190,15 +264,17 @@ def stand_model(data, store, preview=False):
     thickness = base + (RELIEF if fields and data["mark_relief"] == "raised" else 0)
     slot = thickness + s.clearance_mm
     grip = min(depth * 0.45, max(4, min(12, depth * 0.20)))
-    if s.layout == "stacked":
-        mesh = custom["mesh"] if custom else swatch_stl(style, "", False)
-        floor, walls, height, seats = stacked(mesh, width, depth, thickness, s)
+    if s.layout == "radial":
+        solid, seats = radial(width, thickness, grip, s)
     else:
-        builder = radial if s.layout == "radial" else strip
-        floor, walls, height, seats = builder(width, slot, grip, s)
-    solid = floor.simplify(0.005).extrude(FLOOR) + walls.simplify(0.005).extrude(
-        height
-    ).translate((0, 0, FLOOR))
+        if s.layout == "stacked":
+            mesh = custom["mesh"] if custom else swatch_stl(style, "", False)
+            floor, walls, height, seats = stacked(mesh, width, depth, thickness, s)
+        else:
+            floor, walls, height, seats = strip(width, slot, grip, s)
+        solid = floor.simplify(0.005).extrude(FLOOR) + walls.simplify(0.005).extrude(
+            height
+        ).translate((0, 0, FLOOR))
     x, y, z, xx, yy, zz = solid.bounding_box()
     size = (xx - x, yy - y, zz - z)
     mesh = solid.simplify(0.001).to_mesh64()
@@ -219,7 +295,10 @@ def stand_model(data, store, preview=False):
         or any(type(i) is not int or i < 0 for i in ids)
     ):
         raise ValueError("Preview up to six library colors.")
-    if ids:
+    fill = data.get("fill", "full")
+    if fill not in ("empty", "half", "full"):
+        raise ValueError("Choose an empty, half-full or full preview.")
+    if ids and fill != "empty":
         rows = {r["id"]: r for r in store.list("filaments")}
         if any(i and i not in rows for i in ids):
             raise ValueError("A preview filament is no longer available.")
@@ -231,15 +310,17 @@ def stand_model(data, store, preview=False):
             samples.append(
                 design.preview(2 + i, 8 if data["text_filament"] != "same" else 0)
             )
-        # Populate ordinary kits fully. Keep previews of high-detail imported
-        # meshes within a predictable transfer and rendering budget.
-        limit = max(1, 6_000_000 // max(map(len, samples)))
-        if s.layout == "stacked":
+        if s.layout == "radial":
+            visible = seats[::2] if fill == "half" else seats
+            samples = [radial_sample(blob, len(visible)) for blob in samples]
+        elif s.layout == "stacked":
+            limit = max(1, 6_000_000 // max(map(len, samples)))
             levels = min(s.count, max(1, limit // s.stacks))
             visible = [
                 seats[k * s.count + j] for k in range(s.stacks) for j in range(levels)
             ]
         else:
+            limit = max(1, 6_000_000 // max(map(len, samples)))
             n = min(s.count, limit)
             visible = [seats[j * s.count // n] for j in range(n)]
         for j, seat in enumerate(visible):

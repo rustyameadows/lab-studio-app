@@ -114,7 +114,8 @@ export function kitSamples(rows, front) {
 }
 
 function previewMesh(type, data) {
-  return api("previews/" + type, "POST", data).then(r => r.arrayBuffer()).then(buf => swatchMesh(buf, type === "kit" || type === "stand"));
+  const framing = data.stand?.layout === "radial" ? "radial" : type === "stand" || type === "kit";
+  return api("previews/" + type, "POST", data).then(r => r.arrayBuffer()).then(buf => swatchMesh(buf, framing));
 }
 
 export function editStyle(state, download, saved, refresh, draft = state.house, stand = false) {
@@ -179,7 +180,7 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
       stage.innerHTML = canvasFor(row?.id || 0, row?.color || "#adadad", name);
       const options = { style, ...marks };
       if (shapes[style].custom) options.area_version = state["custom-swatches"].find(s => s.id === style)?.version;
-      const view = { pose: card.poses[mode] || (kit ? [-0.78, 0.54, 0] : [marks.mark_face === "back" ? Math.PI - 0.28 : -0.36, -0.55, -0.05]), swatch: options };
+      const view = { pose: card.poses[mode] || (kit ? [-0.78, standOptions.layout === "radial" ? 1.32 : 0.54, 0] : [marks.mark_face === "back" ? Math.PI - 0.28 : -0.36, -0.55, -0.05]), swatch: options };
       if (kit) {
         const accent = textColor(marks);
         view.palette = accent ? [...palette, rgb(accent)] : palette;

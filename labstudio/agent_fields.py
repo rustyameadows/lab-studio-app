@@ -17,7 +17,7 @@ class StandOptions(BaseModel):
     layout: Literal["strip", "radial", "stacked"] = "strip"
     count: int = Field(8, ge=1, le=48, description="Slots, or swatches per stack.")
     stacks: int = Field(1, ge=1, le=4)
-    spacing_mm: float = Field(4, ge=2, le=15, description="Gap between upright slots.")
+    spacing_mm: float | None = Field(None, ge=1.2, le=15, description="Gap in mm. Radial defaults to 1.2, strip to 4 (minimum 2).")
     clearance_mm: float = Field(0.6, ge=0.2, le=2, description="Total additional fit clearance.")
 
 

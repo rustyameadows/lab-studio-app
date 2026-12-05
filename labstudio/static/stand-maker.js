@@ -13,7 +13,9 @@ export function openStandMaker(state, download) {
   modal("Stand maker", `<form id="stand-maker">
     <div class="dialog-body">
       <div class="stand-preview-head"><strong>${esc(shape.name)}</strong>
-        <label><input type="checkbox" name="samples" checked>Show swatches</label></div>
+        <label data-preview="samples"><input type="checkbox" name="samples" checked>Show swatches</label>
+        <label data-preview="fill" hidden><span id="stand-fill-label">Preview fill</span>
+          <select name="fill" aria-labelledby="stand-fill-label"><option value="full">Full</option><option value="half">Half full</option><option value="empty">Empty</option></select></label></div>
       <div class="stand-stage"></div>
       <p class="stand-measure" aria-live="polite"></p>
       <div class="stand-controls">
@@ -35,11 +37,13 @@ export function openStandMaker(state, download) {
   let version = initial.version, saved = {...initial};
   let stop, timer, revision = 0, ready = false, busy = false, lastLayout;
   const poses = {};
+  const gaps = {strip: 4, radial: 1.2, [initial.layout]: initial.spacing_mm};
+  let previousLayout = initial.layout;
   for (const key of ["layout","count","stacks","spacing_mm","clearance_mm"]) controls.namedItem(key).value = initial[key];
 
   function settings() {
     return { layout: layout.value, count: controls.count.valueAsNumber, stacks: controls.stacks.disabled ? saved.stacks : controls.stacks.valueAsNumber,
-      spacing_mm: controls.spacing_mm.disabled ? saved.spacing_mm : controls.spacing_mm.valueAsNumber, clearance_mm: controls.clearance_mm.valueAsNumber };
+      spacing_mm: controls.spacing_mm.disabled ? Math.max(2, saved.spacing_mm) : controls.spacing_mm.valueAsNumber, clearance_mm: controls.clearance_mm.valueAsNumber };
   }
   function payload() { return {stand: settings(), house_version: house.version}; }
   function buttons() {
@@ -50,6 +54,15 @@ export function openStandMaker(state, download) {
   }
   function changed() {
     const serial = ++revision, stacked = layout.value === "stacked";
+    const radial = layout.value === "radial";
+    if (previousLayout !== layout.value) {
+      if (previousLayout !== "stacked" && controls.spacing_mm.validity.valid) gaps[previousLayout] = controls.spacing_mm.valueAsNumber;
+      controls.spacing_mm.value = gaps[layout.value] ?? gaps.strip;
+      previousLayout = layout.value;
+    }
+    controls.spacing_mm.min = radial ? "1.2" : "2";
+    q("[data-preview=fill]",form).hidden = !radial;
+    q("[data-preview=samples]",form).hidden = radial;
     clearTimeout(timer);
     q("[data-control=stacks]",form).hidden = !stacked;
     q("[data-control=spacing]",form).hidden = stacked;
@@ -65,22 +78,26 @@ export function openStandMaker(state, download) {
       return;
     }
     measure.textContent = "Updating preview…";
-    const request = {...payload(), filament_ids: controls.samples.checked ? samples.map(s => s.id) : []};
+    const fill = radial ? controls.fill.value : (controls.samples.checked ? "full" : "empty");
+    const request = {...payload(), fill, filament_ids: fill === "empty" ? [] : samples.map(s => s.id)};
     timer = setTimeout(async () => {
       try {
         const res = await api("previews/stand","POST",request);
         const dimensions = res.headers.get("X-Stand-Size").split(",").map(v => Number(Number(v).toFixed(1)));
         const buffer = await res.arrayBuffer();
         if (serial !== revision || !form.isConnected) return;
-        const mesh = swatchMesh(buffer, true);
+        const mesh = swatchMesh(buffer, radial ? "radial" : true);
         const pose = paintedPose(q("canvas",stage));
         if (lastLayout && pose) poses[lastLayout] = pose;
         stop?.();
         lastLayout = layout.value;
         stage.innerHTML = canvasFor(0, "#494949", layout.selectedOptions[0].textContent + " stand for " + shape.name);
-        stop = mountModels(stage, "swatches", [], {pose:poses[lastLayout] || [-0.56,0.58,0], palette, loadMesh:() => mesh});
+        stop = mountModels(stage, "swatches", [], {pose:poses[lastLayout] || [-0.56, radial ? 1.32 : 0.58, 0], palette, loadMesh:() => mesh});
         const count = request.stand.count * (stacked ? request.stand.stacks : 1);
-        measure.textContent = dimensions.join(" × ") + " mm · " + count + (count === 1 ? " swatch" : " swatches");
+        const filled = fill === "empty" ? 0 : fill === "half" ? Math.ceil(count / 2) : count;
+        const occupancy = radial ? `${filled} of ${count} ${count === 1 ? "slot" : "slots"} filled`
+          : count + (count === 1 ? " swatch" : " swatches");
+        measure.textContent = dimensions.join(" × ") + " mm · " + occupancy;
         ready = true;
       } catch (e) {
         if (serial !== revision || !form.isConnected) return;
