@@ -223,25 +223,27 @@ def stand_model(data, store, preview=False):
         rows = {r["id"]: r for r in store.list("filaments")}
         if any(i and i not in rows for i in ids):
             raise ValueError("A preview filament is no longer available.")
-        # Display a few samples per holder so the pockets and finger openings stay visible.
+        samples = []
+        for i, filament in enumerate(ids[: len(seats)]):
+            design = make_design(
+                style, custom, rows.get(filament), fields, data["sticker"], data
+            )
+            samples.append(
+                design.preview(2 + i, 8 if data["text_filament"] != "same" else 0)
+            )
+        # Populate ordinary kits fully. Keep previews of high-detail imported
+        # meshes within a predictable transfer and rendering budget.
+        limit = max(1, 6_000_000 // max(map(len, samples)))
         if s.layout == "stacked":
+            levels = min(s.count, max(1, limit // s.stacks))
             visible = [
-                seats[k * s.count + j]
-                for k in range(s.stacks)
-                for j in range(min(s.count, 4))
+                seats[k * s.count + j] for k in range(s.stacks) for j in range(levels)
             ]
         else:
-            visible = seats[: min(s.count, 6, max(1, (s.count + 1) // 2))]
-        samples = {}
+            n = min(s.count, limit)
+            visible = [seats[j * s.count // n] for j in range(n)]
         for j, seat in enumerate(visible):
-            i = j % len(ids)
-            if i not in samples:
-                design = make_design(
-                    style, custom, rows.get(ids[i]), fields, data["sticker"], data
-                )
-                samples[i] = design.preview(
-                    2 + i, 8 if data["text_filament"] != "same" else 0
-                )
+            i = j % len(samples)
             parts.append(
                 placed_sample(
                     samples[i], seat, width, depth, thickness, s.layout == "stacked"

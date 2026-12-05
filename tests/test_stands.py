@@ -82,6 +82,26 @@ class StandsTest(unittest.TestCase):
                 solid.bounding_box()[5] + 1.001, FLOOR + count * 2.4
             )
 
+    def test_radial_preview_places_swatches_around_the_entire_ring(self):
+        from labstudio.stands import facet_type
+
+        _, np = kernel()
+        mesh, _, _ = stand_model(
+            {
+                "style": "tile",
+                "stand": {"layout": "radial", "count": 12},
+                "fields": [],
+                "filament_ids": [0],
+            },
+            self.store,
+            True,
+        )
+        faces = np.frombuffer(mesh, dtype=facet_type(), offset=84)
+        centers = faces["vertices"][faces["color"] == 2].mean(axis=1)
+        for axis in (0, 2):
+            self.assertGreater(centers[:, axis].max(), 45)
+            self.assertLess(centers[:, axis].min(), -45)
+
     def test_settings_persistence_preview_and_separate_stl_export(self):
         saved = self.store.save_stand_style(
             {**self.store.stand_style(), "layout": "stacked", "count": 5, "stacks": 3}

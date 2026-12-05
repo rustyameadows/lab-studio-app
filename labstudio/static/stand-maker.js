@@ -17,7 +17,7 @@ export function openStandMaker(state, download) {
       <div class="stand-stage"></div>
       <p class="stand-measure" aria-live="polite"></p>
       <div class="stand-controls">
-        <label>Layout<select name="layout"><option value="strip">Strip</option><option value="radial">Radial</option><option value="stacked">Stacked</option></select></label>
+        <label><span id="stand-layout-label">Layout</span><select name="layout" aria-labelledby="stand-layout-label"><option value="strip">Strip</option><option value="radial">Radial</option><option value="stacked">Stacked</option></select></label>
         <label><span id="stand-count-label">Slots</span><input name="count" type="number" min="1" max="48" required aria-labelledby="stand-count-label"></label>
         <label data-control="stacks">Stacks<input name="stacks" type="number" min="1" max="4" required></label>
         <label data-control="spacing">Slot spacing (mm)<input name="spacing_mm" type="number" min="2" max="15" step="0.1" required></label>
