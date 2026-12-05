@@ -593,3 +593,17 @@ window.addEventListener("focus", () => {
   }
 });
 start();
+
+// Desktop windows can live in the panel across several host releases.
+async function checkBuild() {
+  if (document.hidden || q("#dialog").open || pointerDown ||
+      document.activeElement?.matches("input,select,textarea,[contenteditable=true]")) return;
+  try {
+    const {build} = await (await api("ui-build")).json();
+    if (build !== q('meta[name="studio-build"]').content && !q("#dialog").open &&
+        !pointerDown && !document.activeElement?.matches("input,select,textarea,[contenteditable=true]")) location.reload();
+  } catch { /* A restarting host will be ready on the next check. */ }
+}
+window.addEventListener("focus", checkBuild);
+q("#dialog").addEventListener("close", checkBuild);
+setInterval(checkBuild, 60000);
