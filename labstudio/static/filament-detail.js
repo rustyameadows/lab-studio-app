@@ -15,7 +15,7 @@ export function showFilament(
   initialPreview,
   edit,
   selectForBench,
-  { opening, animate = false, motion } = {},
+  { opening, animate = false, motion, bindLoad } = {},
 ) {
   const line = materialFor(row.material_id);
   const profile = profileFor(row.profile_id);
@@ -55,6 +55,8 @@ export function showFilament(
           ${fact("Location", row.location)}
           ${row.url ? `<div><dt>Product link</dt><dd><a class="detail-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">Product page ↗</a></dd></div>` : ""}
         </dl>
+        <div class="filament-load-action"><button type="button" class="secondary" id="load-filament">Load filament</button>
+          <span role="status" aria-live="polite"></span></div>
         ${row.notes ? `<section class="filament-notes"><h3>Notes</h3><p>${esc(row.notes)}</p></section>` : ""}
         <div class="filament-swatch"><div><h3>Physical swatch</h3><p>${row.swatched ? "Marked as printed" : "To swatch"}</p></div><a class="secondary" id="filament-bench" href="#bench">Open in swatch bench</a></div>
       </div>
@@ -63,6 +65,7 @@ export function showFilament(
       <div class="print-list" aria-live="polite"><p>Loading prints…</p></div></section></div>`,
     editButton,
   );
+  bindLoad(q("#load-filament", root), q(".filament-load-action [role=status]", root));
   root.scrollTop = 0;
   let unmount,
     currentPreview = initialPreview;
@@ -88,7 +91,7 @@ export function showFilament(
   }
   dialog.addEventListener("beforetoggle", onToggle);
   dialog.addEventListener("close", onClose);
-  const back = () => showFilament(row, currentPreview, edit, selectForBench, { motion });
+  const back = () => showFilament(row, currentPreview, edit, selectForBench, { motion, bindLoad });
   q("#edit-filament").onclick = () => {
     dispose();
     edit(motion.dismiss);

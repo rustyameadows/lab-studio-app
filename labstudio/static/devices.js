@@ -5,7 +5,7 @@ import { printerModel } from "./device-model.js";
 
 const bays = ["ams1", "ams2", "ams3", "ams4"];
 const hasFeeder = (row) => row.accessory === "ams-2-pro";
-const slotNames = (row) => (hasFeeder(row) ? [...bays, "rear"] : ["rear"]);
+export const slotNames = (row) => (hasFeeder(row) ? [...bays, "rear"] : ["rear"]);
 function resolvedLoads(loads, filaments) {
   return Object.fromEntries(
     Object.entries(loads).flatMap(([slot, id]) => {

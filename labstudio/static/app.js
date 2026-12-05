@@ -10,6 +10,7 @@ import {
   q,
 } from "./ui.js";
 import { deviceList, inspectPrinter } from "./devices.js";
+import { bindFilamentLoad, bindLibraryLoadMenu, closeLoadMenu } from "./filament-load.js";
 import { editRecord } from "./forms.js";
 import { showFilament } from "./filament-detail.js";
 import { showBench } from "./bench.js";
@@ -59,6 +60,10 @@ const openEditor = (kind, row, dismiss) =>
     if (kind === view && (kind === "devices" || kind === "preferences"))
       (q(`.record[data-id="${row?.id}"]`) || q("#new-record"))?.focus({preventScroll: true});
   }, dismiss);
+function addLoadPrinter() {
+  window.addEventListener("hashchange", () => openEditor("devices"), {once: true});
+  location.hash = "devices";
+}
 function openFilament(row, opening, animate = false) {
   showFilament(
     row,
@@ -67,7 +72,11 @@ function openFilament(row, opening, animate = false) {
     () => {
       state.selected = row.id;
     },
-    { opening, animate },
+    {
+      opening,
+      animate,
+      bindLoad: (button, output) => bindFilamentLoad(button, output, row, state, addLoadPrinter),
+    },
   );
 }
 q("#navigation").innerHTML = Object.entries(views)
@@ -143,6 +152,7 @@ async function start() {
   }
 }
 function render() {
+  closeLoadMenu();
   needsRefreshRender = false;
   stopGallery();
   view = location.hash.slice(1);
@@ -302,6 +312,7 @@ function library() {
     "</select>" +
     '<select aria-label="Filter by swatch status" id="swatch"><option value="">All swatch statuses</option><option value="todo">To swatch</option><option value="done">Swatched</option></select></div><div id="spools"></div></section>';
   bindLibraryViewPicker();
+  bindLibraryLoadMenu(q("#spools"), state, addLoadPrinter);
   q("#new-record").onclick = () => openEditor("filaments");
   q("#swatch").value = state.swatch;
   const find = () => {
@@ -324,6 +335,7 @@ function library() {
 let searchVersion = 0,
   filteredLibrary;
 async function renderSpools() {
+  closeLoadMenu();
   const version = ++searchVersion;
   const root = q("#spools");
   let rows = state.filaments;

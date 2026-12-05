@@ -94,3 +94,138 @@ test("printer overview keeps load editing separate and unloaded slots text-only"
     }
   })
 );
+
+test("a library filament can be loaded from any view or its overview", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto(url + "/#library");
+    const devices = async () => (await page.request.get(url + "/api/v1/devices")).json();
+    const filament = (await (await page.request.get(url + "/api/v1/filaments")).json())[0];
+    const rootCommand = page.getByRole("menuitem", { name: "Load filament", exact: true });
+    for (const mode of ["spools", "swatches", "colors", "wheel", "shelf", "list"]) {
+      const picker = page.locator("#view-picker");
+      await picker.locator("summary").focus();
+      await picker.locator("summary").press("ArrowDown");
+      await picker.locator('button[data-view="' + mode + '"]').click();
+      const target = page
+        .locator('#spools [data-open="' + filament.id + '"], #spools .row-btn[data-id="' + filament.id + '"]')
+        .first();
+      await target.click({ button: "right" });
+      await rootCommand.waitFor();
+      assert.equal(await page.locator("dialog[open]").count(), 0);
+      await rootCommand.press("Escape");
+      await rootCommand.waitFor({ state: "hidden" });
+    }
+    const target = page.locator('#spools .row-btn[data-id="' + filament.id + '"]');
+    await target.focus();
+    await target.press("Shift+F10");
+    await rootCommand.press("ArrowRight");
+    const p2 = page.getByRole("menuitem", { name: /^P2S/ });
+    await p2.focus();
+    await p2.press("ArrowRight");
+    const before = (await devices()).find((d) => d.model === "P2S");
+    const slot = page.getByRole("menuitem", { name: /^AMS slot 4/ });
+    await slot.waitFor();
+    assert.match(await slot.innerText(), /Scarlet Red/);
+    assert.ok(await slot.locator("i").isVisible());
+    await slot.click();
+    await page
+      .getByRole("status")
+      .filter({ hasText: /loaded on P2S/ })
+      .waitFor();
+    const after = (await devices()).find((d) => d.id === before.id);
+    assert.deepEqual(after.loads, { ...before.loads, ams4: filament.id });
+    assert.equal(after.last_used, before.last_used);
+    await target.click();
+    const detail = page.getByRole("dialog");
+    await detail.getByText(/Loaded on .*AMS slot 4/).waitFor();
+    const cta = detail.getByRole("button", { name: "Load filament" });
+    await cta.click();
+    await detail.getByRole("menuitem", { name: /^P2S/ }).click();
+    assert.equal(
+      await detail
+        .getByRole("menuitem", { name: /AMS slot 4.*Already loaded/ })
+        .getAttribute("aria-disabled"),
+      "true",
+    );
+    await page.keyboard.press("Escape");
+    assert.ok(await detail.isVisible());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await cta.click();
+    await detail.getByRole("menuitem", { name: /^P2S/ }).click();
+    await detail.getByRole("menuitem", { name: /Back/ }).click();
+    await detail.getByRole("menuitem", { name: /^P1S/ }).click();
+    await detail.getByText(/loaded on P1S · Rear spool/).waitFor();
+    assert.equal((await devices()).find((d) => d.model === "P1S").loads.rear, filament.id);
+    await page.goto(url + "/#devices");
+    await page.reload();
+    await page.getByRole("button", { name: /P2S/ }).click();
+    await detail.getByRole("button", { name: "Set filaments" }).click();
+    assert.equal(await detail.locator('[name="ams4"]').inputValue(), String(filament.id));
+  }));
+
+test("single-printer menu skips printer selection and rejects stale slot choices", () =>
+  withDemo(async (page, url) => {
+    const endpoint = url + "/api/v1/devices",
+      list = async () => (await page.request.get(endpoint)).json();
+    const [solo, ams] = await list();
+    await page.request.delete(endpoint + "/" + solo.id + "?version=" + solo.version);
+    const save = async (row, changes) => {
+      const result = await page.request.put(endpoint + "/" + row.id, { data: { ...row, ...changes } });
+      assert.ok(result.ok());
+      return result.json();
+    };
+    const initial = await save(ams, { loads: {} });
+    await page.goto(url + "/#library");
+    const target = page.locator("#spools [data-open]").first();
+    const open = () => target.click({ button: "right" });
+    await open();
+    await page.getByRole("menuitem", { name: "Load filament", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Rear spool Empty/ }).waitFor();
+    const draft = await save(initial, { notes: "A concurrent change" });
+    await page.getByRole("menuitem", { name: /AMS slot 2 Empty/ }).click();
+    await page
+      .locator("#feedback")
+      .filter({ hasText: /changed in another window/ })
+      .waitFor();
+    assert.deepEqual((await list())[0].loads, {});
+    await save(draft, { accessory: "" });
+    await open();
+    const only = page.getByRole("menuitem", { name: /^Load filament/ });
+    await only.waitFor();
+    assert.equal(await only.getAttribute("aria-haspopup"), null);
+    await only.click();
+    await page
+      .locator("#feedback")
+      .filter({ hasText: /loaded on .*Rear spool/ })
+      .waitFor();
+    const saved = (await list())[0];
+    assert.equal(saved.loads.rear, Number(await target.getAttribute("data-open")));
+    const otherId = (await (await page.request.get(url + "/api/v1/filaments")).json()).find(
+      (f) => f.id !== saved.loads.rear,
+    ).id;
+    await page
+      .locator('#spools [data-open="' + otherId + '"]')
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog"),
+      load = dialog.getByRole("button", { name: "Load filament" });
+    await load.click();
+    await dialog
+      .getByRole("status")
+      .filter({ hasText: /loaded on .*Rear spool/ })
+      .waitFor();
+    const changed = (await list())[0];
+    assert.equal(changed.loads.rear, otherId);
+    await load.click();
+    await dialog
+      .getByRole("status")
+      .filter({ hasText: /already loaded/ })
+      .waitFor();
+    assert.equal((await list())[0].version, changed.version);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.request.delete(endpoint + "/" + changed.id + "?version=" + changed.version);
+    await open();
+    await page.getByRole("menuitem", { name: /Add printer/ }).click();
+    await page.getByRole("dialog").getByRole("heading", { name: "Add printer" }).waitFor();
+  }));
