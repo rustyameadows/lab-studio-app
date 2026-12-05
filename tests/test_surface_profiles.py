@@ -246,6 +246,76 @@ class SurfaceProfiles(unittest.TestCase):
                 ["1", "2", "3"],
             )
 
+    def test_flush_checks_keep_their_envelope_and_continuous_edges(self):
+        from labstudio import layered_check as checks
+
+        m, _ = kernel()
+        p = next(r for r in lib.profiles(self.store) if r["kind"] == "layered_check")
+        self.assertEqual((p["height"], p["band_layers"], p["edge_layers"]), (0, 39, 4))
+        saved = lib.save(
+            self.store, dict(p, band_layers=11, edge_layers=3, layer=0.16), p["id"]
+        )
+        with self.assertRaises(ValueError):
+            lib.save(self.store, dict(saved, edge_layers=5), p["id"])
+        self.assertEqual(saved["layer"], 0.16)
+        for shape in ("tile", "cylinder", "cube", "sphere"):
+            (t,) = lib.plan(
+                self.store,
+                dict(
+                    id=p["id"],
+                    revision=1,
+                    shape=shape,
+                    filaments=[self.first],
+                    warp_id=self.second,
+                    weft_id=self.store.list("filaments")[2]["id"],
+                ),
+            )
+            parts = checks.material_parts(t)
+            solids = [solid for _, _, solid in parts]
+            whole = geo.tile_solid(t)
+            self.assertTrue(
+                all(s.status() == m.Error.NoError and s.volume() > 0 for s in solids)
+            )
+            self.assertAlmostEqual(
+                sum(s.volume() for s in solids), whole.volume(), delta=0.01
+            )
+            # Both edges occupy the complete section, including the circumference.
+            for course in [*range(39, 43), *range(74, 78)]:
+                z = (course + 0.5) * 0.20
+                self.assertAlmostEqual(
+                    solids[2].slice(z).area(), whole.slice(z).area(), delta=0.001
+                )
+                self.assertAlmostEqual(solids[1].slice(z).area(), 0, delta=0.001)
+            if shape == "tile":
+                for n in range(80):
+                    z = (n + 0.5) * 0.2
+                    for column in (0, 1):
+                        x = -21 + (column + 0.5) * 42 / 6
+                        probe = m.CrossSection.square((0.1, 0.1)).translate((x, -1.9))
+                        hits = [
+                            role
+                            for role, solid in enumerate(solids)
+                            if (solid.slice(z) ^ probe).area() > 0.005
+                        ]
+                        expect = (
+                            column
+                            if n // 39 % 2 == 0
+                            else int(
+                                1
+                                if column and 4 <= n % 39 < 35 and n % 39 % 2 == 0
+                                else 2
+                            )
+                        )
+                        self.assertEqual(hits, [expect], (n, column))
+        # Even the largest band keeps the crossing visible on the short coupon.
+        runs = checks.intervals(16, 0.28, 80, 2)
+        self.assertEqual({r[2] for r in runs}, {"plain", "mixed_orange", "all_blue"})
+        with self.assertRaises(ValueError):
+            lib.plan(
+                self.store,
+                dict(id=p["id"], revision=1, mode="relief", filaments=[self.first]),
+            )
+
     def test_weave_starter_upgrades_an_occupied_library(self):
         p = next(p for p in lib.profiles(self.store) if p["kind"] == "weave")
         with self.store.connect() as db:
@@ -271,6 +341,9 @@ class SurfaceProfiles(unittest.TestCase):
             solid = geo.tile_solid(tile)
             self.assertEqual(solid.status(), m.Error.NoError)
             self.assertEqual(len(solid.decompose()), 1)
+            if p["kind"] == "layered_check":
+                self.assertEqual(tuple(solid.bounding_box()), (-21, -2, 0, 21, 2, 16))
+                continue
             self.assertEqual(solid.bounding_box()[:3], (0, 0, 0))
             self.assertEqual(solid.bounding_box()[3:5], (42, 42))
             self.assertAlmostEqual(

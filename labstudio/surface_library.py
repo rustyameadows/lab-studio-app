@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from .surface_forms import shape_name
 from .store import Conflict, Missing, decode_photo
 
-TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl", "weave")
+TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl", "weave", "layered_check")
 STARTERS = (
     (
         "Smooth Show Face",
@@ -92,22 +92,40 @@ def initialize(db):
         )
 
     # A studio may already have allocated the next ID to a personal finish.
-    if not db.execute("""SELECT 1 FROM surface_revisions WHERE revision=1
-            AND json_extract(body,'$.starter')='basket-weave'""").fetchone():
-        starter = validated(
+    for key, fields in (
+        (
+            "basket-weave",
             dict(
                 name="Basket Weave",
                 kind="weave",
                 height=1.2,
                 pitch=6,
                 description="Broad ribbons cross over and under each other on a solid ground.",
+            ),
+        ),
+        (
+            "layered-check",
+            dict(
+                name="Layered Check",
+                kind="layered_check",
+                pitch=7.8,
+                layer=0.2,
+                band_layers=39,
+                edge_layers=4,
+                description="Plain rows alternate ground and column colors. In the band rows, continuous band-colored edges enclose crossings that alternate filament on each interior layer.",
+            ),
+        ),
+    ):
+        if not db.execute(
+            """SELECT 1 FROM surface_revisions WHERE revision=1
+                AND json_extract(body,'$.starter')=?""",
+            (key,),
+        ).fetchone():
+            db.execute(
+                """INSERT INTO surface_revisions SELECT COALESCE(MAX(profile_id),0)+1,1,?
+                FROM surface_revisions""",
+                (json.dumps(dict(validated(fields), starter=key)),),
             )
-        )
-        db.execute(
-            """INSERT INTO surface_revisions SELECT COALESCE(MAX(profile_id),0)+1,1,?
-            FROM surface_revisions""",
-            (json.dumps(dict(starter, starter="basket-weave")),),
-        )
 
 
 def number(value, low, high, label):
@@ -141,6 +159,17 @@ def validated(data):
         weave["band_width"] = number(
             data.get("band_width", 60), 40, 92, "Ribbon width (%)"
         )
+    if kind == "layered_check":
+        layers = data.get("band_layers", 39)
+        if type(layers) is not int or not 4 <= layers <= 80:
+            raise ValueError("Choose 4 to 80 print layers per band.")
+        edges = data.get("edge_layers", min(4, (layers - 2) // 2))
+        if type(edges) is not int or not 1 <= edges <= (layers - 2) // 2:
+            raise ValueError(
+                "Each edge needs at least one layer. Leave two or more layers for the striped crossing."
+            )
+        weave.update(band_layers=layers, edge_layers=edges)
+    if kind in ("weave", "layered_check"):
         assignments = data.get("bindings", {})
         if not isinstance(assignments, dict) or any(
             role not in ("ground", "warp", "weft") or type(key) is not int or key < 1
@@ -154,14 +183,20 @@ def validated(data):
         "kind": kind,
         "process": "FDM",
         "height": 0
-        if kind == "smooth"
+        if kind in ("smooth", "layered_check")
         else number(data.get("height"), 0.12, 1.8, "Relief"),
-        "pitch": number(data.get("pitch", 2.4), 1.2, 10, "Pitch"),
-        "angle": number(data.get("angle", 0), -180, 180, "Angle"),
+        "pitch": number(
+            data.get("pitch", 7.8 if kind == "layered_check" else 2.4), 1.2, 10, "Pitch"
+        ),
+        "angle": 0
+        if kind == "layered_check"
+        else number(data.get("angle", 0), -180, 180, "Angle"),
         "seed": seed,
         "description": string(data.get("description", ""), 800, "Description"),
         "notes": string(data.get("notes", ""), 1600, "Notes"),
-        "layer": number(data.get("layer", 0.16), 0.05, 0.6, "Suggested layer height"),
+        "layer": number(data.get("layer", 0.2), 0.12, 0.28, "Print layer height")
+        if kind == "layered_check"
+        else number(data.get("layer", 0.16), 0.05, 0.6, "Suggested layer height"),
         "nozzle": number(data.get("nozzle", 0.4), 0.2, 1.2, "Suggested nozzle"),
         "wall": number(data.get("wall", 1.2), 0.4, 6, "Suggested minimum wall"),
     }
@@ -262,13 +297,17 @@ def plan(store, data):
     variants = [(p, p["height"]) for p in recipes]
     if mode == "relief":
         recipe = recipes[0]
-        if recipe["kind"] == "smooth":
-            raise ValueError("A smooth face has no relief to compare.")
+        if recipe["kind"] in ("smooth", "layered_check"):
+            raise ValueError("This finish has no relief to compare.")
         centre = max(0.24, min(1.2, recipe["height"]))
         heights = {round(centre * 0.5, 3), recipe["height"], round(centre * 1.5, 3)}
         if len(heights) < 3:
             heights.add(centre)
         variants = [(recipe, h) for h in sorted(heights)]
+    if len({p["layer"] for p in recipes if p["kind"] == "layered_check"}) > 1:
+        raise ValueError(
+            "Use one print layer height for the layered checks on a plate."
+        )
     tiles = []
 
     def snapshot(key):
@@ -294,7 +333,7 @@ def plan(store, data):
                 "filament": spool,
                 "height": height,
             }
-            if recipe["kind"] == "weave":
+            if recipe["kind"] in ("weave", "layered_check"):
                 bindings = recipe.get("bindings", {})
                 yarns = {}
                 for role in ("warp", "weft"):

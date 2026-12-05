@@ -27,6 +27,8 @@ def relief(x, y, spec):
     u = (x * math.cos(a) + y * math.sin(a)) / p
     v = (-x * math.sin(a) + y * math.cos(a)) / p
     kind = spec["kind"]
+    if kind == "layered_check":
+        return np.zeros_like(u)
     if kind == "weave":
         half = spec.get("band_width", 60) / 200
 
@@ -133,6 +135,13 @@ def sample_solid(shape, spec):
 
 def tile_solid(tile, *, backing=False):
     spec = dict(tile["profile"], height=tile["height"])
+    if spec["kind"] == "layered_check":
+        from .layered_check import body
+
+        solid = body(tile.get("shape", "tile"))
+        # A compact, single-line code fits the 4 mm bed edge of the upright tile.
+        mark = Inscription((tile["code"],), 0.43, -8.4, -1.4)
+        return solid - inscription_cutter(mark)
     if backing:
         spec.update(kind="smooth", _exact=True)
     shape = tile.get("shape", "tile")
@@ -200,6 +209,14 @@ def plate_materials(tiles):
     return list(rows.values())
 
 
+def material_parts(tile):
+    if tile["profile"]["kind"] == "layered_check":
+        from .layered_check import material_parts as check_parts
+
+        return check_parts(tile)
+    return weave_parts(tile)
+
+
 def weave_parts(tile):
     spec = dict(tile["profile"], height=tile["height"])
     shape = tile.get("shape", "tile")
@@ -221,7 +238,7 @@ def tile_preview(tile):
 
     _, np = kernel()
     packets = []
-    for material, (_, _, solid) in enumerate(weave_parts(tile), 1):
+    for material, (_, _, solid) in enumerate(material_parts(tile), 1):
         mesh = solid.to_mesh64()
         triangles = mesh.vert_properties[mesh.tri_verts, :3]
         normals = np.cross(
@@ -271,10 +288,12 @@ def plate(tiles):
         f = tile["filament"]
         slot = slots[f["id"]]
         name = f"{tile['profile']['name']} · {tile['height']:g} mm · {f['name']} · {tile['code']}"
+        if tile["profile"]["kind"] == "layered_check":
+            name = f"Layered Check · {tile['profile']['layer']:g} mm layers · {tile['code']}"
         if "shape" in tile:
             name = f"{tile['shape'].title()} · {name}"
         multicolor = any(y["id"] != f["id"] for y in tile.get("yarns", {}).values())
-        pieces = weave_parts(tile) if multicolor else [(name, f, tile_solid(tile))]
+        pieces = material_parts(tile) if multicolor else [(name, f, tile_solid(tile))]
         oid = next_id + len(pieces) if multicolor else next_id
         obj = ET.SubElement(config, "object", id=str(oid))
         metadata(obj, "name", name)
@@ -295,7 +314,12 @@ def plate(tiles):
             for pid in range(next_id, oid):
                 ET.SubElement(components, "component", objectid=str(pid))
         next_id = oid + 1
-        origin = 8 if tile.get("shape", "tile") == "tile" else 26
+        origin = (
+            8
+            if tile.get("shape", "tile") == "tile"
+            and tile["profile"]["kind"] != "layered_check"
+            else 26
+        )
         ET.SubElement(
             build,
             "item",
@@ -324,6 +348,10 @@ AXES = {
 
 def apply_face(mesh, spec, face, width, height, offset_u, offset_v):
     m, np = kernel()
+    if spec["kind"] == "layered_check":
+        raise ValueError(
+            "Use a multipart 3MF for Layered Check. STL cannot store its filament assignments."
+        )
     if face not in AXES:
         raise ValueError("Choose top, bottom, front, back, left or right.")
     target = oriented_solid(mesh, False)

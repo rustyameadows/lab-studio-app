@@ -28,3 +28,13 @@ The ground supports two sets of ribbons. Warp runs vertically at zero orientatio
 In **Edit profile**, choose a ground, warp and weft from the filament library to save your colors with the finish. Unassigned roles show labeled example colors in the editor. **Test plate** shows the actual spools before download and lets you change them for a single print. The 3MF keeps the materials aligned as parts of one object. Assign each project filament to its physical slot in the slicer. Applying the finish to an STL exports the relief in a single material.
 
 For MCP, pass `kind="weave"`, `band_width` (40–92), and `bindings` with owned filament IDs for `ground`, `warp`, and `weft` to `save_surface_profile`. On `prepare_surface_plate`, `filaments` supplies the ground, while `warp_id` and `weft_id` optionally override the saved assignments. An unassigned ribbon uses the ground on MCP exports. Sample history records all three actual filaments.
+
+## Layered Check
+
+This finish divides a smooth upright wall between three filaments. In a plain row the columns alternate between ground and column colors. A band row uses the band color across both of its edges and in every other square. Inside each remaining square the column and band filaments alternate on successive Z layers. The editor shows a magnified repeat beside the layer readout.
+
+**Column width** sets the target width in millimeters. Columns fit in pairs around the sample. **Layers per band** sets the height of each row and **Layers per edge** sets the thickness of the continuous borders. The starter uses 39 layers per row, with four solid layers above and below the 31 alternating interior layers. At 0.20 mm this gives a 7.8 mm row and 0.8 mm edges.
+
+The tile prints upright as a 42 × 4 × 16 mm coupon. The cylinder, cube and sphere keep their usual envelopes. A Bambu project sets both the first and subsequent layer heights from the recipe. For portable 3MF, set the same fixed layer height in your slicer. Choose the three physical filaments when mapping project colors to the printer.
+
+In MCP, save a surface profile with `kind="layered_check"`, `height=0`, `pitch`, `layer`, `band_layers`, and `edge_layers`. The existing binding keys `ground`, `warp`, and `weft` correspond to ground, column, and band. Use `prepare_surface_plate` to export it.

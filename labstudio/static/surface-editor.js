@@ -12,9 +12,26 @@ export const kinds = {
   ribs: "Parallel ribs",
   knurl: "Diamond knurl",
   weave: "Basket weave",
+  layered_check: "Layered check",
 };
 
 const parameters = [
+  {
+    key: "edge_layers",
+    label: "Layers per edge",
+    unit: "layers",
+    min: 1,
+    max: 39,
+    step: 1,
+  },
+  {
+    key: "band_layers",
+    label: "Layers per band",
+    unit: "layers",
+    min: 4,
+    max: 80,
+    step: 1,
+  },
   {
     key: "band_width",
     label: "Ribbon width",
@@ -46,7 +63,7 @@ function parameter({ key, label, unit, min, max, step }, value) {
   return `<div class="cad-parameter" data-parameter="${key}">
     <div class="cad-param-head"><label for="cad-${key}">${label}</label>
       <span class="cad-readout"><input id="cad-${key}" name="${key}" type="number"
-        aria-label="${label} (${unit})" min="${min}" max="${max}" step=".001" required value="${value}"><span>${unit}</span></span></div>
+        aria-label="${label} (${unit})" min="${min}" max="${max}" step="${unit === "layers" ? 1 : ".001"}" required value="${value}"><span>${unit}</span></span></div>
     <input type="range" aria-label="${label} slider" data-range="${key}" min="${min}" max="${max}" step="${step}" value="${value}">
   </div>`;
 }
@@ -73,11 +90,19 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
   <figure class="cad-section"><figcaption><strong>Center section</strong><span class="cad-reading">X · 42 mm</span></figcaption>
     <div class="cad-trace"><canvas tabindex="0" role="slider" aria-label="Measure center section" aria-valuemin="0" aria-valuemax="42" aria-valuenow="21"></canvas>
       <span aria-hidden="true">1.8 mm<br>0</span></div></figure>
+  <figure class="check-proof" hidden><div class="check-repeat" role="img" aria-label="One pattern repeat magnified"><i></i><i></i><i></i><i></i></div>
+  <figcaption><strong>Print layers</strong><span></span></figcaption></figure>
 </section>`;
 
 export function editProfile(profile, refresh, filaments) {
   const edit = Boolean(profile.id);
-  const initial = { band_width: 60, ...profile, height: profile.height || 0.6 };
+  const initial = {
+    edge_layers: 4,
+    band_layers: 39,
+    band_width: 60,
+    ...profile,
+    height: profile.height || 0.6,
+  };
   const filamentLabel = (f) => {
     const duplicate = filaments.some(
       (other) =>
@@ -112,6 +137,21 @@ export function editProfile(profile, refresh, filaments) {
           ${filaments.map((f) => `<option value="${f.id}" ${selected === f.id ? "selected" : ""}>${esc(filamentLabel(f))}</option>`).join("")}</select></label>`;
         })
         .join("")}</fieldset>
+      <label class="cad-field check-layer" hidden>Print layer height<select name="check_layer">${[
+        0.12,
+        0.16,
+        0.2,
+        0.24,
+        0.28,
+        ...(profile.kind === "layered_check" ? [profile.layer] : []),
+      ]
+        .filter((v, i, l) => l.indexOf(v) === i)
+        .sort((a, b) => a - b)
+        .map(
+          (v) =>
+            `<option value="${v}" ${v === (profile.kind === "layered_check" ? profile.layer : 0.2) ? "selected" : ""}>${v.toFixed(2)} mm</option>`,
+        )
+        .join("")}</select></label>
       <div class="cad-parameters">${parameters.map((p) => parameter(p, initial[p.key])).join("")}</div>
 
       <label class="cad-field" data-seed hidden>Pattern seed<input type="number" name="seed" min="0" max="65535" step="1" required value="${profile.seed}"></label>
@@ -149,8 +189,37 @@ export function editProfile(profile, refresh, filaments) {
       fields.namedItem(key).disabled = smooth;
       q(`[data-range="${key}"]`, form).disabled = smooth;
     }
+    const layered = fields.kind.value === "layered_check";
     const woven = fields.kind.value === "weave";
-    q(".cad-yarns", form).hidden = !woven;
+    for (const key of ["angle", "height", "band_layers", "edge_layers"]) {
+      const hidden = key.endsWith("_layers") ? !layered : layered;
+      q(`[data-parameter="${key}"]`, form).hidden = hidden;
+      fields[key].disabled = smooth || hidden;
+    }
+    q('[for="cad-pitch"]', form).textContent = layered
+      ? "Column width"
+      : "Pitch";
+    for (const [i, [role]] of roles.entries()) {
+      fields[role].options[0].textContent =
+        "Example · " +
+        (layered
+          ? ["White", "Orange", "Blue"]
+          : ["Ivory", "Apricot", "Sky blue"])[i];
+    }
+    q(".check-layer", form).hidden = !layered;
+    fields.layer.closest("label").hidden = layered;
+    fields.layer.disabled = layered;
+    q(".check-proof", form).hidden = !layered;
+    q(".cad-section", form).hidden = layered;
+    q(".cad-yarns", form)
+      .querySelectorAll("label>span")
+      .forEach(
+        (el, i) =>
+          (el.textContent = layered
+            ? ["Ground", "Column", "Band"][i]
+            : roles[i][1]),
+      );
+    q(".cad-yarns", form).hidden = !(woven || layered);
     q('[data-parameter="band_width"]', form).hidden = !woven;
     fields.band_width.disabled = !woven;
     q("[data-seed]", form).hidden = !random;
@@ -164,6 +233,17 @@ export function editProfile(profile, refresh, filaments) {
     );
   }
   function update() {
+    if (
+      fields.kind.value === "layered_check" &&
+      fields.band_layers.validity.valid
+    ) {
+      const max = Math.floor((fields.band_layers.valueAsNumber - 2) / 2);
+      const range = q('[data-range="edge_layers"]', form);
+      fields.edge_layers.max = range.max = max;
+      if (fields.edge_layers.valueAsNumber > max)
+        fields.edge_layers.value = max;
+      syncRange(range, fields.edge_layers.value);
+    }
     const smooth = fields.kind.value === "smooth";
     const geometry = {
       shape: selectedShape(),
@@ -178,10 +258,33 @@ export function editProfile(profile, refresh, filaments) {
           ? input.valueAsNumber
           : initial[key];
     }
-    if (geometry.kind === "weave") {
+    if (["weave", "layered_check"].includes(geometry.kind)) {
       const bindings = readBindings();
-      const colors = weaveColors({ bindings }, filaments);
+      const colors = weaveColors({ kind: geometry.kind, bindings }, filaments);
       geometry.colors = colors.map(rgb);
+      if (geometry.kind === "layered_check") {
+        geometry.height = 0;
+        geometry.layer = Number(fields.check_layer.value);
+        const proof = q(".check-proof", form);
+        ["ground", "column", "band"].forEach((role, i) =>
+          proof.style.setProperty("--" + role, colors[i]),
+        );
+        proof.style.setProperty("--line", 100 / geometry.band_layers + "%");
+        proof.style.setProperty(
+          "--edge",
+          (100 * geometry.edge_layers) / geometry.band_layers + "%",
+        );
+        proof.style.setProperty(
+          "--first",
+          geometry.edge_layers % 2 ? "var(--band)" : "var(--column)",
+        );
+        proof.style.setProperty(
+          "--second",
+          geometry.edge_layers % 2 ? "var(--column)" : "var(--band)",
+        );
+        q("figcaption span", proof).textContent =
+          `One line per ${geometry.layer.toFixed(2)} mm layer · ${geometry.edge_layers} solid layers at each edge`;
+      }
       q(".cad-yarns", form)
         .querySelectorAll("i")
         .forEach((dot, i) => (dot.style.backgroundColor = colors[i]));
@@ -192,9 +295,11 @@ export function editProfile(profile, refresh, filaments) {
       geometry.seed = fields.seed.valueAsNumber;
     }
     q(".cad-size", form).textContent =
-      geometry.shape === "tile"
-        ? `42 × 42 × ${Number((2.4 + geometry.height).toFixed(3))} mm`
-        : "Base · " + shapes[geometry.shape].dimensions;
+      geometry.kind === "layered_check" && geometry.shape === "tile"
+        ? "Upright · 42 × 4 × 16 mm"
+        : geometry.shape === "tile"
+          ? `42 × 42 × ${Number((2.4 + geometry.height).toFixed(3))} mm`
+          : "Base · " + shapes[geometry.shape].dimensions;
     scene.setRecipe(geometry);
   }
   q("surface-shape", form).addEventListener("shapechange", update);
@@ -228,9 +333,19 @@ export function editProfile(profile, refresh, filaments) {
           syncRange(q(`[data-range="${name}"]`, form), value);
         }
       }
+      if (
+        input.value === "layered_check" &&
+        profile.kind !== "layered_check" &&
+        !form.dataset.triedCheck
+      ) {
+        form.dataset.triedCheck = "1";
+        fields.pitch.value = 7.8;
+        syncRange(q('[data-range="pitch"]', form), fields.pitch.value);
+      }
       showControls();
     } else if (
       input.name !== "seed" &&
+      input.name !== "check_layer" &&
       !roles.some(([key]) => key === input.name)
     )
       return;
@@ -274,6 +389,14 @@ export function editProfile(profile, refresh, filaments) {
     if (data.kind === "weave") {
       data.band_width = fields.band_width.valueAsNumber;
       data.bindings = readBindings();
+    }
+    if (data.kind === "layered_check") {
+      data.edge_layers = fields.edge_layers.valueAsNumber;
+      data.band_layers = fields.band_layers.valueAsNumber;
+      data.layer = Number(fields.check_layer.value);
+      data.bindings = readBindings();
+      data.height = 0;
+      data.angle = 0;
     }
     if (data.kind === "smooth") data.height = 0;
     save.disabled = true;

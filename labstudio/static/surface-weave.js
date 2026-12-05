@@ -5,8 +5,16 @@ export const roles = [
   ["weft", "Weft · horizontal", "#79B9E6"],
 ];
 
+const checkRoles = [
+  ["ground", "Ground", "#FBF9F2"],
+  ["warp", "Column", "#EB923D"],
+  ["weft", "Band", "#6EAFE1"],
+];
+export const rolesFor = (profile) =>
+  profile.kind === "layered_check" ? checkRoles : roles;
+
 export function weaveColors(profile, filaments) {
-  return roles.map(
+  return rolesFor(profile).map(
     ([key, , example]) =>
       filaments.find((row) => row.id === profile.bindings?.[key])?.color ||
       example,

@@ -41,6 +41,9 @@ def route(handler, parts, method, params):
         data = handler.body()
         spec = library.validated(data)
         shape = shape_name(data.get("shape", "tile"))
+        if spec["kind"] == "layered_check":
+            from .layered_check import body
+            return reply(200, geometry.stl(body(shape)), "model/stl")
         if shape != "tile":
             return reply(200, geometry.stl(solid_sample(shape, spec)), "model/stl")
         body = geometry.preview(

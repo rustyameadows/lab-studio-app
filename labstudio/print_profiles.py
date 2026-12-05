@@ -179,6 +179,10 @@ def project_file(action, data, store, *, surface_tiles=None):
     process["print_settings_id"] = profile["preset"]
     if profile["layer_height"] is not None:
         process["layer_height"] = str(profile["layer_height"])
+    if action == "surface":
+        check = next((t["profile"] for t in surface_tiles if t["profile"]["kind"]=="layered_check"),None)
+        if check:
+            process["layer_height"] = process["initial_layer_print_height"] = str(check["layer"])
     if profile["supports"] != "preset":
         process["enable_support"] = "0" if profile["supports"] == "off" else "1"
         if profile["supports"] != "off":

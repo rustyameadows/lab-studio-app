@@ -801,17 +801,22 @@ def get_surface_profile(profile_id: Id, revision: Id | None = None) -> dict[str,
 
 
 @mcp.tool(annotations=EDIT)
-def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ribs","knurl","weave"],
+def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ribs","knurl","weave","layered_check"],
                          height: float, pitch: float, angle: float = 0, seed: int = 17,
                          description: str = "", notes: str = "", nozzle: float = .4,
                          layer: float = .16, wall: float = 1.2,
                          profile_id: Id | None = None, revision: Id | None = None,
-                         band_width: float = 60, bindings: dict[Literal["ground","warp","weft"], Id] | None = None) -> dict[str, Any]:
-    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs."""
+                         band_width: float = 60, bindings: dict[Literal["ground","warp","weft"], Id] | None = None,
+                         band_layers: int = 39, edge_layers: int | None = None) -> dict[str, Any]:
+    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs. For layered_check these roles mean ground, column, band. Use height=0, layer for each printed course, and band_layers for courses per row; edge_layers reserves solid band-colored courses at both edges. Between them, the mixed check alternates every course."""
     data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,
                 description=description,notes=notes,nozzle=nozzle,layer=layer,wall=wall,revision=revision)
     if kind == "weave":
         data.update(band_width=band_width, bindings=bindings or {})
+    if kind == "layered_check":
+        data.update(band_layers=band_layers,bindings=bindings or {})
+        if edge_layers is not None:
+            data["edge_layers"] = edge_layers
     return request("surfaces/profiles" + (f"/{profile_id}" if profile_id else ""), "PUT" if profile_id else "POST", data)
 
 

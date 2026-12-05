@@ -752,3 +752,32 @@ test("basket weave colors follow owned filaments from the editor to the plate", 
     assert.match((await file).suggestedFilename(),/\.3mf$/);
   })
 );
+
+test("Layered Check edits the continuous borders and exports a flush multicolor coupon", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url+"/#surfaces");
+    await page.getByRole("link",{name:/Layered Check/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const form=page.locator("#surface-editor");
+    const proof=form.locator(".check-proof");
+    await proof.waitFor({state:"visible"});
+    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"4");
+    assert.equal(await form.locator("[name=height]").isVisible(),false);
+    const before=await proof.screenshot();
+    await form.locator("[name=edge_layers]").fill("5");
+    assert.ok(!before.equals(await proof.screenshot()));
+    await form.locator("[name=band_layers]").fill("7");
+    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"2");
+    await form.locator("[name=check_layer]").selectOption("0.16");
+    await form.getByRole("button",{name:"Save profile"}).click();
+    const controls=page.locator(".surface-controls");
+    await page.waitForFunction(()=>!document.querySelector("#dialog").open);
+    await controls.locator('[name="warp_id"]').waitFor();
+    assert.match(await controls.locator('[name="warp_id"]').locator("..").innerText(),/^Column/);
+    await page.getByText("0.16 mm first and subsequent layers",{exact:false}).waitFor();
+    assert.equal(await controls.locator('option[value=relief]').count(),0);
+    const dl=page.waitForEvent("download");
+    await page.getByRole("button",{name:"Download 3MF"}).click();
+    assert.match((await dl).suggestedFilename(),/\.3mf$/);
+  })
+);

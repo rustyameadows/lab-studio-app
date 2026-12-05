@@ -1,3 +1,4 @@
+import { buildLayeredCheck, checkDimensions } from "./layered-check.js";
 import { buildField, TILE, BASE } from "./surface-field.js";
 import {
   buildSolid,
@@ -209,10 +210,19 @@ export function mountSurfaceViewport(form) {
       up: [-sa * se, ca * se, ce],
       eye: [sa * ce, -ca * ce, se],
     };
-    const solid = recipe.shape !== "tile";
+    const layered = recipe.kind === "layered_check";
+    const solid = layered || recipe.shape !== "tile";
     if (drawModel)
-      grid(ground, cam, solid ? -shapes[recipe.shape].halfHeight : -BASE / 2);
-    if (solid && templateShape !== recipe.shape) return;
+      grid(
+        ground,
+        cam,
+        layered
+          ? -checkDimensions[recipe.shape][2] / 2
+          : solid
+            ? -shapes[recipe.shape].halfHeight
+            : -BASE / 2,
+      );
+    if (solid && !layered && templateShape !== recipe.shape) return;
     if (recipe.kind === "stipple" && noiseSeed !== recipe.seed) return;
     const nextKey = [
       recipe.shape,
@@ -220,25 +230,37 @@ export function mountSurfaceViewport(form) {
       recipe.kind,
       recipe.pitch,
       recipe.band_width,
+      recipe.layer,
+      recipe.band_layers,
+      recipe.edge_layers,
       recipe.angle,
       recipe.kind === "stipple" ? recipe.seed : "",
     ].join("/");
     if (nextKey !== key) {
-      mesh = solid
-        ? buildSolid(recipe, noise, template)
-        : buildField(recipe, noise);
-      section = solid
-        ? solidSection(recipe.shape, mesh.sample)
-        : {
-            label: "X",
-            span: TILE,
-            relief: (x) => mesh.sample(x, TILE / 2),
-            point: (x, h) => [
-              x - TILE / 2,
-              0,
-              BASE / 2 + h * mesh.sample(x, TILE / 2),
-            ],
-          };
+      mesh = layered
+        ? buildLayeredCheck(recipe, recipe.shape)
+        : solid
+          ? buildSolid(recipe, noise, template)
+          : buildField(recipe, noise);
+      section = layered
+        ? {
+            label: "Band",
+            span: recipe.band_layers * recipe.layer,
+            relief: () => 0,
+            point: () => [0, 0, 0],
+          }
+        : solid
+          ? solidSection(recipe.shape, mesh.sample)
+          : {
+              label: "X",
+              span: TILE,
+              relief: (x) => mesh.sample(x, TILE / 2),
+              point: (x, h) => [
+                x - TILE / 2,
+                0,
+                BASE / 2 + h * mesh.sample(x, TILE / 2),
+              ],
+            };
       plot.setAttribute(
         "aria-valuemax",
         String(Number(section.span.toFixed(2))),
@@ -259,7 +281,7 @@ export function mountSurfaceViewport(form) {
     if (drawModel) engine.draw(mesh, recipe.height, cam, recipe.colors);
     drawModel = false;
     if (sectionDirty) {
-      drawSection(plot, section, recipe.height, probe);
+      if (!layered) drawSection(plot, section, recipe.height, probe);
       sectionDirty = false;
     }
     measure(cam);
@@ -304,6 +326,7 @@ export function mountSurfaceViewport(form) {
     }
     recipe = next;
     if (
+      next.kind !== "layered_check" &&
       next.shape !== "tile" &&
       templateShape !== next.shape &&
       loadingShape !== next.shape

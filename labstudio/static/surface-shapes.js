@@ -1,3 +1,4 @@
+import { buildLayeredCheck } from "./layered-check.js";
 import { api } from "./ui.js";
 import { groupRibbons } from "./surface-weave.js";
 import { BASE, buildField, textureField } from "./surface-field.js";
@@ -220,15 +221,20 @@ export async function gallerySolid(recipe, shape) {
     });
   }
   const [template, noise] = await Promise.all([
-    shape === "tile" ? null : formTemplate(shape),
+    shape === "tile" || recipe.kind === "layered_check"
+      ? null
+      : formTemplate(shape),
     noises.get(recipe.seed),
   ]);
-  const tile = shape === "tile";
-  const { vertices, indices, groups } = tile
-    ? buildField(recipe, noise)
-    : buildSolid(recipe, noise, template);
+  const tile = shape === "tile" && recipe.kind !== "layered_check";
+  const { vertices, indices, groups } =
+    recipe.kind === "layered_check"
+      ? buildLayeredCheck(recipe, shape)
+      : tile
+        ? buildField(recipe, noise)
+        : buildSolid(recipe, noise, template);
   const data = new Float32Array(indices.length * 7),
-    radius = tile ? 21 : shapes[shape].radius;
+    radius = shape === "tile" ? 21 : shapes[shape].radius;
   let g = 0;
   for (let i = 0; i < indices.length; i++) {
     const v = indices[i] * 6,

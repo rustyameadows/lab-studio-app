@@ -27,7 +27,7 @@ export function textureField(recipe, noise) {
   const c = Math.cos(a) / recipe.pitch,
     s = Math.sin(a) / recipe.pitch;
   return (x, y) => {
-    if (recipe.kind === "smooth") return 0;
+    if (recipe.kind === "smooth" || recipe.kind === "layered_check") return 0;
     let u = x * c + y * s;
     const v = -x * s + y * c;
     if (recipe.kind === "weave")
