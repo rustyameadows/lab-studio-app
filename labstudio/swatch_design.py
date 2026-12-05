@@ -58,7 +58,9 @@ class SwatchDesign:
             return mesh_faces(mesh)
         return marked_faces(mesh, self.mark, self.face, self.relief, part)
 
-    def preview(self, body=0, text=0, design_front=True, transform=None):
+    def preview(
+        self, body=0, text=0, design_front=True, transform=None, shade_recess=False
+    ):
         width, _, thickness = self.size
         flip = design_front and self.face == "back" and self.mark
 
@@ -70,6 +72,20 @@ class SwatchDesign:
         color = body
         if text and self.raised:
             color = lambda f: text if any(v[2] > thickness + 1e-5 for v in f) else body
+        if shade_recess and isinstance(self.mark, Inscription) and self.mark:
+            # Facet colors here affect only the preview. A little ambient shade
+            # keeps the floor of a narrow engraving legible in a single filament.
+            mark = self.mark
+            right = mark.left + (max(map(len, mark.lines)) * 4 - 1) * mark.pixel
+            top = mark.bottom + ((len(mark.lines) - 1) * 7 + 5.5) * mark.pixel
+
+            def color(f):
+                if all(abs(z - (thickness - RELIEF)) < 1e-5 for _, _, z in f):
+                    x, y = (sum(p[i] for p in f) / 3 for i in (0, 1))
+                    if mark.left <= x <= right and mark.bottom <= y <= top:
+                        return 2
+                return body
+
         return binary_stl(self.faces(), color, position)
 
 

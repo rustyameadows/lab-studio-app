@@ -189,7 +189,14 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
   );
   for (const canvas of root.querySelectorAll("canvas")) {
     const row = byId.get(canvas.dataset.id) || {};
-    const accent = mode === "swatches" && textColor(opening?.swatch || houseStyle);
+    const style = opening?.swatch || houseStyle;
+    let palette = opening?.palette;
+    if (!palette && mode === "swatches" && style?.fields?.length) {
+      const body = rgb(canvas.dataset.color);
+      const accent = textColor(style);
+      if (style.mark_relief === "recessed") palette = [body, body.map(channel => channel * .65)];
+      else if (accent) palette = [body, rgb(accent)];
+    }
     const profile = profileFor(row.profile_id);
     if (mode === "spools" && profile.appearance.face === "unverified") {
       canvas.title = "Filament only · reel appearance unverified";
@@ -197,7 +204,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
     const item = {
       row,
       profile,
-      palette: opening?.palette || (accent ? [rgb(canvas.dataset.color), rgb(accent)] : undefined),
+      palette,
       surface:
         mode === "spools"
           ? surface(profile, row.diameter_mm, row.finish)

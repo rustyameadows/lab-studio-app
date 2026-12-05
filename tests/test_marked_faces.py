@@ -65,9 +65,19 @@ class MarkedFacesTest(unittest.TestCase):
                             {0, 1.8, 2.4} if relief == "recessed" else {0, 2.4, 3},
                         )
                         if face == "back" and relief == "recessed":
-                            preview = list(
-                                mesh_faces(
-                                    export("swatch", data, self.store, preview=True)[0]
+                            preview_stl = export(
+                                "swatch", data, self.store, preview=True
+                            )[0]
+                            preview = list(mesh_faces(preview_stl))
+                            shades = {
+                                t[-1]
+                                for t in struct.iter_unpack("<12fH", preview_stl[84:])
+                            }
+                            self.assertEqual(shades, {1, 2})
+                            self.assertTrue(
+                                all(
+                                    t[-1] == 0
+                                    for t in struct.iter_unpack("<12fH", mesh[84:])
                                 )
                             )
                             self.assertIn(

@@ -466,6 +466,8 @@ def export(action, data, store, *, preview=False):
                 raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
             name = literal.strip().replace(" ", "-") or "blank"
         design = make_design(style,custom,row,fields,sticker,data,literal)
+        if preview and fields and design.relief == "recessed":
+            return design.preview(1, shade_recess=True), "model/stl", "preview.stl"
         if preview and (not custom or design.mark):
             return design.preview(1 if accent else 0, 2 if accent else 0), "model/stl", "preview.stl"
         return swatch_file(design,name,row,accent)
