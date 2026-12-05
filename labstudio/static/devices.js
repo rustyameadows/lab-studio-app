@@ -87,7 +87,7 @@ export function inspectPrinter(row, filaments, edit, updated) {
     return (
       '<label class="load-slot"><span>' +
       label +
-      '</span><span class="load-value"><i aria-hidden="true"></i>' +
+      '</span><span class="load-value"><i aria-hidden="true" hidden></i>' +
       '<select name="' +
       slot +
       '"><option value="">Empty</option>' +
@@ -159,7 +159,7 @@ export function inspectPrinter(row, filaments, edit, updated) {
     for (const slot of slots) {
       const chip = form.elements[slot].previousElementSibling;
       chip.style.backgroundColor = colors[slot]?.color || "transparent";
-      chip.classList.toggle("empty", !colors[slot]);
+      chip.hidden = !colors[slot];
     }
     q(".save", form).disabled = slots.every(
       (slot) => chosen[slot] === initial[slot],
