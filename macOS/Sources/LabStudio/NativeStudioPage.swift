@@ -29,7 +29,8 @@ extension Color {
 struct StudioBenchView: View {
     var studio: StudioWorkspace
     @State private var selected: String?
-    @State private var mesh: Data?
+    @State private var preview: SwatchPreview?
+    @State private var previewIssue: String?
     @State private var issue: String?
     @State private var busy = false
     @State private var editingStyle = false
@@ -52,6 +53,10 @@ struct StudioBenchView: View {
         return [colorHex, accent.text("color", fallback: "#ece9e2")]
     }
 
+    private var meshRequest: MeshRequest {
+        MeshRequest(values: sample, online: studio.online, version: spool?.version)
+    }
+
     var body: some View {
         HSplitView {
             List(selection: $selected) {
@@ -71,13 +76,19 @@ struct StudioBenchView: View {
                             .disabled(!studio.online)
                     }
                     Group {
-                        if let mesh {
-                            StudioSTLPreview(data: mesh, colorHex: colorHex, partColors: materialColors)
-                        } else if studio.online && issue == nil {
+                        if let preview, preview.request.values["filament_id"] == sample["filament_id"] {
+                            StudioSTLPreview(data: preview.data, colorHex: colorHex, partColors: materialColors)
+                                .overlay(alignment: .topTrailing) {
+                                    if studio.online && preview.request != meshRequest && previewIssue == nil {
+                                        ProgressView().controlSize(.small).padding(12)
+                                            .accessibilityLabel("Updating swatch preview")
+                                    }
+                                }
+                        } else if studio.online && previewIssue == nil {
                             ProgressView()
                         } else {
                             ContentUnavailableView("Swatch Preview", systemImage: "cube",
-                                                   description: Text(issue ?? "Reconnect to generate this model."))
+                                                   description: Text(previewIssue ?? "Reconnect to generate this model."))
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 340)
@@ -85,11 +96,14 @@ struct StudioBenchView: View {
                     HStack {
                         Button("Save Swatch…", systemImage: "square.and.arrow.down") {
                             perform { try await export("swatch", fields: sample, defaultName: "swatch.stl") }
-                        }.buttonStyle(.borderedProminent)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(preview?.request != meshRequest)
                         if !studio.demo {
                             Button("Open in Slicer", systemImage: "printer") {
                                 perform { try await export("swatch", fields: sample, defaultName: "swatch.stl", open: true) }
                             }
+                            .disabled(preview?.request != meshRequest)
                         }
                         if let spool {
                             Button(spool.flag("swatched") ? "Return to Queue" : "Mark Printed") {
@@ -129,7 +143,7 @@ struct StudioBenchView: View {
                     }
                     .fixedSize()
                     .disabled(busy || !studio.online || spools.isEmpty)
-                    if let issue { Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+                    if let issue = issue ?? previewIssue { Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
                 }
                 .padding(26)
             }
@@ -137,16 +151,15 @@ struct StudioBenchView: View {
         }
         .sheet(isPresented: $editingStyle) { StudioSwatchStyleEditor(studio: studio) }
         .sheet(item: $tool) { StudioBenchTools(studio: studio, tool: $0, filament: spool) }
-        .task(id: MeshRequest(values: sample, online: studio.online, version: spool?.version)) {
-            mesh = nil
-            issue = nil
-            guard studio.online, let api = studio.api else { return }
+        .task(id: meshRequest) { [request = meshRequest] in
+            previewIssue = nil
+            guard request.online, let api = studio.api else { return }
             do {
-                let request = try JSONEncoder().encode(sample)
-                let result = try await api.transfer("previews/swatch", method: "POST", body: request)
+                let body = try JSONEncoder().encode(request.values)
+                let result = try await api.transfer("previews/swatch", method: "POST", body: body)
                 guard !Task.isCancelled else { return }
-                mesh = result.data
-            } catch where !Task.isCancelled { issue = error.localizedDescription }
+                preview = SwatchPreview(request: request, data: result.data)
+            } catch where !Task.isCancelled { previewIssue = error.localizedDescription }
             catch {}
         }
     }
@@ -155,6 +168,11 @@ struct StudioBenchView: View {
         let values: StudioFields
         let online: Bool
         let version: Int?
+    }
+
+    private struct SwatchPreview {
+        let request: MeshRequest
+        let data: Data
     }
 
     private func queue(_ title: String, _ rows: [StudioRecord]) -> some View {

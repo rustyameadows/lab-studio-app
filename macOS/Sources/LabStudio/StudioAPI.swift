@@ -88,8 +88,14 @@ nonisolated struct StudioSnapshot: Codable, Sendable, Equatable {
 }
 
 nonisolated struct StudioChanges: Decodable, Sendable {
+    let studioID: String
     let cursor: Int
     let reset: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case studioID = "studio_id"
+        case cursor, reset
+    }
 }
 
 nonisolated struct StudioMutation: Codable, Identifiable, Sendable, Equatable {
@@ -121,6 +127,7 @@ nonisolated enum StudioAPIError: LocalizedError, Sendable {
     case response
     case http(Int, String)
     case retry
+    case studioChanged
 
     var errorDescription: String? {
         switch self {
@@ -129,23 +136,53 @@ nonisolated enum StudioAPIError: LocalizedError, Sendable {
         case .response: "Lab Studio returned an unexpected response."
         case .http(_, let message): message
         case .retry: "Reconnect before trying this action again."
+        case .studioChanged: "This address now opens a different studio. Your local copy and pending edits are still on this Mac. Connect to the original studio to sync them."
         }
     }
 
     var status: Int? { if case .http(let code, _) = self { code } else { nil } }
 }
 
+nonisolated struct StudioMutationReceipt: Decodable, Sendable {
+    let studioID: String
+    let operationID: UUID
+
+    enum CodingKeys: String, CodingKey {
+        case studioID = "studio_id"
+        case operationID = "operation_id"
+    }
+}
+
+private nonisolated final class StudioRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        // Every Studio API operation has a canonical URL. A redirect is unexpected and may forward an edit.
+        nil
+    }
+}
+
 nonisolated struct StudioAPI: Sendable {
     let origin: URL
     private let session: URLSession
+    private let studioID: String?
 
-    init(origin: URL) {
+    init(origin: URL, configuration: URLSessionConfiguration = .ephemeral) {
         self.origin = origin
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 120
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: config)
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 120
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: configuration, delegate: StudioRedirectPolicy(), delegateQueue: nil)
+        studioID = nil
+    }
+
+    private init(origin: URL, session: URLSession, studioID: String?) {
+        self.origin = origin
+        self.session = session
+        self.studioID = studioID
+    }
+
+    func pinned(to studioID: String?) -> StudioAPI {
+        StudioAPI(origin: origin, session: session, studioID: studioID)
     }
 
     static func loopbackAddress(_ value: String) throws -> URL {
@@ -176,11 +213,14 @@ nonisolated struct StudioAPI: Sendable {
         request.httpMethod = method
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if method != "GET", let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse,
-              http.url?.host == url.host, http.url?.port == url.port else { throw StudioAPIError.response }
+              http.url?.scheme == url.scheme, http.url?.host == url.host, http.url?.port == url.port,
+              http.url?.path == url.path else { throw StudioAPIError.response }
         guard (200...299).contains(http.statusCode) else {
             let detail = try? JSONDecoder().decode([String: String].self, from: data)
+            if detail?["code"] == "studio_changed" { throw StudioAPIError.studioChanged }
             throw StudioAPIError.http(http.statusCode, detail?["error"] ?? "Studio request failed (\(http.statusCode)).")
         }
         return (data, http)

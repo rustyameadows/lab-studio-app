@@ -5,7 +5,8 @@ struct StudioSurfacesView: View {
     var studio: StudioWorkspace
     @State private var selection: String?
     @State private var draft: StudioFields = [:]
-    @State private var mesh: Data?
+    @State private var preview: SurfacePreview?
+    @State private var previewIssue: String?
     @State private var finishColor = "#b2916a"
     @State private var showingPlate = false
     @State private var issue: String?
@@ -21,6 +22,9 @@ struct StudioSurfacesView: View {
     ]
     private var profiles: [StudioRecord] { studio.records("surface-profiles") }
     private var spools: [StudioRecord] { studio.records("filaments") }
+    private var previewRequest: DraftRequest {
+        DraftRequest(surface: selection, fields: draft, online: studio.online)
+    }
 
     var body: some View {
         HSplitView {
@@ -63,13 +67,19 @@ struct StudioSurfacesView: View {
                                 .disabled(!studio.online || busy)
                         }
                         Group {
-                            if let mesh {
-                                StudioSTLPreview(data: mesh, colorHex: finishColor)
-                            } else if studio.online {
+                            if let preview, preview.request.surface == selection {
+                                StudioSTLPreview(data: preview.data, colorHex: finishColor)
+                                    .overlay(alignment: .topTrailing) {
+                                        if studio.online && preview.request != previewRequest && previewIssue == nil {
+                                            ProgressView().controlSize(.small).padding(12)
+                                                .accessibilityLabel("Updating surface preview")
+                                        }
+                                    }
+                            } else if studio.online && previewIssue == nil {
                                 ProgressView().controlSize(.small)
                             } else {
                                 ContentUnavailableView("Surface Preview", systemImage: "cube",
-                                                       description: Text("Reconnect to generate this surface."))
+                                                       description: Text(previewIssue ?? "Reconnect to generate this surface."))
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: 300)
@@ -92,7 +102,7 @@ struct StudioSurfacesView: View {
                             TextField("Notes", text: text("notes"), axis: .vertical)
                         }
                         if let message { Text(message).foregroundStyle(.secondary) }
-                        if let issue { Text(issue).foregroundStyle(.orange) }
+                        if let issue = issue ?? previewIssue { Text(issue).foregroundStyle(.orange) }
                     }
                     .padding(25)
                 }
@@ -109,15 +119,15 @@ struct StudioSurfacesView: View {
                 message = nil
             }
         }
-        .task(id: DraftRequest(fields: draft, online: studio.online)) {
-            guard studio.online, !draft.isEmpty, let api = studio.api else { return }
+        .task(id: previewRequest) { [request = previewRequest] in
+            previewIssue = nil
+            guard request.online, !request.fields.isEmpty, let api = studio.api else { return }
             do {
-                let fields = draft
                 try await Task.sleep(for: .milliseconds(210))
                 let result = try await api.transfer("surfaces/preview", method: "POST",
-                                                    body: JSONEncoder().encode(fields))
-                if !Task.isCancelled { mesh = result.data; issue = nil }
-            } catch where !Task.isCancelled { issue = error.localizedDescription }
+                                                    body: JSONEncoder().encode(request.fields))
+                if !Task.isCancelled { preview = SurfacePreview(request: request, data: result.data) }
+            } catch where !Task.isCancelled { previewIssue = error.localizedDescription }
             catch {}
         }
         .sheet(isPresented: $showingPlate) {
@@ -126,8 +136,14 @@ struct StudioSurfacesView: View {
     }
 
     private struct DraftRequest: Equatable {
-        var fields: StudioFields
-        var online: Bool
+        let surface: String?
+        let fields: StudioFields
+        let online: Bool
+    }
+
+    private struct SurfacePreview {
+        let request: DraftRequest
+        let data: Data
     }
 
     private func text(_ key: String) -> Binding<String> {

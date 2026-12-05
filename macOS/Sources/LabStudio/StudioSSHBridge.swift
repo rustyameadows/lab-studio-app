@@ -15,6 +15,7 @@ nonisolated struct StudioSSHProfile: Codable {
 final class StudioSSHBridge {
     private var child: Process?
     private var log: URL?
+    var running: Bool { child?.isRunning == true }
 
     func stop() {
         if let child, child.isRunning { child.terminate() }
@@ -23,7 +24,7 @@ final class StudioSSHBridge {
         log = nil
     }
 
-    func start(_ profile: StudioSSHProfile) async throws -> URL {
+    func start(_ profile: StudioSSHProfile, localPort: Int? = nil) async throws -> URL {
         stop()
         guard profile.target.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$"#,
                                    options: .regularExpression) != nil,
@@ -38,7 +39,7 @@ final class StudioSSHBridge {
         if !profile.knownHostsFile.isEmpty && !files.isReadableFile(atPath: profile.knownHostsFile) {
             throw StudioAPIError.http(0, "Lab Studio could not read the trusted host keys.")
         }
-        let port = try availablePort()
+        let port = try localPort ?? availablePort()
         let origin = try StudioAPI.loopbackAddress("127.0.0.1:\(port)")
         let scratch = files.temporaryDirectory.appending(path: "LabStudio-SSH-" + UUID().uuidString)
         try files.createDirectory(at: scratch, withIntermediateDirectories: false,

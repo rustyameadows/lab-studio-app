@@ -29,9 +29,12 @@ def main():
     workspace.add_argument("--database", type=Path)
     workspace.add_argument("--demo", action="store_true")
     parser.add_argument("--parent-pid", type=int)
+    parser.add_argument("--port", type=int, default=0)
     args = parser.parse_args()
     if args.parent_pid is not None and args.parent_pid <= 1:
         parser.error("--parent-pid must identify the launching application.")
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535.")
 
     stopping = False
 
@@ -50,7 +53,7 @@ def main():
     directory = TemporaryDirectory(prefix="lab-studio-demo-") if args.demo else nullcontext()
     with directory as demo_dir:
         database = Path(demo_dir) / "demo.sqlite3" if args.demo else args.database.expanduser()
-        with make_server(database, 0, demo=args.demo) as server:
+        with make_server(database, args.port, demo=args.demo) as server:
             if args.demo:
                 seed(server.store)
             server.timeout = 0.25

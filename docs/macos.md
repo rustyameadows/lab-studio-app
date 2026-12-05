@@ -18,7 +18,11 @@ Open **Connect to a Studio…**. Select **SSH** for an app-managed connection. E
 
 Select **Local Address** to use a tunnel already running on the Mac. Enter its local endpoint, such as `http://127.0.0.1:8765`. The existing Linux host and the Mac continue to edit one database. **Open in slicer** opens the generated file in a supported slicer installed on the Mac. Profiled files use the presets available to the engine generating them.
 
-A host with the sync API also supports a local replica. Review pending edits from the native workspaces. The host checks revisions when the Mac reconnects. If two devices edit the same record, the Mac keeps its draft so you can review the conflict. Pairing, fresh AMS confirmations, and printer controls use the connected host.
+A host with the sync API also supports a local replica. If the connection drops, Lab Studio keeps the open workspace in place and offers **Work offline** when a local copy is available. Review pending edits from the native workspaces. The host checks revisions when the Mac reconnects. If two devices edit the same record, the Mac keeps its draft so you can review the conflict. The Mac also checks the studio identity before replaying edits, including when the same address now points somewhere else. Pairing, fresh AMS confirmations, and printer controls use the connected host.
+
+Older Linux installations remain usable over the tunnel while online. Update the Linux host to a version with the sync API to make offline edits and replay available.
+
+The Lab Studio printer icon in the macOS menu bar shows the latest status for each printer, including print progress. Select a printer to open its details, or use the shortcuts for **Filament library** and **Swatch bench**. You can hide the icon in Lab Studio Settings.
 
 ## Run or import a local studio
 

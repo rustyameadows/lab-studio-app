@@ -12,6 +12,7 @@ enum StudioMode: String, CaseIterable {
 final class StudioEngine {
     private var process: Process?
     private var launchDirectory: URL?
+    var running: Bool { process?.isRunning == true }
 
     static var supportDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -25,7 +26,7 @@ final class StudioEngine {
         launchDirectory = nil
     }
 
-    func start(demo: Bool, database selectedDatabase: URL? = nil) async throws -> URL {
+    func start(demo: Bool, database selectedDatabase: URL? = nil, localPort: Int = 0) async throws -> URL {
         stop()
         guard let executable = Bundle.main.resourceURL?.appending(path: "StudioEngine/studio-engine"),
               FileManager.default.isExecutableFile(atPath: executable.path(percentEncoded: false)) else {
@@ -47,25 +48,29 @@ final class StudioEngine {
         child.executableURL = executable
         let database = selectedDatabase ?? Self.supportDirectory.appending(path: "studio.sqlite3")
         child.arguments = (demo ? ["--demo"] : ["--database", database.path(percentEncoded: false)])
-            + ["--parent-pid", String(ProcessInfo.processInfo.processIdentifier)]
+            + ["--parent-pid", String(ProcessInfo.processInfo.processIdentifier), "--port", String(localPort)]
         child.standardOutput = output
         child.standardError = errors
-        try child.run()
+        do { try child.run() }
+        catch { stop(); throw error }
         process = child
         struct Ready: Decodable { let port: Int }
         let deadline = ContinuousClock.now + .seconds(25)
-        while child.isRunning && ContinuousClock.now < deadline {
-            try Task.checkCancellation()
-            guard process === child else { throw CancellationError() }
-            if let data = try? Data(contentsOf: outputURL), let line = data.split(separator: 10).first,
-               let ready = try? JSONDecoder().decode(Ready.self, from: Data(line)) {
-                return try StudioAPI.loopbackAddress("127.0.0.1:\(ready.port)")
+        do {
+            while child.isRunning && ContinuousClock.now < deadline {
+                try Task.checkCancellation()
+                guard process === child else { throw CancellationError() }
+                if let data = try? Data(contentsOf: outputURL), let line = data.split(separator: 10).first,
+                   let ready = try? JSONDecoder().decode(Ready.self, from: Data(line)) {
+                    return try StudioAPI.loopbackAddress("127.0.0.1:\(ready.port)")
+                }
+                try await Task.sleep(for: .milliseconds(100))
             }
-            try await Task.sleep(for: .milliseconds(100))
+            throw StudioAPIError.http(0, "Lab Studio could not start its local engine. Try opening the studio again.")
+        } catch {
+            if process === child { stop() }
+            throw error
         }
-        guard process === child else { throw CancellationError() }
-        stop()
-        throw StudioAPIError.http(0, "Lab Studio could not start its local engine. Try opening the studio again.")
     }
 }
 
@@ -81,10 +86,12 @@ final class StudioWorkspace {
 
     private let engine = StudioEngine()
     private let cacheDirectory: URL
+    private let makeAPI: (URL) -> StudioAPI
     private let bridge = StudioSSHBridge()
-    private var connectionID = UUID()
+    private(set) var connectionID = UUID()
     private var cacheKey: String?
     private var sshProfile: StudioSSHProfile?
+    private var localDatabase: URL?
     private var checking = false
     private var syncing = false
     private var snapshot: StudioSnapshot?
@@ -96,13 +103,20 @@ final class StudioWorkspace {
     private(set) var mode: StudioMode?
     private(set) var message: String?
     private(set) var problem: String?
+    private(set) var changedStudio = false
     private(set) var demo = false
-    init(cacheDirectory: URL = StudioEngine.supportDirectory.appending(path: "Snapshots")) {
+    var printerNavigation: StudioPrinterNavigation?
+    init(cacheDirectory: URL = StudioEngine.supportDirectory.appending(path: "Snapshots"),
+         makeAPI: @escaping (URL) -> StudioAPI = { StudioAPI(origin: $0) }) {
         self.cacheDirectory = cacheDirectory
+        self.makeAPI = makeAPI
     }
 
     var online: Bool { api != nil && connected }
-    var hasStudio: Bool { snapshot != nil || online }
+    var hasStudio: Bool { snapshot != nil }
+    var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
+    var canRefresh: Bool { api != nil || sshProfile != nil || mode == .local }
+    var hasOfflineCopy: Bool { !demo && snapshot?.studioID.isEmpty == false }
     var swatchStyle: StudioFields { snapshot?.swatchStyle ?? [:] }
     var standStyle: StudioFields { snapshot?.standStyle ?? [:] }
     func printHistory(for spoolID: String) -> [StudioRecord]? { snapshot?.printHistory?[spoolID] }
@@ -135,6 +149,7 @@ final class StudioWorkspace {
         engine.stop()
         bridge.stop()
         sshProfile = nil
+        localDatabase = nil
         api = nil
         snapshot = nil
         pending = []
@@ -146,11 +161,14 @@ final class StudioWorkspace {
         checking = false
         syncing = false
         problem = nil
+        changedStudio = false
         message = nil
         demo = false
+        printerNavigation = nil
     }
 
-    func open(_ mode: StudioMode, address: String = "", ssh: StudioSSHProfile? = nil) async {
+    func open(_ mode: StudioMode, address: String = "", ssh: StudioSSHProfile? = nil,
+              acceptReplacement: Bool = false) async {
         stop()
         let current = connectionID
         self.mode = mode
@@ -167,69 +185,80 @@ final class StudioWorkspace {
             } else if mode == .connected {
                 origin = try StudioAPI.loopbackAddress(address)
                 cacheKey = origin.absoluteString
+                loadCache()
             } else {
                 let selected = mode == .local
                     ? UserDefaults.standard.string(forKey: StudioArchive.localDatabasePreference).map { URL(filePath: $0) }
                     : nil
-                if mode == .local { cacheKey = selected?.path(percentEncoded: false) ?? "This Mac" }
+                if mode == .local {
+                    localDatabase = selected
+                    cacheKey = selected?.path(percentEncoded: false) ?? "This Mac"
+                    loadCache()
+                }
                 origin = try await engine.start(demo: mode == .demo, database: selected)
             }
             guard connectionID == current else { return }
-            api = StudioAPI(origin: origin)
-            loadCache()
-            try await update(expected: current, checkHealth: true, force: true)
+            api = makeAPI(origin)
+            try await update(expected: current, checkHealth: true, force: true, acceptReplacement: acceptReplacement)
             if connectionID == current { await deliverPending() }
         } catch is CancellationError {
             return
         } catch {
             guard connectionID == current else { return }
-            connected = false
-            problem = error.localizedDescription
+            recordConnectionFailure(error)
         }
     }
 
     func refresh(force: Bool = false) async {
-        guard api != nil || sshProfile != nil, !opening, !checking else { return }
+        guard canRefresh, !opening, !checking, !syncing, force || !changedStudio else { return }
         let current = connectionID
         checking = true
         defer { if connectionID == current { checking = false } }
         do {
-            if !connected, let sshProfile {
-                let url = try await bridge.start(sshProfile)
+            if !connected, let sshProfile, !bridge.running {
+                let url = try await bridge.start(sshProfile, localPort: api?.origin.port)
                 guard connectionID == current else { return }
-                api = StudioAPI(origin: url)
+                api = makeAPI(url)
+            } else if !connected, mode == .local, !engine.running {
+                let url = try await engine.start(demo: false, database: localDatabase, localPort: api?.origin.port ?? 0)
+                guard connectionID == current else { return }
+                api = makeAPI(url)
             }
             try await update(expected: current, checkHealth: !connected, force: force)
-            if connectionID == current { await deliverPending() }
+            guard connectionID == current else { return }
+            checking = false
+            await deliverPending()
         } catch {
             guard connectionID == current else { return }
-            connected = false
-            if force || problem == nil { problem = error.localizedDescription }
+            recordConnectionFailure(error)
         }
     }
 
-    private func update(expected: UUID, checkHealth: Bool, force: Bool) async throws {
+    private func update(expected: UUID, checkHealth: Bool, force: Bool, acceptReplacement: Bool = false) async throws {
         guard let api else { throw StudioAPIError.retry }
-        var isDemo = demo
-        if checkHealth { isDemo = try await api.health().demo }
+        let current = snapshot
+        let isDemo = if checkHealth || current?.studioID.isEmpty != false { try await api.health().demo } else { demo }
         guard connectionID == expected else { throw CancellationError() }
-        if isDemo && !demo {
-            snapshot = nil
-            pending = []
-            conflict = nil
-            cacheKey = nil
+        if current?.studioID.isEmpty == false, demo != isDemo, !(acceptReplacement && pending.isEmpty) {
+            throw StudioAPIError.studioChanged
         }
-        demo = isDemo
-        if let current = snapshot, !current.studioID.isEmpty, !force {
-            let changes: StudioChanges = try await api.read("sync/changes", query: [
-                URLQueryItem(name: "studio_id", value: current.studioID),
-                URLQueryItem(name: "after", value: String(current.cursor))
-            ])
-            guard connectionID == expected else { throw CancellationError() }
-            if !changes.reset && changes.cursor == current.cursor {
-                connected = true
-                problem = nil
-                return
+        if let current, !current.studioID.isEmpty, !force {
+            do {
+                let changes: StudioChanges = try await api.read("sync/changes", query: [
+                    URLQueryItem(name: "studio_id", value: current.studioID),
+                    URLQueryItem(name: "after", value: String(current.cursor))
+                ])
+                guard connectionID == expected else { throw CancellationError() }
+                guard changes.studioID == current.studioID else { throw StudioAPIError.studioChanged }
+                if !changes.reset && changes.cursor == current.cursor {
+                    self.api = api.pinned(to: studioID)
+                    connected = true
+                    changedStudio = false
+                    problem = nil
+                    return
+                }
+            } catch let error as StudioAPIError where error.status == 404 {
+                throw StudioAPIError.studioChanged
             }
         }
         let next: StudioSnapshot
@@ -245,14 +274,24 @@ final class StudioWorkspace {
                                   swatchStyle: swatch, standStyle: stand)
         }
         guard connectionID == expected else { throw CancellationError() }
-        if pending.contains(where: { $0.studioID != next.studioID }) {
-            connected = false
-            throw StudioAPIError.http(409, "This address now opens a different studio. Reconnect to the original studio to sync your pending edits.")
+        if pending.contains(where: { $0.studioID != next.studioID }) ||
+            (current?.studioID.isEmpty == false && current?.studioID != next.studioID && !acceptReplacement) {
+            throw StudioAPIError.studioChanged
         }
+        demo = isDemo
         snapshot = next
+        self.api = api.pinned(to: studioID)
         connected = true
+        changedStudio = false
         problem = nil
         persistCache()
+    }
+
+    private func recordConnectionFailure(_ error: any Error) {
+        guard !(error is CancellationError) else { return }
+        connected = false
+        if case .studioChanged = error as? StudioAPIError { changedStudio = true }
+        problem = error.localizedDescription
     }
 
     private func legacySurfaceProfiles(_ api: StudioAPI) async throws -> [StudioRecord] {
@@ -304,19 +343,15 @@ final class StudioWorkspace {
     }
 
     private func deliverPending() async {
-        guard !syncing, conflict == nil, online, let api, let studio = snapshot?.studioID,
+        guard !checking, !syncing, conflict == nil, online, let api, let studio = snapshot?.studioID,
               !studio.isEmpty, !pending.isEmpty else { return }
         let current = connectionID
         syncing = true
         defer { if connectionID == current { syncing = false } }
         while let change = pending.first, change.studioID == studio {
             do {
-                let _: StudioFields = try await api.write("sync/mutations", method: "POST", body: change)
-                guard connectionID == current else { return }
-                // Keep the operation ID across a lost response or a failed refresh.
-                try await update(expected: current, checkHealth: false, force: true)
-                pending.removeAll(where: { $0.id == change.id })
-                persistCache()
+                let receipt: StudioMutationReceipt = try await api.write("sync/mutations", method: "POST", body: change)
+                guard receipt.studioID == studio, receipt.operationID == change.id else { throw StudioAPIError.response }
             } catch let error as StudioAPIError where [400, 404, 409, 422].contains(error.status ?? 0) {
                 guard connectionID == current else { return }
                 conflict = change
@@ -325,21 +360,31 @@ final class StudioWorkspace {
                 return
             } catch {
                 guard connectionID == current else { return }
-                connected = false
-                problem = error.localizedDescription
+                recordConnectionFailure(error)
                 return
             }
+            guard connectionID == current else { return }
+            do {
+                // Keep the operation ID if the network fails after the host has already accepted it.
+                try await update(expected: current, checkHealth: false, force: true)
+            } catch {
+                guard connectionID == current else { return }
+                recordConnectionFailure(error)
+                return
+            }
+            pending.removeAll(where: { $0.id == change.id })
+            persistCache()
         }
     }
 
-    func discardConflict() async {
+    func discardConflict() async throws {
         guard let conflict else { return }
+        let previous = pending
         pending.removeAll(where: { $0.id == conflict.id })
         do { try writeCache() }
         catch {
-            pending.insert(conflict, at: 0)
-            problem = error.localizedDescription
-            return
+            pending = previous
+            throw error
         }
         self.conflict = nil
         message = nil
@@ -387,7 +432,8 @@ final class StudioWorkspace {
     }
 
     private func writeCache() throws {
-        guard let url = cacheURL(), let snapshot, !snapshot.studioID.isEmpty else { return }
+        guard !demo, let snapshot, !snapshot.studioID.isEmpty else { return }
+        guard let url = cacheURL() else { throw StudioAPIError.service }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let state = LocalState(snapshot: snapshot, pending: pending)

@@ -15,6 +15,7 @@ struct StudioSpoolPreview: View {
     var profileJSON: Data? = nil
     var remainingGrams: Double? = nil
     var previewPose: SIMD3<Float>? = nil
+    var motion = StudioReelPreviewMotion()
 
     var body: some View {
         let amount = fill.flatMap { $0.isFinite ? $0 : nil } ?? 1
@@ -27,7 +28,8 @@ struct StudioSpoolPreview: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            StudioModelSurface(model: model, interactive: interactive, label: "3D filament reel", previewPose: previewPose)
+            StudioModelSurface(model: model, interactive: interactive, label: "3D filament reel",
+                               previewPose: previewPose, motion: motion)
         }
     }
 
@@ -90,6 +92,7 @@ private struct StudioModelSurface: View {
     let interactive: Bool
     let label: String
     var previewPose: SIMD3<Float>? = nil
+    var motion = StudioReelPreviewMotion()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -107,7 +110,7 @@ private struct StudioModelSurface: View {
 
             if let renderer = StudioMetalResources.shared {
                 StudioMetalSurface(model: model, interactive: interactive, reduceMotion: reduceMotion,
-                                   label: label, resources: renderer, previewPose: previewPose)
+                                   label: label, resources: renderer, previewPose: previewPose, motion: motion)
                     .allowsHitTesting(interactive)
             } else {
                 ContentUnavailableView("3D preview unavailable", systemImage: "cube")
@@ -140,13 +143,15 @@ private struct StudioMetalSurface: NSViewRepresentable {
     let label: String
     let resources: StudioMetalResources
     let previewPose: SIMD3<Float>?
+    let motion: StudioReelPreviewMotion
 
     func makeNSView(context: Context) -> StudioMetalViewport {
         StudioMetalViewport(resources: resources)
     }
 
     func updateNSView(_ view: StudioMetalViewport, context: Context) {
-        view.configure(model: model, interactive: interactive, reduceMotion: reduceMotion, label: label, previewPose: previewPose)
+        view.configure(model: model, interactive: interactive, reduceMotion: reduceMotion, label: label,
+                       previewPose: previewPose, motion: motion)
     }
 }
 
@@ -155,12 +160,14 @@ private final class StudioMetalViewport: MTKView {
     private let resources: StudioMetalResources
     private var model: StudioRenderModel?
     private var scene: [StudioDraw] = []
-    private var pose: SIMD2<Float> = .zero
+    private var pose: SIMD3<Float> = .zero
     private var zoom: Float = 1
     private var previewPose: SIMD3<Float>?
     private var interactive = false
     private var reduceMotion = false
-    private var lastDragTime: TimeInterval?
+    private var motion = StudioReelPreviewMotion()
+    private var turn: StudioReelTurn?
+    private var lastFrameTime: TimeInterval?
     private var velocity: SIMD2<Float> = .zero
     private var dragTimestamp = 0.0
     private var isCoasting = false
@@ -177,6 +184,7 @@ private final class StudioMetalViewport: MTKView {
         enableSetNeedsDisplay = true
         isPaused = true
         autoResizeDrawable = true
+        resources.register(self)
     }
 
     required init(coder: NSCoder) { fatalError("StudioMetalViewport is created by SwiftUI") }
@@ -184,30 +192,76 @@ private final class StudioMetalViewport: MTKView {
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { interactive }
 
+    func faceMapReady(_ id: String) {
+        if scene.contains(where: { $0.faceMapID == id }) { needsDisplay = true }
+    }
+
     func configure(model: StudioRenderModel, interactive: Bool, reduceMotion: Bool, label: String,
-                   previewPose: SIMD3<Float>?) {
+                   previewPose: SIMD3<Float>?, motion: StudioReelPreviewMotion) {
+        let previous = self.motion
+        let now = CACurrentMediaTime()
+        let motionPreferenceChanged = self.reduceMotion != reduceMotion
+        if self.interactive != interactive { window?.invalidateCursorRects(for: self) }
         self.interactive = interactive
         self.reduceMotion = reduceMotion
+        self.motion = motion
         setAccessibilityElement(interactive)
         setAccessibilityRole(.image)
         setAccessibilityLabel(label)
         setAccessibilityHelp(interactive ? "Drag or use the arrow keys to rotate. Use plus or minus to zoom. Press Home to reset." : nil)
-        if reduceMotion || !interactive { stopCoasting() }
+        if reduceMotion || !interactive || motion.suspended { stopCoasting() }
         let poseChanged = self.previewPose != previewPose
         let modelChanged = self.model != model
-        guard poseChanged || modelChanged else { return }
+        let defaultPose = SIMD3(model.startingPose.x, model.startingPose.y, 0)
         if self.model == nil || poseChanged {
             self.previewPose = previewPose
-            pose = previewPose.map { [$0.x, $0.y] } ?? model.startingPose
+            let target = previewPose ?? defaultPose
+            if !reduceMotion, let duration = motion.turnDuration, duration > 0, self.model != nil, !motion.suspended {
+                if let turn { pose = turn.pose(at: now) }
+                turn = StudioReelTurn(from: pose, to: target, start: now, duration: duration)
+            } else {
+                pose = target
+                turn = nil
+            }
+        } else if let turn, reduceMotion || motion.suspended || (previous.turnDuration != nil && motion.turnDuration == nil) {
+            pose = motion.suspended ? turn.pose(at: now) : turn.to
+            self.turn = nil
         }
+        if let zoom = motion.zoom, previous.zoom != motion.zoom { self.zoom = zoom }
         self.model = model
         if modelChanged { scene = resources.scene(for: model) }
-        needsDisplay = true
+        motion.reference?.update(pose: pose, zoom: zoom)
+        updateDrawLoop()
+        if modelChanged || poseChanged || motionPreferenceChanged || previous.zoom != motion.zoom || previous.suspended != motion.suspended {
+            needsDisplay = true
+        }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { stopCoasting() }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowOcclusionChanged(_:)),
+                                                   name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        visibilityChanged()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        visibilityChanged()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        visibilityChanged()
+    }
+
+    @objc private func windowOcclusionChanged(_ event: Notification) { visibilityChanged() }
+
+    private func visibilityChanged() {
+        if !isVisibleForMotion { stopCoasting() }
+        updateDrawLoop()
         needsDisplay = true
     }
 
@@ -218,6 +272,7 @@ private final class StudioMetalViewport: MTKView {
 
     override func mouseDown(with event: NSEvent) {
         guard interactive else { return }
+        motion.onInteraction?()
         stopCoasting()
         window?.makeFirstResponder(self)
         if event.clickCount == 2 { resetPose() }
@@ -242,16 +297,16 @@ private final class StudioMetalViewport: MTKView {
     override func mouseUp(with event: NSEvent) {
         guard interactive else { return }
         NSCursor.openHand.set()
-        if !reduceMotion, event.timestamp - dragTimestamp < 0.07, simd_length(velocity) > 0.2 {
+        if !reduceMotion, dragTimestamp > 0, event.timestamp - dragTimestamp < 0.07, simd_length(velocity) > 0.2 {
             isCoasting = true
-            lastDragTime = CACurrentMediaTime()
-            enableSetNeedsDisplay = false
-            isPaused = false
+            updateDrawLoop()
         }
     }
 
     override func scrollWheel(with event: NSEvent) {
         if interactive, event.modifierFlags.contains(.option) {
+            motion.onInteraction?()
+            stopCoasting()
             setZoom(zoom * exp(Float(event.scrollingDeltaY) * 0.012))
         } else {
             super.scrollWheel(with: event)
@@ -260,11 +315,14 @@ private final class StudioMetalViewport: MTKView {
 
     override func magnify(with event: NSEvent) {
         guard interactive else { return }
+        motion.onInteraction?()
+        stopCoasting()
         setZoom(zoom * exp(Float(event.magnification)))
     }
 
     override func keyDown(with event: NSEvent) {
         guard interactive else { return super.keyDown(with: event) }
+        motion.onInteraction?()
         stopCoasting()
         switch event.keyCode {
         case 123: rotate([-0.17, 0])
@@ -282,41 +340,71 @@ private final class StudioMetalViewport: MTKView {
     }
 
     private func resetPose() {
-        pose = previewPose.map { [$0.x, $0.y] } ?? model?.startingPose ?? .zero
+        let defaultPose = model?.startingPose ?? .zero
+        pose = previewPose ?? SIMD3(defaultPose.x, defaultPose.y, 0)
         zoom = 1
+        motion.reference?.update(pose: pose, zoom: zoom)
         needsDisplay = true
     }
 
     private func rotate(_ delta: SIMD2<Float>) {
         pose.x = (pose.x + delta.x).truncatingRemainder(dividingBy: 2 * .pi)
         pose.y = min(1.45, max(-1.45, pose.y + delta.y))
+        motion.reference?.update(pose: pose, zoom: zoom)
         if !isCoasting { needsDisplay = true }
     }
 
     private func setZoom(_ next: Float) {
         zoom = min(2.35, max(0.65, next))
+        motion.reference?.update(pose: pose, zoom: zoom)
         needsDisplay = true
     }
 
     private func stopCoasting() {
         isCoasting = false
-        lastDragTime = nil
         velocity = .zero
-        isPaused = true
-        enableSetNeedsDisplay = true
+        updateDrawLoop()
+    }
+
+    private var isVisibleForMotion: Bool {
+        !motion.suspended && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+            && window?.occlusionState.contains(.visible) == true
+    }
+
+    private func updateDrawLoop() {
+        let animate = isVisibleForMotion && (isCoasting || turn != nil || (motion.hovering && !reduceMotion))
+        if animate == isPaused {
+            enableSetNeedsDisplay = !animate
+            isPaused = !animate
+        }
+        if animate {
+            preferredFramesPerSecond = max(60, window?.screen?.maximumFramesPerSecond ?? 60)
+            if lastFrameTime == nil { lastFrameTime = CACurrentMediaTime() }
+        } else {
+            lastFrameTime = nil
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if isCoasting, let lastDragTime {
-            let now = CACurrentMediaTime()
-            let elapsed = Float(min(max(0, now - lastDragTime), 0.040))
-            self.lastDragTime = now
+        guard isVisibleForMotion else {
+            stopCoasting()
+            return
+        }
+        let now = CACurrentMediaTime()
+        let elapsed = Float(min(max(0, now - (lastFrameTime ?? now)), 0.040))
+        if let turn {
+            pose = turn.pose(at: now)
+            if turn.finished(at: now) { self.turn = nil }
+        } else if isCoasting {
             rotate(velocity * elapsed)
             velocity *= exp(-elapsed * 9)
-            if simd_length(velocity) < 0.035 || window?.occlusionState.contains(.visible) != true {
-                stopCoasting()
-            }
+            if simd_length(velocity) < 0.035 { stopCoasting() }
+        } else if motion.hovering, !reduceMotion {
+            pose.x = (pose.x + elapsed * (.pi / 12)).truncatingRemainder(dividingBy: 2 * .pi)
         }
+        motion.reference?.update(pose: pose, zoom: zoom)
+        lastFrameTime = now
+        updateDrawLoop()
         guard drawableSize.width >= 1, drawableSize.height >= 1,
               let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let command = resources.queue.makeCommandBuffer(),
@@ -324,7 +412,7 @@ private final class StudioMetalViewport: MTKView {
         let aspect = Float(drawableSize.width / drawableSize.height)
         let yaw = simd_quatf(angle: pose.x, axis: [0, 1, 0])
         let pitch = simd_quatf(angle: pose.y, axis: [1, 0, 0])
-        let roll = simd_quatf(angle: -(previewPose?.z ?? 0), axis: [0, 0, 1])
+        let roll = simd_quatf(angle: -pose.z, axis: [0, 0, 1])
         let rotation = simd_float4x4(roll * pitch * yaw)
         let distance: Float = 4.8
         let tangent: Float = 0.29 / zoom
@@ -345,7 +433,12 @@ private final class StudioMetalViewport: MTKView {
             let transparent = material.properties.z < 1
             encoder.setDepthStencilState(transparent ? resources.transparentDepth : resources.depth)
             encoder.setCullMode(transparent && material.catalog.w == 0 ? .back : .none)
-            encoder.setFragmentTexture(draw.texture ?? resources.whiteMap, index: 0)
+            let face = draw.faceMapID.flatMap { resources.faceMap(for: $0) }
+            if face == nil {
+                material.catalog.y = 0
+                material.catalog.z = 0
+            }
+            encoder.setFragmentTexture(face ?? resources.whiteMap, index: 0)
             encoder.setVertexBuffer(draw.mesh.vertices, offset: 0, index: 0)
             encoder.setFragmentBytes(&material, length: MemoryLayout<StudioMaterial>.stride, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: draw.mesh.count)
@@ -376,7 +469,7 @@ private struct StudioMaterial {
     // roughness, surface kind, opacity, filament winding pitch
     let properties: SIMD4<Float>
     // Physical filament geometry, face map mode, opaque printed label, catalog shell.
-    let catalog: SIMD4<Float>
+    var catalog: SIMD4<Float>
 
     init(_ colorHex: String, roughness: Float, kind: Float = 0, opacity: Float = 1,
          pitch: Float = 0.0175, mounted: Bool = false, catalog: SIMD4<Float> = .zero) {
@@ -413,7 +506,13 @@ private struct StudioGPUBuffer {
 private struct StudioDraw {
     let mesh: StudioGPUBuffer
     let material: StudioMaterial
-    var texture: MTLTexture? = nil
+    var faceMapID: String? = nil
+}
+
+// MetalKit has finished uploading this texture before handing it to the callback.
+// It is sampled read-only by Metal after transfer to the main-actor cache.
+private nonisolated struct StudioLoadedFaceMap: @unchecked Sendable {
+    let texture: MTLTexture
 }
 
 private struct StudioPrinterDraw {
@@ -434,6 +533,9 @@ private final class StudioMetalResources {
     let whiteMap: MTLTexture
     private var catalogMeshes: [StudioCatalogReel: [(Int, StudioGPUBuffer)]] = [:]
     private var faceMaps: [String: MTLTexture] = [:]
+    private var pendingFaceMaps: Set<String> = []
+    private var unavailableFaceMaps: Set<String> = []
+    private let viewports = NSHashTable<StudioMetalViewport>.weakObjects()
     private var printerMeshes: [StudioPrinterAssets: [StudioPrinterDraw]] = [:]
 
     init?() {
@@ -509,7 +611,6 @@ private final class StudioMetalResources {
         let frosted = appearance.transparent == true && appearance.face == "perforated"
         let shellOpacity: Float = clear ? (frosted ? 0.58 : 0.16) : 1
         let tone = appearance.tone ?? "#414044"
-        let paint = faceMap(for: reel.profile.id)
         let (roughness, kind) = Self.filamentFinish(finish)
         let materials = groups.map { tag, mesh -> StudioDraw in
             let material: StudioMaterial
@@ -520,7 +621,7 @@ private final class StudioMetalResources {
             case 4:
                 material = StudioMaterial(tone, roughness: paper ? 0.83 : 0.40, kind: paper ? 2 : 0)
             case 5:
-                let mapMode: Float = paint == nil ? 0 : (appearance.ink != nil && appearance.fullLabel != true ? 2 : 1)
+                let mapMode: Float = appearance.ink != nil && appearance.fullLabel != true ? 2 : 1
                 material = StudioMaterial(tone, roughness: paper ? 0.83 : 0.40, kind: paper ? 2 : 0,
                                           opacity: shellOpacity, catalog: [0, mapMode, appearance.fullLabel == true ? 1 : 0, 1])
             case 6:
@@ -531,30 +632,53 @@ private final class StudioMetalResources {
             default:
                 material = StudioMaterial(tone, roughness: 0.40, opacity: shellOpacity, catalog: [0, 0, 0, 1])
             }
-            return StudioDraw(mesh: mesh, material: material, texture: tag == 5 ? paint : nil)
+            return StudioDraw(mesh: mesh, material: material, faceMapID: tag == 5 ? reel.profile.id : nil)
         }
         return materials.filter { $0.material.properties.z >= 1 } + materials.filter { $0.material.properties.z < 1 }
     }
 
-    private func faceMap(for id: String) -> MTLTexture? {
+    func register(_ viewport: StudioMetalViewport) { viewports.add(viewport) }
+
+    func faceMap(for id: String) -> MTLTexture? {
         if let texture = faceMaps[id] { return texture }
-        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+        guard !pendingFaceMaps.contains(id), !unavailableFaceMaps.contains(id), !id.isEmpty,
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
             return nil
         }
         let sourceDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let bundled = Bundle.main.resourceURL?.appending(path: "StudioEngine/reel-faces/\(id).png")
         let debug = sourceDirectory.appending(path: ".build/reel-faces/\(id).png")
+        let urls = [bundled, debug].compactMap({ $0 }).filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !urls.isEmpty else {
+            unavailableFaceMaps.insert(id)
+            return nil
+        }
+        pendingFaceMaps.insert(id)
+        loadFaceMap(id, at: urls[...])
+        return nil
+    }
+
+    private func loadFaceMap(_ id: String, at urls: ArraySlice<URL>) {
+        guard let url = urls.first else {
+            pendingFaceMaps.remove(id)
+            unavailableFaceMaps.insert(id)
+            return
+        }
         let loader = MTKTextureLoader(device: device)
-        for url in [bundled, debug].compactMap({ $0 }) where FileManager.default.fileExists(atPath: url.path) {
-            if let result = try? loader.newTexture(URL: url, options: [.SRGB: true, .generateMipmaps: true,
-                                                                       .origin: MTKTextureLoader.Origin.topLeft]) {
-                if faceMaps.count >= 40, let first = faceMaps.keys.first { faceMaps.removeValue(forKey: first) }
-                faceMaps[id] = result
-                return result
+        // A cloud-backed resource may wait indefinitely on disk. Do not block the view graph.
+        loader.newTexture(URL: url, options: [.SRGB: true, .generateMipmaps: true,
+                                                .origin: MTKTextureLoader.Origin.topLeft]) { [weak self] texture, _ in
+            let loaded = texture.map(StudioLoadedFaceMap.init(texture:))
+            Task { @MainActor in
+                guard let self else { return }
+                guard let loaded else { self.loadFaceMap(id, at: urls.dropFirst()); return }
+                self.pendingFaceMaps.remove(id)
+                if self.faceMaps.count >= 40, let first = self.faceMaps.keys.first { self.faceMaps.removeValue(forKey: first) }
+                self.faceMaps[id] = loaded.texture
+                for viewport in self.viewports.allObjects { viewport.faceMapReady(id) }
             }
         }
-        return nil
     }
 
     private static func filamentFinish(_ value: String) -> (Float, Float) {

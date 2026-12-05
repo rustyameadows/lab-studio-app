@@ -20,7 +20,7 @@ struct StudioBenchTools: View {
     @State private var spacing = 4.0
     @State private var clearance = 0.5
     @State private var fill = "full"
-    @State private var mesh: Data?
+    @State private var rendered: RenderedPreview?
     @State private var status: String?
     @State private var problem: String?
     @State private var busy = false
@@ -63,19 +63,28 @@ struct StudioBenchTools: View {
     }
     private var key: String { tool == .stand ? "stand" : "comparison" }
     private var hasSelection: Bool { tool == .stand || !shapes.isEmpty }
+    private var previewRequest: PreviewRequest {
+        PreviewRequest(payload: preview, available: hasSelection && studio.online)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             Text(tool.rawValue).font(.title2.bold())
             Group {
-                if let mesh {
-                    StudioSTLPreview(data: mesh, colorHex: tool == .stand ? "#56544e" : colors[0],
+                if hasSelection, let rendered {
+                    StudioSTLPreview(data: rendered.data, colorHex: tool == .stand ? "#56544e" : colors[0],
                                      partColors: tool == .stand ? ["#56544e"] + samples.map { $0.text("color") } : colors)
-                } else if hasSelection && problem == nil {
+                        .overlay(alignment: .topTrailing) {
+                            if previewRequest.available && rendered.request != previewRequest && problem == nil {
+                                ProgressView().controlSize(.small).padding(12)
+                                    .accessibilityLabel("Updating model preview")
+                            }
+                        }
+                } else if previewRequest.available && problem == nil {
                     ProgressView().controlSize(.small)
                 } else {
                     ContentUnavailableView("Model Preview", systemImage: "cube",
-                                           description: Text(problem ?? "Choose at least one shape."))
+                                           description: Text(problem ?? (hasSelection ? "Reconnect to generate this model." : "Choose at least one shape.")))
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 275)
@@ -87,31 +96,31 @@ struct StudioBenchTools: View {
                 Button("Done", role: .cancel) { dismiss() }
                 Spacer()
                 if tool == .stand {
-                    Button("Save Settings") { run { try await saveStand() } }.disabled(busy)
+                    Button("Save Settings") { run { try await saveStand() } }.disabled(busy || !studio.online)
                 }
                 Button(tool == .stand ? "Save STL…" : "Save 3MF…") {
                     run { try await download() }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(busy || mesh == nil)
+                .disabled(busy || rendered?.request != previewRequest)
             }
         }
         .padding(24)
         .frame(width: 600)
         .onAppear(perform: restore)
         .onChange(of: capacity) { if capacity % stacks != 0 { stacks = 1 } }
-        .task(id: PreviewRequest(payload: preview, available: hasSelection)) {
-            guard hasSelection, let api = studio.api else { mesh = nil; return }
+        .task(id: previewRequest) { [request = previewRequest] in
+            guard request.available, let api = studio.api else { return }
+            problem = nil
             do {
                 try await Task.sleep(for: .milliseconds(170))
-                let result = try await api.transfer("previews/" + key, method: "POST", body: JSONEncoder().encode(preview))
+                let result = try await api.transfer("previews/" + key, method: "POST", body: JSONEncoder().encode(request.payload))
                 guard !Task.isCancelled else { return }
-                mesh = result.data
+                rendered = RenderedPreview(request: request, data: result.data)
                 status = result.response.value(forHTTPHeaderField: "X-Stand-Size")?
                     .split(separator: ",").joined(separator: " × ").appending(" mm")
                 problem = nil
             } catch where !Task.isCancelled {
-                mesh = nil
                 problem = error.localizedDescription
             } catch {}
         }
@@ -120,6 +129,11 @@ struct StudioBenchTools: View {
     private struct PreviewRequest: Equatable {
         let payload: StudioFields
         let available: Bool
+    }
+
+    private struct RenderedPreview {
+        let request: PreviewRequest
+        let data: Data
     }
 
     private var standFields: some View {

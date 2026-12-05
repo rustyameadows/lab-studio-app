@@ -4,12 +4,13 @@ import SwiftUI
 struct StudioFilamentLibrary: View {
     let studio: StudioWorkspace
     let openCatalog: (() -> Void)?
-    let inspect: (StudioRecord, StudioFields?, SIMD3<Float>) -> Void
     let add: () -> Void
     let edit: (StudioRecord) -> Void
     let remove: (StudioRecord) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focusedReel: String?
+    @FocusState private var searchFocused: Bool
     @AppStorage("nativeLabStudioLibraryView") private var display: LibraryDisplay = .spools
     @State private var query = ""
     @State private var material = ""
@@ -17,46 +18,23 @@ struct StudioFilamentLibrary: View {
     @State private var materials: [String: StudioFields] = [:]
     @State private var profiles: [String: StudioFields] = [:]
     @State private var hover: String?
+    @State private var hoverExit: Task<Void, Never>?
+    @State private var pointerReveal = false
+    @State private var inspection: StudioReelInspectionRequest?
+    @State private var heldReveal: String?
+    @State private var viewport: CGSize = .zero
+    @State private var reelReferences = StudioLibraryReelReferences()
+    @State private var drag: (id: String, start: SIMD3<Float>)?
+    @State private var dragRelease: (id: String, timestamp: TimeInterval)?
+    @State private var turnedReels: [String: SIMD3<Float>] = [:]
     @State private var loadingFilament: StudioRecord?
 
     private var records: [StudioRecord] { studio.records("filaments") }
+    private var revealed: String? { inspection == nil ? (hover ?? focusedReel) : heldReveal }
 
     var body: some View {
-        GeometryReader { geometry in
-            let viewport = geometry.size.width + (geometry.size.width >= 800 ? 210 : 172)
-            let gutter = min(64, max(20, viewport * 0.036))
-            let bodyWidth = max(100, min(1680, geometry.size.width) - (2 * gutter))
-            let all = records
-            let filtered = filter(all)
-            let filters = Set(all.map { $0.text("material") }.filter { !$0.isEmpty }).sorted()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header(width: viewport, count: all.count)
-                    rule(height: 2)
-                    searchRow(filters).padding(.top, 12).padding(.bottom, 18)
-                    if filtered.isEmpty {
-                        emptyLibrary(all.isEmpty)
-                    } else {
-                        switch display {
-                        case .spools, .swatches, .colors: gallery(filtered, width: bodyWidth, viewport: viewport)
-                        case .shelf: shelf(filtered, width: bodyWidth)
-                        case .wheel: wheel(filtered, width: bodyWidth, height: geometry.size.height)
-                        case .list: list(filtered, width: bodyWidth)
-                        }
-                    }
-                }
-                .frame(width: bodyWidth, alignment: .leading)
-                .padding(.top, 36)
-                .padding(.bottom, 62)
-                .frame(maxWidth: .infinity)
-            }
-            .background(.white)
-            .foregroundStyle(.black)
-            .environment(\.colorScheme, .light)
-            .onChange(of: filters) {
-                if !material.isEmpty && !filters.contains(material) { material = "" }
-            }
-        }
+        GeometryReader { geometry in libraryScene(size: geometry.size) }
+        .coordinateSpace(name: StudioLibraryInspectionPortal.coordinateSpace)
         .task(id: studio.online ? studio.api?.origin : nil) {
             guard studio.online, let api = studio.api else { return }
             do {
@@ -66,10 +44,77 @@ struct StudioFilamentLibrary: View {
                 profiles = catalogRows(catalog, key: "profiles")
             } catch {}
         }
-        .onChange(of: display) { hover = nil }
+        .onChange(of: display) { clearHover(); turnedReels = [:]; focusedReel = nil }
+        .onChange(of: query) { clearHover() }
+        .onChange(of: material) { clearHover() }
+        .onChange(of: swatched) { clearHover() }
+        .onChange(of: focusedReel) { _, _ in
+            if hover == nil { pointerReveal = false }
+        }
+        .onDisappear { hoverExit?.cancel() }
         .sheet(item: $loadingFilament) { record in
             StudioFilamentLoadSheet(studio: studio, filament: record)
         }
+    }
+
+    private func libraryScene(size: CGSize) -> some View {
+        let width = size.width + (size.width >= 800 ? 210 : 172)
+        let gutter = min(64, max(20, width * 0.036))
+        let bodyWidth = max(100, min(1680, size.width) - (2 * gutter))
+        let all = records
+        let filtered = filter(all)
+        let filters = Set(all.map { $0.text("material") }.filter { !$0.isEmpty }).sorted()
+        return ZStack {
+            libraryScroll(all: all, filtered: filtered, filters: filters, bodyWidth: bodyWidth, width: width, height: size.height)
+                .allowsHitTesting(inspection == nil)
+                .accessibilityHidden(inspection != nil)
+                .disabled(inspection != nil)
+            if let inspection { inspectionPortal(inspection, size: size) }
+        }
+        .onChange(of: filters) { _, options in
+            if !material.isEmpty, !options.contains(material) { material = "" }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
+    }
+
+    private func libraryScroll(all: [StudioRecord], filtered: [StudioRecord], filters: [String],
+                               bodyWidth: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header(width: width, count: all.count)
+                rule(height: 2)
+                searchRow(filters).padding(.top, 12).padding(.bottom, 18)
+                if filtered.isEmpty { emptyLibrary(all.isEmpty) }
+                else { libraryLayout(filtered, bodyWidth: bodyWidth, width: width, height: height) }
+            }
+            .frame(width: bodyWidth, alignment: .leading)
+            .padding(.top, 36)
+            .padding(.bottom, 62)
+            .frame(maxWidth: .infinity)
+        }
+        .background(.white)
+        .foregroundStyle(.black)
+        .environment(\.colorScheme, .light)
+    }
+
+    @ViewBuilder private func libraryLayout(_ filtered: [StudioRecord], bodyWidth: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+        switch display {
+        case .spools, .swatches, .colors: gallery(filtered, width: bodyWidth, viewport: width)
+        case .shelf: shelf(filtered, width: bodyWidth)
+        case .wheel: wheel(filtered, width: bodyWidth, height: height)
+        case .list: list(filtered, width: bodyWidth)
+        }
+    }
+
+    private func inspectionPortal(_ selection: StudioReelInspectionRequest, size: CGSize) -> some View {
+        StudioLibraryInspectionPortal(studio: studio, request: selection, size: size, source: {
+            reelReferences.frame(selection.id)
+        }, onDismiss: {
+            dismissInspection(selection)
+        })
+        .id(selection.token)
+        .foregroundStyle(.black)
+        .environment(\.colorScheme, .light)
     }
 
     private func header(width: CGFloat, count: Int) -> some View {
@@ -151,6 +196,7 @@ struct StudioFilamentLibrary: View {
                 .textFieldStyle(.plain)
                 .font(libraryFont(14))
                 .accessibilityLabel("Search filaments")
+                .focused($searchFocused)
             if !query.isEmpty {
                 Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
                     .labelStyle(.iconOnly)
@@ -220,39 +266,49 @@ struct StudioFilamentLibrary: View {
         let minimum: CGFloat = viewport >= 1450 ? 310 : 290
         let columns = max(1, Int((width + 20) / (minimum + 20)))
         let height = (width - CGFloat(columns - 1) * 20) / CGFloat(columns) / 1.5
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 20), count: columns),
-                         alignment: .leading, spacing: 26) {
-            ForEach(rows) { row in
-                Button {
-                    inspect(row, profile(row), LibraryReelPose.gallery.camera())
-                } label: {
-                    VStack(alignment: .leading, spacing: 0) {
-                        galleryModel(row)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: height)
-                            .accessibilityHidden(true)
-                        rule(height: 1)
-                        HStack(spacing: 8) {
-                            Text(row.title).font(libraryFont(17).weight(.semibold)).tracking(-0.60)
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
-                            if row.flag("pending") {
-                                Image(systemName: "arrow.trianglehead.clockwise")
-                                    .font(libraryFont(11)).accessibilityLabel("Pending sync")
-                            }
-                            Text(reference(row)).font(libraryFont(12)).fixedSize()
-                        }
-                        .padding(.top, 9).padding(.bottom, 4)
-                        Text(detail(row)).font(libraryFont(12)).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .contextMenu { cardActions(row) }
-                .accessibilityLabel([row.title, detail(row), reference(row)].filter { !$0.isEmpty }.joined(separator: ", "))
-            }
+        let items = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 20), count: columns)
+        return LazyVGrid(columns: items, alignment: .leading, spacing: 26) {
+            ForEach(rows) { row in galleryCard(row, height: height) }
         }
+    }
+
+    private func galleryCard(_ row: StudioRecord, height: CGFloat) -> some View {
+        let supportsOrbit = display == .spools
+        let label = galleryCardContent(row, height: height)
+        return Button {
+            inspect(row, basePose: LibraryReelPose.gallery.camera(), hasReel: supportsOrbit)
+        } label: { label }
+        .buttonStyle(.plain)
+        .focused($focusedReel, equals: row.id)
+        .onHover { entered in
+            if supportsOrbit { updateHover(row.id, entered: entered) }
+        }
+        .simultaneousGesture(reelDrag(row, variant: .gallery, roll: 0), isEnabled: supportsOrbit)
+        .contextMenu { cardActions(row) }
+        .accessibilityLabel([row.title, detail(row), reference(row)].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+
+    private func galleryCardContent(_ row: StudioRecord, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            galleryModel(row)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .accessibilityHidden(true)
+            rule(height: 1)
+            HStack(spacing: 8) {
+                Text(row.title).font(libraryFont(17).weight(.semibold)).tracking(-0.60).lineLimit(2)
+                Spacer(minLength: 0)
+                if row.flag("pending") {
+                    Image(systemName: "arrow.trianglehead.clockwise")
+                        .font(libraryFont(11)).accessibilityLabel("Pending sync")
+                }
+                Text(reference(row)).font(libraryFont(12)).fixedSize()
+            }
+            .padding(.top, 9).padding(.bottom, 4)
+            Text(detail(row)).font(libraryFont(12)).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder private func galleryModel(_ row: StudioRecord) -> some View {
@@ -264,8 +320,7 @@ struct StudioFilamentLibrary: View {
             StudioLibrarySwatch(studio: studio, record: row)
                 .allowsHitTesting(false)
         default:
-            StudioFilamentReel(record: row, profile: profile(row), interactive: false)
-                .allowsHitTesting(false)
+            reelFace(row, variant: .gallery, roll: 0)
         }
     }
 
@@ -280,18 +335,17 @@ struct StudioFilamentLibrary: View {
             .map { Array(rows[$0..<min($0 + maxColumns, rows.count)]) }
         return LazyVStack(spacing: 62) {
             ForEach(Array(chunks.enumerated()), id: \.offset) { _, row in
-                let active = row.firstIndex { $0.id == hover }
+                let active = row.firstIndex { $0.id == revealed }
                 HStack(spacing: 0) {
                     ForEach(Array(row.enumerated()), id: \.element.id) { index, record in
                         let offset = active.map { CGFloat((index - $0).signum()) * spread } ?? 0
                         shelfReel(record, height: reelHeight, variant: .shelf, roll: 0)
                             .frame(width: slotWidth, height: reelHeight)
                             .offset(x: offset)
-                            .zIndex(Double(hover == record.id ? row.count + 1 : row.count - index))
+                            .zIndex(Double(revealed == record.id ? row.count + 1 : row.count - index))
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .animation(reduceMotion ? nil : revealMotion, value: active)
             }
         }
         .padding(.top, 12)
@@ -340,7 +394,7 @@ struct StudioFilamentLibrary: View {
 
     private func wheelSide(_ records: [LibraryColorScore], direction: CGFloat, diameter: CGFloat,
                            reelSize: CGFloat, pitch: CGFloat, width: CGFloat) -> some View {
-        let active = records.firstIndex { $0.id == hover }
+        let active = records.firstIndex { $0.id == revealed }
         return ZStack {
             ForEach(Array(records.enumerated()), id: \.element.id) { index, item in
                 shelfReel(item.record, height: reelSize, variant: .wheel, roll: Float(direction * .pi / 2), label: false)
@@ -348,11 +402,10 @@ struct StudioFilamentLibrary: View {
                     .position(x: width / 2 + direction * diameter * 0.64,
                               y: diameter / 2 + (CGFloat(index) - CGFloat(records.count - 1) / 2) * pitch)
                     .offset(y: neutralShift(index: index, active: active, pitch: pitch))
-                    .zIndex(hover == item.id ? 2 : 0)
+                    .zIndex(revealed == item.id ? 2 : 0)
             }
         }
         .frame(width: width, height: diameter)
-        .animation(reduceMotion ? nil : revealMotion, value: active)
     }
 
     private func wheelNeutralRows(_ records: [LibraryColorScore], diameter: CGFloat, reelSize: CGFloat, pitch: CGFloat) -> some View {
@@ -361,17 +414,16 @@ struct StudioFilamentLibrary: View {
             .map { Array(records[$0..<min($0 + count, records.count)]) }
         return LazyVStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                let active = row.firstIndex { $0.id == hover }
+                let active = row.firstIndex { $0.id == revealed }
                 HStack(spacing: 0) {
                     ForEach(Array(row.enumerated()), id: \.element.id) { index, item in
                         shelfReel(item.record, height: reelSize, variant: .wheel, roll: 0)
                             .frame(width: pitch, height: reelSize)
                             .offset(x: neutralShift(index: index, active: active, pitch: pitch))
-                            .zIndex(hover == item.id ? 2 : 0)
+                            .zIndex(revealed == item.id ? 2 : 0)
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .animation(reduceMotion ? nil : revealMotion, value: active)
             }
         }
     }
@@ -386,7 +438,7 @@ struct StudioFilamentLibrary: View {
         let radius = diameter * 0.345
         let step = 2 * CGFloat.pi / CGFloat(max(1, records.count))
         let size = min(diameter * 0.29, radius * step * 2.05)
-        let active = records.firstIndex { $0.id == hover }
+        let active = records.firstIndex { $0.id == revealed }
         return ZStack {
             ForEach(Array(records.enumerated()), id: \.element.id) { index, item in
                 let angle = CGFloat(index) * step
@@ -395,9 +447,9 @@ struct StudioFilamentLibrary: View {
                     .frame(width: size, height: size)
                     .position(x: diameter / 2 + radius * sin(angle), y: diameter / 2 - radius * cos(angle))
                     .offset(x: radius * (sin(angle + shift) - sin(angle)), y: radius * (cos(angle) - cos(angle + shift)))
-                    .zIndex(hover == item.id ? 2 : 0)
+                    .zIndex(revealed == item.id ? 2 : 0)
             }
-            if let current = (records + side).first(where: { $0.id == hover }) {
+            if let current = (records + side).first(where: { $0.id == revealed }) {
                 VStack(spacing: 3) {
                     Text(current.record.title).font(libraryFont(20).weight(.semibold)).tracking(-0.8)
                     Text(detail(current.record)).font(libraryFont(12))
@@ -405,13 +457,116 @@ struct StudioFilamentLibrary: View {
                 .multilineTextAlignment(.center)
                 .frame(width: diameter * 0.51)
                 .allowsHitTesting(false)
+                .transition(.identity)
             }
         }
         .frame(width: diameter, height: diameter)
-        .animation(reduceMotion ? nil : revealMotion, value: active)
     }
 
     private var revealMotion: Animation { .timingCurve(0.23, 1, 0.32, 1, duration: 0.22) }
+
+    private func updateHover(_ id: String, entered: Bool) {
+        guard inspection == nil, drag == nil else { return }
+        if entered {
+            hoverExit?.cancel()
+            guard hover != id else { return }
+            pointerReveal = !reduceMotion
+            withAnimation(reduceMotion ? nil : revealMotion) { hover = id }
+        } else if hover == id {
+            hoverExit?.cancel()
+            hoverExit = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled, hover == id, inspection == nil else { return }
+                pointerReveal = !reduceMotion
+                withAnimation(reduceMotion ? nil : revealMotion) {
+                    hover = nil
+                    if display == .shelf || display == .wheel { turnedReels.removeValue(forKey: id) }
+                }
+            }
+        }
+    }
+
+    private func clearHover() {
+        hoverExit?.cancel()
+        hoverExit = nil
+        pointerReveal = false
+        hover = nil
+        drag = nil
+    }
+
+    private func inspect(_ record: StudioRecord, basePose: SIMD3<Float>, hasReel: Bool) {
+        guard inspection == nil, drag == nil else { return }
+        if let release = dragRelease, release.id == record.id, let event = NSApp.currentEvent,
+           event.timestamp == release.timestamp { return }
+        let activation = NSApp.currentEvent?.type
+        let pointer = activation == .leftMouseDown || activation == .leftMouseUp
+        let reference = hasReel ? reelReferences.viewport(record.id) : nil
+        let pose = reference?.pose ?? basePose
+        let frame = reelReferences.frame(record.id)
+        let origin: CGRect? = if pointer, !reduceMotion, reference?.pose != nil, let frame,
+                        StudioReelMotion.visible(frame, within: CGRect(origin: .zero, size: viewport)) { frame }
+                     else { nil }
+        hoverExit?.cancel()
+        heldReveal = revealed
+        inspection = StudioReelInspectionRequest(record: record, carrier: profile(record), pose: pose,
+                                                  origin: origin, pointer: pointer)
+    }
+
+    private func dismissInspection(_ selection: StudioReelInspectionRequest) {
+        guard inspection?.token == selection.token else { return }
+        let id = selection.id
+        inspection = nil
+        clearHover()
+        heldReveal = nil
+        Task { @MainActor in
+            await Task.yield()
+            guard inspection == nil else { return }
+            if filter(records).contains(where: { $0.id == id }) { focusedReel = id }
+            else { searchFocused = true }
+        }
+    }
+
+    private func reelFace(_ record: StudioRecord, variant: LibraryReelPose, roll: Float) -> some View {
+        let hidden = inspection?.id == record.id && inspection?.origin != nil && !reduceMotion
+        return StudioFilamentReel(record: record, profile: profile(record), interactive: false,
+                                  pose: variant, highlighted: revealed == record.id, roll: roll,
+                                  initialPose: turnedReels[record.id],
+                                  motion: StudioReelPreviewMotion(
+                                    turnDuration: pointerReveal && variant != .gallery && drag == nil ? StudioReelMotion.turnDuration : nil,
+                                    hovering: hover == record.id && inspection == nil && turnedReels[record.id] == nil,
+                                    suspended: inspection != nil,
+                                    reference: reelReferences.viewport(record.id)),
+                                  watchScroll: true)
+            .opacity(hidden ? 0.001 : 1)
+            .allowsHitTesting(false)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(StudioLibraryInspectionPortal.coordinateSpace))
+            } action: { frame in reelReferences.update(record.id, frame: frame) }
+            .onDisappear { reelReferences.remove(record.id) }
+    }
+
+    private func reelDrag(_ record: StudioRecord, variant: LibraryReelPose, roll: Float) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(StudioLibraryInspectionPortal.coordinateSpace))
+            .onChanged { value in
+                guard inspection == nil, drag == nil || drag?.id == record.id else { return }
+                if drag == nil {
+                    hoverExit?.cancel()
+                    pointerReveal = false
+                    hover = record.id
+                    let fallback = variant.camera(highlighted: true, roll: roll)
+                    let start = reelReferences.viewport(record.id).pose ?? turnedReels[record.id] ?? fallback
+                    drag = (record.id, start)
+                }
+                if let drag {
+                    turnedReels[record.id] = StudioReelMotion.orbit(from: drag.start, displacement: value.translation)
+                }
+            }
+            .onEnded { _ in
+                guard drag?.id == record.id else { return }
+                dragRelease = NSApp.currentEvent.map { (record.id, $0.timestamp) }
+                drag = nil
+            }
+    }
 
     private func wheelShift(index: Int, active: Int?, count: Int, step: CGFloat) -> CGFloat {
         guard let active, index != active else { return 0 }
@@ -424,29 +579,28 @@ struct StudioFilamentLibrary: View {
     private func shelfReel(_ record: StudioRecord, height: CGFloat, variant: LibraryReelPose, roll: Float,
                            label: Bool = true) -> some View {
         Button {
-            inspect(record, profile(record), variant.camera(highlighted: hover == record.id, roll: roll))
+            inspect(record, basePose: variant.camera(highlighted: revealed == record.id, roll: roll), hasReel: true)
         } label: {
-            StudioFilamentReel(record: record, profile: profile(record), interactive: false,
-                               pose: variant, highlighted: hover == record.id, roll: roll)
+            reelFace(record, variant: variant, roll: roll)
                 .frame(width: height * 1.08, height: height)
-                .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { entered in
-            if entered { hover = record.id }
-            else if hover == record.id { hover = nil }
-        }
+        .contentShape(.interaction, LibraryReelHitArea(variant: variant, roll: roll))
+        .focused($focusedReel, equals: record.id)
+        .onHover { updateHover(record.id, entered: $0) }
+        .simultaneousGesture(reelDrag(record, variant: variant, roll: roll))
         .overlay(alignment: .bottom) {
-            if label && hover == record.id {
+            if label && revealed == record.id {
                 VStack(spacing: 3) {
                     Text(record.title).font(libraryFont(18).weight(.semibold)).tracking(-0.72)
                     Text(detail(record)).font(libraryFont(12))
                 }
                 .frame(width: height * 0.9)
                 .offset(y: 37)
+                .transition(.identity)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
@@ -472,7 +626,7 @@ struct StudioFilamentLibrary: View {
             rule(height: 1)
             ForEach(rows) { row in
                 Button {
-                    inspect(row, profile(row), LibraryReelPose.gallery.camera())
+                    inspect(row, basePose: LibraryReelPose.gallery.camera(), hasReel: false)
                 } label: {
                     HStack(spacing: 8) {
                         HStack(spacing: 11) {
@@ -494,6 +648,7 @@ struct StudioFilamentLibrary: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focused($focusedReel, equals: row.id)
                 .contextMenu { cardActions(row) }
                 rule(height: 1)
             }
@@ -638,6 +793,15 @@ struct StudioFilamentReel: View {
     var highlighted = false
     var roll: Float = 0
     var initialPose: SIMD3<Float>? = nil
+    var motion = StudioReelPreviewMotion()
+    var watchScroll = false
+    @State private var visible = true
+
+    private var visibleMotion: StudioReelPreviewMotion {
+        var visibleMotion = motion
+        visibleMotion.suspended = motion.suspended || (watchScroll && !visible)
+        return visibleMotion
+    }
 
     var body: some View {
         let grams = record.fields["grams"]?.number
@@ -657,12 +821,14 @@ struct StudioFilamentReel: View {
                 ?? profile?["estimated_mm"]?.object?["outer"]?.number,
             profileJSON: profile.flatMap { try? JSONEncoder().encode($0) },
             remainingGrams: grams,
-            previewPose: initialPose ?? pose.camera(highlighted: highlighted, roll: roll)
+            previewPose: initialPose ?? pose.camera(highlighted: highlighted, roll: roll),
+            motion: visibleMotion
         )
+        .onScrollVisibilityChange(threshold: 0.01) { if watchScroll { visible = $0 } }
     }
 }
 
-enum LibraryReelPose {
+nonisolated enum LibraryReelPose {
     case gallery, shelf, wheel
 
     func camera(highlighted: Bool = false, roll: Float = 0) -> SIMD3<Float> {
@@ -671,6 +837,20 @@ enum LibraryReelPose {
         case .shelf: highlighted ? [-0.55, -0.12, 0] : [-1.28, -0.035, 0]
         case .wheel: highlighted ? [-0.55, -0.12, 0] : [-1.49, -0.035, roll]
         }
+    }
+}
+
+private struct LibraryReelHitArea: Shape {
+    let variant: LibraryReelPose
+    let roll: Float
+
+    func path(in rect: CGRect) -> Path {
+        guard variant == .wheel, rect.width > rect.height * 0.62 else { return Path(rect) }
+        let plate = CGRect(x: -rect.height * 0.17, y: -rect.height * 0.47,
+                           width: rect.height * 0.34, height: rect.height * 0.94)
+        return Path(roundedRect: plate, cornerRadius: rect.height * 0.14)
+            .applying(CGAffineTransform(rotationAngle: CGFloat(roll)))
+            .applying(CGAffineTransform(translationX: rect.midX, y: rect.midY))
     }
 }
 

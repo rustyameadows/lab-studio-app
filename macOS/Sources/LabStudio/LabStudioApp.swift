@@ -44,18 +44,17 @@ enum StudioPage: String, Identifiable, CaseIterable {
 
 @main
 struct LabStudioApp: App {
+    @NSApplicationDelegateAdaptor(StudioApplicationDelegate.self) private var applicationDelegate
     @State private var studio = StudioWorkspace()
+    @State private var menuMonitor = StudioMenuMonitor()
     @State private var page: StudioPage? = .library
-    @AppStorage("showPrinterMenu") private var showPrinterMenu = false
+    @AppStorage(StudioMenuPreference.key) private var showPrinterMenu = true
     @AppStorage("useNativeWorkspaces") private var nativeWorkspaces = false
 
     var body: some Scene {
         Window("Lab Studio", id: "studio") {
-            StudioWindow(studio: studio, page: $page, nativeWorkspaces: $nativeWorkspaces)
+            StudioWindow(studio: studio, menuMonitor: menuMonitor, page: $page, nativeWorkspaces: $nativeWorkspaces)
                 .frame(minWidth: 500, minHeight: 585)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    studio.stop()
-                }
         }
         .defaultSize(width: 1280, height: 800)
         .commands {
@@ -76,7 +75,7 @@ struct LabStudioApp: App {
                 }
                 Button("Refresh Studio") { Task { await studio.refresh(force: true) } }
                     .keyboardShortcut("r", modifiers: .command)
-                    .disabled(studio.api == nil)
+                    .disabled(!studio.canRefresh)
             }
         }
 
@@ -86,38 +85,20 @@ struct LabStudioApp: App {
             }
             .formStyle(.grouped)
             .frame(width: 400, height: 140)
+            .onChange(of: showPrinterMenu) {
+                if showPrinterMenu { Task { await menuMonitor.refreshRows(studio) } }
+            }
         }
 
         MenuBarExtra("Lab Studio", systemImage: "printer", isInserted: $showPrinterMenu) {
-            StudioMenu(studio: studio, page: $page)
+            StudioMenu(studio: studio, monitor: menuMonitor, page: $page)
         }
-    }
-}
-
-private struct StudioMenu: View {
-    @Environment(\.openWindow) private var openWindow
-    var studio: StudioWorkspace
-    @Binding var page: StudioPage?
-
-    var body: some View {
-        ForEach(studio.records("devices")) { device in
-            Button(device.title) { go(.devices) }
-        }
-        Divider()
-        Button("Filament library") { go(.library) }
-        Button("Swatch bench") { go(.bench) }
-        Divider()
-        Button("Quit Lab Studio") { NSApp.terminate(nil) }
-    }
-
-    private func go(_ destination: StudioPage) {
-        page = destination
-        openWindow(id: "studio")
     }
 }
 
 private struct StudioWindow: View {
     var studio: StudioWorkspace
+    var menuMonitor: StudioMenuMonitor
     @Binding var page: StudioPage?
     @Binding var nativeWorkspaces: Bool
     @State private var address = "http://127.0.0.1:8765"
@@ -128,8 +109,11 @@ private struct StudioWindow: View {
     @State private var servicePort = 8765
     @State private var sshIdentity = ""
     @State private var sshHostKeys = ""
-    @State private var initialized = false
     @State private var showConflict = false
+    @State private var webOrigin: URL?
+    @State private var webConnection: UUID?
+    @State private var lastWebPage: StudioPage = .library
+    @State private var workOffline = false
     @AppStorage("lastLabStudioMode") private var lastMode = ""
     @AppStorage("lastLabStudioAddress") private var lastAddress = "http://127.0.0.1:8765"
     @AppStorage("lastLabStudioSSH") private var lastSSH = Data()
@@ -137,17 +121,7 @@ private struct StudioWindow: View {
     var body: some View {
         Group {
             if studio.hasStudio {
-                let current = page ?? .library
-                if !nativeWorkspaces, studio.online, let origin = studio.api?.origin {
-                    StudioWebWorkspace(origin: origin, route: current.webRoute, demo: studio.demo) { route in
-                        if let destination = StudioPage.allCases.first(where: { $0.webRoute == route }) {
-                            page = destination
-                        }
-                    }
-                    .navigationTitle("Lab Studio")
-                } else {
-                    native(current)
-                }
+                openedStudio
             } else {
                 welcome
             }
@@ -156,9 +130,17 @@ private struct StudioWindow: View {
         .sheet(isPresented: $showConflict) {
             StudioConflictView(studio: studio)
         }
+        .onChange(of: studio.connectionID) {
+            if webConnection != studio.connectionID { webOrigin = nil }
+            workOffline = false
+        }
+        .onChange(of: studio.online, initial: true) { rememberWebConnection() }
+        .onChange(of: studio.api?.origin) { rememberWebConnection() }
+        .onChange(of: page) {
+            if page != .devices { studio.printerNavigation = nil }
+        }
         .task {
-            if !initialized {
-                initialized = true
+            menuMonitor.start(studio: studio) {
                 let arguments = ProcessInfo.processInfo.arguments
                 if arguments.contains("--demo") { await open(.demo) }
                 else if let target = argument("--ssh-target", in: arguments) {
@@ -178,12 +160,82 @@ private struct StudioWindow: View {
                     await open(mode)
                 }
             }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(5)) }
-                catch { return }
-                if studio.mode != nil { await studio.refresh() }
+            if studio.mode != nil {
+                await studio.refresh()
+                await menuMonitor.refreshRows(studio)
             }
         }
+    }
+
+    private var openedStudio: some View {
+        let current = page ?? .library
+        let requestedPrinter = current == .devices ? studio.printerNavigation : nil
+        let origin = if studio.online { studio.api?.origin } else if webConnection == studio.connectionID { webOrigin } else { nil as URL? }
+        let showNative = nativeWorkspaces || workOffline || origin == nil
+        return ZStack(alignment: .top) {
+            if let origin {
+                StudioWebWorkspace(origin: origin, route: requestedPrinter?.route ?? current.webRoute, demo: studio.demo,
+                                   online: studio.online, active: !showNative, studioID: studio.studioID,
+                                   navigationRequestID: requestedPrinter?.requestID) { route in
+                    guard !showNative, studio.online else { return }
+                    if let destination = StudioPage.allCases.first(where: { $0.webRoute == route }) {
+                        if destination == .devices { studio.printerNavigation = nil }
+                        lastWebPage = destination
+                        page = destination
+                    }
+                }
+                .id(studio.connectionID)
+                .opacity(showNative ? 0 : 1)
+                .allowsHitTesting(!showNative && studio.online)
+                .accessibilityHidden(showNative || !studio.online)
+            }
+            if showNative {
+                native(current)
+                    .overlay(alignment: .bottomTrailing) {
+                        if workOffline && !nativeWorkspaces && studio.online && origin != nil {
+                            Button("Return to Studio view") {
+                                page = lastWebPage
+                                workOffline = false
+                            }
+                                .padding(12)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                                .padding(16)
+                        }
+                    }
+            } else if !studio.online {
+                connectionBanner
+            }
+        }
+        .navigationTitle("Lab Studio")
+    }
+
+    private func rememberWebConnection() {
+        guard studio.online, let origin = studio.api?.origin else { return }
+        webOrigin = origin
+        webConnection = studio.connectionID
+    }
+
+    private var connectionBanner: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Host disconnected").font(.subheadline.weight(.semibold))
+                Text(studio.changedStudio ? (studio.problem ?? "This address now opens a different studio.")
+                     : "Reconnect to continue. Your place in the studio is kept here.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if studio.hasOfflineCopy {
+                Button("Work offline") {
+                    lastWebPage = page ?? .library
+                    workOffline = true
+                }
+            }
+            Button("Reconnect") { Task { await studio.refresh(force: true) } }
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(12)
     }
 
     private func native(_ current: StudioPage) -> some View {
@@ -332,7 +384,7 @@ private struct StudioWindow: View {
                 Button("Cancel", role: .cancel) { connecting = false }
                 Button("Connect") {
                     connecting = false
-                    Task { await open(.connected) }
+                    Task { await open(.connected, acceptReplacement: true) }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
@@ -342,12 +394,12 @@ private struct StudioWindow: View {
         .frame(width: 450)
     }
 
-    private func open(_ mode: StudioMode, remember: Bool = true) async {
+    private func open(_ mode: StudioMode, remember: Bool = true, acceptReplacement: Bool = false) async {
         let profile: StudioSSHProfile? = mode == .connected && useSSH ? StudioSSHProfile(
             target: sshTarget.trimmingCharacters(in: .whitespacesAndNewlines), sshPort: sshPort,
             servicePort: servicePort, identityFile: sshIdentity, knownHostsFile: sshHostKeys
         ) : nil
-        await studio.open(mode, address: address, ssh: profile)
+        await studio.open(mode, address: address, ssh: profile, acceptReplacement: acceptReplacement)
         if remember && studio.hasStudio && mode != .demo {
             lastMode = mode.rawValue
             if mode == .connected {
@@ -412,7 +464,12 @@ private struct StudioConflictView: View {
                 HStack {
                     Button("Keep Pending", role: .cancel) { dismiss() }
                     Spacer()
-                    Button("Discard Edit", role: .destructive) { Task { await studio.discardConflict(); dismiss() } }
+                    Button("Discard Edit", role: .destructive) {
+                        Task {
+                            do { try await studio.discardConflict(); dismiss() }
+                            catch { self.error = error.localizedDescription }
+                        }
+                    }
                     if let fields = conflict.body, studio.currentRecord(for: conflict) != nil {
                         Button("Use My Version") {
                             Task {

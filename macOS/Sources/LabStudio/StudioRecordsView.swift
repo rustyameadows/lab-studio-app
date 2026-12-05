@@ -13,7 +13,6 @@ struct StudioRecordsView: View {
     @State private var removal: StudioRecord?
     @State private var errorMessage: String?
     @State private var removing = false
-    @State private var filamentInspection: FilamentInspection?
 
     private var collection: String { page.collection ?? "" }
     private var records: [StudioRecord] {
@@ -53,9 +52,7 @@ struct StudioRecordsView: View {
     var body: some View {
         Group {
             if page == .library {
-                StudioFilamentLibrary(studio: studio, openCatalog: openCatalog) { row, carrier, pose in
-                    filamentInspection = FilamentInspection(record: row, carrier: carrier, pose: pose)
-                } add: {
+                StudioFilamentLibrary(studio: studio, openCatalog: openCatalog) {
                     editor = RecordEdit(record: nil)
                 } edit: { row in
                     editor = RecordEdit(record: row)
@@ -68,9 +65,6 @@ struct StudioRecordsView: View {
         }
         .sheet(item: $editor) { request in
             StudioRecordEditor(page: page, studio: studio, record: request.record)
-        }
-        .sheet(item: $filamentInspection) { inspection in
-            StudioFilamentInspection(studio: studio, initial: inspection)
         }
         .confirmationDialog(
             "Delete \(removal?.title ?? "this record")?",
@@ -87,6 +81,11 @@ struct StudioRecordsView: View {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
+        }
+        .onChange(of: studio.printerNavigation, initial: true) {
+            guard page == .devices, let request = studio.printerNavigation else { return }
+            query = ""
+            selection = String(request.printerID)
         }
     }
 
@@ -222,22 +221,22 @@ private struct RecordEdit: Identifiable {
     let record: StudioRecord?
 }
 
-private struct FilamentInspection: Identifiable {
-    var id: String { record.id }
-    let record: StudioRecord
-    let carrier: StudioFields?
-    let pose: SIMD3<Float>
-}
-
-private struct StudioFilamentInspection: View {
+struct StudioFilamentInspection: View {
     let studio: StudioWorkspace
-    let initial: FilamentInspection
+    let initial: StudioReelInspectionRequest
+    let detailCamera: StudioReelViewportReference
+    let reelCovered: Bool
+    @Binding var canClose: Bool
+    let close: () -> Void
+    let activity: () -> Void
+    let measureReel: (CGRect) -> Void
+    let measureViewport: (CGRect) -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var confirming = false
     @State private var deleting = false
     @State private var issue: String?
+    @FocusState private var closeFocused: Bool
 
     private var record: StudioRecord {
         studio.records("filaments").first { $0.id == initial.id } ?? initial.record
@@ -247,9 +246,10 @@ private struct StudioFilamentInspection: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button("Close", systemImage: "xmark") { dismiss() }
+                Button("Close", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly).keyboardShortcut(.cancelAction)
                     .disabled(deleting)
+                    .focused($closeFocused)
             }
             .padding([.top, .horizontal], 13)
             if let issue {
@@ -257,13 +257,19 @@ private struct StudioFilamentInspection: View {
                     .foregroundStyle(.orange).font(.callout).padding(.horizontal, 15)
             }
             StudioRecordDetail(page: .library, studio: studio, record: record, carrier: initial.carrier,
-                               reelPose: initial.pose) {
+                               reelPose: initial.pose, reelCovered: reelCovered,
+                               reelMotion: StudioReelPreviewMotion(reference: detailCamera, onInteraction: activity),
+                               measureReel: measureReel, measureViewport: measureViewport) {
+                activity()
                 editing = true
             } remove: {
+                activity()
                 confirming = true
             }
         }
-        .frame(minWidth: 580, idealWidth: 845, minHeight: 490, idealHeight: 650)
+        .focusSection()
+        .onAppear { closeFocused = true }
+        .onChange(of: deleting) { _, running in canClose = !running }
         .sheet(isPresented: $editing) {
             StudioRecordEditor(page: .library, studio: studio, record: record)
         }
@@ -278,7 +284,8 @@ private struct StudioFilamentInspection: View {
         defer { deleting = false }
         do {
             try await studio.save(collection: "filaments", record: record, fields: nil, deleting: true)
-            dismiss()
+            canClose = true
+            close()
         } catch { issue = error.localizedDescription }
     }
 }
@@ -356,6 +363,10 @@ private struct StudioRecordDetail: View {
     let record: StudioRecord
     let carrier: StudioFields?
     var reelPose: SIMD3<Float>? = nil
+    var reelCovered = false
+    var reelMotion = StudioReelPreviewMotion()
+    var measureReel: ((CGRect) -> Void)? = nil
+    var measureViewport: ((CGRect) -> Void)? = nil
     let edit: () -> Void
     let remove: () -> Void
 
@@ -406,6 +417,9 @@ private struct StudioRecordDetail: View {
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(StudioLibraryInspectionPortal.coordinateSpace))
+        } action: { frame in measureViewport?(frame) }
     }
 
     private var title: some View {
@@ -438,9 +452,13 @@ private struct StudioRecordDetail: View {
     @ViewBuilder private var preview: some View {
         switch page {
         case .library:
-            StudioFilamentReel(record: record, profile: carrier, interactive: true, initialPose: reelPose)
-            .frame(height: 285)
-            .background(.quaternary.opacity(0.34), in: RoundedRectangle(cornerRadius: 16))
+            StudioFilamentReel(record: record, profile: carrier, interactive: true, initialPose: reelPose, motion: reelMotion)
+                .frame(height: 285)
+                .opacity(reelCovered ? 0.001 : 1)
+                .background(.quaternary.opacity(0.34), in: RoundedRectangle(cornerRadius: 16))
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(StudioLibraryInspectionPortal.coordinateSpace))
+                } action: { frame in measureReel?(frame) }
         case .palettes:
             StudioPaletteModelView(studio: studio, record: record)
         case .devices:
