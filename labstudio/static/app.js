@@ -161,6 +161,11 @@ function render() {
     view = "library/catalog";
   }
   const catalogPage = view === "library/catalog";
+  const printerLink = /^devices\/([1-9]\d*)$/.exec(view);
+  if (printerLink) {
+    view = "devices";
+    history.replaceState(null, "", "#devices");
+  }
   const oldDetail = /^library\/filament\/([1-9]\d*)$/.exec(view);
   if (oldDetail) history.replaceState(null, "", "#library");
   if (!catalogPage && !Object.hasOwn(views, view)) view = "library";
@@ -191,7 +196,14 @@ function render() {
       if (row) openFilament(row);
       else notice("This filament is no longer in the library.");
     }
-  } else records(view);
+  } else {
+    records(view);
+    if (printerLink) {
+      const button = q(`.device-card[data-id="${printerLink[1]}"]`);
+      if (button) button.click();
+      else notice("This printer is no longer in Devices.");
+    }
+  }
 }
 const addBtn = (label) => primary("new-record", label);
 
@@ -513,6 +525,11 @@ function records(kind) {
 }
 window.addEventListener("hashchange", () => {
   if (ready) {
+    // A top-bar shortcut can refer to a printer added while the window was hidden.
+    if (/^#devices\/[1-9]\d*$/.test(location.hash)) {
+      start();
+      return;
+    }
     render();
     window.scrollTo(0, 0);
     if (!q("#dialog").open) q("#main").focus({ preventScroll: true });

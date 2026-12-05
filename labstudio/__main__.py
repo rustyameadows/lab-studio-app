@@ -4,24 +4,37 @@ import json
 import threading
 import webbrowser
 from urllib.request import urlopen
+from urllib.parse import urlsplit
 
 from .server import make_server
 from .store import default_database
 
 
 def desktop(url):
+    from .panel import APP_ID, ICONS, StudioPanel
+
     try:
         import gi
 
         gi.require_version("Gtk", "3.0")
         gi.require_version("WebKit2", "4.1")
-        from gi.repository import Gtk, WebKit2
+        from gi.repository import GLib, Gtk, WebKit2
 
         if not Gtk.init_check()[0]:
             raise RuntimeError("No graphical display")
     except (ImportError, ValueError, RuntimeError):
         return False
-    window = Gtk.Window(title="Lab Studio")
+    port = urlsplit(url).port
+    app_id = APP_ID if port == 8765 else f"{APP_ID}.port{port}"
+    GLib.set_prgname(app_id)
+    GLib.set_application_name("Lab Studio")
+    app = Gtk.Application(application_id=app_id)
+    app.register(None)
+    if app.get_is_remote():
+        app.activate()
+        return True
+    window = Gtk.ApplicationWindow(application=app, title="Lab Studio")
+    window.set_icon_from_file(str(ICONS / "lab-studio.svg"))
     window.set_default_size(1280, 830)
     context = WebKit2.WebContext.new_ephemeral()
     view = WebKit2.WebView.new_with_context(context)
@@ -86,10 +99,24 @@ def desktop(url):
 
     download_handler = context.connect("download-started", download_started)
     window.add(view)
-    window.connect("destroy", Gtk.main_quit)
+    app.connect("activate", lambda *_: window.present())
+
+    def navigate(route):
+        window.present()
+        view.load_uri(f"{url}/#{route}")
+
+    try:
+        gi.require_version("AyatanaAppIndicator3", "0.1")
+        from gi.repository import AyatanaAppIndicator3
+    except (ImportError, ValueError):
+        pass  # The desktop window also runs on systems without a panel indicator.
+    else:
+        panel = StudioPanel(AyatanaAppIndicator3, url, app_id.replace(".", "-"), navigate, window)
+        window.connect("delete-event", panel.close_window)
+        window.connect("destroy", lambda *_: panel.stop())
     view.load_uri(url)
     window.show_all()
-    Gtk.main()
+    app.run([app_id])
     context.disconnect(download_handler)
     return True
 

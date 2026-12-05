@@ -1,4 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+if [ -d .desktop-deps ]; then
+    export GI_TYPELIB_PATH="$PWD/.desktop-deps${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+fi
 exec python3 -m labstudio "$@"

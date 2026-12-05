@@ -95,6 +95,22 @@ test("printer overview keeps load editing separate and unloaded slots text-only"
   })
 );
 
+test("panel printer shortcuts open the selected overview on first and repeated visits", () =>
+  withDemo(async (page, url) => {
+    const printers = await (await page.request.get(url + "/api/v1/devices")).json();
+    for (const printer of [printers[1], printers[0], printers[0]]) {
+      await page.goto(url + "/#devices/" + printer.id);
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("heading", { name: printer.name, exact: true }).waitFor();
+      assert.equal(new URL(page.url()).hash, "#devices");
+      await dialog.getByRole("button", { name: "Close" }).click();
+    }
+    await page.goto(url + "/#devices/99999");
+    await page.getByText("This printer is no longer in Devices.").waitFor();
+    assert.equal(await page.getByRole("dialog").count(), 0);
+  })
+);
+
 test("a library filament can be loaded from any view or its overview", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({ width: 1280, height: 860 });

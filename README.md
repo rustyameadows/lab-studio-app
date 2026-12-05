@@ -12,6 +12,8 @@ From the checkout, run:
 
 Python 3.10 or newer runs the host. The desktop window uses system PyGObject, GTK 3 and the WebKit2 4.1 typelib when available. The launcher opens the browser interface if those bindings are unavailable. The host and UI have no Python package or JavaScript build dependencies.
 
+Run `python3 tools/install-desktop.py` to add **Lab Studio** to your Linux application launcher. On Ubuntu, the top-bar printer icon uses `gir1.2-ayatanaappindicator3-0.1` and the AppIndicators GNOME extension. Its menu shows each registered printer’s current status and print progress. Select a printer to open its overview, or jump to **Filament library** or **Swatch bench**. Closing the window keeps the menu available. **Quit Lab Studio** exits the desktop app. A separately running host continues serving the browser and MCP.
+
 To keep the studio available when the desktop window is closed, start the host in a terminal:
 
 ```sh

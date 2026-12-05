@@ -5,4 +5,5 @@ __pycache__/
 *.sqlite3*
 
 .printer-deps/
+.desktop-deps/
 *.printer-links/
