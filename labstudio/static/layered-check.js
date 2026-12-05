@@ -73,7 +73,10 @@ export function buildLayeredCheck(recipe, shape) {
     sphere = shape === "sphere";
   const height = recipe.layer,
     count = Math.ceil(Number((h / height).toFixed(8)));
-  const phase = Math.max(0, recipe.band_layers - Math.floor(count / 2));
+  const n = recipe.band_layers;
+  const phase = n <= count && count < 2 * n
+    ? n - Math.floor((count - n) / 2)
+    : Math.max(0, n - Math.floor(count / 2));
   const roleAt = (col, layer) => {
     const course = layer + phase;
     // A blue row clipped by the sample ends still has a continuous outer edge.

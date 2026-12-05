@@ -110,8 +110,8 @@ def initialize(db):
                 kind="layered_check",
                 pitch=7.8,
                 layer=0.2,
-                band_layers=39,
-                edge_layers=4,
+                band_layers=47,
+                edge_layers=8,
                 description="Plain rows alternate ground and column colors. In the band rows, continuous band-colored edges enclose crossings that alternate filament on each interior layer.",
             ),
         ),
@@ -126,6 +126,14 @@ def initialize(db):
                 FROM surface_revisions""",
                 (json.dumps(dict(validated(fields), starter=key)),),
             )
+
+    # Publish the new stock recipe as a revision only if the original is untouched.
+    db.execute("""INSERT INTO surface_revisions
+        SELECT r.profile_id, 2, json_set(r.body, '$.edge_layers', 8, '$.band_layers', 47)
+        FROM surface_revisions r WHERE r.revision=1
+        AND json_extract(r.body,'$.starter')='layered-check'
+        AND json_extract(r.body,'$.band_layers')=39 AND json_extract(r.body,'$.edge_layers')=4
+        AND NOT EXISTS (SELECT 1 FROM surface_revisions s WHERE s.profile_id=r.profile_id AND s.revision>1)""")
 
 
 def number(value, low, high, label):
@@ -160,10 +168,10 @@ def validated(data):
             data.get("band_width", 60), 40, 92, "Ribbon width (%)"
         )
     if kind == "layered_check":
-        layers = data.get("band_layers", 39)
+        layers = data.get("band_layers", 47)
         if type(layers) is not int or not 4 <= layers <= 80:
             raise ValueError("Choose 4 to 80 print layers per band.")
-        edges = data.get("edge_layers", min(4, (layers - 2) // 2))
+        edges = data.get("edge_layers", min(8, (layers - 2) // 2))
         if type(edges) is not int or not 1 <= edges <= (layers - 2) // 2:
             raise ValueError(
                 "Each edge needs at least one layer. Leave two or more layers for the striped crossing."

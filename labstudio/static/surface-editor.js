@@ -97,8 +97,8 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
 export function editProfile(profile, refresh, filaments) {
   const edit = Boolean(profile.id);
   const initial = {
-    edge_layers: 4,
-    band_layers: 39,
+    edge_layers: 8,
+    band_layers: 47,
     band_width: 60,
     ...profile,
     height: profile.height || 0.6,

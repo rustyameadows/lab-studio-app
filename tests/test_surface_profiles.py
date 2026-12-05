@@ -251,7 +251,7 @@ class SurfaceProfiles(unittest.TestCase):
 
         m, _ = kernel()
         p = next(r for r in lib.profiles(self.store) if r["kind"] == "layered_check")
-        self.assertEqual((p["height"], p["band_layers"], p["edge_layers"]), (0, 39, 4))
+        self.assertEqual((p["height"], p["band_layers"], p["edge_layers"]), (0, 47, 8))
         saved = lib.save(
             self.store, dict(p, band_layers=11, edge_layers=3, layer=0.16), p["id"]
         )
@@ -280,7 +280,9 @@ class SurfaceProfiles(unittest.TestCase):
                 sum(s.volume() for s in solids), whole.volume(), delta=0.01
             )
             # Both edges occupy the complete section, including the circumference.
-            for course in [*range(39, 43), *range(74, 78)]:
+            start = 16 if shape == "tile" else 47
+            for offset in [*range(8), *range(39, 47)]:
+                course = start + offset
                 z = (course + 0.5) * 0.20
                 self.assertAlmostEqual(
                     solids[2].slice(z).area(), whole.slice(z).area(), delta=0.001
@@ -299,10 +301,10 @@ class SurfaceProfiles(unittest.TestCase):
                         ]
                         expect = (
                             column
-                            if n // 39 % 2 == 0
+                            if not 16 <= n < 63
                             else int(
                                 1
-                                if column and 4 <= n % 39 < 35 and n % 39 % 2 == 0
+                                if column and 24 <= n < 55 and n % 2 == 0
                                 else 2
                             )
                         )

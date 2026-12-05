@@ -78,6 +78,9 @@ def intervals(height, layer, band_layers, edge_layers):
     count = math.ceil(round(height / layer, 8))
     # Center a partial repeat on small samples when a full repeat cannot fit.
     phase = max(0, band_layers - count // 2)
+    if band_layers <= count < 2 * band_layers:
+        # Show one entire bordered crossing, with plain rows evenly cropped at either end.
+        phase = band_layers - (count - band_layers) // 2
     for course in range(count):
         band, line = divmod(course + phase, band_layers)
         # Plain row: white/orange. Blue row: blue/blue then blue/orange.
