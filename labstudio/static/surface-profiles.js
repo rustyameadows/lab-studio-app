@@ -21,7 +21,7 @@ const settings = p => isCheck(p) ? `Flush · ${p.band_layers} layers per band` :
 class SurfaceModel extends HTMLElement {
   show(recipe, color = neutral, interactive = false, tileRequest = null) {
     const shape = tileRequest?.shape || selectedShape();
-    const key = tileRequest?.code || JSON.stringify([shape,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers]);
+    const key = tileRequest?.code || JSON.stringify([shape,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers,recipe.line_paint]);
     const colors = usesFilaments(recipe) ? recipe.colors : null;
     const paletteKey = JSON.stringify(colors);
     if (key === this.key && color === this.color && paletteKey === this.paletteKey) return;

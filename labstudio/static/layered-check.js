@@ -9,14 +9,46 @@ export const checkDimensions = {
 const evenCount = (span, pitch) =>
   2 * Math.max(1, Math.floor(span / (2 * pitch) + 0.5));
 
-export function courseRole(column, course, bandLayers, edgeLayers) {
-  const band = Math.floor(course / bandLayers);
-  if (band % 2 === 0) return column ? 1 : 0;
-  const line = course % bandLayers;
-  const interior = line >= edgeLayers && line < bandLayers - edgeLayers;
-  return column && interior && (line - edgeLayers) % 2 === 0 ? 1 : 2;
+export const lineRoles = ["ground", "warp", "weft"];
+const basicPairs = {
+  plain: ["ground", "warp"],
+  stripe: ["weft", "warp"],
+  band: ["weft", "weft"],
+};
+
+export function defaultPair(zone, line) {
+  if (zone === "plain") return basicPairs.plain;
+  return zone === "crossing" && line % 2 ? basicPairs.stripe : basicPairs.band;
 }
 
+export function paintedPair(recipe, zone, line) {
+  return recipe.line_paint?.[zone + ":" + line] || defaultPair(zone, line);
+}
+
+function pairAt(recipe, course, index, count) {
+  const n = recipe.band_layers, e = recipe.edge_layers;
+  const line = course % n;
+  if (Math.floor(course / n) % 2 === 0) return paintedPair(recipe, "plain", line + 1);
+  if (line < e) return paintedPair(recipe, "lower", line + 1);
+  if (line >= n - e) return paintedPair(recipe, "upper", line - (n - e) + 1);
+  if (index < e) return paintedPair(recipe, "lower", index + 1);
+  if (index >= count - e) return paintedPair(recipe, "upper", index - (count - e) + 1);
+  return paintedPair(recipe, "crossing", line - e + 1);
+}
+
+export function drawRepeat(canvas, recipe, colors) {
+  const n = recipe.band_layers;
+  canvas.width = 2;
+  canvas.height = 2 * n;
+  const ctx = canvas.getContext("2d");
+  for (let i = 0; i < 2 * n; i++) {
+    const pair = pairAt(recipe, i, i, 2 * n);
+    for (let side = 0; side < 2; side++) {
+      ctx.fillStyle = colors[lineRoles.indexOf(pair[side])];
+      ctx.fillRect(side, 2 * n - 1 - i, 1, 1);
+    }
+  }
+}
 // Each panel has separate corner normals. Columns on both sides of the
 // thin coupon use the same X coordinate, just as in the print partition.
 function panels(shape, w, d, pitch) {
@@ -77,16 +109,9 @@ export function buildLayeredCheck(recipe, shape) {
   const phase = n <= count && count < 2 * n
     ? n - Math.floor((count - n) / 2)
     : Math.max(0, n - Math.floor(count / 2));
-  const roleAt = (col, layer) => {
-    const course = layer + phase;
-    // A blue row clipped by the sample ends still has a continuous outer edge.
-    if (
-      Math.floor(course / recipe.band_layers) % 2 &&
-      (layer < recipe.edge_layers || layer >= count - recipe.edge_layers)
-    )
-      return 2;
-    return courseRole(col, course, recipe.band_layers, recipe.edge_layers);
-  };
+  const courses = Array.from({length: count}, (_, index) =>
+    pairAt(recipe, index + phase, index, count).map(role => lineRoles.indexOf(role)));
+  const roleAt = (column, index) => courses[index][column];
   const vertices = [],
     groups = [[], [], []];
   function vertex(x, y, z, nx, ny, nz) {

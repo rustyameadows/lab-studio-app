@@ -233,6 +233,7 @@ export function mountSurfaceViewport(form) {
       recipe.layer,
       recipe.band_layers,
       recipe.edge_layers,
+      JSON.stringify(recipe.line_paint),
       recipe.angle,
       recipe.kind === "stipple" ? recipe.seed : "",
     ].join("/");

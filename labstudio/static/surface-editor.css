@@ -405,8 +405,4 @@
 .check-proof[hidden], .cad-section[hidden], .check-layer[hidden], .cad-guidance label[hidden] {display:none}
 .check-proof figcaption { display:grid; gap:5px; font-size:13px; }
 .check-proof figcaption span { font-weight:400; }
-.check-repeat { flex:none; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; width:144px; height:104px; border:1px solid #0002; }
-.check-repeat i:nth-child(1) {background:var(--band)}
-.check-repeat i:nth-child(2) {background:linear-gradient(to top,var(--band) 0 var(--edge),transparent var(--edge) calc(100% - var(--edge)),var(--band) calc(100% - var(--edge)) 100%),repeating-linear-gradient(to top,var(--first) 0 var(--line),var(--second) var(--line) calc(2 * var(--line)))}
-.check-repeat i:nth-child(3) {background:var(--ground)}
-.check-repeat i:nth-child(4) {background:var(--column)}
+.check-repeat { flex:none; width:122px; max-width:28%; height:auto; aspect-ratio:1.45; image-rendering:pixelated; border:1px solid #0002; }

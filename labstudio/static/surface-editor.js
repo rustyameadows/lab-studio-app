@@ -2,6 +2,7 @@ import { api, esc, modal, q } from "./ui.js";
 import { mountSurfaceViewport } from "./surface-viewport.js";
 
 import { roles, weaveColors } from "./surface-weave.js";
+import { drawRepeat } from "./layered-check.js";
 import { rgb } from "./gallery.js";
 import { selectedShape, shapes } from "./surface-shapes.js";
 
@@ -90,7 +91,7 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
   <figure class="cad-section"><figcaption><strong>Center section</strong><span class="cad-reading">X · 42 mm</span></figcaption>
     <div class="cad-trace"><canvas tabindex="0" role="slider" aria-label="Measure center section" aria-valuemin="0" aria-valuemax="42" aria-valuenow="21"></canvas>
       <span aria-hidden="true">1.8 mm<br>0</span></div></figure>
-  <figure class="check-proof" hidden><div class="check-repeat" role="img" aria-label="One pattern repeat magnified"><i></i><i></i><i></i><i></i></div>
+  <figure class="check-proof" hidden><canvas class="check-repeat" role="img" aria-label="One full print repeat"></canvas>
   <figcaption><strong>Print layers</strong><span></span></figcaption></figure>
 </section>`;
 
@@ -266,24 +267,12 @@ export function editProfile(profile, refresh, filaments) {
         geometry.height = 0;
         geometry.layer = Number(fields.check_layer.value);
         const proof = q(".check-proof", form);
-        ["ground", "column", "band"].forEach((role, i) =>
-          proof.style.setProperty("--" + role, colors[i]),
-        );
-        proof.style.setProperty("--line", 100 / geometry.band_layers + "%");
-        proof.style.setProperty(
-          "--edge",
-          (100 * geometry.edge_layers) / geometry.band_layers + "%",
-        );
-        proof.style.setProperty(
-          "--first",
-          geometry.edge_layers % 2 ? "var(--band)" : "var(--column)",
-        );
-        proof.style.setProperty(
-          "--second",
-          geometry.edge_layers % 2 ? "var(--column)" : "var(--band)",
-        );
+        geometry.line_paint = profile.line_paint || {};
+        drawRepeat(q(".check-repeat", proof), geometry, colors);
+        const inside = geometry.band_layers - 2 * geometry.edge_layers;
         q("figcaption span", proof).textContent =
-          `One line per ${geometry.layer.toFixed(2)} mm layer · ${geometry.edge_layers} solid layers at each edge`;
+          `${inside} crossing lines · ${geometry.edge_layers} layers per edge · ${geometry.layer.toFixed(2)} mm per line`;
+
       }
       q(".cad-yarns", form)
         .querySelectorAll("i")
