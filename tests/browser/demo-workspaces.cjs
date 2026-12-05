@@ -5,13 +5,13 @@ const { once } = require("node:events");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
 const test = require("node:test");
-const { chromium, webkit } = require("playwright");
+const { chromium, devices, webkit } = require("playwright");
 
 const launchBrowser = () => process.env.LAB_STUDIO_BROWSER === "webkit"
   ? webkit.launch()
   : chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
 
-async function withDemo(run) {
+async function withDemo(run, pageOptions = { viewport: { width: 390, height: 844 } }) {
   const host = spawn("python3", ["-u", "-c", "from labstudio.demo import serve_demo\ntry: serve_demo(0)\nexcept KeyboardInterrupt: pass"], {
     cwd: path.resolve(__dirname, "../.."),
     stdio: ["ignore", "pipe", "inherit"],
@@ -25,7 +25,7 @@ async function withDemo(run) {
     ]);
     const url = message.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
     browser = await launchBrowser();
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const page = await browser.newPage(pageOptions);
     await run(page, url);
   } finally {
     await browser?.close();
@@ -34,6 +34,110 @@ async function withDemo(run) {
     if (host.exitCode === null && host.signalCode === null) await once(host, "exit");
   }
 }
+
+test("iPhone Home Screen metadata points to a standalone Lab Studio and its branded icons", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#library");
+    const metadata = await page.evaluate(() => ({
+      manifest: document.head.querySelector('link[rel="manifest"]').getAttribute("href"),
+      icon: document.head.querySelector('link[rel="apple-touch-icon"]').getAttribute("href"),
+      viewport: document.head.querySelector('meta[name="viewport"]').content,
+    }));
+    assert.match(metadata.viewport, /viewport-fit=cover/);
+    assert.doesNotMatch(metadata.viewport, /user-scalable|maximum-scale/);
+
+    const response = await page.request.get(url + metadata.manifest);
+    assert.equal(response.ok(), true);
+    assert.match(response.headers()["content-type"], /^application\/manifest\+json\b/);
+    const manifest = await response.json();
+    assert.equal(manifest.display, "standalone");
+    assert.equal(manifest.start_url, "/#library");
+    const icons = [...manifest.icons, { src: metadata.icon, sizes: "180x180" }];
+    for (const icon of icons) {
+      const file = await page.request.get(url + icon.src);
+      assert.equal(file.ok(), true);
+      assert.match(file.headers()["content-type"], /^image\/png\b/);
+      const body = await file.body();
+      assert.equal(body.subarray(1, 4).toString("ascii"), "PNG");
+      assert.equal(body.readUInt32BE(16) + "x" + body.readUInt32BE(20), icon.sizes);
+    }
+  }, devices["iPhone 13"])
+);
+
+test("iPhone taps open the reel and editor while controls fit the usable screen", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#library");
+    const library = page.getByRole("heading", { name: /Filament library/ });
+    await library.waitFor();
+    assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
+    const fontSize = (element) => element.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const navigation = page.getByRole("navigation", { name: "Studio workspace" });
+    assert.ok((await navigation.getByRole("link", { name: "Devices" }).boundingBox()).height >= 44);
+    assert.ok(await fontSize(page.locator(".search input")) >= 16);
+    assert.ok(await fontSize(page.locator(".filters select").first()) >= 16);
+
+    const picker = page.locator("#view-picker summary");
+    const dialog = page.getByRole("dialog");
+    await picker.tap();
+    await page.getByRole("button", { name: "Spool shelf", exact: true }).tap();
+    const shelf = page.getByRole("group", { name: "Spool shelf", exact: true });
+    await shelf.getByRole("button", { name: /Ice Blue/ }).tap();
+    await dialog.getByRole("heading", { name: "Ice Blue", exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Close", exact: true }).tap();
+    await dialog.waitFor({ state: "hidden" });
+
+    await picker.tap();
+    await page.getByRole("button", { name: "Spool color wheel", exact: true }).tap();
+    const wheel = page.getByRole("group", { name: "Spool color wheel", exact: true });
+    await wheel.getByRole("button", { name: /Lemon Yellow/ }).tap();
+    await dialog.getByRole("heading", { name: "Lemon Yellow", exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Close", exact: true }).tap();
+    await dialog.waitFor({ state: "hidden" });
+
+    await page.setViewportSize(devices["iPhone 13 landscape"].viewport);
+    // Desktop WebKit does not provide notch geometry. Supply representative
+    // insets to exercise the same constraints that an iPhone provides.
+    await page.addStyleTag({
+      content: ":root { --safe-top: 21px; --safe-right: 44px; --safe-bottom: 19px; --safe-left: 44px; }",
+    });
+    await page.getByRole("button", { name: "Add filament", exact: true }).tap();
+    const name = dialog.getByRole("textbox", { name: "Color / spool name" });
+    await name.tap();
+    await name.fill("iPhone-only draft");
+    assert.equal(await name.inputValue(), "iPhone-only draft");
+    assert.ok(await fontSize(name) >= 16);
+    const box = await dialog.boundingBox();
+    const viewport = page.viewportSize();
+    assert.ok(box.x >= 44 && box.x + box.width <= viewport.width - 44);
+    assert.ok(box.y >= 21 && box.y + box.height <= viewport.height - 19);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await dialog.getByLabel("Material", { exact: true }).fill("PLA");
+    await dialog.getByRole("button", { name: "Save filament", exact: true }).tap();
+    await dialog.waitFor({ state: "hidden" });
+    const rows = await (await page.request.get(url + "/api/v1/filaments")).json();
+    assert.ok(rows.some(row => row.name === "iPhone-only draft" && row.material === "PLA"));
+  }, devices["iPhone 13"])
+);
+
+test("iPhone navigation fits all seven workspaces and exports a swatch", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#library");
+    const navigation = page.getByRole("navigation", { name: "Studio workspace" });
+    for (const workspace of [
+      "Filament library", "Surface library", "Parts library", "Palettes",
+      "Devices", "Print preferences", "Swatch bench",
+    ]) {
+      await navigation.getByRole("link", { name: workspace, exact: true }).tap();
+      await page.getByRole("heading", { level: 1 }).filter({ hasText: workspace }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, workspace);
+    }
+    const pending = page.waitForEvent("download");
+    await page.getByRole("button", { name: /^Download (STL|3MF)$/ }).tap();
+    const download = await pending;
+    assert.match(download.suggestedFilename(), /\.(stl|3mf)$/i);
+    assert.equal(await download.failure(), null);
+  }, devices["iPhone 13"])
+);
 
 test("a demo visitor can compare shapes, keep a style draft and work through the queue", () =>
   withDemo(async (page, url) => {

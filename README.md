@@ -8,6 +8,10 @@ A Linux desktop workspace for a personal creative studio. Catalog the filament y
 
 Build the Mac app for a local studio or connect it to an existing Linux host. [Build and connect Lab Studio on macOS](docs/macos.md)
 
+## Run on iPhone
+
+Open Lab Studio from the iPhone Home Screen or run the iOS target from Xcode. Both use the same Filament library, Spool color wheel, and studio workflows. [Install and test Lab Studio on iPhone](docs/iphone.md)
+
 ## Run on Linux
 
 From the checkout, run:

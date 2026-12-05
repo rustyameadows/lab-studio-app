@@ -1,4 +1,4 @@
-"""Loopback-only HTTP surface for both desktop clients and the agent adapter."""
+"""Local HTTP surface for the desktop clients, phone demo and agent adapter."""
 
 import json
 import logging
@@ -22,12 +22,19 @@ def ui_build():
     import hashlib
     digest = hashlib.sha256()
     for path in sorted(STATIC.iterdir()):
-        if path.suffix in {".html", ".js", ".css"}:
+        if path.suffix in {".html", ".js", ".css", ".webmanifest"}:
             digest.update(path.name.encode() + b"\0" + path.read_bytes())
     return digest.hexdigest()[:16]
 
 
 MAX_BODY = 1_300_000
+
+
+def accepts_host(host, address, port):
+    if address == "127.0.0.1":
+        # An SSH tunnel can present a different local port from the listening port.
+        return re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", host) is not None
+    return host == f"{address}:{port}" or (port == 80 and host == address)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,10 +86,15 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def route(self):
-        host = self.headers.get("Host", "")
-        if not re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", host):
-            return self.reply(403, {"error": "Use the studio's loopback address."})
-        if self.headers.get("Origin") not in (None, "http://" + host):
+        address, port = self.server.server_address
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1 or not accepts_host(hosts[0], address, port):
+            scope = "loopback" if address == "127.0.0.1" else "iPhone demo"
+            return self.reply(403, {"error": f"Use the studio's {scope} address."})
+        host = hosts[0]
+        origins = self.headers.get_all("Origin", [])
+        exact_origin = "http://" + host
+        if origins not in ([], [exact_origin], [exact_origin.removesuffix(":80")]):
             return self.reply(403, {"error": "Cross-origin requests are unavailable."})
         url = urlsplit(self.path)
         path, params, method = url.path, parse_qs(url.query), self.command
@@ -104,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"build": self.server.ui_build})
             if path == "/api/v1/health":
                 return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo})
-            if path == "/" or re.fullmatch(
+            if path in ("/", "/studio.webmanifest") or re.fullmatch(
                 r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico|glb)", path
             ):
                 asset = STATIC / ("index.html" if path == "/" else path[1:])
@@ -114,7 +126,8 @@ class Handler(BaseHTTPRequestHandler):
                         content = content.replace(b"__STUDIO_BUILD__", self.server.ui_build.encode())
                     if self.server.demo and asset.name == "index.html":
                         content = content.replace(b"<!--studio-mode-->", b" Demo")
-                    return self.reply(200, content, mimetypes.guess_type(asset.name)[0])
+                    mime = "application/manifest+json" if asset.suffix == ".webmanifest" else mimetypes.guess_type(asset.name)[0]
+                    return self.reply(200, content, mime)
         if path == "/api/v1/scan-label" and method == "POST":
             from .barcodes import scan_label
 
@@ -311,7 +324,13 @@ class StudioServer(ThreadingHTTPServer):
 
 
 def make_server(database, port, *, demo=False):
-    server = StudioServer(("127.0.0.1", port), Handler)
+    return _bind_server(database, ("127.0.0.1", port), demo=demo)
+
+
+def _bind_server(database, address, *, demo):
+    if address[0] != "127.0.0.1" and not demo:
+        raise ValueError("A personal studio must use the loopback address.")
+    server = StudioServer(address, Handler)
     try:
         server.ui_build = ui_build()
         server.demo = demo

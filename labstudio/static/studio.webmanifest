@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Lab Studio",
+  "short_name": "Lab Studio",
+  "start_url": "/#library",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/lab-studio-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/lab-studio-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

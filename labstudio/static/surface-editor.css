@@ -1,8 +1,8 @@
 #dialog:has(#surface-editor) {
   width: min(1152px, 96vw);
-  max-width: calc(100vw - 12px);
+  max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 12px);
   max-height: 95vh;
-  max-height: 95dvh;
+  max-height: min(95dvh, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 8px));
 }
 #dialog:has(#surface-editor) .dialog-head {
   padding: 15px 20px;
@@ -307,7 +307,7 @@
 @media (max-width: 720px) {
   #dialog:has(#surface-editor) {
     width: 100%;
-    max-width: calc(100vw - 8px);
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 8px);
   }
   #surface-editor .cad-workspace {
     grid-template-columns: 1fr;
@@ -391,5 +391,13 @@
   .cad-trace span {
     font-size: 9px;
     line-height: 11px;
+  }
+}
+@media (pointer: coarse) {
+  .cad-field input,
+  .cad-field select,
+  .cad-field textarea,
+  .cad-readout input {
+    font-size: 16px;
   }
 }
