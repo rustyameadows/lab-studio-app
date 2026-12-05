@@ -47,8 +47,10 @@ def swatch_project(pieces, row, accent=None):
         obj_id = next_id
         if accent:
             parts = [(f"Body · {base['name']}", "body", 0)]
-            if design.raised:
-                text_name = f"Raised text · {accent['name']}" if accent.get("id") else "Raised text"
+            if design.mark:
+                text_name = "Raised text" if design.raised else "Text inlay"
+                if accent.get("id"):
+                    text_name += f" · {accent['name']}"
                 parts.append((text_name, "text", 1))
             obj_id = next_id + len(parts)
             spec = ET.SubElement(config, "object", id=str(obj_id))

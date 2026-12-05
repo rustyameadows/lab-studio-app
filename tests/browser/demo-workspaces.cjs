@@ -324,7 +324,10 @@ test("imported STLs can be selected, compared, and downloaded after reopening th
     await page.getByLabel("Relief", {exact:true}).selectOption("recessed");
     for (const name of ["Brand","Material line","Color name"]) await page.getByLabel(name,{exact:true}).check();
     await page.waitForFunction(() => document.querySelector(".marking-proof samp")?.textContent.includes("ELEGOO"));
-    assert.equal(await page.getByLabel("Text filament").isVisible(),false);
+    const textFilament = page.getByLabel("Text filament");
+    assert.equal(await textFilament.inputValue(), "same");
+    await textFilament.selectOption("slicer");
+    await page.getByText("The second filament fills the letters flush with the surface.").waitFor();
     await page.getByRole("button", {name: "Print comparison"}).click();
     assert.ok(await page.getByRole("checkbox", {name: "Flat chip"}).isChecked());
     await page.getByRole("checkbox", {name: "Key tag"}).check();
@@ -339,7 +342,12 @@ test("imported STLs can be selected, compared, and downloaded after reopening th
     await page.getByRole("button", {name:"View back"}).click();
     assert.ok(await page.getByRole("button", {name:"View front"}).isVisible());
     const mesh = page.waitForEvent("download");
-    await page.getByRole("button", {name: "Download STL"}).click();
-    assert.match((await mesh).suggestedFilename(), /-Flat-chip\.stl$/);
+    await page.getByRole("button", {name: "Download 3MF"}).click();
+    assert.match((await mesh).suggestedFilename(), /-Flat-chip\.3mf$/);
+    await settings.click();
+    assert.equal(await page.getByLabel("Text filament").inputValue(), "slicer");
+    await page.getByLabel("Text filament").selectOption("same");
+    await page.getByRole("button", {name: "Save swatch style"}).click();
+    await page.getByRole("button", {name: "Download STL"}).waitFor();
   })
 );

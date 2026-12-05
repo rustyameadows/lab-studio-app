@@ -130,7 +130,9 @@ def marked_faces(mesh, mark, face, relief, part):
         strokes = [rectangle(x, y, xx, yy) for x, y, xx, yy, _ in glyph_patches(mark)]
         ink = m.CrossSection.batch_boolean(strokes, m.OpType.Add)
         if relief == "recessed":
-            solid = solid - ink.extrude(RELIEF + 0.02).translate((0, 0, h - RELIEF))
+            # Both printable parts use exactly the same pocket boundary.
+            cutter = ink.extrude(RELIEF + 0.02).translate((0, 0, h - RELIEF))
+            solid = solid ^ cutter if part == "text" else solid - cutter
         elif part == "text":
             solid = ink.extrude(RELIEF).translate((0, 0, h))
         else:

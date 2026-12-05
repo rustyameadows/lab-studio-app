@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from .custom_swatches import filename_stem, mesh_faces
 from .marking_mesh import marked_faces, marking_box
 from .markings import BOXES, Inscription, inscription, marking_placement
-from .swatches import BASE, CONFIGS, RELIEF, binary_stl, swatch_faces
+from .swatches import BASE, CONFIGS, RELIEF, binary_stl, join_stls, swatch_faces
 
 
 @dataclass
@@ -68,6 +68,21 @@ class SwatchDesign:
             if flip:
                 x, z = width - x, thickness + (RELIEF if self.raised else 0) - z
             return transform(x, y, z) if transform else (x, y, z)
+
+        if text and self.mark and self.relief == "recessed":
+            # The body already has the pocket. Only the flush caps of the
+            # inlay are visible, on either side of the design-to-print flip.
+            caps = (
+                f
+                for f in self.faces("text")
+                if all(abs(z - thickness) < 1e-5 for _, _, z in f)
+            )
+            return join_stls(
+                [
+                    binary_stl(self.faces("body"), body, position),
+                    binary_stl(caps, text, position),
+                ]
+            )
 
         color = body
         if text and self.raised:

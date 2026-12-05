@@ -48,7 +48,7 @@ function markingRow(style, filaments) {
       <select name="text_filament"><option value="same">Same as swatch</option>
       <option value="slicer" ${style.text_filament === "slicer" ? "selected" : ""}>Choose in slicer</option>
       ${filaments.map(row => `<option value="${row.id}" ${style.text_filament === row.id ? "selected" : ""}>${esc([row.name, row.material, row.brand].filter(Boolean).join(" · "))} · ${idLabel(row.id)}</option>`).join("")}</select></label>
-    <small class="text-filament-help" hidden>In Bambu Studio, choose the filaments for Body and Raised text under Objects.</small>
+    <small class="text-filament-help" hidden></small>
     <label class="recess-option"><input type="checkbox" name="sticker" ${style.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
     </div><div class="marking-proof" aria-live="polite"></div>`;
 }
@@ -156,8 +156,14 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
   function render() {
     const marks = currentMarking(form);
     q(".mark-placement", form).hidden = !marks.fields.length;
-    q(".text-filament", form).hidden = !marks.fields.length || marks.mark_relief === "recessed";
-    q(".text-filament-help", form).hidden = !marks.fields.length || marks.mark_relief === "recessed" || marks.text_filament === "same";
+    const recessed = marks.mark_relief === "recessed";
+    fields.text_filament.options[0].textContent = recessed ? "Unfilled engraving" : "Same as swatch";
+    q(".text-filament", form).hidden = !marks.fields.length;
+    const help = q(".text-filament-help", form);
+    help.hidden = !marks.fields.length || marks.text_filament === "same";
+    help.textContent = recessed
+      ? "The second filament fills the letters flush with the surface."
+      : "In Bambu Studio, choose the filaments for Body and Raised text under Objects.";
     showMarkings();
     for (const card of cards) {
       const { stage, style } = card;

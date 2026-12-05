@@ -429,7 +429,7 @@ def join_stls(parts):
 
 
 def swatch_file(design, name, row, accent):
-    if accent and design.relief == "raised":
+    if accent:
         from .swatch_3mf import swatch_project
         width, height, _ = design.size
         pieces = [(design, (180-width)/2, (180-height)/2)]
@@ -455,7 +455,7 @@ def export(action, data, store, *, preview=False):
     style, show_label, sticker = options(data)
     custom = store.custom_swatch(style) if is_custom(style) else None
     fields = marking_fields(data)
-    accent = text_filament(data.get("text_filament", "same"), store) if fields and data.get("mark_relief","raised") == "raised" else None
+    accent = text_filament(data.get("text_filament", "same"), store) if fields else None
     if action == "swatch":
         row = filament_row(store, data.get("filament_id", 0))
         literal = None
@@ -466,9 +466,9 @@ def export(action, data, store, *, preview=False):
                 raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
             name = literal.strip().replace(" ", "-") or "blank"
         design = make_design(style,custom,row,fields,sticker,data,literal)
-        if preview and fields and design.relief == "recessed":
+        if preview and fields and design.relief == "recessed" and not accent:
             return design.preview(1, shade_recess=True), "model/stl", "preview.stl"
-        if preview and (not custom or design.mark):
+        if preview and (not custom or design.mark or accent):
             return design.preview(1 if accent else 0, 2 if accent else 0), "model/stl", "preview.stl"
         return swatch_file(design,name,row,accent)
     if action != "library":

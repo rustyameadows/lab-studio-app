@@ -7,6 +7,7 @@ import unittest
 import zipfile
 from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 from labstudio.custom_swatches import mesh_faces
 from labstudio.store import Store
@@ -95,6 +96,74 @@ class MarkedFacesTest(unittest.TestCase):
         )[0]
         self.assertEqual(blank, self.store.custom_swatch(self.model["id"])["mesh"])
 
+    def test_inlay_occupies_only_the_letter_pockets(self):
+        from labstudio.marking_mesh import kernel, oriented_solid
+
+        m, np = kernel()
+        for style in [self.model["id"], "tile", "medallion", "capsule", "viewfinder"]:
+            blank = export(
+                "swatch", {**self.data, "style": style, "fields": []}, self.store
+            )[0]
+            for face in ("front", "back"):
+                with self.subTest(style=style, face=face):
+                    data = {
+                        **self.data,
+                        "style": style,
+                        "mark_face": face,
+                        "mark_relief": "recessed",
+                        "text_filament": "slicer",
+                    }
+                    blob, mime, _ = export("swatch", data, self.store)
+                    self.assertEqual(mime, "model/3mf")
+                    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                        model = ET.fromstring(z.read("3D/3dmodel.model"))
+                        config = ET.fromstring(z.read("Metadata/model_settings.config"))
+                    assignments = [
+                        part.find("metadata[@key='extruder']").get("value")
+                        for part in config.findall("object/part")
+                    ]
+                    self.assertEqual(assignments, ["1", "2"])
+                    solids = []
+                    for mesh in model.findall(".//{*}mesh"):
+                        vertices = [
+                            [float(v.get(k)) for k in "xyz"]
+                            for v in mesh.find("{*}vertices")
+                        ]
+                        triangles = [
+                            [int(t.get(k)) for k in ("v1", "v2", "v3")]
+                            for t in mesh.find("{*}triangles")
+                        ]
+                        solid = m.Manifold(
+                            m.Mesh64(
+                                np.array(vertices), np.array(triangles, dtype=np.uint64)
+                            )
+                        )
+                        self.assertEqual(solid.status(), m.Error.NoError)
+                        self.assertGreater(solid.volume(), 0)
+                        solids.append(solid)
+                    body, inlay = solids
+                    self.assertAlmostEqual(inlay.bounding_box()[2], 1.8, places=5)
+                    self.assertAlmostEqual(inlay.bounding_box()[5], 2.4, places=5)
+                    self.assertAlmostEqual((body ^ inlay).volume(), 0, places=5)
+                    original = oriented_solid(blank, face == "back")
+                    filled = body + inlay
+                    self.assertLess(
+                        abs((original - filled).volume())
+                        + abs((filled - original).volume()),
+                        0.001,
+                    )
+                    preview = export("swatch", data, self.store, preview=True)[0]
+                    caps = [
+                        f
+                        for f in struct.iter_unpack("<12fH", preview[84:])
+                        if f[-1] == 2
+                    ]
+                    self.assertTrue(caps)
+                    self.assertEqual(
+                        {round(z, 3) for f in caps for z in (f[5], f[8], f[11])},
+                        {0 if face == "back" else 2.4},
+                    )
+
     def test_front_viewfinder_engraving_clears_the_sticker_pocket(self):
         from labstudio.marking_mesh import oriented_solid, rectangle
 
@@ -133,7 +202,7 @@ class MarkedFacesTest(unittest.TestCase):
         )[model["id"]]
         self.assertEqual(proof["lines"], ("POLYMAKER", "TPU", "BLUE", "F-0001"))
         blob, mime, filename = export("swatch", self.data, self.store)
-        self.assertEqual(mime, "model/stl")
+        self.assertEqual(mime, "model/3mf")
         group, _, _ = export("library", {}, self.store)
         with group, zipfile.ZipFile(group) as z:
             self.assertEqual(z.read(filename), blob)
@@ -146,19 +215,15 @@ class MarkedFacesTest(unittest.TestCase):
                     "shapes": [model["id"], "tile"],
                 }
                 result, mime, _ = export(kind, data, self.store)
-                if mime == "model/3mf":
-                    with zipfile.ZipFile(io.BytesIO(result)) as z:
-                        self.assertEqual(
-                            "Metadata/model_settings.config" in z.namelist(),
-                            relief == "raised",
-                        )
-                        if relief == "raised":
-                            self.assertIn(
-                                b"Raised text", z.read("Metadata/model_settings.config")
-                            )
+                self.assertEqual(mime, "model/3mf")
+                with zipfile.ZipFile(io.BytesIO(result)) as z:
+                    config = z.read("Metadata/model_settings.config")
+                    self.assertIn(
+                        b"Raised text" if relief == "raised" else b"Text inlay", config
+                    )
         kit = kit_preview({**style, "filament_ids": [self.row["id"]] * 6}, self.store)
         self.assertEqual(
-            {p[-1] for p in struct.iter_unpack("<12fH", kit[84:])}, set(range(1, 8))
+            {p[-1] for p in struct.iter_unpack("<12fH", kit[84:])}, set(range(1, 9))
         )
         # This rectangle crosses the high slot of the Switchback.
         with self.assertRaisesRegex(ValueError, "flat marking area"):

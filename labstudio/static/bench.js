@@ -59,7 +59,7 @@ export function showBench(state, addFilament, refresh) {
   let back = false;
   function showPreview(row) {
     const house = state.house, shape = swatchShapes(state)[house.style];
-    const format = house.mark_relief !== "recessed" && house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
+    const format = house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
     const label = row ? idLabel(row.id) : "SAMPLE";
     const catalog = row && materialFor(row.material_id);
     const available = { brand: row?.brand || catalog?.maker, material: catalog?.name || row?.material,
