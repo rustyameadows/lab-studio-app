@@ -1,3 +1,4 @@
+import { download } from "./bench.js";
 import {
   api,
   esc,
@@ -43,8 +44,47 @@ export function showPalettes(state, addSpool, openLatest, reload) {
   q("#new-palette").onclick = () =>
     available ? editPalette(state, null, reload) : addSpool();
   for (const button of document.querySelectorAll(".palette-card"))
-    button.onclick = () => openLatest(button, "palettes", row => editPalette(state, row, reload));
+    button.onclick = () => openLatest(button, "palettes", row => inspectPalette(state, row, reload));
 }
+function inspectPalette(state, row, reload) {
+  const total = row.members.reduce((sum, m) => sum + m.parts, 0);
+  modal(row.name, `<div class="dialog-body palette-preview">
+    ${strip(row.members)}
+    <ul class="palette-recipe">${row.members.map(m => `<li><div><b>${esc(m.name)}</b><small>${esc([m.material, m.role].filter(Boolean).join(" · "))}</small></div>
+      <span>${m.parts}/${total}</span><small data-load="${m.spool_id}"></small></li>`).join("")}</ul>
+    ${row.notes ? `<p>${esc(row.notes)}</p>` : ""}
+    <label class="field"><span>Swatch layout</span><select id="palette-layout"><option value="chip">Joined chip</option>
+    <option value="pieces" ${row.focus === "Material" ? "selected" : ""}>Separate pieces on one plate</option></select></label>
+    <div class="profile-choice"></div><p class="error" role="alert"></p></div>
+    <div class="dialog-foot"><button class="secondary" id="edit-palette">Edit palette</button><div class="bench-actions">
+    <button class="secondary" id="palette-slicer" hidden>Open in slicer</button>
+    <button class="primary" id="make-palette">Make palette swatch</button></div></div>`);
+  const root = q(".palette-preview"), error = q(".error", root);
+  const request = () => ({palette_id:row.id, version:row.version, layout:q("#palette-layout",root).value});
+  q("#edit-palette").onclick = () => editPalette(state, row, reload);
+  q("#make-palette").onclick = e => download(e.currentTarget, "palette", request(), "palette.3mf", error);
+  const open = q("#palette-slicer");
+  api("slicer").then(r => r.json()).then(s => {open.hidden = !s.name;}).catch(() => {});
+  open.onclick = async () => {
+    open.disabled = true;
+    try { const result = await (await api("slicer", "POST", {kind:"palette", ...request()})).json(); notice("Opened in " + result.name + "."); }
+    catch (e) { error.textContent = e.message; } finally { open.disabled = false; }
+  };
+  api("printer-status").then(r => r.json()).then(live => {
+    const loads = new Map();
+    for (const d of state.devices) {
+      for (const [slot, id] of Object.entries(d.loads || {})) {
+        const match = live[d.id]?.ams_matches?.[slot];
+        if (match && match.effective_id !== id) continue;
+        const name = slot === "rear" ? "rear" : "AMS " + slot.slice(3);
+        const source = match?.state === "confirmed" ? "matched" : "recorded";
+        loads.set(id, [...(loads.get(id) || []), `${d.name} · ${name} (${source})`]);
+      }
+    }
+    for (const el of root.querySelectorAll("[data-load]")) el.textContent = loads.get(Number(el.dataset.load))?.join(", ") || "No known load";
+  }).catch(() => {for (const el of root.querySelectorAll("[data-load]")) el.textContent = "Load status unavailable";});
+}
+
 function editPalette(state, row, reload) {
   const spools = state.filaments;
   const members = row

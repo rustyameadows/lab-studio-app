@@ -9,7 +9,7 @@ function material(row) {
   return [row.brand, materialFor(row.material_id)?.name || row.material].filter(Boolean).join(" · ");
 }
 
-async function download(button, kind, options, filename, errorBox) {
+export async function download(button, kind, options, filename, errorBox) {
   if (button.dataset.downloading) return;
   button.dataset.downloading = "true";
   button.disabled = true;
@@ -19,7 +19,7 @@ async function download(button, kind, options, filename, errorBox) {
     const blob = await response.blob();
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = (kind === "swatch" || kind === "stand") ? (response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] || filename) : filename;
+    link.download = (["swatch", "palette", "stand"].includes(kind)) ? (response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] || filename) : filename;
     document.body.append(link);
     link.click();
     link.remove();

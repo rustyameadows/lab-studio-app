@@ -78,6 +78,10 @@ def swatch_project(pieces, row, accent=None):
             instance = ET.SubElement(plate, "model_instance")
             metadata(instance, "object_id", item.get("objectid"))
             metadata(instance, "instance_id", 0)
+    return package_model(model, config)
+
+
+def package_model(model, config):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
         def write(path, content):

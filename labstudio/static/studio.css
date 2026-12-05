@@ -2023,3 +2023,9 @@ device-portrait canvas { display: block; width: 100%; height: 100%; }
 @media (max-width: 580px) {
   .stand-controls { grid-template-columns: 1fr 1fr; }
 }
+
+.palette-preview > .color-strip { height: 64px; }
+.palette-recipe { padding: 0; margin: 0; list-style: none; }
+.palette-recipe li { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(6em,.8fr); gap: 12px; align-items: center; padding: 8px 0; }
+.palette-recipe li small { display: block; }
+.palette-recipe [data-load] { text-align: right; }

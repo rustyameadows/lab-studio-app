@@ -440,6 +440,9 @@ def swatch_file(design, name, row, accent):
 
 def export(action, data, store, *, preview=False):
     from .swatch_design import make_design
+    if action == "palette":
+        from .palette_print import palette_file
+        return palette_file(data, store)
     if action == "comparison":
         from .comparison import comparison_file
         return comparison_file(data, store)
