@@ -1,6 +1,8 @@
 import { api, esc, modal, q } from "./ui.js";
 import { mountSurfaceViewport } from "./surface-viewport.js";
 
+import { selectedShape, shapes } from "./surface-shapes.js";
+
 export const kinds = {
   smooth: "Smooth",
   bumps: "Rounded bumps",
@@ -69,6 +71,7 @@ export function editProfile(profile, refresh) {
     edit ? "Surface editor" : "New surface profile",
     `<form id="surface-editor">
     <div class="cad-workspace">${viewport}<section class="cad-inspector" aria-label="Profile parameters">
+      <surface-shape class="cad-field"></surface-shape>
       <label class="cad-field">Profile name<input type="text" name="name" maxlength="72" required value="${esc(profile.name)}"></label>
       <label class="cad-field">Texture<select name="kind" aria-label="Texture">${Object.entries(
         kinds,
@@ -119,7 +122,11 @@ export function editProfile(profile, refresh) {
   }
   function update() {
     const smooth = fields.kind.value === "smooth";
-    const geometry = { kind: fields.kind.value, seed: initial.seed };
+    const geometry = {
+      shape: selectedShape(),
+      kind: fields.kind.value,
+      seed: initial.seed,
+    };
     for (const { key } of parameters) {
       const input = fields.namedItem(key);
       if (!smooth && !input.validity.valid) return;
@@ -134,9 +141,12 @@ export function editProfile(profile, refresh) {
       geometry.seed = fields.seed.valueAsNumber;
     }
     q(".cad-size", form).textContent =
-      `42 × 42 × ${Number((2.4 + geometry.height).toFixed(3))} mm`;
+      geometry.shape === "tile"
+        ? `42 × 42 × ${Number((2.4 + geometry.height).toFixed(3))} mm`
+        : "Base · " + shapes[geometry.shape].dimensions;
     scene.setRecipe(geometry);
   }
+  q("surface-shape", form).addEventListener("shapechange", update);
   function syncRange(range, value) {
     range.value = value;
     const fraction =

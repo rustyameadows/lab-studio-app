@@ -2108,3 +2108,10 @@ surface-model canvas { width:100%; height:100%; display:block; touch-action:pan-
 .finish-choices label span { display:flex; align-items:center; gap:6px; font-size:.88rem }
 .finish-choices surface-model { height:100px; pointer-events:none }
 @media(max-width:550px) { .finish-choices {grid-template-columns:repeat(2,minmax(0,1fr))} }
+
+.page-head:has(surface-shape) { flex-wrap:wrap }
+surface-shape { display:block }
+surface-shape label { display:flex; align-items:center; gap:8px; font-size:.88rem; font-weight:550 }
+surface-shape select { padding:7px 9px; min-height:40px; font:inherit; color:inherit; border:1px solid #777; background:white }
+surface-shape.cad-field label { display:grid; gap:6px }
+#surface-sampler surface-shape { margin-bottom:14px }

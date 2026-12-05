@@ -4,11 +4,14 @@ import re
 
 from . import surface_library as library
 from . import surface_mesh as geometry
+from .surface_forms import SHAPES, template_bytes, shape_name, solid_sample
 from .custom_swatches import import_stl
 
 
 def route(handler, parts, method, params):
     store, reply = handler.server.store, handler.reply
+    if len(parts) == 2 and parts[0] == "forms" and parts[1] in SHAPES[1:] and method == "GET":
+        return reply(200, template_bytes(parts[1]), "application/octet-stream")
     if parts == ["stipple-noise"] and method == "GET":
         seed = params.get("seed", [""])[0]
         if not re.fullmatch(r"[0-9]{1,5}", seed) or int(seed) > 65535:
@@ -35,7 +38,11 @@ def route(handler, parts, method, params):
         if parts[2:] == ["samples"] and method == "GET":
             return reply(200, library.samples(store, item))
     if parts == ["preview"] and method == "POST":
-        spec = library.validated(handler.body())
+        data = handler.body()
+        spec = library.validated(data)
+        shape = shape_name(data.get("shape", "tile"))
+        if shape != "tile":
+            return reply(200, geometry.stl(solid_sample(shape, spec)), "model/stl")
         body = geometry.preview(
             *(spec[k] for k in ("kind", "height", "pitch", "angle", "seed"))
         )

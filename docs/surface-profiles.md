@@ -1,6 +1,6 @@
 # Surface profiles
 
-Open **Surface library**. Select a finish to rotate its tile or edit the recipe. In the editor, drag a slider or type a measurement to change the 3D tile. Drag the model to orbit, scroll or pinch to zoom, or select a top or front view. Hover or drag along the center section to measure local relief on the model. With the section focused, the arrow keys step by 0.5 mm. Each save that changes the recipe creates a revision. Markings on previously prepared tiles continue to resolve to the original settings and filament.
+Open **Surface library**. Choose Tile, Cylinder, Cube or Sphere under **Swatch shape**. The choice follows you through the gallery, finish comparison, profile, editor and test plate on this client. You can change it while editing a finish without saving a new revision. In the editor, drag a slider or type a measurement to change the 3D sample. Drag the model to orbit, scroll or pinch to zoom, or select a top or front view. Hover or drag along the section to measure local relief on a face or around the forward half of a curved sample. With the section focused, the arrow keys step by 0.5 mm. Each save that changes the recipe creates a revision. Markings on previously prepared tiles continue to resolve to the original settings and filament.
 
 ## Printing a test
 
@@ -8,6 +8,7 @@ Open **Surface library**. Select a finish to rotate its tile or edit the recipe.
 - Open one profile and choose **Compare relief** for three heights in one filament, or **Compare filaments** for the same finish in up to three filaments. Smooth has a single flat reference height.
 - The portable 3MF carries separate objects, material colors, plate placements and the recipe snapshots. Choose a printer or a saved print profile to include Bambu Studio settings. Check the plate and confirm the filament mapping in your slicer.
 - Tiles measure 42 × 42 mm with a 2.4 mm base. The first 6 mm at the seating edge stays flat. Print with the labeled side down. The back identifies the finish, profile and revision, relief and pitch in millimeters, filament ID and tile code. The code identifies the recipe, so repeat prints can share a code.
+- The cylinder has a 20 mm diameter and a 52 mm tall barrel. The 28 mm cube carries relief on the top and four sides. The 32 mm sphere has a flat base that brings its height to 30 mm. These nominal dimensions exclude relief. Solid samples carry the sample code underneath.
 - After printing, **Record print** on the prepared sample to attach a note, a favorite or a photo. Preparing a file does not log a physical print.
 
 ## Applying a finish to a part
@@ -18,4 +19,4 @@ Height is peak relief in millimeters; pitch is repeat spacing in millimeters. Or
 
 ## Agent use
 
-Read `find_surface_profiles` and pin the `id` and `revision` with `get_surface_profile`. For a case, `apply_surface_to_face` takes a closed local STL, face, patch size and optional offsets, and writes a new STL. For test tiles, call `prepare_surface_plate` or `prepare_surface_sampler` with owned filament IDs. Both return the file and its tile identities. Use `get_surface_samples` to read prepared tiles and print observations, `record_surface_result` to attach an actual outcome, and `get_surface_result_photo` to inspect the print. The isolated tester includes an explicitly labeled example observation.
+Read `find_surface_profiles` and pin the `id` and `revision` with `get_surface_profile`. For a case, `apply_surface_to_face` takes a closed local STL, face, patch size and optional offsets, and writes a new STL. For test tiles, call `prepare_surface_plate` or `prepare_surface_sampler` with owned filament IDs and the optional `shape` (`tile`, `cylinder`, `cube`, or `sphere`). Both return the file and its tile identities. Use `get_surface_samples` to read prepared tiles and print observations, `record_surface_result` to attach an actual outcome, and `get_surface_result_photo` to inspect the print. The isolated tester includes an explicitly labeled example observation.

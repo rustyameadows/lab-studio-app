@@ -1,5 +1,6 @@
 import { api, esc, header, modal, notice, q } from "./ui.js";
-import { canvasFor, mountModels, paintedPose } from "./gallery.js";
+import { canvasFor, mountModels, paintedPose, rgb } from "./gallery.js";
+import { selectedShape, shapes, gallerySolid } from "./surface-shapes.js";
 import { swatchMesh } from "./models.js";
 import { editProfile, kinds } from "./surface-editor.js";
 import { saveResponse } from "./download.js";
@@ -11,14 +12,18 @@ const json = async (path, method, data) => (await api(root + path, method, data)
 const cache = new Map();
 const neutral = "#9C9B97";
 const back = (url, label) => `<a class="surface-back" href="#${url}">← ${label}</a>`;
-const settings = p => p.kind === "smooth" ? "Flat face" : `${p.height} mm relief · ${p.pitch} mm pitch`;
+const settings = p => p.kind === "smooth" ? "0 mm relief" : `${p.height} mm relief · ${p.pitch} mm pitch`;
 
 // Both the gallery and interactive editor render the physical mesh used for export.
 class SurfaceModel extends HTMLElement {
   show(recipe, color = neutral, interactive = false, tileRequest = null) {
-    const key = tileRequest?.code || JSON.stringify([recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed]);
+    const shape = tileRequest?.shape || selectedShape();
+    const key = tileRequest?.code || JSON.stringify([shape,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed]);
     if (key === this.key && color === this.color) return;
-    const pose = paintedPose(q("canvas", this)) || [-.33, -.44, -.08];
+    const previous = paintedPose(q("canvas", this));
+    const userTurned = previous?.some((v,i) => Math.abs(v-this.openingPose[i]) > .001);
+    this.openingPose = shape === "tile" ? [-.33,-.44,-.08] : [-.6,.26,0];
+    const pose = userTurned ? previous : this.openingPose;
     this.stop?.();
     this.key = key;
     this.color = color;
@@ -26,7 +31,21 @@ class SurfaceModel extends HTMLElement {
     const loadMesh = async () => {
       if (!cache.has(key)) {
         if (cache.size >= 12) cache.delete(cache.keys().next().value);
-        const pending = api(root+(tileRequest ? "tile-preview" : "preview"), "POST", tileRequest || recipe).then(r => r.arrayBuffer()).then(b => swatchMesh(b));
+        const pending = !tileRequest && shape !== "tile" ? gallerySolid(recipe, shape)
+          : api(root+(tileRequest ? "tile-preview" : "preview"), "POST", tileRequest || recipe)
+            .then(r => r.arrayBuffer()).then(buffer => {
+              const mesh = swatchMesh(buffer, false, shapes[shape].radius);
+              if (shape !== "tile") {
+                // Printed solids stand on Z; gallery canvases use Y as vertical.
+                for (let i=0; i<mesh.length; i+=7) {
+                  const y=mesh[i+1], ny=mesh[i+4];
+                  mesh[i+1]=mesh[i+2]; mesh[i+2]=-y;
+                  mesh[i+4]=mesh[i+5]; mesh[i+5]=-ny;
+                  mesh[i+6]=8;
+                }
+              }
+              return mesh;
+            });
         cache.set(key, pending);
         pending.catch(() => { if (cache.get(key) === pending) cache.delete(key); });
       }
@@ -36,7 +55,7 @@ class SurfaceModel extends HTMLElement {
         throw error;
       }
     };
-    this.stop = mountModels(this, "swatches", [], {pose, loadMesh, orbitCard: this.closest(".surface-card")});
+    this.stop = mountModels(this, "swatches", [], {pose, loadMesh, swatch:{fields:[]}, palette:shape === "tile" ? undefined : [rgb(color)], orbitCard: this.closest(".surface-card")});
   }
   disconnectedCallback() { this.stop?.(); this.key = null; }
 }
@@ -55,9 +74,11 @@ export async function showSurfaces(state, id) {
     if (!id) {
       const rows = await json("profiles");
       if (!panel.isConnected) return;
-      panel.innerHTML = header("Surface library", `<div class="bench-actions">${state.filaments.length ? '<button class="secondary" id="finish-sampler">Compare finishes</button>' : ""}<button class="primary" id="add-surface">New profile</button></div>`) +
+      panel.innerHTML = header("Surface library", `<div class="bench-actions"><surface-shape></surface-shape>${state.filaments.length ? '<button class="secondary" id="finish-sampler">Compare finishes</button>' : ""}<button class="primary" id="add-surface">New profile</button></div>`) +
         `<div class="surface-grid">${rows.map(card).join("")}</div>`;
-      panel.querySelectorAll("surface-model").forEach((model,i) => model.show(rows[i]));
+      const preview = () => panel.querySelectorAll("surface-model").forEach((model,i) => model.show(rows[i]));
+      q("surface-shape", panel).addEventListener("shapechange", preview);
+      preview();
       const sampler=q("#finish-sampler",panel);
       if(sampler) sampler.onclick=()=>compareFinishes(rows,state);
       q("#add-surface",panel).onclick = () => editProfile({...(rows.find(p => p.kind === "ribs") || rows[0]), name:"", notes:"", description:"", id:null}, () => showSurfaces(state,id));
@@ -65,7 +86,7 @@ export async function showSurfaces(state, id) {
     }
     const profile = await json("profiles/"+id);
     if (!panel.isConnected) return;
-    panel.innerHTML = back("surfaces","Surface library") + header(profile.name, '<div class="bench-actions"><button class="secondary" id="apply-surface">Apply to STL</button><button class="secondary" id="edit-surface">Edit profile</button></div>') +
+    panel.innerHTML = back("surfaces","Surface library") + header(profile.name, '<div class="bench-actions"><surface-shape></surface-shape><button class="secondary" id="apply-surface">Apply to STL</button><button class="secondary" id="edit-surface">Edit profile</button></div>') +
       `<div class="surface-detail"><div class="surface-hero"><surface-model></surface-model></div>
       <section class="surface-recipe"><h2>Print recipe</h2><p>${esc(profile.description)}</p>
       <dl>${[["Texture",kinds[profile.kind]],...(profile.kind === "smooth" ? [] : [["Relief",profile.height+" mm"],["Pitch",profile.pitch+" mm"],["Orientation",profile.angle+"°"]]),
@@ -73,7 +94,9 @@ export async function showSurfaces(state, id) {
       ${profile.notes ? `<p>${esc(profile.notes)}</p>` : ""}</section></div>
       <section class="surface-plate"><h2>Test plate</h2><div class="surface-controls"></div><div class="surface-variants"></div>
       <div class="surface-export"></div></section><section class="surface-history"></section>`;
-    q("surface-model",panel).show(profile, neutral, true);
+    const preview = () => q("surface-model",panel).show(profile, neutral, true);
+    q("surface-shape", panel).addEventListener("shapechange", preview);
+    preview();
     q("#apply-surface",panel).onclick = () => applyToPart(profile);
     q("#edit-surface",panel).onclick = () => editProfile(profile, () => showSurfaces(state,id));
     const history = () => showHistory(q(".surface-history",panel),id);
@@ -90,11 +113,11 @@ async function testPlate(panel, p, state, history) {
   const controls=q(".surface-controls",panel), variants=q(".surface-variants",panel), actions=q(".surface-export",panel);
   if (!spools.length) { controls.innerHTML='<a href="#library">Add a filament to prepare a test plate</a>'; return; }
   const options = spools.map(f=>`<option value="${f.id}">${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("");
-  controls.innerHTML = `<label>Plate<select name="mode"><option value="single">One tile</option>
+  controls.innerHTML = `<label>Plate<select name="mode"><option value="single">One swatch</option>
     ${p.kind!=="smooth" ? '<option value="relief">Compare relief</option>' : ""}
     ${spools.length>1 ? '<option value="filaments">Compare filaments</option>' : ""}</select></label>
     <label>Filament<select name="first">${options}</select></label><div class="surface-extras"></div>${profileChoice(state.preferences,"",["P1S","P2S"])}`;
-  actions.innerHTML='<small>42 × 42 mm per tile · Identification engraved on the back</small><button class="primary">Download 3MF</button>';
+  actions.innerHTML='<small></small><button class="primary">Download 3MF</button>';
   const exportButton=q("button",actions), mode=q('[name="mode"]',controls), first=q('[name="first"]',controls), extras=q(".surface-extras",controls);
   let serial=0, current=null;
   function extraChoices() {
@@ -108,7 +131,11 @@ async function testPlate(panel, p, state, history) {
     const ticket=++serial;
     current=null; exportButton.disabled=true;
     const ids=[Number(first.value),...Array.from(extras.querySelectorAll("select")).map(s=>Number(s.value)).filter(Boolean)];
-    const data={id:p.id,revision:p.revision,mode:mode.value,filaments:ids};
+    const shape=selectedShape();
+    const data={id:p.id,revision:p.revision,mode:mode.value,filaments:ids,shape};
+    q("small",actions).textContent = shape === "tile" ? "42 × 42 mm per tile · Identification engraved on the back"
+      : "Base " + shapes[shape].dimensions + " · Sample code engraved underneath";
+    variants.replaceChildren();
     try {
       const tiles=await json("plan","POST",data);
       if (!panel.isConnected || serial!==ticket) return;
@@ -118,6 +145,7 @@ async function testPlate(panel, p, state, history) {
       exportButton.disabled=false;
     } catch(error) { if(serial===ticket) variants.textContent=error.message; }
   }
+  q("surface-shape", panel).addEventListener("shapechange", update);
   controls.onchange=e=>{if(e.target.name==="project_profile") return; if(e.target===mode || e.target===first) extraChoices(); update();};
   exportButton.onclick=async()=> {
     if (!current) return;
@@ -135,7 +163,7 @@ async function showHistory(el, id) {
   const tiles = await json("profiles/"+id+"/samples");
   if (!el.isConnected || !tiles.length) return;
   el.innerHTML="<h2>Prepared samples</h2>"+tiles.map(t=>`<article><div><strong>${esc(t.filament.name)} · ${t.height} mm</strong>
-    <small>${t.code} · Revision ${t.profile.revision}</small></div><button class="secondary" data-code="${t.code}">Record print</button>
+    <small>${shapes[t.shape || "tile"].name} · ${t.code} · Revision ${t.profile.revision}</small></div><button class="secondary" data-code="${t.code}">Record print</button>
     ${t.results.map(r=>`<div class="surface-result">${r.has_photo?`<img src="/api/v1/surfaces/results/${r.id}/photo" alt="Printed surface sample">`:""}
     <div><small>${esc(r.created.slice(0,10))}${r.favorite?" · Favorite":""}</small><p>${esc(r.notes)}</p></div></div>`).join("")}</article>`).join("");
   for (const button of el.querySelectorAll("button")) button.onclick=()=>recordPrint(button.dataset.code,()=>showHistory(el,id));
@@ -191,7 +219,7 @@ function applyToPart(p) {
 }
 
 function compareFinishes(profiles,state) {
-  modal("Compare finishes",`<form id="surface-sampler"><div class="dialog-body">
+  modal("Compare finishes",`<form id="surface-sampler"><div class="dialog-body"><surface-shape></surface-shape>
     <label class="field">Filament<select name="filament">${state.filaments.map(f=>`<option value="${f.id}">${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></label>
     <fieldset class="finish-choices"><legend>Finishes</legend>${profiles.map((p,i)=>`<label><surface-model></surface-model><span><input type="checkbox" name="finish" value="${p.id}" ${i<6?"checked":""}>${esc(p.name)}</span></label>`).join("")}</fieldset>
     ${profileChoice(state.preferences,"",["P1S","P2S"])}<p role="alert"></p></div><div class="dialog-foot">
@@ -204,12 +232,13 @@ function compareFinishes(profiles,state) {
     const rows=selected(); button.disabled=!rows.length || rows.length>6;
     q('[role="alert"]',form).textContent=rows.length>6?"Choose up to six finishes for one plate.":"";
   };
+  q("surface-shape",form).addEventListener("shapechange",update);
   update(); form.onchange=update;
   q(".cancel",form).onclick=()=>q("#dialog").close();
   form.onsubmit=async event=>{
     event.preventDefault(); button.disabled=true;button.textContent="Preparing…";
     try {
-      const data={mode:"profiles",profiles:selected().map(({id,revision})=>({id,revision})),
+      const data={mode:"profiles",shape:selectedShape(),profiles:selected().map(({id,revision})=>({id,revision})),
         filaments:[Number(form.elements.filament.value)],...profileRequest(form,state.preferences)};
       await saveResponse(await api(root+"plate","POST",data),"surface-sampler.3mf");
       q("#dialog").close();

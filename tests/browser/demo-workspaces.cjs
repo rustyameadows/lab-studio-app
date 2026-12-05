@@ -672,3 +672,45 @@ test("Surface library preserves deep links and edits live geometry before saving
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   })
 );
+
+test("surface shapes follow the finish through the gallery, editor, comparison and print plate", () =>
+  withDemo(async (page, url) => {
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.goto(url + "/#surfaces");
+    const shape = parent => parent.getByLabel("Swatch shape", {exact:true});
+    await shape(page).selectOption("cylinder");
+    const card = page.getByRole("link", {name:/Fine Bump/});
+    const canvas = card.locator("canvas");
+    await page.waitForFunction(el => el.width !== 300 || el.height !== 150, await canvas.elementHandle());
+    await page.getByRole("button", {name:"Compare finishes"}).click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await shape(dialog).inputValue(), "cylinder");
+    await shape(dialog).selectOption("sphere");
+    await dialog.getByRole("button", {name:"Cancel"}).click();
+    await card.click();
+    await page.getByRole("button", {name:"Edit profile"}).click();
+    assert.equal(await shape(dialog).inputValue(), "sphere");
+    const scene = dialog.locator(".cad-object canvas");
+    await page.waitForFunction(() => document.querySelector(".cad-reading")?.textContent.includes("50.3 mm"));
+    await shape(dialog).selectOption("cube");
+    await page.waitForFunction(() => document.querySelector(".cad-reading")?.textContent.includes("28 mm"));
+    const before = await scene.screenshot();
+    await dialog.getByLabel("Relief (mm)", {exact:true}).fill("1.4");
+    assert.ok(!before.equals(await scene.screenshot()));
+    await shape(dialog).selectOption("cylinder");
+    await page.waitForFunction(() => document.querySelector(".cad-reading")?.textContent.includes("31.4 mm"));
+    await dialog.getByRole("button", {name:"Cancel"}).click();
+    await page.reload();
+    assert.equal(await shape(page).inputValue(), "cylinder");
+    assert.equal((await (await page.request.get(url+"/api/v1/surfaces/profiles/2")).json()).height, .32);
+    const request = page.waitForRequest(r => r.url().endsWith("/surfaces/plate"));
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", {name:"Download 3MF"}).click();
+    assert.equal((await request).postDataJSON().shape, "cylinder");
+    assert.match((await download).suggestedFilename(), /\.3mf$/);
+    await page.getByText(/Cylinder · [0-9A-F]{10}/).waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(errors, []);
+  })
+);

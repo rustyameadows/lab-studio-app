@@ -6,6 +6,7 @@ import math
 from contextlib import closing
 from datetime import datetime, timezone
 
+from .surface_forms import shape_name
 from .store import Conflict, Missing, decode_photo
 
 TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl")
@@ -191,6 +192,7 @@ def save(store, data, item=None):
 
 
 def plan(store, data):
+    shape = shape_name(data.get("shape", "tile"))
     ids = data.get("filaments")
     if (
         not isinstance(ids, list)
@@ -250,6 +252,8 @@ def plan(store, data):
                 "filament": spool,
                 "height": height,
             }
+            if shape != "tile":  # Preserve the identity of existing flat samples.
+                tile["shape"] = shape
             signature = json.dumps(tile, sort_keys=True, separators=(",", ":")).encode()
             tile["code"] = hashlib.sha256(signature).hexdigest()[:10].upper()
             tiles.append(tile)

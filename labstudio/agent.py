@@ -816,9 +816,10 @@ def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ri
 def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
                           mode: Literal["single","relief","filaments"]="single",
                           standard_machine: Literal["P1S","P2S"] | None = None,
-                          print_profile_id: Id | None = None, print_profile_version: Id | None = None) -> dict[str, Any]:
-    """Prepare a labeled 3MF in mm. Use one owned filament for a tile or three relief levels, or choose up to three distinct filaments for a material comparison. No print is started."""
-    data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode)
+                          print_profile_id: Id | None = None, print_profile_version: Id | None = None,
+                          shape: Literal["tile","cylinder","cube","sphere"] = "tile") -> dict[str, Any]:
+    """Prepare a labeled 3MF in mm. Choose a tile, cylinder, cube or sphere. Use one owned filament for one sample or three relief levels, or choose up to three distinct filaments for a material comparison. No print is started."""
+    data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode,shape=shape)
     if standard_machine:
         data["standard_machine"] = standard_machine
     if print_profile_id:
@@ -832,9 +833,10 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
 
 @mcp.tool(annotations=CREATE)
 def prepare_surface_sampler(profiles: list[dict[str, int]], filament_id: Id,
-                            standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
-    """Compare one to six distinct finishes in one owned filament. Each profile needs id and revision. Returns a 3MF plate and the tile identities."""
-    data = dict(mode="profiles",profiles=profiles,filaments=[filament_id],standard_machine=standard_machine)
+                            standard_machine: Literal["P1S","P2S"] | None = None,
+                            shape: Literal["tile","cylinder","cube","sphere"] = "tile") -> dict[str, Any]:
+    """Compare one to six distinct finishes on the same sample shape in one owned filament. Each profile needs id and revision. Returns a 3MF plate and the tile identities."""
+    data = dict(mode="profiles",profiles=profiles,filaments=[filament_id],standard_machine=standard_machine,shape=shape)
     tiles = request("surfaces/plan","POST",data)
     data["expected_codes"] = [t["code"] for t in tiles]
     return dict(download("surfaces/plate","POST",data,"surface-sampler.3mf"),tiles=tiles)

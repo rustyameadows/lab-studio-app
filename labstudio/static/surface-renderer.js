@@ -5,14 +5,17 @@ const vertexShader = `attribute vec3 point, gradient;
 uniform vec3 right, up, eye;
 uniform vec2 scale;
 uniform float height;
+uniform bool solid;
 varying float shade;
 void main() {
   bool top = gradient.z > 0.5;
-  vec3 p = vec3(point.xy, (top ? 2.4 + point.z * height : point.z) - 1.2);
-  vec3 normal = normalize(top ? vec3(gradient.xy * height, 1.) : gradient);
+  vec3 p = solid ? point : vec3(point.xy, (top ? 2.4 + point.z * height : point.z) - 1.2);
+  vec3 normal = normalize(solid ? gradient : top ? vec3(gradient.xy * height, 1.) : gradient);
   float light = max(0., dot(normal, vec3(-.87,-.28,.406)));
   vec3 halfVector = normalize(eye + vec3(-.87,-.28,.406));
   shade = .38 + .53 * light + .10 * pow(max(0.,dot(normal,halfVector)),14.);
+  if (solid) shade = .29 + .53*light + .25*max(0.,dot(normal,vec3(.74,-.48,.47)))
+                         + .08*pow(max(0.,dot(normal,halfVector)),14.);
   gl_Position = vec4(dot(p,right)*scale.x, dot(p,up)*scale.y, -dot(p,eye)/128., 1.);
 }`;
 const fragmentShader = `precision mediump float;
@@ -58,7 +61,7 @@ function gpu(canvas) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces);
     gl.enable(gl.DEPTH_TEST);
     const u = Object.fromEntries(
-      ["right", "up", "eye", "height", "scale"].map((k) => [
+      ["right", "up", "eye", "height", "scale", "solid"].map((k) => [
         k,
         gl.getUniformLocation(program, k),
       ]),
@@ -80,6 +83,7 @@ function gpu(canvas) {
           (2 * cam.scale) / cam.width,
           (2 * cam.scale) / cam.height,
         );
+        gl.uniform1i(u.solid, mesh.solid ? 1 : 0);
         gl.uniform1f(u.height, height);
         gl.drawElements(
           gl.TRIANGLES,
@@ -127,10 +131,12 @@ function software(canvas) {
       const half = [eye[0] + lx, eye[1] + ly, eye[2] + lz];
       const halfNorm = Math.hypot(...half) || 1;
       for (let i = 0, k = 0; i < v.length; i += 6, k += 4) {
-        const top = v[i + 5] > 0.5,
+        const top = !mesh.solid && v[i + 5] > 0.5,
           x = v[i],
           y = v[i + 1],
-          z = (top ? BASE + v[i + 2] * height : v[i + 2]) - BASE / 2;
+          z = mesh.solid
+            ? v[i + 2]
+            : (top ? BASE + v[i + 2] * height : v[i + 2]) - BASE / 2;
         projected[k] = w / 2 + scale * (right[0] * x + right[1] * y);
         projected[k + 1] = h / 2 - scale * (up[0] * x + up[1] * y + up[2] * z);
         projected[k + 2] = eye[0] * x + eye[1] * y + eye[2] * z;
@@ -143,7 +149,12 @@ function software(canvas) {
           0,
           (nx * half[0] + ny * half[1] + nz * half[2]) / (halfNorm * len),
         );
-        projected[k + 3] = 255 * (0.38 + 0.53 * light + 0.1 * shine ** 14);
+        const fill = Math.max(0, (0.74 * nx - 0.48 * ny + 0.47 * nz) / len);
+        projected[k + 3] =
+          255 *
+          (mesh.solid
+            ? 0.29 + 0.53 * light + 0.25 * fill + 0.08 * shine ** 14
+            : 0.38 + 0.53 * light + 0.1 * shine ** 14);
       }
       const p = projected,
         pixels = image.data,

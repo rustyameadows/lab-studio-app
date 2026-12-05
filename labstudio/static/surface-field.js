@@ -21,10 +21,34 @@ function stipple(u, v, noise) {
   return peak;
 }
 
-export function surfaceField(recipe, noise) {
+export function textureField(recipe, noise) {
   const a = (recipe.angle * Math.PI) / 180;
   const c = Math.cos(a) / recipe.pitch,
     s = Math.sin(a) / recipe.pitch;
+  return (x, y) => {
+    if (recipe.kind === "smooth") return 0;
+    let u = x * c + y * s;
+    const v = -x * s + y * c;
+    if (recipe.kind === "ribs") return (0.5 + 0.5 * Math.cos(TAU * u)) ** 1.4;
+    if (recipe.kind === "knurl")
+      return (
+        1 -
+        2 * Math.max(Math.abs(u - Math.round(u)), Math.abs(v - Math.round(v)))
+      );
+    if (recipe.kind === "bumps") {
+      const row = Math.round(v);
+      u += 0.5 * Math.abs(row % 2);
+      return (
+        Math.max(0, 1 - ((u - Math.round(u)) ** 2 + (v - row) ** 2) / 0.22) **
+        1.6
+      );
+    }
+    return stipple(u, v, noise);
+  };
+}
+
+export function surfaceField(recipe, noise) {
+  const field = textureField(recipe, noise);
   return (x, y) => {
     const rim = Math.min(
       1,
@@ -33,28 +57,7 @@ export function surfaceField(recipe, noise) {
       (y - 6) / 0.85,
       (TILE - y) / 0.85,
     );
-    if (rim <= 0 || recipe.kind === "smooth") return 0;
-    let u = x * c + y * s;
-    const v = -x * s + y * c;
-    if (recipe.kind === "ribs")
-      return rim * (0.5 + 0.5 * Math.cos(TAU * u)) ** 1.4;
-    if (recipe.kind === "knurl")
-      return (
-        rim *
-        (1 -
-          2 *
-            Math.max(Math.abs(u - Math.round(u)), Math.abs(v - Math.round(v))))
-      );
-    if (recipe.kind === "bumps") {
-      const row = Math.round(v);
-      u += 0.5 * Math.abs(row % 2);
-      return (
-        rim *
-        Math.max(0, 1 - ((u - Math.round(u)) ** 2 + (v - row) ** 2) / 0.22) **
-          1.6
-      );
-    }
-    return rim * stipple(u, v, noise);
+    return rim > 0 ? rim * field(x, y) : 0;
   };
 }
 

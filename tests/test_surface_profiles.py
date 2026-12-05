@@ -117,6 +117,80 @@ class SurfaceProfiles(unittest.TestCase):
                 values, expected.ravel(), atol=2e-6, err_msg=str(recipe)
             )
 
+    @unittest.skipUnless(shutil.which("node"), "Node is required for live mesh parity")
+    def test_live_solids_match_print_vertices_at_faces_seams_and_poles(self):
+        from labstudio.surface_forms import displaced_points, template
+
+        _, np = kernel()
+        recipe = dict(kind="stipple", height=1.8, pitch=1.25, angle=47, seed=314)
+        noise = geo.stipple_noise(recipe["seed"]).astype("<f4")
+        forms = {}
+        expected = {}
+        for shape in ("cube", "sphere", "cylinder"):
+            points, _ = template(shape)
+            seam = (points[:, 9] > 0) & (points[:, 9] - points[:, 6] < recipe["pitch"])
+            subset = np.vstack((points[::101], points[seam][::5], points[-1:]))
+            forms[shape] = subset.ravel().tolist()
+            expected[shape] = displaced_points(shape, subset, recipe)
+        script = """
+            import {readFileSync} from "node:fs";
+            globalThis.HTMLElement=class {};
+            globalThis.customElements={define(){}};
+            const {buildSolid}=await import("./labstudio/static/surface-shapes.js");
+            const {recipe,noise,forms}=JSON.parse(readFileSync(0,"utf8"));
+            const buffer=Buffer.from(noise,"base64");
+            const table=new Float32Array(buffer.buffer,buffer.byteOffset,buffer.length/4);
+            const result={};
+            for(const [shape,points] of Object.entries(forms)){
+              const mesh=buildSolid(recipe,table,{shape,points,indices:[]});
+              result[shape]=Array.from(mesh.vertices.filter((v,i)=>i%6<3));
+            }
+            console.log(JSON.stringify(result));
+        """
+        payload = dict(
+            recipe=recipe, forms=forms, noise=base64.b64encode(noise).decode()
+        )
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            cwd=Path(__file__).resolve().parents[1],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        for shape, coords in json.loads(result.stdout).items():
+            np.testing.assert_allclose(
+                np.reshape(coords, (-1, 3)), expected[shape], atol=3e-5
+            )
+
+    def test_solid_samples_have_unique_codes_closed_shells_and_flat_labeled_bases(self):
+        from labstudio.surface_forms import solid_sample
+
+        m, _ = kernel()
+        request = dict(self.data, mode="single")
+        tile = lib.plan(self.store, request)[0]
+        self.assertEqual(lib.plan(self.store, dict(request, shape="tile"))[0], tile)
+        codes = {tile["code"]}
+        for shape, expected_height in (("cylinder", 52), ("cube", 28), ("sphere", 30)):
+            (sample,) = lib.plan(self.store, dict(request, shape=shape))
+            codes.add(sample["code"])
+            self.assertEqual(sample["shape"], shape)
+            body = solid_sample(shape, sample["profile"])
+            solid = geo.tile_solid(sample)
+            self.assertEqual(solid.status(), m.Error.NoError)
+            self.assertEqual(solid.genus(), 0)
+            self.assertEqual(len(solid.decompose()), 1)
+            self.assertAlmostEqual(solid.bounding_box()[2], 0)
+            self.assertAlmostEqual(solid.bounding_box()[5], expected_height, delta=0.65)
+            self.assertGreater(body.slice(0.2).area() - solid.slice(0.2).area(), 3)
+            self.assertAlmostEqual(
+                body.slice(1).area(), solid.slice(1).area(), places=3
+            )
+            lib.register(self.store, [sample])
+        self.assertEqual(len(codes), 4)
+        with self.assertRaises(ValueError):
+            lib.plan(self.store, dict(request, shape="torus"))
+
     def test_tile_engineering(self):
         m, _ = kernel()
         for p in lib.profiles(self.store):

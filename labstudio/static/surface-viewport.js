@@ -1,4 +1,10 @@
 import { buildField, TILE, BASE } from "./surface-field.js";
+import {
+  buildSolid,
+  formTemplate,
+  shapes,
+  solidSection,
+} from "./surface-shapes.js";
 import { surfaceRenderer } from "./surface-renderer.js";
 
 const radians = Math.PI / 180;
@@ -9,7 +15,7 @@ const presets = {
 };
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
-function grid(canvas, cam) {
+function grid(canvas, cam, floor) {
   const { width: w, height: h, scale, right, up } = cam;
   const dpr = Math.min(devicePixelRatio || 1, 2);
   if (
@@ -31,10 +37,10 @@ function grid(canvas, cam) {
       ctx.beginPath();
       for (let i = -140; i <= 140; i += 5) {
         if ((i % 10 === 0) !== major) continue;
-        ctx.moveTo(...xy(i, -140, -BASE / 2));
-        ctx.lineTo(...xy(i, 140, -BASE / 2));
-        ctx.moveTo(...xy(-140, i, -BASE / 2));
-        ctx.lineTo(...xy(140, i, -BASE / 2));
+        ctx.moveTo(...xy(i, -140, floor));
+        ctx.lineTo(...xy(i, 140, floor));
+        ctx.moveTo(...xy(-140, i, floor));
+        ctx.lineTo(...xy(140, i, floor));
       }
       ctx.lineWidth = 0.75;
       ctx.strokeStyle = major ? "#dddddc" : "#e9e9e8";
@@ -62,7 +68,7 @@ function grid(canvas, cam) {
   }
 }
 
-function drawSection(canvas, sample, height, probe) {
+function drawSection(canvas, section, height, probe) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight;
   if (!w || !h) return;
@@ -77,7 +83,8 @@ function drawSection(canvas, sample, height, probe) {
   for (let x = 0; x <= w; x++)
     ctx.lineTo(
       x,
-      baseline - ((h - 8) * height * sample((TILE * x) / w, TILE / 2)) / 1.8,
+      baseline -
+        ((h - 8) * height * section.relief((section.span * x) / w)) / 1.8,
     );
   ctx.lineTo(w, baseline);
   ctx.closePath();
@@ -87,7 +94,7 @@ function drawSection(canvas, sample, height, probe) {
   ctx.lineWidth = 1;
   ctx.stroke();
   if (probe !== null) {
-    const x = (w * probe) / TILE;
+    const x = (w * probe) / section.span;
     ctx.beginPath();
     ctx.moveTo(x, 1);
     ctx.lineTo(x, h);
@@ -108,6 +115,10 @@ export function mountSurfaceViewport(form) {
   let frame = 0,
     key = "",
     mesh,
+    section,
+    template,
+    templateShape,
+    loadingShape,
     recipe,
     dead = false,
     sectionDirty = true;
@@ -130,25 +141,26 @@ export function mountSurfaceViewport(form) {
     ctx.clearRect(0, 0, cam.width, cam.height);
     hasMarker = probe !== null;
     if (probe === null) {
-      reading.textContent = "X · 42 mm";
+      reading.textContent =
+        section.label + " · " + Number(section.span.toFixed(1)) + " mm";
       return;
     }
-    const relief = mesh.sample(probe, TILE / 2) * recipe.height;
-    const measurement = `X ${probe.toFixed(1)} mm · Relief ${relief.toFixed(2)} mm`;
+    const relief = section.relief(probe) * recipe.height;
+    const measurement = `${section.label} ${probe.toFixed(1)} mm · Relief ${relief.toFixed(2)} mm`;
     reading.textContent = measurement;
     plot.setAttribute("aria-valuenow", String(Number(probe.toFixed(1))));
     plot.setAttribute("aria-valuetext", measurement);
     const project = (x) => {
-      const z = BASE / 2 + mesh.sample(x, TILE / 2) * recipe.height;
+      const [px, py, pz] = section.point(x, recipe.height);
       return [
-        cam.width / 2 + cam.scale * cam.right[0] * (x - TILE / 2),
+        cam.width / 2 + cam.scale * (cam.right[0] * px + cam.right[1] * py),
         cam.height / 2 -
-          cam.scale * (cam.up[0] * (x - TILE / 2) + cam.up[2] * z),
+          cam.scale * (cam.up[0] * px + cam.up[1] * py + cam.up[2] * pz),
       ];
     };
     ctx.beginPath();
     for (let i = 0; i <= 180; i++) {
-      const point = project((TILE * i) / 180);
+      const point = project((section.span * i) / 180);
       if (i === 0) ctx.moveTo(...point);
       else ctx.lineTo(...point);
     }
@@ -190,28 +202,63 @@ export function mountSurfaceViewport(form) {
     const cam = {
       width,
       height,
-      scale: Math.min(width / 74, height / 53) * zoom,
+      scale:
+        Math.min(width / 74, height / (recipe.shape === "cylinder" ? 72 : 56)) *
+        zoom,
       right: [ca, sa, 0],
       up: [-sa * se, ca * se, ce],
       eye: [sa * ce, -ca * ce, se],
     };
-    if (drawModel) grid(ground, cam);
+    const solid = recipe.shape !== "tile";
+    if (drawModel)
+      grid(ground, cam, solid ? -shapes[recipe.shape].halfHeight : -BASE / 2);
+    if (solid && templateShape !== recipe.shape) return;
     if (recipe.kind === "stipple" && noiseSeed !== recipe.seed) return;
     const nextKey = [
+      recipe.shape,
+      solid ? recipe.height : "",
       recipe.kind,
       recipe.pitch,
       recipe.angle,
       recipe.kind === "stipple" ? recipe.seed : "",
     ].join("/");
     if (nextKey !== key) {
-      mesh = buildField(recipe, noise);
+      mesh = solid
+        ? buildSolid(recipe, noise, template)
+        : buildField(recipe, noise);
+      section = solid
+        ? solidSection(recipe.shape, mesh.sample)
+        : {
+            label: "X",
+            span: TILE,
+            relief: (x) => mesh.sample(x, TILE / 2),
+            point: (x, h) => [
+              x - TILE / 2,
+              0,
+              BASE / 2 + h * mesh.sample(x, TILE / 2),
+            ],
+          };
+      plot.setAttribute(
+        "aria-valuemax",
+        String(Number(section.span.toFixed(2))),
+      );
+      if (probe !== null) probe = clamp(probe, 0, section.span);
+      else {
+        plot.setAttribute(
+          "aria-valuenow",
+          String(Number((section.span / 2).toFixed(1))),
+        );
+        plot.removeAttribute("aria-valuetext");
+      }
+      reading.textContent =
+        section.label + " · " + Number(section.span.toFixed(1)) + " mm";
       key = nextKey;
       sectionDirty = true;
     }
     if (drawModel) engine.draw(mesh, recipe.height, cam);
     drawModel = false;
     if (sectionDirty) {
-      drawSection(plot, mesh.sample, recipe.height, probe);
+      drawSection(plot, section, recipe.height, probe);
       sectionDirty = false;
     }
     measure(cam);
@@ -248,7 +295,35 @@ export function mountSurfaceViewport(form) {
   }
   function setRecipe(next) {
     sectionDirty = true;
+    if (recipe?.shape !== next.shape) {
+      probe = null;
+      overlay.getContext("2d").clearRect(0, 0, overlay.width, overlay.height);
+      section = null;
+      key = "";
+    }
     recipe = next;
+    if (
+      next.shape !== "tile" &&
+      templateShape !== next.shape &&
+      loadingShape !== next.shape
+    ) {
+      const requested = next.shape;
+      loadingShape = requested;
+      formTemplate(requested)
+        .then((value) => {
+          if (dead || recipe.shape !== requested) return;
+          template = value;
+          templateShape = requested;
+          invalidate();
+        })
+        .catch((error) => {
+          if (!dead && recipe.shape === requested)
+            status.textContent = error.message;
+        })
+        .finally(() => {
+          if (loadingShape === requested) loadingShape = null;
+        });
+    }
     if (next.kind === "stipple" && noiseSeed !== next.seed) {
       if (pendingSeed !== next.seed) getNoise(next.seed);
     } else {
@@ -343,13 +418,15 @@ export function mountSurfaceViewport(form) {
     options,
   );
   function inspect(position) {
-    probe = position === null ? null : clamp(position, 0, TILE);
+    if (!section) return;
+    probe = position === null ? null : clamp(position, 0, section.span);
     sectionDirty = true;
     invalidate(false);
   }
   function probeAt(event) {
     const rect = plot.getBoundingClientRect();
-    inspect((TILE * (event.clientX - rect.left)) / rect.width);
+    if (section)
+      inspect((section.span * (event.clientX - rect.left)) / rect.width);
   }
   plot.addEventListener(
     "pointerdown",
@@ -368,18 +445,23 @@ export function mountSurfaceViewport(form) {
     },
     options,
   );
-  plot.addEventListener("focus", () => inspect(probe ?? TILE / 2), options);
+  plot.addEventListener(
+    "focus",
+    () => inspect(probe ?? (section?.span ?? TILE) / 2),
+    options,
+  );
   plot.addEventListener("blur", () => inspect(null), options);
   plot.addEventListener(
     "keydown",
     (event) => {
+      if (!section) return;
       const step = event.shiftKey ? 5 : 0.5;
       if (event.key === "Home") inspect(0);
-      else if (event.key === "End") inspect(TILE);
+      else if (event.key === "End") inspect(section.span);
       else if (["ArrowLeft", "ArrowDown"].includes(event.key))
-        inspect((probe ?? TILE / 2) - step);
+        inspect((probe ?? section.span / 2) - step);
       else if (["ArrowRight", "ArrowUp"].includes(event.key))
-        inspect((probe ?? TILE / 2) + step);
+        inspect((probe ?? section.span / 2) + step);
       else return;
       event.preventDefault();
     },

@@ -44,12 +44,12 @@ def relief(x, y, spec):
         for dy in (-1, 0, 1):
             i, j = ix + dx, iy + dy
             rnd = noise[i % 127, j % 127]
-            d = (u - i - 0.15 - 0.7 * rnd[:, :, 0]) ** 2 + (
-                v - j - 0.15 - 0.7 * rnd[:, :, 1]
+            d = (u - i - 0.15 - 0.7 * rnd[..., 0]) ** 2 + (
+                v - j - 0.15 - 0.7 * rnd[..., 1]
             ) ** 2
             result = np.maximum(
                 result,
-                np.maximum(0, 1 - d / 0.50) ** 1.6 * (0.50 + 0.50 * rnd[:, :, 2]),
+                np.maximum(0, 1 - d / 0.50) ** 1.6 * (0.50 + 0.50 * rnd[..., 2]),
             )
     return result
 
@@ -107,8 +107,15 @@ def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
 
 
 def tile_solid(tile):
-    m, _ = kernel()
     spec = dict(tile["profile"], height=tile["height"])
+    shape = tile.get("shape", "tile")
+    if shape != "tile":
+        from .surface_forms import solid_sample
+
+        solid = solid_sample(shape, spec)
+        code = tile["code"]
+        mark = Inscription((code[:5], code[5:]), 0.48, -4.56, -3)
+        return solid - inscription_cutter(mark)
     solid = slab(spec, foot=6)
     from .markings import printable
 
@@ -121,10 +128,14 @@ def tile_solid(tile):
         tile["code"],
     )
     mark = Inscription(lines, 0.65, 5, 8)
+    return solid - inscription_cutter(mark).translate((SIZE, 0, 0))
+
+
+def inscription_cutter(mark):
+    m, _ = kernel()
     strokes = [rectangle(x, y, xx, yy) for x, y, xx, yy, _ in glyph_patches(mark)]
     ink = m.CrossSection.batch_boolean(strokes, m.OpType.Add)
-    cutter = ink.extrude(0.50).mirror((1, 0, 0)).translate((SIZE, 0, -0.02))
-    return solid - cutter
+    return ink.extrude(0.50).mirror((1, 0, 0)).translate((0, 0, -0.02))
 
 
 def faces(solid):
@@ -181,12 +192,15 @@ def plate(tiles):
         slot = slots[f["id"]]
         oid = i + 2
         name = f"{tile['profile']['name']} · {tile['height']:g} mm · {f['name']} · {tile['code']}"
+        if "shape" in tile:
+            name = f"{tile['shape'].title()} · {name}"
         mesh_object(res, oid, name, slot, faces(tile_solid(tile)))
+        origin = 8 if tile.get("shape", "tile") == "tile" else 26
         ET.SubElement(
             build,
             "item",
             objectid=str(oid),
-            transform=f"1 0 0 0 1 0 0 0 1 {8 + (i % 3) * 48} {8 + (i // 3) * 48} 0",
+            transform=f"1 0 0 0 1 0 0 0 1 {origin + (i % 3) * 48} {origin + (i // 3) * 48} 0",
         )
         obj = ET.SubElement(config, "object", id=str(oid))
         metadata(obj, "name", name)
