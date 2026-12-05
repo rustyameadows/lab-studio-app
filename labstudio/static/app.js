@@ -55,6 +55,8 @@ const openEditor = (kind, row, dismiss) =>
       libraryReturn = { id: row.id, y: window.scrollY };
     await refresh();
     render();
+    if (kind === view && (kind === "devices" || kind === "preferences"))
+      (q(`.record[data-id="${row?.id}"]`) || q("#new-record"))?.focus({preventScroll: true});
   }, dismiss);
 function openFilament(row, opening, animate = false) {
   showFilament(
@@ -85,13 +87,10 @@ q('[data-icon="link"]').innerHTML = icon("link", 17);
 q("#connections").onclick = () =>
   modal(
     "Studio connections",
-    '<div class="dialog-body"><h3>Host on Linux</h3><p>This window uses the studio at <code>' +
-      esc(location.origin) +
-      "</code>. Keep the host running to work from a second computer.</p><h3>Open from your Mac</h3><p>Forward a local port over SSH to the Linux host, then open the same loopback address on your Mac.</p><pre>ssh -NT -L 127.0.0.1:" +
-      location.port +
-      ":127.0.0.1:" +
-      location.port +
-      " user@linux-host</pre><h3>Connect an agent</h3><p>The optional Lab Studio MCP bridge reads filament, palette, device and preference records. The repository includes setup instructions and a client configuration in <code>docs/connections.md</code>.</p></div>",
+    `<div class="dialog-body connections-body"><h3>Studio address</h3><p><code>${esc(location.origin)}</code></p>
+      <h3>Connect from another computer</h3><p>Forward this port over SSH, then open the studio address on that computer.</p>
+      <pre>ssh -NT -L 127.0.0.1:${Number(location.port)}:127.0.0.1:${Number(location.port)} user@linux-host</pre>
+      <h3>Agent access</h3><p>Set <code>LAB_STUDIO_PORT=${Number(location.port)}</code> for the MCP bridge. Client setup is in <code>docs/connections.md</code>.</p></div>`,
   );
 
 async function refresh() {
@@ -168,6 +167,7 @@ function render() {
     showPalettes(
       state,
       () => openEditor("filaments"),
+      openLatest,
       async () => {
         await refresh();
         render();
@@ -454,67 +454,38 @@ function restoreLibraryPosition(root) {
     window.scrollTo(0, y);
   });
 }
+async function openLatest(button, kind, open) {
+  try {
+    // Another client may have edited this record while its list was open.
+    const rows = await (await api(kind)).json();
+    if (!button.isConnected || q("#dialog").open) return;
+    const row = rows.find(r => r.id === Number(button.dataset.id));
+    if (row) open(row);
+    else {
+      await refresh();
+      if (button.isConnected) render();
+      notice("This item was removed in another window.");
+    }
+  } catch (error) {
+    notice(error.message);
+  }
+}
 function records(kind) {
   const device = kind === "devices",
     rows = state[kind];
   q("#main").innerHTML =
-    header(views[kind], addBtn(device ? "Add printer" : "Add preference")) +
-    '<p class="intro">' +
-    (device
-      ? "Keep track of your Bambu Lab printers and where they live."
-      : "Record the slicer settings, support choices and material preferences you use.") +
-    "</p>" +
+    header(views[kind], `<button id="new-record" class="primary">${device ? "Add printer" : "Add preference"}</button>`) +
     (rows.length
-      ? '<div class="records">' +
-        rows
-          .map(
-            (r) =>
-              '<button class="record" data-id="' +
-              r.id +
-              '"><span class="record-icon">' +
-              icon(device ? "devices" : "preferences", 23) +
-              "</span><div><small>" +
-              esc(
-                device
-                  ? "Bambu Lab · " + r.model
-                  : [r.category, r.material, r.printer]
-                      .filter(Boolean)
-                      .join(" · "),
-              ) +
-              "</small><h3>" +
-              esc(r.name) +
-              "</h3><p>" +
-              esc(
-                device
-                  ? [r.location, r.notes].filter(Boolean).join(" · ")
-                  : r.notes,
-              ) +
-              "</p></div>" +
-              icon("edit", 16) +
-              "</button>",
-          )
-          .join("") +
-        "</div>"
-      : '<div class="empty"><span class="empty-icon">' +
-        icon(kind, 30) +
-        "</span><h3>" +
-        (device
-          ? "Register your first printer"
-          : "Save your first preference") +
-        "</h3><p>" +
-        (device
-          ? "Give it a nickname, model and a place in your studio."
-          : "A note can apply to your whole studio, a material or a printer.") +
-        "</p></div>");
+      ? '<div class="records">' + rows.map(r => {
+          const context = device ? [r.model, r.location] : [r.category, r.material, r.printer];
+          return `<button class="record" data-id="${r.id}">
+            <span class="record-name">${esc(r.name)}</span><span class="record-context">${esc(context.filter(Boolean).join(" · "))}</span>
+            ${r.notes ? `<span class="record-note">${esc(r.notes)}</span>` : ""}</button>`;
+        }).join("") + "</div>"
+      : `<p class="queue-empty">${device ? "No printers yet." : "No print preferences yet."}</p>`);
   q("#new-record").onclick = () => openEditor(kind);
-  document.querySelectorAll(".record").forEach(
-    (el) =>
-      (el.onclick = () =>
-        openEditor(
-          kind,
-          rows.find((r) => r.id === Number(el.dataset.id)),
-        )),
-  );
+  for (const button of document.querySelectorAll(".record"))
+    button.onclick = () => openLatest(button, kind, row => openEditor(kind, row));
 }
 window.addEventListener("hashchange", () => {
   if (ready) {

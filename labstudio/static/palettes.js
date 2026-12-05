@@ -6,7 +6,6 @@ import {
   idLabel,
   modal,
   notice,
-  primary,
   q,
 } from "./ui.js";
 
@@ -26,73 +25,25 @@ function strip(members) {
     "</div>"
   );
 }
-export function showPalettes(state, addSpool, reload) {
+export function showPalettes(state, addSpool, openLatest, reload) {
   const rows = state.palettes,
     available = state.filaments.length >= 2;
   q("#main").innerHTML =
     header(
       "Palettes",
-      primary("new-palette", available ? "New palette" : "Add filament"),
+      `<button class="primary" id="new-palette">${available ? "New palette" : "Add filament"}</button>`,
     ) +
-    '<p class="intro">Save color and material combinations using spools on your shelf.</p>' +
     (rows.length
-      ? '<div class="palette-list">' +
-        rows
-          .map(
-            (r) =>
-              '<button class="palette-card" data-id="' +
-              r.id +
-              '">' +
-              strip(r.members) +
-              '<div class="palette-info"><small>' +
-              esc(r.focus) +
-              "</small><h2>" +
-              esc(r.name) +
-              "</h2><p>" +
-              esc(
-                r.members
-                  .map((m) =>
-                    [
-                      m.name,
-                      m.material,
-                      m.role,
-                      m.parts + (m.parts === 1 ? " part" : " parts"),
-                    ]
-                      .filter(Boolean)
-                      .join(" · "),
-                  )
-                  .join(" / "),
-              ) +
-              "</p>" +
-              (r.notes
-                ? '<p class="palette-note">' + esc(r.notes) + "</p>"
-                : "") +
-              '<div class="palette-foot"><small>' +
-              r.members.length +
-              " spools</small>" +
-              icon("edit", 15) +
-              "</div></div></button>",
-          )
-          .join("") +
-        "</div>"
-      : '<div class="empty"><span class="empty-icon">' +
-        icon("palettes", 30) +
-        "</span><h3>Build your first palette</h3><p>" +
-        (available
-          ? "Choose your spools, then give each a role and relative share."
-          : "Add at least two spools to start pairing colors and materials.") +
-        "</p></div>");
+      ? '<div class="palette-list">' + rows.map(r =>
+          `<button class="palette-card" data-id="${r.id}">${strip(r.members)}
+            <span class="palette-info"><b>${esc(r.name)}</b><small>${esc(r.focus)}</small></span>
+            <span class="palette-colors">${esc(r.members.map(m => r.focus === "Material" ? [m.material, m.name].join(" · ") : m.name).join(" / "))}</span>
+          </button>`).join("") + "</div>"
+      : `<p class="queue-empty">${available ? "No palettes yet." : "Add two filaments to create a palette."}</p>`);
   q("#new-palette").onclick = () =>
     available ? editPalette(state, null, reload) : addSpool();
-  document.querySelectorAll(".palette-card").forEach(
-    (b) =>
-      (b.onclick = () =>
-        editPalette(
-          state,
-          rows.find((r) => r.id === Number(b.dataset.id)),
-          reload,
-        )),
-  );
+  for (const button of document.querySelectorAll(".palette-card"))
+    button.onclick = () => openLatest(button, "palettes", row => editPalette(state, row, reload));
 }
 function editPalette(state, row, reload) {
   const spools = state.filaments;
@@ -117,11 +68,10 @@ function editPalette(state, row, reload) {
         )
         .join("") +
       "</select></label></div>" +
-      '<div id="palette-strip"></div><div class="field-label">Spools and proportions</div><p class="hint">Use relative parts to show the balance. Three parts base and one part accent gives a 75/25 split.</p>' +
-      '<div id="members"></div><button id="add-member" type="button" class="text-action">' +
-      icon("plus", 15) +
-      "Add spool to palette</button>" +
-      '<label class="field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000" placeholder="What works well together?">' +
+      '<div id="palette-strip"></div><div class="field-label">Spools and proportions</div>' +
+      '<div id="members"></div><button id="add-member" type="button" class="secondary">' +
+      "Add spool</button>" +
+      '<label class="field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000" >' +
       esc(row?.notes) +
       '</textarea></label><p id="palette-error" class="error" role="alert"></p></div>' +
       '<div class="dialog-foot">' +
@@ -180,17 +130,17 @@ function editPalette(state, row, reload) {
           '<div class="member-tools"><button type="button" class="plain earlier" aria-label="Move spool ' +
           (i + 1) +
           ' earlier" ' +
-          (i === 0 ? "disabled" : "") +
+          (i === 0 ? "hidden" : "") +
           '>↑</button><button type="button" class="plain drop" aria-label="Remove spool ' +
           (i + 1) +
           '" ' +
-          (members.length <= 2 ? "disabled" : "") +
+          (members.length <= 2 ? "hidden" : "") +
           ">" +
           icon("x", 13) +
           "</button></div></div>",
       )
       .join("");
-    q("#add-member").disabled = members.length >= Math.min(spools.length, 32);
+    q("#add-member").hidden = members.length >= Math.min(spools.length, 32);
     preview();
   }
   q("#members").oninput = (e) => {
@@ -199,7 +149,10 @@ function editPalette(state, row, reload) {
     const rowIndex = Number(e.target.closest("[data-index]").dataset.index);
     members[rowIndex][key] =
       key === "role" ? e.target.value : Number(e.target.value);
-    if (key === "spool_id") draw();
+    if (key === "spool_id") {
+      draw();
+      q(`[data-index="${rowIndex}"] [data-key="spool_id"]`, form).focus();
+    }
     else preview();
   };
   q("#members").onclick = (e) => {
@@ -210,12 +163,15 @@ function editPalette(state, row, reload) {
       [members[i - 1], members[i]] = [members[i], members[i - 1]];
     if (b.classList.contains("drop")) members.splice(i, 1);
     draw();
+    const position = b.classList.contains("earlier") ? i - 1 : Math.min(i, members.length - 1);
+    q(`[data-index="${position}"] [data-key="spool_id"]`, form).focus();
   };
   q("#add-member").onclick = () => {
     const next = spools.find((s) => !members.some((m) => m.spool_id === s.id));
     if (next) {
       members.push({ spool_id: next.id, role: "", parts: 1 });
       draw();
+      q(`[data-index="${members.length - 1}"] [data-key="spool_id"]`, form).focus();
     }
   };
   if (row)
@@ -231,6 +187,7 @@ function editPalette(state, row, reload) {
         await api("palettes/" + row.id + "?version=" + row.version, "DELETE");
         q("#dialog").close();
         await reload();
+        q("#new-palette")?.focus({preventScroll: true});
         notice("Deleted palette.");
       } catch (err) {
         error.textContent = err.message;
@@ -244,13 +201,15 @@ function editPalette(state, row, reload) {
     const data = { ...Object.fromEntries(new FormData(form)), members };
     if (row) data.version = row.version;
     try {
-      await api(
+      const response = await api(
         "palettes" + (row ? "/" + row.id : ""),
         row ? "PUT" : "POST",
         data,
       );
       q("#dialog").close();
       await reload();
+      const saved = await response.json();
+      q(`.palette-card[data-id="${saved.id}"]`)?.focus({preventScroll: true});
       notice("Saved palette.");
     } catch (err) {
       error.textContent = err.message;

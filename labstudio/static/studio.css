@@ -182,8 +182,7 @@ main {
 .section-title,
 .dialog-head,
 .dialog-foot,
-.photo-row,
-.palette-foot {
+.photo-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -414,7 +413,6 @@ main {
 }
 .empty p,
 .intro,
-.record p,
 .dialog-body p {
   font-size: 14px;
 }
@@ -464,7 +462,6 @@ th:first-child {
   padding: 2px 0;
 }
 .row-btn b,
-.record h3,
 .row-btn small {
   display: block;
 }
@@ -514,23 +511,13 @@ th:first-child {
   background: #fff;
   border-bottom: 1px solid;
 }
-.record {
-  width: 100%;
-}
-.record > svg {
-  margin-left: auto;
-}
-.record small {
-  font-weight: 400;
-}
-.record h3 {
-  margin: 4px 0;
-}
-.record p {
-  font-weight: 400;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+.record { display: grid; width: 100%; gap: 3px; border: none; padding-block: 12px; }
+.record-name { font-size: 18px; font-weight: 650; }
+.record-context, .record-note { font-weight: 400; overflow-wrap: anywhere; }
+.record-context { font-size: 13px; }
+.record-note { white-space: pre-wrap; }
+.record:hover .record-name, .record:focus-visible .record-name,
+.palette-card:hover .palette-info b, .palette-card:focus-visible .palette-info b { text-decoration: underline; text-underline-offset: 3px; }
 dialog {
   padding: 0;
   background: #fff;
@@ -811,27 +798,11 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
 .color-strip i {
   height: 100%;
 }
-.palette-info {
-  padding-top: 13px;
-}
-.palette-info h2 {
-  margin: 4px 0 6px;
-}
-.palette-info p {
-  font-size: 13px;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.palette-note {
-  margin-top: 8px;
-  white-space: pre-wrap;
-}
-.palette-foot {
-  margin-top: 13px;
-}
-.palette-foot small {
-  font-weight: 400;
-}
+.palette-card { align-self: start; border: none; }
+.palette-info { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 12px 0 4px; }
+.palette-info b { font-size: 21px; letter-spacing: -.035em; }
+.palette-info small, .palette-colors { font-weight: 400; }
+.palette-colors { font-size: 14px; overflow-wrap: anywhere; }
 #palette-strip .color-strip {
   height: 45px;
   margin: 16px 0;
