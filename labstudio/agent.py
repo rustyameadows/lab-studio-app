@@ -22,6 +22,11 @@ mcp = FastMCP(
         "For a print request, call get_print_context with the requested color or material. "
         "Use owned filament and recorded loads and preferences. Catalog settings are manufacturer guidance. "
         "Use effective slots in get_print_context for loaded material. Unresolved AMS observations need confirmation. Rear slots are manually assigned. A load changes the studio record only. "
+        "When designing something with hardware, call find_parts before choosing fasteners or dimensions. "
+        "Use min_quantity for a known required count. An uncounted part has unknown availability. "
+        "For kit photos, search the kit first and record one part per distinct variant. Preserve labeled sizes and units. "
+        "Leave unclear specifications and counts unknown. A kit total is not a count for each size. "
+        "Planning a build does not consume inventory. "
         "For custom swatches, use a closed STL in mm with a flat outer face for lettering. "
         "An optional matching .swatch.json supplies front/back marking rectangles. Call preview_swatch_markings "
         "with the shape and filament to check fit before exporting. "
@@ -42,6 +47,13 @@ EDIT = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=F
 def find_filaments(query: str = "", material: str = "") -> list[dict]:
     """Find owned spools by color, name, product code, package, diameter, finish or location. Material is an optional exact filter."""
     return records("filaments", query, material)
+
+
+@mcp.tool(annotations=READ)
+def find_parts(query: str = "", min_quantity: int | None = None) -> list[dict]:
+    """Search owned hardware by type, dimensions (e.g. M3x8), material, kit or location. Each result is one variant with its recorded specifications, count and revision. With min_quantity, only known counts meeting the requirement are returned. Omit it to include uncounted and out-of-stock parts."""
+    params = {} if min_quantity is None else {"min_quantity": min_quantity}
+    return request("parts", q=query, **params)
 
 
 @mcp.tool(annotations=READ)
@@ -443,7 +455,7 @@ def apply_catalog_defaults(fields):
 
 @mcp.tool(annotations=CREATE)
 def create_studio_record(record: Record) -> dict[str, Any]:
-    """Add one owned filament, printer, print preference or palette (kind selects the fields). Filament needs a name plus material or catalog material_id. A catalog shade fills known details; pass profile_id and diameter_mm when ambiguous. Printer needs name/model, preference needs name/category/notes, palette needs name/focus/members. Search existing records before adding."""
+    """Add one owned filament, printer, print preference, palette or hardware part (kind selects the fields). Filament needs a name plus material or catalog material_id. A catalog shade fills known details; pass profile_id and diameter_mm when ambiguous. Printer needs name/model, preference needs name/category/notes, palette needs name/focus/members. A part needs a name; record its specification, kit, location and known quantity. Search existing records before adding."""
     fields = record.model_dump(exclude_unset=True, exclude={"kind"})
     if record.kind == "filaments" and fields.get("material_id"):
         apply_catalog_defaults(fields)
@@ -456,7 +468,7 @@ def create_studio_record(record: Record) -> dict[str, Any]:
 
 @mcp.tool(annotations=EDIT)
 def update_studio_record(record_id: Id, version: Id, changes: Record) -> dict[str, Any]:
-    """Edit only the supplied fields on a filament, printer, preference or palette. Include kind and the revision you read. swatched marks a swatch printed; members replaces a palette's ordered membership. Setting accessory to empty removes AMS assignments. Pass photo=null to clear a label photo."""
+    """Edit only the supplied fields on a filament, printer, preference, palette or hardware part. For parts, quantity is the new absolute count. Include kind and the revision you read. swatched marks a swatch printed; members replaces a palette's ordered membership. Setting accessory to empty removes AMS assignments. Pass photo=null to clear a label photo."""
     patch = changes.model_dump(exclude_unset=True, exclude={"kind"})
     if not patch:
         raise ValueError("Provide at least one field to change.")

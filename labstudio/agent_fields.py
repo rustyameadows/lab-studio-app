@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-RecordKind = Literal["filaments", "devices", "preferences", "palettes"]
+RecordKind = Literal["filaments", "devices", "preferences", "palettes", "parts"]
 Slot = Literal["rear", "ams1", "ams2", "ams3", "ams4"]
 Shape = Literal["medallion", "viewfinder", "tile", "capsule"] | Annotated[str, Field(pattern=r"^custom-[a-f0-9]{24}$")]
 Mark = Literal["brand", "material", "color", "id"]
@@ -26,6 +26,16 @@ class Editable(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = ""
     notes: str = ""
+
+
+class Part(Editable):
+    kind: Literal["parts"]
+    category: str = Field(default="Other", description="Part type, e.g. Screws & bolts, Nuts, Washers or Threaded inserts.")
+    specification: str = Field(default="", description="Size and measured or labeled dimensions, with units. Keep the original thread designation.")
+    material: str = ""
+    quantity: int | None = Field(default=None, ge=0, le=2**53 - 1, strict=True, description="Current count for this exact variant. Null means uncounted; zero means out of stock.")
+    kit: str = Field(default="", description="Name of the source kit or assortment.")
+    location: str = ""
 
 
 class Filament(Editable):
@@ -99,5 +109,5 @@ class Palette(Editable):
 
 
 Record = Annotated[
-    Filament | Printer | Preference | Palette, Field(discriminator="kind")
+    Filament | Printer | Preference | Palette | Part, Field(discriminator="kind")
 ]

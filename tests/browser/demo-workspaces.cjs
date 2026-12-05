@@ -490,3 +490,46 @@ test("palette swatches render on cards, rotate, change layout and respond to dra
     assert.deepEqual(downloads, []);
   })
 );
+
+test("parts inventory groups kits, searches sizes and persists counted and uncounted stock", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#library");
+    await page.getByRole("link", {name:"Parts library"}).click();
+    const search = page.getByRole("searchbox", {name:"Search parts"});
+    await page.getByRole("heading", {name:"Screws & bolts"}).waitFor();
+    await page.getByRole("heading", {name:"Nuts",exact:true}).waitFor();
+    assert.equal(await page.locator(".part-row").count(), 7);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await search.fill("M3x8");
+    const existing = page.getByRole("button", {name:/Socket head cap screw.*24 on hand/});
+    await page.waitForFunction(() => document.querySelectorAll(".part-row").length === 1);
+    await existing.click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await dialog.getByLabel("Quantity on hand").inputValue(), "24");
+    await dialog.getByLabel("Quantity on hand").fill("20");
+    await dialog.getByRole("button", {name:"Save part"}).click();
+    await page.getByRole("button", {name:/Socket head cap screw.*20 on hand/}).waitFor();
+    await search.fill("no such kit");
+    await page.getByText("No matching parts.").waitFor();
+    await search.fill("");
+    await page.getByRole("button", {name:"Add part"}).click();
+    await dialog.getByLabel("Part name").fill("Knurled thumb nut");
+    await dialog.getByLabel("Part type").fill("Nuts");
+    await dialog.getByLabel("Size / specification").fill("M4");
+    await dialog.getByLabel("Kit", {exact:true}).fill("Lid hardware");
+    await dialog.getByRole("button", {name:"Save part"}).click();
+    const nut = page.getByRole("button", {name:/Knurled thumb nut.*Uncounted/});
+    await nut.waitFor();
+    await page.reload();
+    await nut.click();
+    await dialog.getByLabel("Quantity on hand").fill("0");
+    await dialog.getByRole("button", {name:"Save part"}).click();
+    const empty = page.getByRole("button", {name:/Knurled thumb nut.*0 on hand/});
+    await empty.click();
+    await dialog.getByRole("button", {name:"Delete",exact:true}).click();
+    await dialog.getByRole("button", {name:"Confirm delete"}).click();
+    await empty.waitFor({state:"detached"});
+    await page.getByRole("link", {name:"Filament library"}).click();
+    await page.getByRole("heading", {name:/Filament library/}).waitFor();
+  })
+);

@@ -132,6 +132,43 @@ class AgentTest(unittest.TestCase):
                 self.assertFalse(result.isError)
                 self.assertIn(expected, str(result.content))
 
+    def test_parts_inventory_for_a_build(self):
+        asyncio.run(self.parts_inventory())
+
+    async def parts_inventory(self):
+        from labstudio.demo import seed_parts
+        async with self.studio() as (host, client):
+            seed_parts(host.store)
+
+            async def call(name, **args):
+                result = await client.call_tool(name, args)
+                self.assertFalse(result.isError, str(result.content))
+                return result.structuredContent
+
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            self.assertTrue(tools["find_parts"].annotations.readOnlyHint)
+            screw, = (await call("find_parts", query="M3x8 screw", min_quantity=4))["result"]
+            self.assertEqual((screw["quantity"], screw["kit"]), (24, "Metric fastener kit"))
+            self.assertEqual((await call("find_parts", query="M4 nuts", min_quantity=1))["result"], [])
+            self.assertEqual((await call("find_parts", query="washers", min_quantity=1))["result"], [])
+            washer, = (await call("find_parts", query="washer"))["result"]
+            self.assertIsNone(washer["quantity"])
+            part = await call("create_studio_record", record=dict(kind="parts", name="Socket head screw",
+                              category="Screws & bolts", specification="M30 × 8 mm", kit="Large metric kit"))
+            self.assertIsNone(part["quantity"])
+            self.assertEqual(len((await call("find_parts", query="M3 × 8mm"))["result"]), 1)
+            updated = await call("update_studio_record", record_id=part["id"], version=part["version"],
+                                 changes=dict(kind="parts", quantity=3))
+            self.assertEqual((updated["quantity"], updated["specification"]), (3, "M30 × 8 mm"))
+            stale = await client.call_tool("update_studio_record", {"record_id": part["id"],
+                            "version": part["version"], "changes": {"kind":"parts", "quantity":2}})
+            self.assertTrue(stale.isError)
+            invalid = await client.call_tool("update_studio_record", {"record_id": part["id"],
+                            "version": updated["version"], "changes": {"kind":"parts", "quantity":-2}})
+            self.assertTrue(invalid.isError)
+            await call("delete_studio_record", kind="parts", record_id=part["id"], version=updated["version"])
+            self.assertEqual((await call("find_parts", query="M30"))["result"], [])
+
     def test_agent_prepares_palettes_profiles_and_matches_a_bay(self):
         asyncio.run(self.prepare_projects())
 

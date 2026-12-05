@@ -22,8 +22,9 @@ from .catalog import (
 from .custom_swatches import import_stl, is_custom
 from .markings import marking_fields, marking_placement
 
-KINDS = ("filaments", "devices", "preferences", "palettes")
+KINDS = ("filaments", "devices", "preferences", "palettes", "parts")
 FIELDS = {
+    "parts": ("name", "category", "specification", "material", "kit", "location", "notes"),
     "palettes": ("name", "focus", "notes"),
     "filaments": (
         "name",
@@ -129,6 +130,20 @@ def matches(row, query, material=""):
     return all(token in haystack for token in query.casefold().split())
 
 
+def part_terms(text):
+    # M3x8, M3 × 8 and M3 x 8 share a spelling in search. Keep M30,
+    # fractional inches and thread pitches distinct from smaller dimensions.
+    text = re.sub(r"(?<=\d)\s*[x×]\s*(?=\d)", " ", text.casefold())
+    text = re.sub(r"(?<=\d)mm\b", " mm", text)
+    return re.findall(r"[^\W_]+(?:[./-][^\W_]+)*", text)
+
+
+def matches_part(row, terms):
+    words = part_terms(" ".join(row[field] for field in FIELDS["parts"]))
+    return all(any(word.startswith(term) for word in words) if term.isalpha()
+               else term in words for term in terms)
+
+
 def validate(kind, data):
     if kind not in KINDS or not isinstance(data, dict):
         raise ValueError("Expected a studio record.")
@@ -143,11 +158,18 @@ def validate(kind, data):
         "filaments": ("name", "material"),
         "devices": ("name", "model"),
         "palettes": ("name", "focus"),
+        "parts": ("name",),
         "preferences": ("name", "category") if data.get("print_profile") else ("name", "notes", "category"),
     }[kind]
     for field in required:
         if not row[field]:
             raise ValueError(f"Enter a {field}.")
+    if kind == "parts":
+        row["category"] = row["category"] or "Other"
+        quantity = data.get("quantity")
+        if quantity is not None and (type(quantity) is not int or not 0 <= quantity <= 2**53 - 1):
+            raise ValueError("Enter a nonnegative whole quantity within the supported range, or leave it blank if uncounted.")
+        row["quantity"] = quantity
     if kind == "palettes" and row["focus"] not in (
         "Color",
         "Material",
@@ -440,6 +462,11 @@ class Store:
                             parts=member["parts"],
                         )
                     )
+        if kind == "parts":
+            if material:
+                result = [r for r in result if r["material"].casefold() == material.casefold()]
+            terms = part_terms(query)
+            return [r for r in result if matches_part(r, terms)] if terms else result
         return [row for row in result if matches(row, query, material)]
 
     def photo(self, item):

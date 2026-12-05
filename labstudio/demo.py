@@ -9,6 +9,21 @@ from .catalog import MATERIALS
 from .server import make_server
 
 
+def seed_parts(store):
+    fasteners = "Metric fastener kit"
+    for category, name, size, material, count, kit, location in (
+        ("Screws & bolts", "Socket head cap screw", "M3 × 8 mm", "Stainless steel", 24, fasteners, "Drawer A · A1"),
+        ("Screws & bolts", "Socket head cap screw", "M3 × 12 mm", "Stainless steel", 12, fasteners, "Drawer A · A2"),
+        ("Screws & bolts", "Socket head cap screw", "M4 × 16 mm", "Stainless steel", 8, fasteners, "Drawer A · A3"),
+        ("Nuts", "Hex nut", "M3", "Stainless steel", 30, fasteners, "Drawer A · B1"),
+        ("Nuts", "Hex nut", "M4", "Stainless steel", 0, fasteners, "Drawer A · B2"),
+        ("Washers", "Flat washer", "M3", "Stainless steel", None, fasteners, "Drawer A · C1"),
+        ("Threaded inserts", "Heat-set insert", "M3 · Ø 4.6 × 5 mm", "Brass", 10, "Insert assortment", "Drawer B · A1"),
+    ):
+        store.save("parts", dict(name=name, category=category, specification=size, material=material,
+                                 quantity=count, kit=kit, location=location))
+
+
 def seed(store):
     sample = Path(__file__).resolve().parents[1] / "examples/switchback/Switchback.stl"
     store.register_custom_swatch({"name": sample.stem, "stl_base64": base64.b64encode(sample.read_bytes()).decode(),
@@ -69,6 +84,7 @@ def seed(store):
         ("Black", "Bracket prototype", "2026-10-16"), ("Blue", "Press-fit foot", "2026-10-18"),
     ):
         store.log_print(spools[color], dict(name=name, printed_on=day))
+    seed_parts(store)
 
 
 def serve_demo(port):

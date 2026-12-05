@@ -2031,3 +2031,22 @@ palette-swatch canvas:active { cursor: grabbing; }
 .ams-review-row select { min-height: 34px; color: inherit; background: white; border: 1px solid; }
 .ams-review-row button:only-of-type { justify-self:start; }
 .ams-color { display:inline-block; width:12px; height:12px; margin-right:6px; border:1px solid #777; vertical-align:middle; }
+
+.parts-columns { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) 6rem; gap: 20px; align-items: baseline; }
+.parts-key { padding-bottom: 9px; border-bottom: 1px solid; font-size: 12px; }
+.parts-key span:last-child, .part-count { text-align: right; }
+.part-group { margin: 22px 0 28px; }
+.part-group h2 { margin-bottom: 6px; font-size: 22px; }
+.part-row { width: 100%; min-height: 44px; padding: 8px 0; text-align: left; font-weight: 400; overflow-wrap: anywhere; }
+.part-row:hover b, .part-row:focus-visible b { text-decoration: underline; text-underline-offset: 3px; }
+.part-row small { display: block; }
+.part-count { font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .parts-columns { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+  .parts-key span:nth-child(2) { display: none; }
+  .part-source { grid-column: 1; font-size: 12px; }
+  .part-source:not(:empty) { margin-top: 3px; }
+  .part-source small { display: inline; }
+  .part-source small:not(:first-child)::before { content: " · "; }
+  .part-count { grid-column: 2; grid-row: 1; }
+}

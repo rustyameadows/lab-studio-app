@@ -24,7 +24,7 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 
 ## Try the demo
 
-Run `./lab-studio demo` and open [the tester](http://127.0.0.1:8766/#palettes). Each launch creates a fresh temporary database with twelve catalog filaments, three palettes, two printers, four print preferences and four print-history entries. Demo edits last for the running session. Restart the demo to restore the examples.
+Run `./lab-studio demo` and open [the tester](http://127.0.0.1:8766/#palettes). Each launch creates a fresh temporary database with twelve catalog filaments, three palettes, seven hardware entries, two printers, four print preferences and four print-history entries. Demo edits last for the running session. Restart the demo to restore the examples.
 
 Open **Poolside** to change the color proportions, or **Bench feet** for a rigid part paired with a flexible grip. In **Swatch bench**, choose **Swatch style**, select raised text and open **Print comparison** to export one plate. The tester serves downloads locally and keeps host slicer launches disabled.
 
@@ -40,6 +40,7 @@ Open **Poolside** to change the color proportions, or **Bench feet** for a rigid
 
 ## Prepare a print
 
+- **Parts library** groups owned hardware by type. Add each size as its own entry, with its specification, material, kit, location and quantity. Leave quantity blank for uncounted stock. Search by size (such as `M3x8`), kit or part name. Agents can use `find_parts` to choose from this inventory when planning a build.
 - **Palettes** shows a 3D swatch for each recipe. Open one to rotate it, see which filaments are loaded and compare a joined 2.4 mm chip with separate pieces on one plate. The editor previews changes to colors and proportions as you work. **Download 3MF** exports the selected layout. Material palettes default to separate pieces. Choose an installed P1S or P2S standard process, a saved print profile, or portable geometry for manual slicer setup.
 - In **Print preferences → New print profile**, choose a printer model, installed Bambu Studio process, plate, layer height and supports. Existing notes can gain **Add slicer settings**. A saved profile's **Prepare model…** applies those settings to a local STL. The same profiles appear in Palettes and Swatch bench. Profiled projects currently use a 0.4 mm nozzle and compatible generic 1.75 mm filament presets installed on the Linux host.
 - In **Devices → printer overview → Match AMS slots**, compare the feeder report against owned materials and colors. Confirm a library spool or clear an empty bay's old assignment. A fresh conflicting report removes the recorded spool from agent load recommendations. The rear reel stays manually assigned.

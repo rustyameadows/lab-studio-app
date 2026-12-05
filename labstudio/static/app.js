@@ -24,6 +24,7 @@ import {
   setView,
   stopGallery,
 } from "./gallery.js";
+import { showParts } from "./parts.js";
 import { showPalettes } from "./palettes.js";
 
 import { loadCatalog } from "./catalog-data.js";
@@ -31,6 +32,7 @@ import { showCatalog } from "./catalog-index.js";
 
 const views = {
   library: "Filament library",
+  parts: "Parts library",
   palettes: "Palettes",
   bench: "Swatch bench",
   devices: "Devices",
@@ -41,6 +43,8 @@ const state = {
   devices: [],
   preferences: [],
   palettes: [],
+  parts: [],
+  partsQuery: "",
   "custom-swatches": [],
   query: "",
   material: "",
@@ -58,8 +62,8 @@ const openEditor = (kind, row, dismiss) =>
       libraryReturn = { id: row.id, y: window.scrollY };
     await refresh();
     render();
-    if (kind === view && (kind === "devices" || kind === "preferences"))
-      (q(`.record[data-id="${row?.id}"]`) || q("#new-record"))?.focus({preventScroll: true});
+    if (kind === view && ["devices", "preferences", "parts"].includes(kind))
+      (q(`button[data-id="${row?.id}"]`, q("#main")) || q("#new-record"))?.focus({preventScroll: true});
   }, dismiss);
 function addLoadPrinter() {
   window.addEventListener("hashchange", () => openEditor("devices"), {once: true});
@@ -106,7 +110,7 @@ q("#connections").onclick = () =>
 
 async function refresh() {
   const number = ++refreshNumber;
-  const kinds = ["filaments", "devices", "preferences", "palettes", "custom-swatches"];
+  const kinds = ["filaments", "devices", "preferences", "palettes", "custom-swatches", "parts"];
   await loadCatalog();
   const [house, stand, ...result] = await Promise.all(
     ["swatch-style", "stand-style", ...kinds].map(async k => (await api(k)).json()),
@@ -183,6 +187,7 @@ function render() {
   });
   if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
+  else if (view === "parts") showParts(state, openEditor, openLatest);
   else if (view === "palettes")
     showPalettes(
       state,

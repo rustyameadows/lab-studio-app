@@ -83,14 +83,20 @@ Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is
 | --- | --- |
 | Identify a label, material, carrier or color | `scan_filament_label`, `find_catalog_materials`, `find_spool_profiles` |
 | See current printer telemetry or request a pause/resume on an opted-in printer | `get_printer_status`, `control_printer_job` |
-| Find owned records | `find_filaments`, `find_print_preferences`, `list_printers`, `find_palettes` |
-| Add, edit or delete a library filament, printer, preference or palette | `create_studio_record`, `update_studio_record`, `delete_studio_record` |
+| Find owned records | `find_parts`, `find_filaments`, `find_print_preferences`, `list_printers`, `find_palettes` |
+| Add, edit or delete a library filament, printer, preference, palette or hardware part | `create_studio_record`, `update_studio_record`, `delete_studio_record` |
 | Keep a print history and inspect a label or print photo | `list_filament_prints`, `log_filament_print`, `remove_filament_print`, `view_filament_photo` |
 | Register or find custom swatch STL files | `register_custom_swatch`, `list_custom_swatches` |
 | Change the shapes and markings used for swatches | `get_swatch_style`, `preview_swatch_markings`, `set_swatch_style` |
 | Configure a strip, radial or stacked stand with a total `capacity` of 6, 12, 24 or 48 (optional `stacks` splits a stacked holder evenly) | `get_stand_style`, `set_stand_style`, `open_stand_in_slicer` |
 | Prepare a swatch, stand, library batch or comparison plate | `export_swatches`, `get_slicer`, `open_swatch_in_slicer` |
 | Save the filament catalog or a printer with its recorded reels | `export_filament_catalog`, `export_printer_model` |
+
+For a design that uses hardware, call `find_parts(query="M3 screw", min_quantity=4)` to find a variant with four known pieces on hand. The result includes its specification, kit and location. Omit the minimum to see uncounted stock and empty compartments. When the owner shares a kit photo, record each distinct size under the same kit name using the visible label or supplied details. A box total belongs to the assortment as a whole. Leave per-size counts or dimensions unknown where the photo gives no evidence.
+
+```json
+{"record":{"kind":"parts","name":"Socket head cap screw","category":"Screws & bolts","specification":"M3 × 8 mm","material":"Stainless steel","kit":"Metric fastener kit","location":"Drawer A · A1","quantity":24}}
+```
 
 For example, to add a catalog filament, first search for an existing owned spool. For a new one, identify the shade and carrier with `find_catalog_materials`, then call `create_studio_record` with the selected values.
 

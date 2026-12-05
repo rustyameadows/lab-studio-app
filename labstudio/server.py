@@ -177,12 +177,16 @@ class Handler(BaseHTTPRequestHandler):
         kind = parts[0]
         if len(parts) == 1:
             if method == "GET":
-                return self.reply(
-                    200,
-                    store.list(
-                        kind, params.get("q", [""])[0], params.get("material", [""])[0]
-                    ),
-                )
+                rows = store.list(kind, params.get("q", [""])[0], params.get("material", [""])[0])
+                if kind == "parts" and "min_quantity" in params:
+                    try:
+                        minimum = int(params["min_quantity"][0])
+                        if minimum < 0:
+                            raise ValueError()
+                    except ValueError:
+                        raise ValueError("Minimum quantity must be a nonnegative whole number.") from None
+                    rows = [r for r in rows if r["quantity"] is not None and r["quantity"] >= minimum]
+                return self.reply(200, rows)
             if method == "POST":
                 return self.reply(201, store.save(kind, self.body()))
         if len(parts) >= 2 and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1]):

@@ -1,3 +1,4 @@
+import { partTypes } from "./parts.js";
 import { profileFields, fillPresets, prepareModel } from "./print-profiles.js";
 import { fileImage, photoCanvas } from "./photos.js";
 import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
@@ -19,6 +20,7 @@ import {
 const titles = {
   filaments: "filament",
   devices: "printer",
+  parts: "part",
   preferences: "preference",
 };
 function field(key, title, value = "", options = {}) {
@@ -28,7 +30,9 @@ function field(key, title, value = "", options = {}) {
     wide = false,
     list = "",
     hint = "",
+    placeholder = "",
     limit = 120,
+    max = 100000,
   } = options;
   const attrs =
     ' name="' +
@@ -38,6 +42,7 @@ function field(key, title, value = "", options = {}) {
     'maxlength="' +
     limit +
     '" ' +
+    (placeholder ? 'placeholder="' + esc(placeholder) + '" ' : "") +
     (list ? 'list="' + list + '" ' : "");
   const input =
     type === "textarea"
@@ -49,7 +54,7 @@ function field(key, title, value = "", options = {}) {
         'value="' +
         esc(value) +
         '" ' +
-        (type === "number" ? 'min="0" max="100000" step="1"' : "") +
+        (type === "number" ? `min="0" max="${max}" step="1"` : "") +
         ">";
   return (
     '<label class="field ' +
@@ -153,7 +158,20 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
   const title = profile ? "print profile" : titles[kind];
   let content;
   if (kind === "filaments") content = filamentForm(row, state);
-  else if (kind === "devices")
+  else if (kind === "parts") {
+    content = '<div class="form-grid">' +
+      field("name", "Part name", row.name, {required:true, wide:true}) +
+      field("category", "Part type", row.category, {list:"part-types", placeholder:"Other"}) +
+      field("quantity", "Quantity on hand", row.quantity, {type:"number", max:Number.MAX_SAFE_INTEGER, placeholder:"Uncounted"}) +
+      field("specification", "Size / specification", row.specification, {placeholder:"e.g. M3 × 8 mm"}) +
+      field("material", "Material", row.material) +
+      field("kit", "Kit", row.kit, {list:"part-kits"}) +
+      field("location", "Location", row.location, {list:"part-locations"}) +
+      field("notes", "Notes", row.notes, {type:"textarea", wide:true, limit:2000}) + "</div>" +
+      list("part-types", [...partTypes, ...state.parts.map(p => p.category)]) +
+      list("part-kits", state.parts.map(p => p.kit)) +
+      list("part-locations", state.parts.map(p => p.location));
+  } else if (kind === "devices")
     content =
       '<div class="form-grid">' +
       field("name", "Printer nickname", row.name, { required: true }) +
@@ -368,6 +386,7 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
+    if (kind === "parts") data.quantity = data.quantity === "" ? null : Number(data.quantity);
     if (kind === "filaments") {
       delete data["editor-shade"];
       data.diameter_mm =

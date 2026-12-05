@@ -24,6 +24,7 @@ class DemoTest(unittest.TestCase):
                 self.assertTrue(host.demo)
                 self.assertEqual(len(store.list("filaments")), 12)
                 self.assertEqual(len(store.list("palettes")), 3)
+                self.assertEqual(len(store.list("parts")), 7)
                 self.assertEqual(len(store.list("preferences")), 4)
                 devices = store.list("devices")
                 self.assertEqual(len(devices), 2)
@@ -35,6 +36,7 @@ class DemoTest(unittest.TestCase):
 
             self.assertNotEqual(*seen)
             self.assertFalse(any(path.exists() for path in seen))
+            self.assertEqual(personal.list("parts"), [])
             self.assertEqual([r["name"] for r in personal.list("devices")], ["Personal printer"])
 
     def test_rejects_personal_paths_and_port(self):
