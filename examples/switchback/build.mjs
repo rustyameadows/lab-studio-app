@@ -11,26 +11,30 @@ function arc(cx, cy, r, start, end, steps) {
 }
 
 // Follow the outer rim counterclockwise, with a fillet at the root of the arm.
-// The grip cycles three times and meets both left corner rounds tangentially.
+// A single cosine profile meets both corner rounds on a vertical tangent.
+const gripWidth = 4;
+const cornerRadius = 1.5;
 const outline = [
-  [2.5, 0], ...arc(40.5, 1.5, 1.5, -90, 0, 12),
+  [cornerRadius, 0], ...arc(40.5, 1.5, 1.5, -90, 0, 12),
   ...arc(44, 34.5, 2, 180, 90, 16),
   ...arc(57, 37.5, 1, -90, 0, 10), ...arc(57, 41, 1, 0, 90, 10),
-  ...arc(2.5, 40.5, 1.5, 90, 180, 12),
+  ...arc(gripWidth + cornerRadius, 40.5, cornerRadius, 90, 180, 12),
 ];
 for (let i = 1; i <= 120; i++) {
   const f = i / 120;
-  // Cubing the sine softens the transitions and bounds the body at exactly x = 0.
-  outline.push([1 - Math.sin(6 * Math.PI * f) ** 3,
-    40.5 - 39 * f]);
+  const x = gripWidth * (1 + Math.cos(3 * Math.PI * f)) / 2;
+  outline.push([x, 40.5 - 39 * f]);
 }
-outline.push(...arc(2.5, 1.5, 1.5, 180, 270, 12).slice(1, -1));
+outline.push(...arc(cornerRadius, cornerRadius, cornerRadius, 180, 270, 12).slice(1, -1));
 
+const eyeletX = 36.5, eyeletRadius = 2;
+const rightEdge = eyeletX + eyeletRadius;
+const slotRadius = 2.5;
 const slot = [
-  ...arc(11.5, 35.5, 2.5, -90, -270, 32),
-  ...arc(22.5, 35.5, 2.5, 90, -90, 32),
+  ...arc(9 + slotRadius, 35.5, slotRadius, -90, -270, 32),
+  ...arc(rightEdge - slotRadius, 35.5, slotRadius, 90, -90, 32),
 ];
-const eyelet = arc(36.5, 5.5, 2, 0, -360, 64).slice(0, -1);
+const eyelet = arc(eyeletX, 5.5, eyeletRadius, 0, -360, 64).slice(0, -1);
 const rings = [outline, slot, eyelet];
 const points = rings.flat();
 const indices = earcut(points.flat(), [outline.length, outline.length + slot.length]);
