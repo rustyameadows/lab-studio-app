@@ -33,6 +33,7 @@ import { showCatalog } from "./catalog-index.js";
 
 const views = {
   library: "Filament library",
+  surfaces: "Surface library",
   parts: "Parts library",
   palettes: "Palettes",
   bench: "Swatch bench",
@@ -169,7 +170,11 @@ function render() {
     history.replaceState(null, "", "#library/catalog");
     view = "library/catalog";
   }
-  const surfacePage = /^bench\/surfaces(?:\/([1-9]\d*))?$/.exec(view);
+  if (/^bench\/surfaces(?:\/[1-9]\d*)?$/.test(view)) {
+    view = view.slice("bench/".length);
+    history.replaceState(null, "", "#" + view);
+  }
+  const surfacePage = /^surfaces(?:\/([1-9]\d*))?$/.exec(view);
   const catalogPage = view === "library/catalog";
   const printerLink = /^devices\/([1-9]\d*)$/.exec(view);
   if (printerLink) {
@@ -181,10 +186,10 @@ function render() {
   if (!surfacePage && !catalogPage && !Object.hasOwn(views, view)) view = "library";
   q("#dialog").close();
   document.title =
-    (surfacePage ? "Surface profiles" : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
+    (surfacePage ? views.surfaces : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
   document.querySelectorAll("nav a").forEach((a) => {
-    if (a.dataset.view === (surfacePage ? "bench" : catalogPage ? "library" : view))
-      a.setAttribute("aria-current", catalogPage ? "location" : "page");
+    if (a.dataset.view === (surfacePage ? "surfaces" : catalogPage ? "library" : view))
+      a.setAttribute("aria-current", catalogPage || surfacePage?.[1] ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
   if (surfacePage) showSurfaces(state, Number(surfacePage[1]) || null);

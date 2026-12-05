@@ -43,7 +43,7 @@ class SurfaceModel extends HTMLElement {
 customElements.define("surface-model", SurfaceModel);
 
 function card(profile) {
-  return `<a class="surface-card" href="#bench/surfaces/${profile.id}"><surface-model></surface-model>
+  return `<a class="surface-card" href="#surfaces/${profile.id}"><surface-model></surface-model>
     <h2>${esc(profile.name)}</h2><small>${settings(profile)}</small></a>`;
 }
 
@@ -55,7 +55,7 @@ export async function showSurfaces(state, id) {
     if (!id) {
       const rows = await json("profiles");
       if (!panel.isConnected) return;
-      panel.innerHTML = back("bench","Swatch bench") + header("Surface profiles", `<div class="bench-actions">${state.filaments.length ? '<button class="secondary" id="finish-sampler">Compare finishes</button>' : ""}<button class="primary" id="add-surface">New profile</button></div>`) +
+      panel.innerHTML = header("Surface library", `<div class="bench-actions">${state.filaments.length ? '<button class="secondary" id="finish-sampler">Compare finishes</button>' : ""}<button class="primary" id="add-surface">New profile</button></div>`) +
         `<div class="surface-grid">${rows.map(card).join("")}</div>`;
       panel.querySelectorAll("surface-model").forEach((model,i) => model.show(rows[i]));
       const sampler=q("#finish-sampler",panel);
@@ -65,7 +65,7 @@ export async function showSurfaces(state, id) {
     }
     const profile = await json("profiles/"+id);
     if (!panel.isConnected) return;
-    panel.innerHTML = back("bench/surfaces","Surface profiles") + header(profile.name, '<div class="bench-actions"><button class="secondary" id="apply-surface">Apply to STL</button><button class="secondary" id="edit-surface">Edit profile</button></div>') +
+    panel.innerHTML = back("surfaces","Surface library") + header(profile.name, '<div class="bench-actions"><button class="secondary" id="apply-surface">Apply to STL</button><button class="secondary" id="edit-surface">Edit profile</button></div>') +
       `<div class="surface-detail"><div class="surface-hero"><surface-model></surface-model></div>
       <section class="surface-recipe"><h2>Print recipe</h2><p>${esc(profile.description)}</p>
       <dl>${[["Texture",kinds[profile.kind]],...(profile.kind === "smooth" ? [] : [["Relief",profile.height+" mm"],["Pitch",profile.pitch+" mm"],["Orientation",profile.angle+"°"]]),

@@ -1,6 +1,6 @@
 # Surface profiles
 
-Open **Swatch bench → Surface profiles**. Select a finish to rotate its tile or edit the recipe. Each save that changes the recipe creates a revision. Markings on previously prepared tiles continue to resolve to the original settings and filament.
+Open **Surface library**. Select a finish to rotate its tile or edit the recipe. Each save that changes the recipe creates a revision. Markings on previously prepared tiles continue to resolve to the original settings and filament.
 
 ## Printing a test
 

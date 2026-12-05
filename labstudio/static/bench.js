@@ -13,7 +13,7 @@ function material(row) {
 
 export function showBench(state, addFilament, refresh) {
   const main = q("#main");
-  main.innerHTML = header("Swatch bench", '<div class="bench-actions"><a class="secondary surface-link" href="#bench/surfaces">Surface profiles</a><button class="secondary" id="stand">Stand maker</button><button class="secondary" id="house-settings">Swatch style</button></div>') +
+  main.innerHTML = header("Swatch bench", '<div class="bench-actions"><button class="secondary" id="stand">Stand maker</button><button class="secondary" id="house-settings">Swatch style</button></div>') +
     `<div class="bench-layout"><div class="bench-work"><section id="swatch-preview" aria-label="Swatch preview"></section>
       <section class="bench-downloads" aria-label="Batch downloads">
         <button id="remaining">To-print ZIP</button><button id="batch">Full library ZIP</button>
