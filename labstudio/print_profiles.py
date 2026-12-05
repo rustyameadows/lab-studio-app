@@ -97,7 +97,7 @@ def filament_preset(row, machine, files):
     raise ValueError(f"No installed generic {family} preset for {machine}. Export without a profile to assign it in Bambu Studio.")
 
 
-def project_file(action, data, store):
+def project_file(action, data, store, *, surface_tiles=None):
     from .swatches import export, filament_row, text_filament
     executable = shutil.which("bambu-studio")
     if not executable:
@@ -115,7 +115,10 @@ def project_file(action, data, store):
         profile = saved["print_profile"]
     else:
         profile = validate_profile(dict(machine=machine, preset="0.20mm Standard @BBL " + ("X1C" if machine=="P1S" else "P2S")))
-    if action == "palette":
+    if action == "surface" and surface_tiles:
+        # Channel order matches first appearance in the physical plate.
+        rows = list({t["filament"]["id"]:t["filament"] for t in surface_tiles}.values())
+    elif action == "palette":
         pal = next((p for p in store.list("palettes") if p["id"] == data.get("palette_id")), None)
         if not pal:
             raise ValueError("The palette is unavailable.")
@@ -160,6 +163,9 @@ def project_file(action, data, store):
             raise ValueError("Choose a valid binary or ASCII STL up to 16 MiB.")
         from .custom_swatches import filename_stem
         name = filename_stem({"name":str(data.get("name") or "model")[:100], "id":"model"}) + ".stl"
+    elif action == "surface":
+        from .surface_mesh import plate
+        blob, name = plate(surface_tiles), f"surface-{surface_tiles[0]['code']}.3mf"
     else:
         blob, _, name = export(action, settings, store)
     machine = profile["machine"]

@@ -2097,3 +2097,14 @@ surface-model canvas { width:100%; height:100%; display:block; touch-action:pan-
   .surface-variants surface-model { height:125px }
   .surface-controls>label,.surface-extras>label,.surface-extras { width:100% }
 }
+.surface-controls select,.surface-fields input:not([type="checkbox"]),.surface-fields select,.surface-fields textarea {
+  min-height:40px; padding:8px 10px; font:inherit; font-weight:400; color:inherit; border:1px solid #777; border-radius:0; background:#fff;
+}
+.surface-fields textarea { min-height:62px }
+.finish-choices { border:0; padding:0; margin:18px 0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.finish-choices legend { font-weight:600; margin-bottom:6px }
+.finish-choices label { cursor:pointer; border:1px solid #aaa; padding:6px }
+.finish-choices label:has(:checked) { border-color:#000 }
+.finish-choices label span { display:flex; align-items:center; gap:6px; font-size:.88rem }
+.finish-choices surface-model { height:100px; pointer-events:none }
+@media(max-width:550px) { .finish-choices {grid-template-columns:repeat(2,minmax(0,1fr))} }

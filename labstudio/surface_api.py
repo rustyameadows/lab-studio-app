@@ -1,4 +1,5 @@
 """Shared HTTP surface workflows for the desktop, web and MCP clients."""
+
 import re
 
 from . import surface_library as library
@@ -13,7 +14,11 @@ def route(handler, parts, method, params):
             return reply(200, library.profiles(store))
         if method == "POST":
             return reply(201, library.save(store, handler.body()))
-    if len(parts) >= 2 and parts[0] == "profiles" and re.fullmatch(r"[1-9]\d{0,9}", parts[1]):
+    if (
+        len(parts) >= 2
+        and parts[0] == "profiles"
+        and re.fullmatch(r"[1-9]\d{0,9}", parts[1])
+    ):
         item = int(parts[1])
         if len(parts) == 2:
             if method == "GET":
@@ -25,27 +30,61 @@ def route(handler, parts, method, params):
             return reply(200, library.samples(store, item))
     if parts == ["preview"] and method == "POST":
         spec = library.validated(handler.body())
-        body = geometry.preview(*(spec[k] for k in ("kind","height","pitch","angle","seed")))
+        body = geometry.preview(
+            *(spec[k] for k in ("kind", "height", "pitch", "angle", "seed"))
+        )
         return reply(200, body, "model/stl")
-    if parts in (["plate"], ["plan"]) and method == "POST":
-        tiles = library.plan(store, handler.body())
+    if parts in (["plate"], ["plan"], ["tile-preview"]) and method == "POST":
+        data = handler.body()
+        tiles = library.plan(store, data)
+        if parts == ["tile-preview"]:
+            tile = next((t for t in tiles if t["code"] == data.get("code")), None)
+            if not tile:
+                raise ValueError("The filament changed. Refresh the plate.")
+            return reply(200, geometry.stl(geometry.tile_solid(tile)), "model/stl")
         if parts == ["plan"]:
             return reply(200, tiles)
-        body = geometry.plate(tiles)
+        if data.get("standard_machine") or data.get("print_profile_id"):
+            from .print_profiles import project_file
+
+            body, _, name = project_file("surface", data, store, surface_tiles=tiles)
+        else:
+            body, name = geometry.plate(tiles), f"surface-{tiles[0]['code']}.3mf"
         library.register(store, tiles)
-        return reply(200, body, "model/3mf", f"surface-{tiles[0]['code']}.3mf")
-    if len(parts) == 3 and parts[0] == "tiles" and parts[2] == "results" and method == "POST":
+        return reply(200, body, "model/3mf", name)
+    if (
+        len(parts) == 3
+        and parts[0] == "tiles"
+        and parts[2] == "results"
+        and method == "POST"
+    ):
         return reply(201, library.observe(store, parts[1], handler.body()))
-    if len(parts) == 3 and parts[0] == "results" and parts[2] == "photo" and parts[1].isdigit() and method == "GET":
+    if (
+        len(parts) == 3
+        and parts[0] == "results"
+        and parts[2] == "photo"
+        and parts[1].isdigit()
+        and method == "GET"
+    ):
         return reply(200, library.photo(store, int(parts[1])), "image/jpeg")
     if parts == ["apply"] and method == "POST":
         data = handler.body(limit=2_900_000)
         if type(data.get("id")) is not int or type(data.get("revision")) is not int:
             raise ValueError("Choose a saved surface revision.")
         spec = library.read(store, data["id"], data["revision"])
-        values = [library.number(data.get(k), 2, 80, k) for k in ("width","height")]
-        offsets = [library.number(data.get(k, 0), -1000, 1000, k) for k in ("offset_u","offset_v")]
-        mesh = import_stl(dict(name="surface", stl_base64=data.get("stl_base64")), preserve_position=True)[-1]
-        return reply(200, geometry.apply_face(mesh,spec,data.get("face"),*values,*offsets),
-                     "model/stl", "surfaced-part.stl")
-    return reply(404, {"error":"Unknown surface operation."})
+        values = [library.number(data.get(k), 2, 80, k) for k in ("width", "height")]
+        offsets = [
+            library.number(data.get(k, 0), -1000, 1000, k)
+            for k in ("offset_u", "offset_v")
+        ]
+        mesh = import_stl(
+            dict(name="surface", stl_base64=data.get("stl_base64")),
+            preserve_position=True,
+        )[-1]
+        return reply(
+            200,
+            geometry.apply_face(mesh, spec, data.get("face"), *values, *offsets),
+            "model/stl",
+            "surfaced-part.stl",
+        )
+    return reply(404, {"error": "Unknown surface operation."})

@@ -24,6 +24,18 @@ def seed_parts(store):
                                  quantity=count, kit=kit, location=location))
 
 
+def seed_surfaces(store):
+    from .surface_library import plan, register, samples, observe
+    # Illustrative observations belong only to a disposable tester.
+    if samples(store, 5):
+        return
+    spool = next((f for f in store.list("filaments") if f["name"] == "Ice Blue"), None)
+    if spool:
+        tiles = plan(store, dict(id=5, revision=1, filaments=[spool["id"]], mode="relief"))
+        register(store, tiles)
+        observe(store, tiles[1]["code"], dict(notes="Demo example · Preferred rib height for a drawer pull.", favorite=True))
+
+
 def seed(store):
     sample = Path(__file__).resolve().parents[1] / "examples/switchback/Switchback.stl"
     store.register_custom_swatch({"name": sample.stem, "stl_base64": base64.b64encode(sample.read_bytes()).decode(),
@@ -85,6 +97,7 @@ def seed(store):
     ):
         store.log_print(spools[color], dict(name=name, printed_on=day))
     seed_parts(store)
+    seed_surfaces(store)
 
 
 def serve_demo(port):

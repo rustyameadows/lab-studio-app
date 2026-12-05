@@ -2,6 +2,8 @@
 
 A Linux desktop workspace for a personal creative studio. Catalog the filament you own, save palettes and printing preferences, and generate a library of physical swatches. One Linux host can serve multiple computers.
 
+[Surface profiles](docs/surface-profiles.md) let you compare physical finishes on a labeled test plate, apply a saved texture to a flat STL face, and keep photos and notes from actual prints.
+
 ## Run on Linux
 
 From the checkout, run:

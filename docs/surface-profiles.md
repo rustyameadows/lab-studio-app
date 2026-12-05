@@ -1,0 +1,21 @@
+# Surface profiles
+
+Open **Swatch bench → Surface profiles**. Select a finish to rotate its tile or edit the recipe. Each save that changes the recipe creates a revision. Markings on previously prepared tiles continue to resolve to the original settings and filament.
+
+## Printing a test
+
+- Use **Compare finishes** in the gallery for up to six profiles in one owned filament.
+- Open one profile and choose **Compare relief** for three heights in one filament, or **Compare filaments** for the same finish in up to three filaments. Smooth has a single flat reference height.
+- The portable 3MF carries separate objects, material colors, plate placements and the recipe snapshots. Choose a printer or a saved print profile to include Bambu Studio settings. Check the plate and confirm the filament mapping in your slicer.
+- Tiles measure 42 × 42 mm with a 2.4 mm base. The first 6 mm at the seating edge stays flat. Print with the labeled side down. The back identifies the finish, profile and revision, relief and pitch in millimeters, filament ID and tile code. The code identifies the recipe, so repeat prints can share a code.
+- After printing, **Record print** on the prepared sample to attach a note, a favorite or a photo. Preparing a file does not log a physical print.
+
+## Applying a finish to a part
+
+**Apply to STL** adds the revision's relief to a rectangular patch on a closed STL in millimeters, preserving source coordinates. Choose an outer flat face and enter patch dimensions and offsets from its bounding-box center as seen looking at that face. The suggested minimum wall is checked across the whole patch, including interior holes. Width and height are 2–80 mm and input files can be up to 2 MiB. The smooth profile returns the original shape. Curved and oblique face selection are outside this version.
+
+Height is peak relief in millimeters; pitch is repeat spacing in millimeters. Orientation rotates the texture coordinates in degrees. At zero degrees ribs extend along the patch's vertical axis. Stipple uses a repeatable seed. Nozzle and layer settings on the recipe are suggestions. The chosen slicer profile controls the actual print.
+
+## Agent use
+
+Read `find_surface_profiles` and pin the `id` and `revision` with `get_surface_profile`. For a case, `apply_surface_to_face` takes a closed local STL, face, patch size and optional offsets, and writes a new STL. For test tiles, call `prepare_surface_plate` or `prepare_surface_sampler` with owned filament IDs. Both return the file and its tile identities. Use `get_surface_samples` to read prepared tiles and print observations, `record_surface_result` to attach an actual outcome, and `get_surface_result_photo` to inspect the print. The isolated tester includes an explicitly labeled example observation.
