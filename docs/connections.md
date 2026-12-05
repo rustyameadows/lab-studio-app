@@ -88,7 +88,7 @@ Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is
 | Keep a print history and inspect a label or print photo | `list_filament_prints`, `log_filament_print`, `remove_filament_print`, `view_filament_photo` |
 | Register or find custom swatch STL files | `register_custom_swatch`, `list_custom_swatches` |
 | Change the shapes and markings used for swatches | `get_swatch_style`, `preview_swatch_markings`, `set_swatch_style` |
-| Configure a strip, radial or stacked swatch stand | `get_stand_style`, `set_stand_style`, `open_stand_in_slicer` |
+| Configure a strip, radial or stacked stand with a total `capacity` of 6, 12, 24 or 48 (optional `stacks` splits a stacked holder evenly) | `get_stand_style`, `set_stand_style`, `open_stand_in_slicer` |
 | Prepare a swatch, stand, library batch or comparison plate | `export_swatches`, `get_slicer`, `open_swatch_in_slicer` |
 | Save the filament catalog or a printer with its recorded reels | `export_filament_catalog`, `export_printer_model` |
 

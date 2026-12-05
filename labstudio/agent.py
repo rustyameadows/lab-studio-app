@@ -598,16 +598,22 @@ def open_swatch_in_slicer(
     return request("slicer", "POST", data)
 
 
+def stand_with_capacity(style: dict[str, Any]) -> dict[str, Any]:
+    total = style["count"] * (style["stacks"] if style["layout"] == "stacked" else 1)
+    return {**style, "capacity": total}
+
+
 @mcp.tool(annotations=READ)
 def get_stand_style() -> dict[str, Any]:
     """Read the saved swatch holder layout, capacity, fit and revision."""
-    return request("stand-style")
+    return stand_with_capacity(request("stand-style"))
 
 
 @mcp.tool(annotations=EDIT)
 def set_stand_style(version: Id, stand: StandOptions) -> dict[str, Any]:
     """Save a strip, radial rack, or one to four stacks for this studio."""
-    return request("stand-style", "PUT", {"version":version, **stand.model_dump(exclude_none=True)})
+    saved = request("stand-style", "PUT", {"version":version, **stand.model_dump(exclude_none=True)})
+    return stand_with_capacity(saved)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))

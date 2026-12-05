@@ -13,20 +13,19 @@ export function openStandMaker(state, download) {
   modal("Stand maker", `<form id="stand-maker">
     <div class="dialog-body">
       <div class="stand-preview-head"><strong>${esc(shape.name)}</strong>
-        <label data-preview="samples"><input type="checkbox" name="samples" checked>Show swatches</label>
-        <label data-preview="fill" hidden><span id="stand-fill-label">Preview fill</span>
+        <label><span id="stand-fill-label">Preview fill</span>
           <select name="fill" aria-labelledby="stand-fill-label"><option value="full">Full</option><option value="half">Half full</option><option value="empty">Empty</option></select></label></div>
       <div class="stand-stage"></div>
       <p class="stand-measure" aria-live="polite"></p>
       <div class="stand-controls">
         <label><span id="stand-layout-label">Layout</span><select name="layout" required aria-labelledby="stand-layout-label"><option value="strip">Strip</option><option value="radial">Radial</option><option value="stacked">Stacked</option></select></label>
-        <label data-control="capacity" hidden><span id="stand-capacity-label">Capacity</span><select name="capacity" required aria-labelledby="stand-capacity-label">
-          <option value="6">6 slots</option><option value="12">12 slots</option><option value="24">24 slots</option><option value="48">48 slots</option></select></label>
-        <label data-control="count"><span id="stand-count-label">Slots</span><input name="count" type="number" min="1" max="48" required aria-labelledby="stand-count-label"></label>
-        <label data-control="stacks">Stacks<input name="stacks" type="number" min="1" max="4" required></label>
+        <label><span id="stand-capacity-label">Capacity</span><select name="capacity" required aria-labelledby="stand-capacity-label">
+          <option value="6">6 swatches</option><option value="12">12 swatches</option><option value="24">24 swatches</option><option value="48">48 swatches</option></select></label>
+        <label data-control="stacks"><span id="stand-wells-label">Stacks</span><select name="stacks" aria-labelledby="stand-wells-label"></select></label>
         <label data-control="spacing">Slot spacing (mm)<input name="spacing_mm" type="number" min="2" max="15" step="0.1" required></label>
         <label>Fit clearance (mm)<input name="clearance_mm" type="number" min="0.2" max="2" step="0.1" required></label>
       </div>
+      <p class="hint" id="stand-legacy" hidden></p>
       <p class="error" role="alert"></p>
     </div>
     <div class="dialog-foot"><button id="save-stand" class="secondary" type="submit">Save settings</button>
@@ -41,19 +40,26 @@ export function openStandMaker(state, download) {
   const poses = {};
   const gaps = {strip: 4, radial: 1.2, [initial.layout]: initial.spacing_mm};
   let previousLayout = initial.layout;
-  for (const key of ["layout","count","stacks","spacing_mm","clearance_mm"]) controls.namedItem(key).value = initial[key];
-
-  controls.capacity.value = initial.layout === "radial" ? initial.count : 24;
-  if (initial.layout === "radial") controls.count.value = 8;
-
+  const total = style => style.count * (style.layout === "stacked" ? style.stacks : 1);
+  const capacities = Array.from(controls.capacity.options, option => Number(option.value));
+  controls.capacity.value = capacities.find(n => n >= total(initial)) || 48;
+  for (const key of ["layout","spacing_mm","clearance_mm"]) controls.namedItem(key).value = initial[key];
+  let previousCapacity;
   function settings() {
-    return { layout: layout.value, count: layout.value === "radial" ? Number(controls.capacity.value) : controls.count.valueAsNumber, stacks: controls.stacks.disabled ? saved.stacks : controls.stacks.valueAsNumber,
-      spacing_mm: controls.spacing_mm.disabled ? Math.max(2, saved.spacing_mm) : controls.spacing_mm.valueAsNumber, clearance_mm: controls.clearance_mm.valueAsNumber };
+    const data = {layout: layout.value, capacity: Number(controls.capacity.value),
+      spacing_mm: controls.spacing_mm.disabled ? Math.max(2, saved.spacing_mm) : controls.spacing_mm.valueAsNumber,
+      clearance_mm: controls.clearance_mm.valueAsNumber};
+    if (layout.value === "stacked") data.stacks = Number(controls.stacks.value);
+    return data;
   }
   function payload() { return {stand: settings(), house_version: house.version}; }
   function buttons() {
     const values = settings();
-    save.disabled = busy || !ready || Object.keys(values).every(k => values[k] === saved[k]);
+    const baseline = {...saved, capacity: total(saved)};
+    const legacy = q("#stand-legacy", form);
+    legacy.hidden = capacities.includes(baseline.capacity);
+    if (!legacy.hidden) legacy.textContent = `Your saved stand holds ${baseline.capacity} swatches. Saving adopts the selected preset.`;
+    save.disabled = busy || !ready || Object.keys(values).every(k => values[k] === baseline[k]);
     file.disabled = busy || !ready;
     if (slicer) slicer.disabled = busy || !ready;
   }
@@ -65,19 +71,20 @@ export function openStandMaker(state, download) {
       controls.spacing_mm.value = gaps[layout.value] ?? gaps.strip;
       previousLayout = layout.value;
     }
-    q("[data-control=capacity]",form).hidden = !radial;
-    q("[data-control=count]",form).hidden = radial;
-    controls.count.disabled = radial;
-    controls.capacity.disabled = !radial;
+    const capacity = Number(controls.capacity.value);
+    if (capacity !== previousCapacity) {
+      const wells = [1, 2, 3, 4].filter(k => capacity % k === 0);
+      controls.stacks.replaceChildren(...wells.map(k => new Option(String(k), String(k))));
+      controls.stacks.value = previousCapacity === undefined && initial.layout === "stacked"
+        && total(initial) === capacity ? initial.stacks : Math.max(1, capacity / 12);
+      previousCapacity = capacity;
+    }
     controls.spacing_mm.min = radial ? "1.2" : "2";
-    q("[data-preview=fill]",form).hidden = !radial;
-    q("[data-preview=samples]",form).hidden = radial;
     clearTimeout(timer);
     q("[data-control=stacks]",form).hidden = !stacked;
     q("[data-control=spacing]",form).hidden = stacked;
     controls.stacks.disabled = !stacked;
     controls.spacing_mm.disabled = stacked;
-    q("#stand-count-label",form).textContent = stacked ? "Swatches per stack" : "Slots";
     ready = false;
     buttons();
     error.textContent = "";
@@ -87,8 +94,9 @@ export function openStandMaker(state, download) {
       return;
     }
     measure.textContent = "Updating preview…";
-    const fill = radial ? controls.fill.value : (controls.samples.checked ? "full" : "empty");
-    const layoutName = layout.selectedOptions[0].textContent;
+    const fill = controls.fill.value;
+    const layoutName = layout.selectedOptions[0]?.textContent;
+    if (!layoutName) return;
     const request = {...payload(), fill, filament_ids: fill === "empty" ? [] : samples.map(s => s.id)};
     timer = setTimeout(async () => {
       try {
@@ -102,11 +110,11 @@ export function openStandMaker(state, download) {
         stop?.();
         lastLayout = request.stand.layout;
         stage.innerHTML = canvasFor(0, "#494949", layoutName + " stand for " + shape.name);
-        stop = mountModels(stage, "swatches", [], {pose:poses[lastLayout] || [-0.56, radial ? 1.32 : 0.58, 0], palette, loadMesh:() => mesh});
-        const count = request.stand.count * (stacked ? request.stand.stacks : 1);
+        stop = mountModels(stage, "swatches", [], {pose:poses[lastLayout] || [-0.56, radial ? 1.32 : stacked ? 0.75 : 0.58, 0], palette, loadMesh:() => mesh});
+        const count = request.stand.capacity;
         const filled = fill === "empty" ? 0 : fill === "half" ? Math.ceil(count / 2) : count;
-        const occupancy = radial ? `${filled} of ${count} ${count === 1 ? "slot" : "slots"} filled`
-          : count + (count === 1 ? " swatch" : " swatches");
+        const occupancy = stacked ? `${filled} of ${count} swatches · ${request.stand.stacks} ${request.stand.stacks === 1 ? "stack" : "stacks"} of ${count / request.stand.stacks}`
+          : `${filled} of ${count} slots filled`;
         const size = radial ? `Ø ${dimensions[0]} × ${dimensions[2]} mm` : dimensions.join(" × ") + " mm";
         measure.textContent = size + " · " + occupancy;
         ready = true;

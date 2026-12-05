@@ -358,31 +358,33 @@ test("stand maker previews, exports and saves fitted stands on a narrow screen",
     const open = page.getByRole("button", { name: "Stand maker" });
     await open.click();
     const layout = page.getByRole("combobox", { name: "Layout" });
-    await layout.selectOption("radial");
-    const fill = page.getByRole("combobox", { name: "Preview fill" });
+    const fill = page.getByLabel("Preview fill", {exact:true});
     const capacity = page.getByLabel("Capacity", {exact:true});
-    assert.deepEqual(await capacity.locator("option").allTextContents(), ["6 slots", "12 slots", "24 slots", "48 slots"]);
-    for (const slots of [6, 12, 24, 48]) {
-      await capacity.selectOption(String(slots));
-      await page.getByText(`${slots} of ${slots} slots filled`, {exact:false}).waitFor();
-      await fill.selectOption("half");
-      await page.getByText(`${slots / 2} of ${slots} slots filled`, {exact:false}).waitFor();
-      await fill.selectOption("empty");
-      await page.getByText(`0 of ${slots} slots filled`, {exact:false}).waitFor();
-      await fill.selectOption("full");
+    const measure = page.locator(".stand-measure");
+    const sizes = [6, 12, 24, 48];
+    for (const type of ["strip", "radial", "stacked"]) {
+      await layout.selectOption(type);
+      assert.deepEqual(await capacity.locator("option").allTextContents(), sizes.map(n => n + " swatches"));
+      for (const n of sizes) {
+        await capacity.selectOption(String(n));
+        const noun = type === "stacked" ? "swatches" : "slots filled";
+        for (const [mode, occupied] of [["half", n / 2], ["empty", 0], ["full", n]]) {
+          await fill.selectOption(mode);
+          await measure.filter({hasText: `${occupied} of ${n} ${noun}`}).waitFor();
+        }
+        if (type === "stacked") {
+          assert.equal(await page.getByLabel("Stacks", {exact:true}).inputValue(), String(Math.max(1, n / 12)));
+        }
+      }
     }
-    await capacity.selectOption("12");
-    await page.getByText(/12 of 12 slots filled/).waitFor();
+    await capacity.selectOption("24");
+    await page.getByLabel("Stacks", {exact:true}).selectOption("3");
+    await measure.filter({hasText: "24 of 24 swatches · 3 stacks of 8"}).waitFor();
     const [file] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("dialog").getByRole("button", {name:"Download STL", exact:true}).click(),
     ]);
-    assert.equal(file.suggestedFilename(), "radial-12-stand.stl");
-    await layout.selectOption("stacked");
-    await page.getByLabel("Swatches per stack").fill("5");
-    await page.getByLabel("Stacks", {exact:true}).fill("3");
-    await page.getByLabel("Show swatches").check();
-    await page.getByText(/mm · 15 swatches/).waitFor();
+    assert.equal(file.suggestedFilename(), "stacked-3x8-stand.stl");
     assert.equal(await page.getByLabel("Slot spacing (mm)").isVisible(), false);
     assert.ok(await page.locator("#stand-maker").evaluate(f => f.scrollWidth <= f.clientWidth + 1));
     await page.getByRole("button", {name:"Save settings"}).click();
@@ -390,6 +392,7 @@ test("stand maker previews, exports and saves fitted stands on a narrow screen",
     await page.reload();
     await open.click();
     assert.equal(await layout.inputValue(), "stacked");
-    await page.getByText(/mm · 15 swatches/).waitFor();
+    assert.equal(await capacity.inputValue(), "24");
+    await measure.filter({hasText: "24 of 24 swatches · 3 stacks of 8"}).waitFor();
   })
 );

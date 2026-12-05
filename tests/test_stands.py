@@ -201,6 +201,58 @@ class StandsTest(unittest.TestCase):
         for smaller, larger in zip(diameters, diameters[1:]):
             self.assertLess(smaller, larger * 0.85)
 
+    def test_standard_capacities_fit_and_fill_the_strip_and_stack(self):
+        from unittest.mock import patch
+        from labstudio.stands import placed_sample
+
+        for layout in ("strip", "stacked"):
+            scales = set()
+            for n in (6, 12, 24, 48):
+                with self.subTest(layout=layout, capacity=n):
+                    data = {
+                        "style": self.custom, "stand": {"layout": layout, "capacity": n},
+                        "fields": [], "filament_ids": [0],
+                    }
+                    config = StandSettings.parse(data["stand"])
+                    model = stand_model(data, self.store)
+                    solid = oriented_solid(model.mesh, False)
+                    self.assertEqual(len(solid.decompose()), 1)
+                    self.assertLessEqual(max(model.size[:2]), 240)
+                    walls = solid.slice(FLOOR + 1)
+                    if layout == "strip":
+                        holes = (solid.slice(1) - walls).decompose()
+                        slots = [p for p in holes if p.area() > 0.001]
+                        self.assertEqual(len(slots), n)
+                        columns = {round(p.bounds()[0], 2) for p in slots}
+                        self.assertEqual(len(columns), 2 if n == 48 else 1)
+                    else:
+                        self.assertEqual((config.stacks, config.count), (max(1, n // 12), min(12, n)))
+                        self.assertEqual(len(walls.decompose()), config.stacks)
+                        chip = self.store.custom_swatch(self.custom)
+                        self.assertAlmostEqual(model.size[2], FLOOR + config.count * chip["thickness"] - 1)
+                    for fill, occupied in [("empty", 0), ("half", n // 2), ("full", n)]:
+                        with patch("labstudio.stands.placed_sample", wraps=placed_sample) as place:
+                            preview = stand_model({**data, "fill": fill}, self.store, True)
+                        positions = [call.args[1] for call in place.call_args_list]
+                        self.assertEqual(len(set(positions)), occupied)
+                        self.assertEqual(len(positions), occupied)
+                        self.assertEqual(preview.size, model.size)
+                        scales.add(preview.preview_radius)
+                        if layout == "stacked" and positions:
+                            for well in {(p.x, p.y) for p in positions}:
+                                heights = [p.z for p in positions if (p.x, p.y) == well]
+                                self.assertEqual(heights, [FLOOR + i * chip["thickness"] for i in range(len(heights))])
+            self.assertEqual(len(scales), 1)
+
+    def test_capacity_is_the_total_across_equal_stacks(self):
+        self.assertEqual(StandSettings.parse({"layout": "stacked", "capacity": 24, "stacks": 3}).count, 8)
+        for layout in ("strip", "radial", "stacked"):
+            with self.assertRaisesRegex(ValueError, "6, 12, 24 or 48"):
+                StandSettings.parse({"layout": layout, "capacity": 10})
+        for stacks in (0, 4, 6, True):
+            with self.assertRaisesRegex(ValueError, "equal stacks"):
+                StandSettings.parse({"layout": "stacked", "capacity": 6, "stacks": stacks})
+
     def test_older_radial_capacities_keep_room_for_their_swatches(self):
         from contextlib import closing
 

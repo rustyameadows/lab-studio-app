@@ -2,7 +2,7 @@
 
 import functools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from .custom_swatches import is_custom
@@ -15,7 +15,7 @@ FLOOR = 2.4
 WALL = 2.4
 RADIAL_LEAN = math.radians(35)
 RADIAL_SPACING = 1.2
-RADIAL_SIZES = (6, 12, 24, 48)
+STAND_CAPACITIES = (6, 12, 24, 48)
 
 
 class StandModel(NamedTuple):
@@ -28,18 +28,30 @@ class StandModel(NamedTuple):
 @dataclass(frozen=True)
 class StandSettings:
     layout: str = "strip"
-    count: int = 8
+    count: int = 12
     stacks: int = 1
     spacing_mm: float = 4
     clearance_mm: float = 0.6
 
     @classmethod
     def parse(cls, values):
-        if (
-            not isinstance(values, dict)
-            or values.keys() - cls.__dataclass_fields__.keys()
+        if not isinstance(values, dict) or values.keys() - (
+            cls.__dataclass_fields__.keys() | {"capacity"}
         ):
             raise ValueError("Choose valid stand settings.")
+        if "capacity" in values:
+            values = dict(values)
+            capacity = values.pop("capacity")
+            if type(capacity) is not int or capacity not in STAND_CAPACITIES:
+                raise ValueError("Choose a stand for 6, 12, 24 or 48 swatches.")
+            stacked = values.get("layout") == "stacked"
+            stacks = values.get("stacks", max(1, capacity // 12)) if stacked else 1
+            if type(stacks) is not int or not 1 <= stacks <= 4 or capacity % stacks:
+                raise ValueError("Choose one to four equal stacks for this capacity.")
+            per_group = capacity // stacks
+            if "count" in values and values["count"] != per_group:
+                raise ValueError("The swatch count and capacity disagree.")
+            values.update(count=per_group, stacks=stacks)
         if values.get("layout") == "radial":
             values = {"count": 24, "spacing_mm": RADIAL_SPACING, **values}
         s = cls(**values)
@@ -51,7 +63,7 @@ class StandSettings:
         ):
             if type(value) is not int or not lo <= value <= hi:
                 raise ValueError(f"{name} must be a whole number from {lo} to {hi}.")
-        if s.layout == "radial" and s.count not in RADIAL_SIZES:
+        if s.layout == "radial" and s.count not in STAND_CAPACITIES:
             raise ValueError("Choose a radial stand with 6, 12, 24 or 48 slots.")
         for name, value, lo, hi in (
             (
@@ -88,12 +100,38 @@ def union(shapes):
     return m.CrossSection.batch_boolean(shapes, m.OpType.Add)
 
 
-def strip(width, slot, grip, s):
+def strip_dimensions(width, slot, s):
+    opening = width + s.clearance_mm
     pitch = slot + s.spacing_mm
-    length = s.count * pitch - s.spacing_mm + 2 * WALL
-    floor = box(width + s.clearance_mm + 2 * WALL, length, 1.5)
-    seats = [Seat(0, (i - (s.count - 1) / 2) * pitch, FLOOR) for i in range(s.count)]
+    # Keep short strips linear. Fold long strips into parallel banks with a
+    # shared divider, leaving placement margin on a 256 mm build plate.
+    choices = []
+    for banks in range(1, s.count + 1):
+        if s.count % banks:
+            continue
+        across = banks * (opening + WALL) + WALL
+        along = (s.count // banks) * pitch - s.spacing_mm + 2 * WALL
+        choices.append((max(across, along), banks, across, along))
+        if max(across, along) <= 240:
+            return banks, across, along
+    _, banks, across, along = min(choices)
+    return banks, across, along
+
+
+def strip(width, slot, grip, s):
+    banks, across, along = strip_dimensions(width, slot, s)
+    per_bank = s.count // banks
     pocket = box(width + s.clearance_mm, slot)
+    seats = [
+        Seat(
+            (bank - (banks - 1) / 2) * (width + s.clearance_mm + WALL),
+            (i - (per_bank - 1) / 2) * (slot + s.spacing_mm),
+            FLOOR,
+        )
+        for bank in range(banks)
+        for i in range(per_bank)
+    ]
+    floor = box(across, along, 1.5)
     openings = union([pocket.translate((seat.x, seat.y)) for seat in seats])
     return floor, floor - openings, grip, seats
 
@@ -219,16 +257,16 @@ def facet_type():
     )
 
 
-def radial_sample(blob, seats):
-    """Reduce subpixel detail on dense rings while retaining every occupied seat."""
+def preview_sample(blob, seats):
+    """Reduce subpixel detail in large kits while retaining every occupied seat."""
     _, np = kernel()
     facets = np.frombuffer(blob, dtype=facet_type(), offset=84)
     target = max(1, 120_000 // seats)
     if len(facets) <= target:
         return blob
 
-    # Cluster vertices in print coordinates before placing copies around the
-    # ring. Keep more resolution through the thickness for lettering and lips.
+    # Cluster vertices in print coordinates before placing copies in the
+    # stand. Keep more resolution through the thickness for lettering and lips.
     points, inverse = np.unique(
         facets["vertices"].reshape(-1, 3), axis=0, return_inverse=True
     )
@@ -321,8 +359,27 @@ def stand_model(data, store, preview=False):
         if s.layout == "stacked":
             mesh = custom["mesh"] if custom else swatch_stl(style, "", False)
             floor, walls, height, seats = stacked(mesh, width, depth, thickness, s)
+            # Size the common view to the four-well holder. Explicit tall
+            # single stacks also need space above the floor.
+            margin = s.clearance_mm + 2 * WALL
+            preview_radius = (
+                math.hypot(
+                    2 * (width + margin) + 3,
+                    2 * (depth + margin) + 3,
+                    FLOOR + max(12, s.count) * thickness,
+                )
+                / 2
+            )
         else:
             floor, walls, height, seats = strip(width, slot, grip, s)
+            # The longest dimension can occur at 24, before the 48-slot fold.
+            footprints = (
+                strip_dimensions(width, slot, replace(s, count=n))
+                for n in (*STAND_CAPACITIES, s.count)
+            )
+            preview_radius = max(
+                math.hypot(w, d, FLOOR + depth) / 2 for _, w, d in footprints
+            )
         solid = floor.simplify(0.005).extrude(FLOOR) + walls.simplify(0.005).extrude(
             height
         ).translate((0, 0, FLOOR))
@@ -361,21 +418,21 @@ def stand_model(data, store, preview=False):
             samples.append(
                 design.preview(2 + i, 8 if data["text_filament"] != "same" else 0)
             )
-        if s.layout == "radial":
-            visible = seats[::2] if fill == "half" else seats
-            samples = [radial_sample(blob, len(visible)) for blob in samples]
-        elif s.layout == "stacked":
-            limit = max(1, 6_000_000 // max(map(len, samples)))
-            levels = min(s.count, max(1, limit // s.stacks))
-            visible = [
-                seats[k * s.count + j] for k in range(s.stacks) for j in range(levels)
+        if s.layout == "stacked":
+            # Half-full wells must fill upwards from their floor, even when
+            # each well holds an odd number of chips.
+            occupied = [
+                index
+                for index in range(len(seats))
+                if fill == "full"
+                or index % s.count < (s.count + 1 - (index // s.count) % 2) // 2
             ]
         else:
-            limit = max(1, 6_000_000 // max(map(len, samples)))
-            n = min(s.count, limit)
-            visible = [seats[j * s.count // n] for j in range(n)]
-        for j, seat in enumerate(visible):
-            i = j % len(samples)
+            occupied = range(0, len(seats), 2 if fill == "half" else 1)
+        samples = [preview_sample(blob, max(1, len(occupied))) for blob in samples]
+        for j, index in enumerate(occupied):
+            seat = seats[index]
+            i = (j + (index // s.count if s.layout == "stacked" else 0)) % len(samples)
             parts.append(
                 placed_sample(
                     samples[i], seat, width, depth, thickness, s.layout == "stacked"
