@@ -22,6 +22,7 @@ mcp = FastMCP(
         "For a print request, call get_print_context with the requested color or material. "
         "Use owned filament and recorded loads and preferences. Catalog settings are manufacturer guidance. "
         "Use effective slots in get_print_context for loaded material. Unresolved AMS observations need confirmation. Rear slots are manually assigned. A load changes the studio record only. "
+        "For a physical finish, find_surface_profiles and reuse the saved revision. Use prepared tile codes to look up actual print results. "
         "When designing something with hardware, call find_parts before choosing fasteners or dimensions. "
         "Use min_quantity for a known required count. An uncounted part has unknown availability. "
         "For kit photos, search the kit first and record one part per distinct variant. Preserve labeled sizes and units. "
@@ -784,6 +785,80 @@ def export_printer_model(printer_id: Id) -> dict[str, Any]:
         path.unlink(missing_ok=True)
         raise
     return {"path": str(path), "filename": name, "content_type": "model/gltf-binary"}
+
+
+@mcp.tool(annotations=READ)
+def find_surface_profiles(query: str = "") -> list[dict]:
+    """Find saved FDM surface recipes and their latest revisions. Physical settings use millimeters and degrees."""
+    rows = request("surfaces/profiles")
+    return [r for r in rows if query.casefold() in " ".join(str(r[k]) for k in ("name","kind","description","notes")).casefold()]
+
+
+@mcp.tool(annotations=READ)
+def get_surface_profile(profile_id: Id, revision: Id | None = None) -> dict:
+    """Read a pinned revision or the latest one, including recommended nozzle, layer and backing thickness."""
+    return request(f"surfaces/profiles/{profile_id}", **({"revision":revision} if revision else {}))
+
+
+@mcp.tool(annotations=EDIT)
+def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ribs","knurl"],
+                         height: float, pitch: float, angle: float = 0, seed: int = 17,
+                         description: str = "", notes: str = "", nozzle: float = .4,
+                         layer: float = .16, wall: float = 1.2,
+                         profile_id: Id | None = None, revision: Id | None = None) -> dict:
+    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is repeat spacing in mm."""
+    data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,
+                description=description,notes=notes,nozzle=nozzle,layer=layer,wall=wall,revision=revision)
+    return request("surfaces/profiles" + (f"/{profile_id}" if profile_id else ""), "PUT" if profile_id else "POST", data)
+
+
+@mcp.tool(annotations=CREATE)
+def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
+                          mode: Literal["single","relief","filaments"]="single") -> dict:
+    """Prepare a labeled 3MF in mm. Use one owned filament for a tile or three relief levels, or choose up to three distinct filaments for a material comparison. No print is started."""
+    data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode)
+    tiles = request("surfaces/plan","POST",data)
+    return dict(download("surfaces/plate","POST",data,"surface-plate.3mf"),tiles=tiles)
+
+
+@mcp.tool(annotations=READ)
+def get_surface_samples(profile_id: Id) -> list[dict]:
+    """Read prepared tile codes, historical settings and filament snapshots, and actual printed observations."""
+    return request(f"surfaces/profiles/{profile_id}/samples")
+
+
+@mcp.tool(annotations=CREATE)
+def record_surface_result(tile_code: str, notes: str = "", favorite: bool = False, photo_path: str | None = None) -> dict:
+    """Attach an actual print observation or JPEG photo to the code engraved on a prepared tile."""
+    data = dict(notes=notes, favorite=favorite)
+    if photo_path:
+        with Path(photo_path).expanduser().open("rb") as source:
+            image = source.read(900001)
+        if len(image) > 900000:
+            raise ValueError("Choose a JPEG smaller than 900 KB.")
+        data["photo"] = "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")
+    return request(f"surfaces/tiles/{tile_code}/results","POST",data)
+
+
+@mcp.tool(annotations=READ)
+def get_surface_result_photo(result_id: Id) -> Image:
+    """View the physical print photograph associated with a surface result."""
+    with response(f"surfaces/results/{result_id}/photo") as result:
+        return Image(data=result.read(), format="jpeg")
+
+
+@mcp.tool(annotations=CREATE)
+def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
+                          face: Literal["top","bottom","front","back","left","right"],
+                          width: float, height: float, offset_u: float = 0, offset_v: float = 0) -> dict:
+    """Produce a new STL with a physical relief fused to an exterior axis-aligned planar face. Use a closed STL in mm up to 2 MiB. Width, height (2–80 mm), right and up offsets are measured looking at the face, relative to its bounding-box center. Front looks toward +Y, top looks toward -Z with +Y up. The patch must be fully backed. Preserves the original part coordinates."""
+    with Path(stl_path).expanduser().open("rb") as source:
+        mesh = source.read(MAX_FILE+1)
+    if len(mesh)>MAX_FILE:
+        raise ValueError("Choose an STL up to 2 MiB.")
+    data = dict(stl_base64=base64.b64encode(mesh).decode("ascii"), id=profile_id,revision=revision,
+                face=face,width=width,height=height,offset_u=offset_u,offset_v=offset_v)
+    return download("surfaces/apply","POST",data,"surfaced-part.stl")
 
 
 if __name__ == "__main__":

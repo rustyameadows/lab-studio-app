@@ -13,6 +13,7 @@ import { deviceList, inspectPrinter } from "./devices.js";
 import { bindFilamentLoad, bindLibraryLoadMenu, closeLoadMenu } from "./filament-load.js";
 import { editRecord } from "./forms.js";
 import { showFilament } from "./filament-detail.js";
+import { showSurfaces } from "./surface-profiles.js";
 import { showBench } from "./bench.js";
 
 import {
@@ -168,6 +169,7 @@ function render() {
     history.replaceState(null, "", "#library/catalog");
     view = "library/catalog";
   }
+  const surfacePage = /^bench\/surfaces(?:\/([1-9]\d*))?$/.exec(view);
   const catalogPage = view === "library/catalog";
   const printerLink = /^devices\/([1-9]\d*)$/.exec(view);
   if (printerLink) {
@@ -176,16 +178,17 @@ function render() {
   }
   const oldDetail = /^library\/filament\/([1-9]\d*)$/.exec(view);
   if (oldDetail) history.replaceState(null, "", "#library");
-  if (!catalogPage && !Object.hasOwn(views, view)) view = "library";
+  if (!surfacePage && !catalogPage && !Object.hasOwn(views, view)) view = "library";
   q("#dialog").close();
   document.title =
-    (catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
+    (surfacePage ? "Surface profiles" : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
   document.querySelectorAll("nav a").forEach((a) => {
-    if (a.dataset.view === (catalogPage ? "library" : view))
+    if (a.dataset.view === (surfacePage ? "bench" : catalogPage ? "library" : view))
       a.setAttribute("aria-current", catalogPage ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
-  if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
+  if (surfacePage) showSurfaces(state, Number(surfacePage[1]) || null);
+  else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "parts") showParts(state, openEditor, openLatest);
   else if (view === "palettes")
