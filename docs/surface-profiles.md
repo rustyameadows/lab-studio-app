@@ -1,6 +1,6 @@
 # Surface profiles
 
-Open **Surface library**. Select a finish to rotate its tile or edit the recipe. Each save that changes the recipe creates a revision. Markings on previously prepared tiles continue to resolve to the original settings and filament.
+Open **Surface library**. Select a finish to rotate its tile or edit the recipe. In the editor, drag a slider or type a measurement to change the 3D tile. Drag the model to orbit, scroll or pinch to zoom, or select a top or front view. Hover or drag along the center section to measure local relief on the model. With the section focused, the arrow keys step by 0.5 mm. Each save that changes the recipe creates a revision. Markings on previously prepared tiles continue to resolve to the original settings and filament.
 
 ## Printing a test
 

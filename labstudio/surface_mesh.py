@@ -14,6 +14,12 @@ BASE = 2.4
 SIZE = 42
 
 
+@lru_cache(maxsize=4)
+def stipple_noise(seed):
+    _, np = kernel()
+    return np.random.default_rng(seed).random((127, 127, 3))
+
+
 def relief(x, y, spec):
     _, np = kernel()
     a = math.radians(spec["angle"])
@@ -30,9 +36,8 @@ def relief(x, y, spec):
         distance = (u - np.round(u)) ** 2 + (v - np.round(v)) ** 2
         return np.maximum(0, 1 - distance / 0.22) ** 1.6
     # One repeatable, jittered seed per cell. Neighbouring cells contribute across seams.
-    rng = np.random.default_rng(spec["seed"])
     # Stable texture origin even when the patch dimensions change.
-    noise = rng.random((127, 127, 3))
+    noise = stipple_noise(spec["seed"])
     ix, iy = np.floor(u).astype(int), np.floor(v).astype(int)
     result = np.zeros_like(u)
     for dx in (-1, 0, 1):

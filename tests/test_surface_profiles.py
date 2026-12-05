@@ -1,5 +1,8 @@
+import base64
 import io
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -55,6 +58,64 @@ class SurfaceProfiles(unittest.TestCase):
             )
             self.assertEqual(len({t["height"] for t in compared}), 3)
             self.assertIn(h, [t["height"] for t in compared])
+
+    @unittest.skipUnless(
+        shutil.which("node"), "Node is required for editor field parity"
+    )
+    def test_live_editor_samples_printable_relief(self):
+        _, np = kernel()
+        points = [
+            (0, 8),
+            (4, 5.9),
+            (0.35, 8),
+            (6.7, 6.5),
+            (41.8, 20.2),
+            (11.1, 13.9),
+            (28.6, 31.02),
+            (21, 21),
+            (32, 41.6),
+        ]
+        recipes = [
+            dict(kind=k, pitch=2.65, angle=a, seed=893)
+            for k in lib.TYPES
+            for a in (-112, 0, 45)
+        ]
+        table = geo.stipple_noise(893).astype("<f4").tobytes()
+        payload = {
+            "points": points,
+            "recipes": recipes,
+            "noise": base64.b64encode(table).decode(),
+        }
+        script = """
+            import {readFileSync} from 'node:fs';
+            import {surfaceField} from './labstudio/static/surface-field.js';
+            const {points,recipes,noise}=JSON.parse(readFileSync(0,'utf8'));
+            const b=Buffer.from(noise,'base64');
+            const table=new Float32Array(b.buffer,b.byteOffset,b.length/4);
+            console.log(JSON.stringify(recipes.map(p=>{
+              const field=surfaceField(p,table);
+              return points.map(([x,y])=>field(x,y));
+            })));
+        """
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            cwd=Path(__file__).resolve().parents[1],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        x, y = np.array(points).T.reshape(2, 1, -1)
+        rim = np.clip(np.minimum.reduce((x, 42 - x, y - 6, 42 - y)) / 0.85, 0, 1)
+        for recipe, values in zip(recipes, json.loads(result.stdout), strict=True):
+            expected = (
+                np.zeros_like(x)
+                if recipe["kind"] == "smooth"
+                else geo.relief(x, y, recipe) * rim
+            )
+            np.testing.assert_allclose(
+                values, expected.ravel(), atol=2e-6, err_msg=str(recipe)
+            )
 
     def test_tile_engineering(self):
         m, _ = kernel()

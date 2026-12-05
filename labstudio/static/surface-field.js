@@ -1,0 +1,142 @@
+// Sampling coordinates and units match surface_mesh.relief on the print host.
+export const TILE = 42;
+export const BASE = 2.4;
+const TAU = 2 * Math.PI;
+
+function stipple(u, v, noise) {
+  const ix = Math.floor(u),
+    iy = Math.floor(v);
+  let peak = 0;
+  for (let i = ix - 1; i <= ix + 1; i++) {
+    for (let j = iy - 1; j <= iy + 1; j++) {
+      const k =
+        ((((i % 127) + 127) % 127) * 127 + (((j % 127) + 127) % 127)) * 3;
+      const dx = u - i - 0.15 - 0.7 * noise[k];
+      const dy = v - j - 0.15 - 0.7 * noise[k + 1];
+      const cap = 1 - (dx * dx + dy * dy) / 0.5;
+      if (cap > 0)
+        peak = Math.max(peak, cap ** 1.6 * (0.5 + 0.5 * noise[k + 2]));
+    }
+  }
+  return peak;
+}
+
+export function surfaceField(recipe, noise) {
+  const a = (recipe.angle * Math.PI) / 180;
+  const c = Math.cos(a) / recipe.pitch,
+    s = Math.sin(a) / recipe.pitch;
+  return (x, y) => {
+    const rim = Math.min(
+      1,
+      x / 0.85,
+      (TILE - x) / 0.85,
+      (y - 6) / 0.85,
+      (TILE - y) / 0.85,
+    );
+    if (rim <= 0 || recipe.kind === "smooth") return 0;
+    let u = x * c + y * s;
+    const v = -x * s + y * c;
+    if (recipe.kind === "ribs")
+      return rim * (0.5 + 0.5 * Math.cos(TAU * u)) ** 1.4;
+    if (recipe.kind === "knurl")
+      return (
+        rim *
+        (1 -
+          2 *
+            Math.max(Math.abs(u - Math.round(u)), Math.abs(v - Math.round(v))))
+      );
+    if (recipe.kind === "bumps") {
+      const row = Math.round(v);
+      u += 0.5 * Math.abs(row % 2);
+      return (
+        rim *
+        Math.max(0, 1 - ((u - Math.round(u)) ** 2 + (v - row) ** 2) / 0.22) **
+          1.6
+      );
+    }
+    return rim * stipple(u, v, noise);
+  };
+}
+
+// The ground, rim and section keep their real dimensions as relief changes.
+// Six millimeters of flat material at the front edge fits the swatch stand.
+export function buildField(recipe, noise) {
+  const sample = surfaceField(recipe, noise);
+  const n =
+    recipe.kind === "smooth"
+      ? 7
+      : Math.min(224, Math.max(56, 7 * Math.ceil(TILE / recipe.pitch)));
+  const stride = n + 1,
+    step = TILE / n;
+  const count = stride * stride;
+  const vertices = new Float32Array((count + 20) * 6);
+  const indices = new Uint16Array(n * n * 6 + 30);
+  let index = 0;
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const v = j * stride + i,
+        k = v * 6;
+      vertices[k] = i * step - TILE / 2;
+      vertices[k + 1] = j * step - TILE / 2;
+      vertices[k + 2] = sample(i * step, j * step);
+      vertices[k + 5] = 1;
+      if (i < n && j < n) {
+        indices[index++] = v;
+        indices[index++] = v + 1;
+        indices[index++] = v + stride + 1;
+        indices[index++] = v;
+        indices[index++] = v + stride + 1;
+        indices[index++] = v + stride;
+      }
+    }
+  }
+  for (let j = 0; j <= n; j++)
+    for (let i = 0; i <= n; i++) {
+      const k = (j * stride + i) * 6;
+      const left = i > 0 ? k - 6 : k,
+        right = i < n ? k + 6 : k;
+      const front = j > 0 ? k - 6 * stride : k,
+        back = j < n ? k + 6 * stride : k;
+      vertices[k + 3] =
+        -(vertices[right + 2] - vertices[left + 2]) /
+        ((i > 0 && i < n ? 2 : 1) * step);
+      vertices[k + 4] =
+        -(vertices[back + 2] - vertices[front + 2]) /
+        ((j > 0 && j < n ? 2 : 1) * step);
+    }
+  const edge = TILE / 2;
+  const corners = [
+    [-edge, -edge],
+    [edge, -edge],
+    [edge, edge],
+    [-edge, edge],
+  ];
+  let next = count;
+  function quad(points, normal) {
+    for (const point of points) vertices.set([...point, ...normal], next++ * 6);
+    indices.set(
+      [next - 4, next - 3, next - 2, next - 4, next - 2, next - 1],
+      index,
+    );
+    index += 6;
+  }
+  // For the four sides and base, z stores the actual height, independent of relief.
+  for (let i = 0; i < 4; i++) {
+    const p = corners[i],
+      q = corners[(i + 1) % 4];
+    quad(
+      [
+        [...p, 0],
+        [...q, 0],
+        [...q, BASE],
+        [...p, BASE],
+      ],
+      [(q[1] - p[1]) / TILE, (p[0] - q[0]) / TILE, 0],
+    );
+  }
+  quad(
+    [...corners].reverse().map((p) => [...p, 0]),
+    [0, 0, -1],
+  );
+  return { vertices, indices, count, sample };
+}

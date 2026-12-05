@@ -1,6 +1,7 @@
 import { api, esc, header, modal, notice, q } from "./ui.js";
 import { canvasFor, mountModels, paintedPose } from "./gallery.js";
 import { swatchMesh } from "./models.js";
+import { editProfile, kinds } from "./surface-editor.js";
 import { saveResponse } from "./download.js";
 import { profileChoice, profileRequest } from "./print-profiles.js";
 import { fileImage, photoCanvas } from "./photos.js";
@@ -9,7 +10,6 @@ const root = "surfaces/";
 const json = async (path, method, data) => (await api(root + path, method, data)).json();
 const cache = new Map();
 const neutral = "#9C9B97";
-const kinds = {smooth:"Smooth", bumps:"Rounded bumps", stipple:"Stipple", ribs:"Parallel ribs", knurl:"Diamond knurl"};
 const back = (url, label) => `<a class="surface-back" href="#${url}">← ${label}</a>`;
 const settings = p => p.kind === "smooth" ? "Flat face" : `${p.height} mm relief · ${p.pitch} mm pitch`;
 
@@ -60,7 +60,7 @@ export async function showSurfaces(state, id) {
       panel.querySelectorAll("surface-model").forEach((model,i) => model.show(rows[i]));
       const sampler=q("#finish-sampler",panel);
       if(sampler) sampler.onclick=()=>compareFinishes(rows,state);
-      q("#add-surface",panel).onclick = () => editProfile({...rows.find(p => p.kind === "ribs"), name:"", id:null}, () => showSurfaces(state,id));
+      q("#add-surface",panel).onclick = () => editProfile({...(rows.find(p => p.kind === "ribs") || rows[0]), name:"", notes:"", description:"", id:null}, () => showSurfaces(state,id));
       return;
     }
     const profile = await json("profiles/"+id);
@@ -83,55 +83,6 @@ export async function showSurfaces(state, id) {
 
 function field(label, name, value, options = "") {
   return `<label>${label}<input name="${name}" value="${esc(value)}" ${options}></label>`;
-}
-
-function editProfile(profile, refresh) {
-  const edit = !!profile.id;
-  modal(edit ? "Edit surface profile" : "New surface profile", `<form id="surface-editor">
-    <div class="dialog-body"><div class="surface-editor-model"><surface-model></surface-model></div><div class="surface-fields">
-    ${field("Name","name",profile.name,'maxlength="72" required')}<label>Texture<select name="kind">${Object.entries(kinds).map(([k,v])=>`<option value="${k}" ${k===profile.kind?"selected":""}>${v}</option>`).join("")}</select></label>
-    ${field("Relief (mm)","height",profile.height || .6,'type="number" min=".12" max="1.8" step=".001" required')}
-    ${field("Pitch (mm)","pitch",profile.pitch,'type="number" min="1.2" max="10" step=".001" required')}
-    ${field("Orientation (°)","angle",profile.angle,'type="number" min="-180" max="180" step=".1" required')}
-    ${field("Pattern seed","seed",profile.seed,'type="number" min="0" max="65535" step="1" required')}
-    <label class="surface-wide">Description<input name="description" maxlength="800" value="${esc(profile.description)}"></label>
-    ${field("Nozzle (mm)","nozzle",profile.nozzle,'type="number" min=".2" max="1.2" step=".01" required')}
-    ${field("Layer (mm)","layer",profile.layer,'type="number" min=".05" max=".6" step=".01" required')}
-    ${field("Minimum wall (mm)","wall",profile.wall,'type="number" min=".4" max="6" step=".01" required')}
-    <label class="surface-wide">Notes<textarea name="notes" maxlength="1600">${esc(profile.notes)}</textarea></label></div><p role="alert"></p></div>
-    <div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button><button class="primary" type="submit">Save profile</button></div></form>`);
-  const form = q("#surface-editor"), els = form.elements;
-  const draft = () => {
-    const data = {...profile, ...Object.fromEntries(new FormData(form))};
-    for (const k of ["height","pitch","angle","seed","nozzle","layer","wall"]) data[k] = Number(data[k]);
-    if (data.kind === "smooth") data.height = 0;
-    return data;
-  };
-  let timer;
-  function preview() {
-    for (const k of ["height","pitch","angle","seed"]) {
-      const hidden = els.kind.value === "smooth" || (k === "seed" && els.kind.value !== "stipple");
-      els[k].parentElement.hidden = hidden;
-      els[k].disabled = hidden;
-    }
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (!form.isConnected || ["height","pitch","angle","seed"].some(k=>!els[k].validity.valid)) return;
-      q("surface-model",form).show({...draft(), name:els.name.value || "Surface"}, neutral, true);
-    },140);
-  }
-  form.oninput = preview;
-  preview();
-  q(".cancel",form).onclick = () => q("#dialog").close();
-  form.onsubmit = async event => {
-    event.preventDefault(); const button = q('[type="submit"]',form); button.disabled=true;
-    try {
-      const saved = await json("profiles"+(edit ? "/"+profile.id : ""),edit?"PUT":"POST",draft());
-      q("#dialog").close();
-      if (edit) refresh(); else location.hash = "bench/surfaces/"+saved.id;
-    } catch (error) { q('[role="alert"]',form).textContent=error.message; }
-    finally { button.disabled=false; }
-  };
 }
 
 async function testPlate(panel, p, state, history) {

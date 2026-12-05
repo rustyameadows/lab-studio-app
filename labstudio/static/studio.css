@@ -2053,7 +2053,6 @@ palette-swatch canvas:active { cursor: grabbing; }
 
 .surface-back { display:inline-block; margin-bottom:14px; font-size:.9rem; color:inherit; text-decoration:none }
 .surface-back:hover,.surface-card:hover h2 { text-decoration:underline }
-.surface-link { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; color:inherit }
 .surface-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:34px 26px }
 .surface-card { color:inherit; text-decoration:none; display:block; min-width:0 }
 .surface-card h2 { font-size:1.25rem; margin:12px 0 4px }
@@ -2078,7 +2077,6 @@ surface-model canvas { width:100%; height:100%; display:block; touch-action:pan-
 .surface-variants surface-model { height:155px }
 .surface-variants figcaption,.surface-history article>div:first-child { display:grid; gap:4px }
 .surface-export { align-items:center; justify-content:space-between; margin-top:16px }
-.surface-editor-model { height:clamp(130px,22vh,220px); margin-bottom:12px }
 .surface-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 .surface-fields label[hidden] { display:none }
 .surface-fields input,.surface-fields textarea,.surface-fields select { min-width:0; width:100% }

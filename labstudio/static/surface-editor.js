@@ -1,0 +1,213 @@
+import { api, esc, modal, q } from "./ui.js";
+import { mountSurfaceViewport } from "./surface-viewport.js";
+
+export const kinds = {
+  smooth: "Smooth",
+  bumps: "Rounded bumps",
+  stipple: "Stipple",
+  ribs: "Parallel ribs",
+  knurl: "Diamond knurl",
+};
+
+const parameters = [
+  {
+    key: "height",
+    label: "Relief",
+    unit: "mm",
+    min: 0.12,
+    max: 1.8,
+    step: 0.01,
+  },
+  { key: "pitch", label: "Pitch", unit: "mm", min: 1.2, max: 10, step: 0.05 },
+  {
+    key: "angle",
+    label: "Orientation",
+    unit: "°",
+    min: -180,
+    max: 180,
+    step: 1,
+  },
+];
+
+function parameter({ key, label, unit, min, max, step }, value) {
+  return `<div class="cad-parameter" data-parameter="${key}">
+    <div class="cad-param-head"><label for="cad-${key}">${label}</label>
+      <span class="cad-readout"><input id="cad-${key}" name="${key}" type="number"
+        aria-label="${label} (${unit})" min="${min}" max="${max}" step=".001" required value="${value}"><span>${unit}</span></span></div>
+    <input type="range" aria-label="${label} slider" data-range="${key}" min="${min}" max="${max}" step="${step}" value="${value}">
+  </div>`;
+}
+
+function guidanceField(name, label, value, min, max) {
+  return `<label>${label}<span class="cad-readout"><input name="${name}" type="number"
+    min="${min}" max="${max}" step=".001" required value="${value}"><span>mm</span></span></label>`;
+}
+
+const viewport = `<section class="cad-drawing" aria-label="Surface preview">
+  <div class="cad-stage">
+    <canvas aria-hidden="true" class="cad-grid"></canvas>
+    <div class="cad-object" tabindex="0" role="group" aria-label="3D surface. Drag or use the arrow keys to orbit. Scroll, pinch, or use plus and minus to zoom."></div>
+    <canvas class="cad-probe" aria-hidden="true"></canvas>
+    <select class="cad-camera" name="camera" aria-label="Camera view">
+      <option value="iso">Isometric</option><option value="top">Top</option>
+      <option value="front">Front</option><option value="orbit" hidden>Orbit</option>
+    </select>
+    <span class="cad-size"></span><span class="cad-view-status" role="status"></span>
+    <div class="cad-zoom" aria-label="Zoom controls"><button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+    <button type="button" data-fit aria-label="Fit to view" title="Fit to view">100%</button>
+    <button type="button" data-zoom="in" aria-label="Zoom in">+</button></div>
+  </div>
+  <figure class="cad-section"><figcaption><strong>Center section</strong><span class="cad-reading">X · 42 mm</span></figcaption>
+    <div class="cad-trace"><canvas tabindex="0" role="slider" aria-label="Measure center section" aria-valuemin="0" aria-valuemax="42" aria-valuenow="21"></canvas>
+      <span aria-hidden="true">1.8 mm<br>0</span></div></figure>
+</section>`;
+
+export function editProfile(profile, refresh) {
+  const edit = Boolean(profile.id);
+  const initial = { ...profile, height: profile.height || 0.6 };
+  modal(
+    edit ? "Surface editor" : "New surface profile",
+    `<form id="surface-editor">
+    <div class="cad-workspace">${viewport}<section class="cad-inspector" aria-label="Profile parameters">
+      <label class="cad-field">Profile name<input type="text" name="name" maxlength="72" required value="${esc(profile.name)}"></label>
+      <label class="cad-field">Texture<select name="kind" aria-label="Texture">${Object.entries(
+        kinds,
+      )
+        .map(
+          ([k, v]) =>
+            `<option value="${k}" ${k === profile.kind ? "selected" : ""}>${v}</option>`,
+        )
+        .join("")}</select></label>
+      <div class="cad-parameters">${parameters.map((p) => parameter(p, initial[p.key])).join("")}</div>
+      <label class="cad-field" data-seed hidden>Pattern seed<input type="number" name="seed" min="0" max="65535" step="1" required value="${profile.seed}"></label>
+      <details class="cad-details"><summary>Print settings and notes</summary>
+        <div class="cad-guidance">
+          ${guidanceField("nozzle", "Nozzle", profile.nozzle, 0.2, 1.2)}
+          ${guidanceField("layer", "Layer height", profile.layer, 0.05, 0.6)}
+          ${guidanceField("wall", "Minimum wall", profile.wall, 0.4, 6)}
+        </div>
+        <label class="cad-field">Description<textarea name="description" maxlength="800" rows="2">${esc(profile.description)}</textarea></label>
+        <label class="cad-field">Notes<textarea name="notes" maxlength="1600" rows="2">${esc(profile.notes)}</textarea></label>
+      </details>
+    </section></div>
+    <div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button>
+      <p class="error" role="alert"></p><button class="primary" type="submit">Save profile</button></div></form>`,
+  );
+  const form = q("#surface-editor"),
+    dialog = q("#dialog"),
+    fields = form.elements;
+  const scene = mountSurfaceViewport(form);
+  let closed = false;
+  dialog.addEventListener(
+    "close",
+    () => {
+      closed = true;
+      scene.dispose();
+    },
+    { once: true },
+  );
+  function showControls() {
+    const smooth = fields.kind.value === "smooth",
+      random = fields.kind.value === "stipple";
+    q(".cad-parameters", form).hidden = smooth;
+    for (const { key } of parameters) {
+      fields.namedItem(key).disabled = smooth;
+      q(`[data-range="${key}"]`, form).disabled = smooth;
+    }
+    q("[data-seed]", form).hidden = !random;
+    fields.seed.disabled = !random;
+  }
+  function update() {
+    const smooth = fields.kind.value === "smooth";
+    const geometry = { kind: fields.kind.value, seed: initial.seed };
+    for (const { key } of parameters) {
+      const input = fields.namedItem(key);
+      if (!smooth && !input.validity.valid) return;
+      geometry[key] =
+        input.validity.valid && Number.isFinite(input.valueAsNumber)
+          ? input.valueAsNumber
+          : initial[key];
+    }
+    if (smooth) geometry.height = 0;
+    if (geometry.kind === "stipple") {
+      if (!fields.seed.validity.valid) return;
+      geometry.seed = fields.seed.valueAsNumber;
+    }
+    q(".cad-size", form).textContent =
+      `42 × 42 × ${Number((2.4 + geometry.height).toFixed(3))} mm`;
+    scene.setRecipe(geometry);
+  }
+  function syncRange(range, value) {
+    range.value = value;
+    const fraction =
+      (range.valueAsNumber - Number(range.min)) /
+      (Number(range.max) - Number(range.min));
+    range.style.setProperty("--fill", fraction * 100 + "%");
+  }
+  form.addEventListener("input", (event) => {
+    const input = event.target;
+    if (input.dataset.range) {
+      fields.namedItem(input.dataset.range).value = input.value;
+      syncRange(input, input.value);
+    } else if (parameters.some((p) => p.key === input.name)) {
+      if (input.validity.valid)
+        syncRange(q(`[data-range="${input.name}"]`, form), input.value);
+    } else if (input.name === "kind") showControls();
+    else if (input.name !== "seed") return;
+    update();
+  });
+  for (const { key } of parameters)
+    syncRange(q(`[data-range="${key}"]`, form), initial[key]);
+  showControls();
+  update();
+  q(".cancel", form).onclick = () => dialog.close();
+  form.addEventListener(
+    "invalid",
+    (event) => {
+      const details = event.target.closest("details");
+      if (details) details.open = true;
+    },
+    true,
+  );
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const save = q('[type="submit"]', form);
+    if (save.disabled) return;
+    const data = { ...profile, kind: fields.kind.value };
+    for (const key of ["name", "notes", "description"])
+      data[key] = fields.namedItem(key).value;
+    for (const key of [
+      "height",
+      "pitch",
+      "angle",
+      "seed",
+      "nozzle",
+      "layer",
+      "wall",
+    ]) {
+      const v = fields.namedItem(key).valueAsNumber;
+      const el = fields.namedItem(key);
+      const inRange =
+        Number.isFinite(v) && v >= Number(el.min) && v <= Number(el.max);
+      data[key] = inRange ? v : initial[key];
+    }
+    if (data.kind === "smooth") data.height = 0;
+    save.disabled = true;
+    try {
+      const res = await api(
+        "surfaces/profiles" + (edit ? "/" + profile.id : ""),
+        edit ? "PUT" : "POST",
+        data,
+      );
+      const saved = await res.json();
+      if (closed || !dialog.open || !form.isConnected) return;
+      dialog.close();
+      if (edit) refresh();
+      else location.hash = "surfaces/" + saved.id;
+    } catch (error) {
+      q(".error", form).textContent = error.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+}

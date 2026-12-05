@@ -9,6 +9,12 @@ from .custom_swatches import import_stl
 
 def route(handler, parts, method, params):
     store, reply = handler.server.store, handler.reply
+    if parts == ["stipple-noise"] and method == "GET":
+        seed = params.get("seed", [""])[0]
+        if not re.fullmatch(r"[0-9]{1,5}", seed) or int(seed) > 65535:
+            raise ValueError("Choose a pattern seed from 0 to 65535.")
+        table = geometry.stipple_noise(int(seed)).astype("<f4")
+        return reply(200, table.tobytes(), "application/octet-stream")
     if parts == ["profiles"]:
         if method == "GET":
             return reply(200, library.profiles(store))

@@ -533,3 +533,57 @@ test("parts inventory groups kits, searches sizes and persists counted and uncou
     await page.getByRole("heading", {name:/Filament library/}).waitFor();
   })
 );
+
+test("Surface library preserves deep links and edits live geometry before saving a revision", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1240, height: 840});
+    await page.goto(url + "/#bench/surfaces/5");
+    const edit = page.getByRole("button",{name:"Edit profile"});
+    await edit.waitFor();
+    assert.equal(new URL(page.url()).hash, "#surfaces/5");
+    const links = await page.locator("#navigation a").allTextContents();
+    assert.deepEqual(links.slice(0,3), ["Filament library","Surface library","Parts library"]);
+    assert.equal(await page.locator('#navigation [aria-current]').innerText(), "Surface library");
+
+    await edit.click();
+    const form=page.locator("#surface-editor");
+    const viewport=form.locator(".cad-object");
+    const canvas = await viewport.locator("canvas").elementHandle();
+    await page.getByLabel("Camera view").selectOption("top");
+    const before=await viewport.screenshot();
+    const relief=page.getByRole("slider",{name:"Relief slider"});
+    await relief.focus(); await relief.press("End");
+    assert.equal(await form.locator('[name=height]').inputValue(), "1.8");
+    await form.locator('[name=pitch]').fill("3.775");
+    assert.equal(await page.getByLabel("Camera view").inputValue(),"top");
+    assert.ok(await canvas.evaluate(c=>c===document.querySelector(".cad-object canvas")));
+    assert.notDeepEqual(await viewport.screenshot(),before);
+    const probe=page.getByRole("slider",{name:"Measure center section"});
+    await probe.focus();await probe.press("ArrowRight");
+    await page.waitForFunction(()=>document.querySelector(".cad-reading").textContent.includes("21.5 mm"));
+
+    await page.getByLabel("Texture",{exact:true}).selectOption("smooth");
+    assert.equal(await relief.isVisible(),false);
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    const read=async()=> (await page.request.get(url+"/api/v1/surfaces/profiles/5")).json();
+    assert.equal((await read()).revision,1);
+
+    await edit.click();
+    const stipple=page.waitForResponse(r=>r.url().includes("stipple-noise"));
+    await page.getByLabel("Texture",{exact:true}).selectOption("stipple");
+    assert.equal((await stipple).status(),200);
+    await form.locator('[name=height]').fill("1.127");
+    await form.locator('[name=pitch]').fill("3.775");
+    await page.getByRole("button",{name:"Save profile"}).click();
+    await page.getByRole("dialog").waitFor({state:"hidden"});
+    const saved=await read();
+    assert.deepEqual([saved.revision,saved.kind,saved.height,saved.pitch],[2,"stipple",1.127,3.775]);
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole("link",{name:"Surface library",exact:true}).first().click();
+    await page.getByRole("button",{name:"New profile"}).click();
+    await page.getByLabel("Profile name").fill("Grip for a dial");
+    await page.getByRole("button",{name:"Save profile"}).click();
+    await page.getByRole("heading",{name:"Grip for a dial"}).waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  })
+);

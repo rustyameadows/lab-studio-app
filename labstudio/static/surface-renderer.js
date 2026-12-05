@@ -1,0 +1,226 @@
+import { BASE } from "./surface-field.js";
+
+// Orthographic projection keeps measurements and camera presets on the same scale.
+const vertexShader = `attribute vec3 point, gradient;
+uniform vec3 right, up, eye;
+uniform vec2 scale;
+uniform float height;
+varying float shade;
+void main() {
+  bool top = gradient.z > 0.5;
+  vec3 p = vec3(point.xy, (top ? 2.4 + point.z * height : point.z) - 1.2);
+  vec3 normal = normalize(top ? vec3(gradient.xy * height, 1.) : gradient);
+  float light = max(0., dot(normal, vec3(-.87,-.28,.406)));
+  vec3 halfVector = normalize(eye + vec3(-.87,-.28,.406));
+  shade = .38 + .53 * light + .10 * pow(max(0.,dot(normal,halfVector)),14.);
+  gl_Position = vec4(dot(p,right)*scale.x, dot(p,up)*scale.y, -dot(p,eye)/128., 1.);
+}`;
+const fragmentShader = `precision mediump float;
+varying float shade;
+void main() { gl_FragColor = vec4(vec3(shade),1.); }`;
+
+function gpu(canvas) {
+  const gl = canvas.getContext("webgl", {
+    alpha: true,
+    antialias: true,
+    depth: true,
+  });
+  if (!gl) return null;
+  try {
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, vertexShader],
+      [gl.FRAGMENT_SHADER, fragmentShader],
+    ]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
+        throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+      throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const pos = gl.createBuffer(),
+      faces = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, pos);
+    for (const [name, offset] of [
+      ["point", 0],
+      ["gradient", 12],
+    ]) {
+      const a = gl.getAttribLocation(program, name);
+      gl.enableVertexAttribArray(a);
+      gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 24, offset);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces);
+    gl.enable(gl.DEPTH_TEST);
+    const u = Object.fromEntries(
+      ["right", "up", "eye", "height", "scale"].map((k) => [
+        k,
+        gl.getUniformLocation(program, k),
+      ]),
+    );
+    let previous;
+    return {
+      draw(mesh, height, cam) {
+        if (previous !== mesh) {
+          gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+          previous = mesh;
+        }
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        for (const key of ["right", "up", "eye"])
+          gl.uniform3fv(u[key], cam[key]);
+        gl.uniform2f(
+          u.scale,
+          (2 * cam.scale) / cam.width,
+          (2 * cam.scale) / cam.height,
+        );
+        gl.uniform1f(u.height, height);
+        gl.drawElements(
+          gl.TRIANGLES,
+          mesh.indices.length,
+          gl.UNSIGNED_SHORT,
+          0,
+        );
+      },
+      dispose() {
+        gl.deleteBuffer(pos);
+        gl.deleteBuffer(faces);
+        gl.deleteProgram(program);
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      },
+    };
+  } catch {
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return null;
+  }
+}
+
+// Native WebKit can run with GPU compositing disabled. Rasterize the same indexed
+// geometry with a depth buffer and interpolated vertex light in that case.
+function software(canvas) {
+  const ctx = canvas.getContext("2d");
+  let image, depth, projected;
+  return {
+    draw(mesh, height, cam) {
+      const w = canvas.width,
+        h = canvas.height,
+        v = mesh.vertices;
+      if (!image || image.width !== w || image.height !== h) {
+        image = ctx.createImageData(w, h);
+        depth = new Float32Array(w * h);
+      }
+      if (projected?.length !== (v.length / 6) * 4)
+        projected = new Float32Array((v.length / 6) * 4);
+      image.data.fill(0);
+      depth.fill(-Infinity);
+      const { right, up, eye } = cam,
+        scale = (cam.scale * w) / cam.width;
+      const lx = -0.87,
+        ly = -0.28,
+        lz = 0.406;
+      const half = [eye[0] + lx, eye[1] + ly, eye[2] + lz];
+      const halfNorm = Math.hypot(...half) || 1;
+      for (let i = 0, k = 0; i < v.length; i += 6, k += 4) {
+        const top = v[i + 5] > 0.5,
+          x = v[i],
+          y = v[i + 1],
+          z = (top ? BASE + v[i + 2] * height : v[i + 2]) - BASE / 2;
+        projected[k] = w / 2 + scale * (right[0] * x + right[1] * y);
+        projected[k + 1] = h / 2 - scale * (up[0] * x + up[1] * y + up[2] * z);
+        projected[k + 2] = eye[0] * x + eye[1] * y + eye[2] * z;
+        const nx = v[i + 3] * (top ? height : 1),
+          ny = v[i + 4] * (top ? height : 1),
+          nz = v[i + 5];
+        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        const light = Math.max(0, (nx * lx + ny * ly + nz * lz) / len);
+        const shine = Math.max(
+          0,
+          (nx * half[0] + ny * half[1] + nz * half[2]) / (halfNorm * len),
+        );
+        projected[k + 3] = 255 * (0.38 + 0.53 * light + 0.1 * shine ** 14);
+      }
+      const p = projected,
+        pixels = image.data,
+        indices = mesh.indices;
+      for (let i = 0; i < indices.length; i += 3) {
+        const a = indices[i] * 4,
+          b = indices[i + 1] * 4,
+          c = indices[i + 2] * 4;
+        const x = p[a],
+          y = p[a + 1],
+          bx = p[b] - x,
+          by = p[b + 1] - y,
+          cx = p[c] - x,
+          cy = p[c + 1] - y;
+        const area = bx * cy - by * cx;
+        if (area >= -0.00001) continue;
+        const x0 = Math.max(0, Math.ceil(Math.min(x, x + bx, x + cx) - 0.5)),
+          x1 = Math.min(w - 1, Math.floor(Math.max(x, x + bx, x + cx) - 0.5));
+        const y0 = Math.max(0, Math.ceil(Math.min(y, y + by, y + cy) - 0.5)),
+          y1 = Math.min(h - 1, Math.floor(Math.max(y, y + by, y + cy) - 0.5));
+        for (let py = y0; py <= y1; py++) {
+          const dy = py + 0.5 - y;
+          let s = ((x0 + 0.5 - x) * cy - dy * cx) / area,
+            t = (dy * bx - (x0 + 0.5 - x) * by) / area;
+          for (let px = x0; px <= x1; px++, s += cy / area, t -= by / area) {
+            if (s < -0.00001 || t < -0.00001 || s + t > 1.00001) continue;
+            const offset = py * w + px,
+              z =
+                p[a + 2] +
+                s * (p[b + 2] - p[a + 2]) +
+                t * (p[c + 2] - p[a + 2]);
+            if (z <= depth[offset]) continue;
+            depth[offset] = z;
+            const shade =
+              p[a + 3] + s * (p[b + 3] - p[a + 3]) + t * (p[c + 3] - p[a + 3]);
+            pixels[offset * 4] =
+              pixels[offset * 4 + 1] =
+              pixels[offset * 4 + 2] =
+                shade;
+            pixels[offset * 4 + 3] = 255;
+          }
+        }
+      }
+      ctx.putImageData(image, 0, 0);
+    },
+    dispose() {},
+  };
+}
+
+export function surfaceRenderer(container, onLoss, softwareOnly = false) {
+  let canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-hidden", "true");
+  container.append(canvas);
+  const accelerated = softwareOnly ? null : gpu(canvas);
+  if (!accelerated) {
+    // A canvas that obtained a GL context cannot switch to a 2D context.
+    const fresh = canvas.cloneNode();
+    canvas.replaceWith(fresh);
+    canvas = fresh;
+  }
+  canvas.addEventListener("webglcontextlost", onLoss);
+  const engine = accelerated || software(canvas);
+  return {
+    draw(mesh, height, cam) {
+      const ratio = Math.min(devicePixelRatio || 1, accelerated ? 2 : 1.35);
+      const w = Math.round(cam.width * ratio),
+        h = Math.round(cam.height * ratio);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      engine.draw(mesh, height, cam);
+    },
+    dispose() {
+      canvas.removeEventListener("webglcontextlost", onLoss);
+      engine.dispose();
+      canvas.remove();
+    },
+  };
+}
