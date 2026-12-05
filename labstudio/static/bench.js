@@ -1,8 +1,8 @@
 import { canvasFor, configureSwatchPreviews, mountGallery } from "./gallery.js";
 import { materialFor } from "./catalog-data.js";
-import { api, esc, header, icon, idLabel, notice, q } from "./ui.js";
+import { api, esc, header, idLabel, notice, q } from "./ui.js";
 
-import { editStyle, printComparison, shapes } from "./swatch-dialogs.js";
+import { editStyle, shapes } from "./swatch-dialogs.js";
 
 function material(row) {
   return [row.brand, materialFor(row.material_id)?.name || row.material].filter(Boolean).join(" · ");
@@ -33,21 +33,13 @@ async function download(button, kind, options, filename, errorBox) {
 
 export function showBench(state, addFilament, refresh) {
   const main = q("#main");
-  const prior = state.filaments.find(row => row.id === state.selected);
-  let printed = prior ? prior.swatched : state.filaments.length > 0 && state.filaments.every(row => row.swatched);
-  main.innerHTML = header("Swatch bench",
-    `<div class="bench-actions"><button class="secondary" id="compare-shapes">Print comparison</button><button class="secondary" id="house-settings">${icon("sliders", 16)}Swatch style</button></div>`) +
-    `<div class="bench-layout"><section id="swatch-preview" aria-label="Swatch preview"></section>
-    <section class="swatch-queue" aria-label="Library swatches"><div class="queue-heading"><h2>Library swatches</h2>
-    <div class="view-switch" role="group" aria-label="Swatch status"></div></div>
-    <div class="queue-rows"></div></section></div>
-    <details class="bench-downloads"><summary>Batch files &amp; stand</summary><div>
-      <button class="secondary" id="remaining">To-print ZIP</button><button class="secondary" id="batch">Full library ZIP</button>
-      <button class="secondary" id="stand">Six-slot stand STL</button></div></details>`;
+  main.innerHTML = header("Swatch bench", '<button class="secondary" id="house-settings">Swatch style</button>') +
+    `<div class="bench-layout"><div class="bench-work"><section id="swatch-preview" aria-label="Swatch preview"></section>
+      <section class="bench-downloads" aria-label="Batch and stand downloads">
+        <button id="remaining">To-print ZIP</button><button id="batch">Full library ZIP</button><button id="stand">Six-slot stand STL</button>
+      </section></div><section class="swatch-queue" aria-label="Library swatches"><div class="queue-rows"></div></section></div>`;
   const preview = q("#swatch-preview");
   const queue = q(".queue-rows");
-  const tabs = q(".swatch-queue .view-switch");
-  const inQueue = () => state.filaments.filter(row => row.swatched === printed);
 
   function bindSlicer(button, row) {
     button.hidden = !state.slicer;
@@ -75,7 +67,7 @@ export function showBench(state, addFilament, refresh) {
       <div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
       <div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
       ${row ? `<small>${esc(material(row))} · ${label}</small>` : ""}</div>
-      <div class="bench-actions"><button class="secondary" id="slicer" hidden>Open in slicer</button><button class="secondary" id="one">${icon("download", 15)}Download STL</button>
+      <div class="bench-actions"><button class="secondary" id="slicer" hidden>Open in slicer</button><button class="secondary" id="one">Download STL</button>
       ${row ? `<button class="primary" id="mark-swatch">${row.swatched ? "Move to print queue" : "Mark printed"}</button>` : ""}</div></div>`;
     mountGallery(q(".bench-model", preview), "swatches", row ? [row] : []);
     bindSlicer(q("#slicer"), row);
@@ -87,15 +79,17 @@ export function showBench(state, addFilament, refresh) {
       button.disabled = true;
       try {
         const next = await (await api("filaments/" + row.id, "PUT", { ...row, swatched: !row.swatched })).json();
-        const remaining = inQueue();
-        const index = remaining.findIndex(s => s.id === row.id);
+        const index = state.filaments.findIndex(s => s.id === next.id);
         state.filaments = state.filaments.map(s => s.id === next.id ? next : s);
         if (preview.isConnected) {
-          if (state.selected === row.id)
-            state.selected = (remaining[index + 1] || remaining[index - 1])?.id ?? null;
+          if (!row.swatched) {
+            const nextPending = state.filaments.slice(index + 1).find(s => !s.swatched)
+              || state.filaments.find(s => !s.swatched);
+            state.selected = nextPending?.id ?? row.id;
+          }
           renderQueue();
-          if (document.activeElement === document.body)
-            (q("#mark-swatch", preview) || q('[aria-pressed="true"]', tabs)).focus({preventScroll: true});
+          q("#mark-swatch", preview)?.focus({preventScroll: true});
+          notice(next.swatched ? "Marked " + row.name + " printed." : "Returned " + row.name + " to print.");
         }
       } catch (error) {
         notice(error.message);
@@ -105,54 +99,52 @@ export function showBench(state, addFilament, refresh) {
     };
   }
 
-  function renderQueue(focus = false) {
-    const rows = inQueue();
-    const row = rows.find(s => s.id === state.selected) || rows[0];
+  function renderQueue() {
+    const pending = state.filaments.filter(s => !s.swatched);
+    const printed = state.filaments.filter(s => s.swatched);
+    const row = state.filaments.find(s => s.id === state.selected) || pending[0] || printed[0];
     state.selected = row?.id ?? null;
-    const done = state.filaments.filter(s => s.swatched).length;
-    tabs.innerHTML = [false, true].map(value => `<button type="button" data-printed="${value}" aria-pressed="${value === printed}">${value ? "Printed" : "To print"} <span>${value ? done : state.filaments.length - done}</span></button>`).join("");
-    queue.innerHTML = rows.map(s => `<button class="queue-row" data-id="${s.id}" aria-pressed="${s === row}">
-      <i aria-hidden="true" style="background:${esc(s.color)}"></i><span><b>${esc(s.name)}</b><small>${esc(material(s))}</small></span>
-      <small>${idLabel(s.id)}</small></button>`).join("") ||
-      (state.filaments.length ? `<p class="queue-empty">${printed ? "No swatches marked printed." : "Every swatch is marked printed."}</p>`
-        : '<p class="queue-empty">Add a filament to start your swatch library.</p><button class="secondary" id="bench-add">Add filament</button>');
+    const done = printed.length;
+    function group(title, rows) {
+      if (!rows.length) return "";
+      return `<section><h2>${title} <small>${rows.length}</small></h2>${rows.map(s =>
+        `<button class="queue-row" data-id="${s.id}" aria-current="${s === row}">
+          <i aria-hidden="true" style="background:${esc(s.color)}"></i>
+          <span><b>${esc(s.name)}</b><small>${esc(material(s))}</small></span></button>`).join("")}</section>`;
+    }
+    queue.innerHTML = group("To print", pending) + group("Printed", printed) ||
+      '<p class="queue-empty">Add a filament to make your first swatch.</p><button class="secondary" id="bench-add">Add filament</button>';
     if (q("#bench-add")) q("#bench-add").onclick = addFilament;
     for (const [id, empty] of [["#remaining", done === state.filaments.length], ["#batch", !state.filaments.length]]) {
       const button = q(id);
+      button.hidden = empty;
       button.dataset.empty = String(empty);
       button.disabled = empty || Boolean(button.dataset.downloading);
     }
     showPreview(row);
-    const selected = queue.querySelector('[aria-pressed="true"]');
-    if (selected) {
-      const bounds = queue.getBoundingClientRect(), target = selected.getBoundingClientRect();
-      if (target.top < bounds.top) queue.scrollTop += target.top - bounds.top;
-      else if (target.bottom > bounds.bottom) queue.scrollTop += target.bottom - bounds.bottom;
-    }
-    if (focus) q('[aria-pressed="true"]', tabs)?.focus({preventScroll: true});
   }
-  tabs.onclick = event => {
-    const target = event.target.closest("[data-printed]");
-    if (!target || target.getAttribute("aria-pressed") === "true") return;
-    printed = target.dataset.printed === "true";
-    queue.scrollTop = 0;
-    renderQueue(true);
-  };
   queue.onclick = event => {
     const button = event.target.closest(".queue-row");
-    if (!button || button.getAttribute("aria-pressed") === "true") return;
-    queue.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
-    button.setAttribute("aria-pressed", "true");
+    if (!button || button.getAttribute("aria-current") === "true") return;
+    queue.querySelector('[aria-current="true"]')?.setAttribute("aria-current", "false");
+    button.setAttribute("aria-current", "true");
     state.selected = Number(button.dataset.id);
     showPreview(state.filaments.find(row => row.id === state.selected));
+    if (matchMedia("(max-width: 760px)").matches) {
+      preview.tabIndex = -1;
+      preview.focus({preventScroll: true});
+      preview.scrollIntoView({block: "start"});
+    }
   };
-  q("#compare-shapes").onclick = () => printComparison(state, download);
   q("#house-settings").onclick = () => editStyle(state, download, next => {
     state.house = next;
     configureSwatchPreviews(next);
     if (preview.isConnected) renderQueue();
     notice("Swatch style saved.");
-  }, refresh);
+  }, async () => {
+    await refresh();
+    if (preview.isConnected) renderQueue();
+  });
   q("#remaining").onclick = event => download(event.currentTarget, "library",
     { house_version: state.house.version, pending_only: true }, "lab-studio-to-print.zip");
   q("#batch").onclick = event => download(event.currentTarget, "library", { house_version: state.house.version }, "lab-studio-swatches.zip");

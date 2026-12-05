@@ -676,14 +676,14 @@ legend {
   align-items: start;
   gap: clamp(20px, 4vw, 64px);
 }
-.bench-preview-head, .queue-heading, .bench-caption, .bench-actions {
+.bench-preview-head, .bench-caption, .bench-actions {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
 }
-.bench-preview-head, .queue-heading { min-height: 42px; }
+.bench-preview-head { min-height: 42px; }
 .bench-preview-head small, .bench-caption small, .queue-row small {
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -704,27 +704,28 @@ legend {
   .bench-actions button { font-size: 12px; padding-inline: 9px; }
 }
 .swatch-queue { min-width: 0; }
-.queue-heading { margin-bottom: 8px; }
-.queue-rows { max-height: clamp(340px, 53vh, 556px); overflow-y: auto; }
+.queue-rows section + section { margin-top: 24px; }
+.queue-rows h2 small { font-size: 14px; font-weight: 400; vertical-align: middle; }
+.queue-rows h2 { margin-bottom: 6px; }
+@media (min-width: 761px) and (min-height: 650px) { .bench-work { position: sticky; top: 18px; } }
 .queue-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-columns: 24px minmax(0, 1fr);
   width: 100%;
   align-items: center;
   gap: 12px;
   padding: 10px 6px;
   text-align: left;
-  border-bottom: 1px solid #ccc;
+  border: none;
 }
 .queue-row i { width: 24px; height: 24px; border: 1px solid #0003; }
 .queue-row span { display: grid; overflow-wrap: anywhere; }
-.queue-row[aria-pressed=true] { box-shadow: inset 3px 0 currentColor; padding-left: 12px; }
-.queue-row[aria-pressed=true] b { text-decoration: underline; text-underline-offset: 3px; }
+.queue-row[aria-current=true] b, .queue-row:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .queue-row:focus-visible { outline-offset: -3px; }
 .queue-empty { padding: 18px 0; }
-.bench-downloads { border-top: 1px solid; margin-top: 24px; padding: 14px 0; }
-.bench-downloads summary { width: fit-content; cursor: pointer; font-weight: 600; }
-.bench-downloads > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.bench-downloads { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
+.bench-downloads button { min-height: 36px; padding: 0; text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }
+.bench-downloads button:disabled { text-decoration: none; }
 dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
 .shape-heading, .swatch-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .shape-heading { margin-bottom: 8px; }
@@ -733,24 +734,19 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
 .stand-toggle input, .plate-shapes input { margin: 0; }
 .swatch-setting { font-size: 14px; font-weight: 600; }
 .swatch-setting select { min-width: 0; max-width: 78%; padding: 6px 8px; border: 1px solid; background: white; font-weight: 400; }
-.swatch-markings summary { display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
-  cursor: pointer; font-size: 14px; list-style: none; }
-.swatch-markings summary::-webkit-details-marker { display: none; }
-.swatch-markings summary span { padding: 6px 9px; border: 1px solid; text-align: right; }
-.swatch-markings summary span::after { display: inline-block; content: ""; width: 6px; height: 6px; margin: 0 3px 3px 10px;
-  border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
-.swatch-markings[open] summary span::after { transform: rotate(225deg); margin-bottom: 0; }
-.swatch-markings fieldset { min-width: 0; margin: 10px 0 0; padding: 0; border: none; display: flex; flex-wrap: wrap; gap: 5px 16px; }
-.swatch-markings label { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; font-size: 14px; }
+.swatch-markings fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.swatch-markings legend { padding: 0; font-weight: 600; }
+.mark-options { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.swatch-markings label { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; cursor: pointer; font-size: 14px; }
 .swatch-markings input { margin: 0; }
-.swatch-markings .recess-option { margin-top: 4px; }
+.recess-option small { font-weight: 400; }
 .marking-proof:not(:empty) { margin-top: 10px; border-top: 1px solid #ccc; padding-top: 10px;
   display: flex; flex-wrap: wrap; gap: 10px 22px; }
 .marking-proof > div { display: grid; align-content: start; gap: 3px; }
 .marking-proof samp { font: 600 13px/1.3 var(--sans); }
 .plate-shapes { border: 0; padding: 0; margin: 17px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; }
 .plate-shapes legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
-.plate-preview { margin: 12px 0; height: clamp(180px, 36vh, 320px); display: grid; place-items: center; border-block: 1px solid #bbb; }
+.plate-preview { margin: 12px 0; height: clamp(180px, 36vh, 320px); display: grid; place-items: center; }
 .plate-preview canvas { width: 100%; height: 100%; min-height: 0; cursor: grab; touch-action: none; }
 .plate-preview canvas:active { cursor: grabbing; }
 #house-form .error:empty, #comparison-form .error:empty { display: none; }
@@ -760,7 +756,7 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
 .shape-option { border: 1px solid #aaa; min-width: 0; cursor: pointer; }
 .shape-option:has(input:checked) { border-color: #000; box-shadow: inset 0 0 0 1px #000; }
 .shape-option:has(:focus-visible) { outline: 2px dashed; outline-offset: 2px; }
-.shape-stage { height: clamp(100px, 17vh, 168px); margin: 2px; }
+.shape-stage { height: clamp(92px, 14vh, 156px); margin: 2px; }
 .shape-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .shape-stage canvas:active { cursor: grabbing; }
 .shape-option label { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 6px;
@@ -1069,7 +1065,7 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
     grid-template-columns: 1fr;
   }
   .bench-model canvas { height: clamp(210px, 30vh, 270px); }
-  .queue-rows { max-height: 330px; }
+
   .filters {
     gap: 6px;
   }

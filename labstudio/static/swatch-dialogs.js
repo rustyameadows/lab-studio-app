@@ -11,23 +11,17 @@ export const shapes = {
 
 const markingNames = { brand: "Brand", material: "Material line", color: "Color name", id: "Filament ID" };
 
-function summaryText(fields, sticker) {
-  return [...fields.map(f => markingNames[f]), ...(sticker ? ["Sticker recess"] : [])].join(" + ") || "None";
-}
-
 function markingRow(style) {
   const fields = style.fields || (style.label ? ["id"] : []);
-  return `<details class="swatch-markings"><summary><b>Marking</b><span>${esc(summaryText(fields, style.sticker))}</span></summary>
-    <fieldset><legend class="sr-only">Raised text</legend>
+  return `<div class="swatch-markings"><fieldset><legend>Raised text</legend><div class="mark-options">
     ${Object.entries(markingNames).map(([key, name]) => `<label><input type="checkbox" name="mark" value="${key}" ${fields.includes(key) ? "checked" : ""}>${name}</label>`).join("")}
-    </fieldset><label class="recess-option"><input type="checkbox" name="sticker" ${style.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
-    </details><div class="marking-proof" aria-live="polite"></div>`;
+    </div></fieldset><label class="recess-option"><input type="checkbox" name="sticker" ${style.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
+    </div><div class="marking-proof" aria-live="polite"></div>`;
 }
 
 function currentMarking(form) {
   const fields = [...form.querySelectorAll("[name=mark]:checked")].map(input => input.value);
   const sticker = form.elements.sticker.checked;
-  q(".swatch-markings summary span", form).textContent = summaryText(fields, sticker);
   return { fields, label: fields.length > 0, sticker };
 }
 
@@ -106,8 +100,8 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
       <b>${shape.name}</b><small>${shape.footprint}</small></label></div>`).join("")}
     </div></fieldset>
     ${markingRow(draft)}<p class="error" role="alert"></p></div>
-    <div class="dialog-foot"><button class="secondary" type="button" id="cancel-house">Cancel</button>
-      <button type="button" class="text-action" id="style-compare">Print comparison</button>
+    <div class="dialog-foot">
+      <button type="button" class="secondary" id="style-compare">Print comparison</button>
       <button class="primary" type="submit">Save swatch style</button></div></form>`);
   const form = q("#house-form"), fields = form.elements;
   const cards = [...form.querySelectorAll(".shape-option")].map(option => ({
@@ -164,7 +158,6 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     if (event.target.name === "style") proof(row?.id || 0, [fields.style.value], currentMarking(form));
     else render();
   };
-  q("#cancel-house").onclick = () => q("#dialog").close();
   q("#style-compare").onclick = () => {
     const draft = values(), stand = fields.stand.checked;
     stop();
@@ -180,14 +173,14 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
       if (form.isConnected) q("#dialog").close();
       saved(next);
     } catch (error) {
-      q(".error", form).textContent = error.message;
       await refresh().catch(() => {});
+      if (form.isConnected) q(".error", form).textContent = error.message;
     } finally { button.disabled = false; }
   };
   render();
 }
 
-export function printComparison(state, download, style = state.house, back) {
+function printComparison(state, download, style, back) {
   const initial = state.filaments.find(s => s.id === state.selected) || state.filaments[0];
   modal("Print comparison", `<form id="comparison-form"><div class="dialog-body">
     <div class="swatch-setting"><label for="plate-filament">Filament</label><select id="plate-filament" name="filament">${state.filaments.map(s =>
@@ -196,17 +189,17 @@ export function printComparison(state, download, style = state.house, back) {
     <fieldset class="plate-shapes"><legend>Shapes on plate</legend>${Object.entries(shapes).map(([key, s]) =>
       `<label><input type="checkbox" name="shape" value="${key}" checked>${s.name}</label>`).join("")}</fieldset>
     <div class="plate-preview"></div>
-    ${markingRow(style)}
+    <div class="marking-proof" aria-live="polite"></div>
     <p class="error" role="alert"></p></div><div class="dialog-foot">
-    <button type="button" class="secondary" id="leave-comparison">${back ? "Back" : "Close"}</button>
-    <div class="bench-actions"><button type="button" class="secondary" id="download-plate">Download 3MF</button>
+    <button type="button" class="secondary" id="leave-comparison">Back</button>
+    <div class="bench-actions"><button type="button" class="primary" id="download-plate">Download 3MF</button>
     <button type="button" class="primary" id="open-plate" hidden>Open in slicer</button></div></div></form>`);
   const form = q("#comparison-form"), stage = q(".plate-preview", form);
   const file = q("#download-plate"), slicer = q("#open-plate");
   let unmount;
   const proof = markingProof(form);
   function chosen() {
-    return { filament_id: Number(form.elements.filament.value), version: style.version, ...currentMarking(form),
+    return { filament_id: Number(form.elements.filament.value), version: style.version, fields: style.fields, label: style.label, sticker: style.sticker,
       shapes: [...form.querySelectorAll("[name=shape]:checked")].map(input => input.value) };
   }
   function render() {
@@ -227,15 +220,19 @@ export function printComparison(state, download, style = state.house, back) {
   }
   const stop = () => { unmount?.(); q("#dialog").removeEventListener("close", stop); };
   q("#dialog").addEventListener("close", stop, { once: true });
-  q("#leave-comparison").onclick = () => { if (back) { stop(); back(); } else q("#dialog").close(); };
+  q("#leave-comparison").onclick = () => { stop(); back(); q("#style-compare").focus(); };
   form.onchange = render;
   form.onsubmit = event => event.preventDefault();
   file.onclick = () => {
     const data = chosen();
     download(file, "comparison", data, (data.filament_id ? idLabel(data.filament_id) : "SAMPLE") + "-comparison.3mf", q(".error", form));
   };
-  slicer.hidden = !state.slicer;
-  if (!state.slicer) api("slicer").then(r => r.json()).then(({name}) => { slicer.hidden = !name; }).catch(() => {});
+  function showSlicer(name) {
+    slicer.hidden = !name;
+    file.className = name ? "secondary" : "primary";
+  }
+  showSlicer(state.slicer);
+  if (!state.slicer) api("slicer").then(r => r.json()).then(({name}) => showSlicer(name)).catch(() => {});
   slicer.onclick = async () => {
     slicer.dataset.busy = "true";
     slicer.disabled = true;
