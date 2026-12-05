@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom swatch file guide · Lab Studio</title><link rel="stylesheet" href="/studio.css"></head>
+<body><main class="swatch-guide"><a href="/#bench">← Swatch bench</a><h1>Custom swatch files</h1>
+<p>Export a closed binary or ASCII STL in millimeters, up to 2 MiB. Lay the swatch flat with its front facing up (+Z). Reserve one smooth area for all the lettering on a face. Leave it blank in your model. Lab Studio fits the selected brand, material, color and filament ID there when it generates each swatch.</p>
+<h2>Design the marking face</h2>
+<p>Leave at least 0.8 mm between the lettering area and an edge, hole, or modeled detail. Raised letters project 0.6 mm and need 0.4 mm of solid backing. Recessed letters cut 0.6 mm deep and need 1.2 mm of solid backing. Use the outermost flat plane of the face you want to mark.</p>
+<h2>Place the lettering</h2>
+<p>Lab Studio finds a flat rectangle automatically. To set its position, select a matching pair such as <code>Switchback.stl</code> and <code>Switchback.swatch.json</code> together when importing. Reimport the same model under the same name to update its areas.</p>
+<pre>{
+  "version": 1,
+  "mark_areas": {
+    "front": [6, 10, 34, 20],
+    "back":  [6, 10, 34, 20]
+  }
+}</pre>
+<p>Each rectangle uses <code>[x, y, width, height]</code> in millimeters, measured from the lower-left corner of the whole model’s bounding box as seen from the front. Use those same coordinates for the back. The bench turns the lettering so it reads correctly after flipping. An omitted face uses automatic fitting.</p>
+<p>Allow at least 8 × 3 mm for a marking area. For four fields, the 34 × 20 mm Switchback example leaves room for several lines. Check the fitted text in Swatch style for abbreviations.</p>
+<h2>Keep the front clean</h2><p>In Swatch style, select the identifying fields, choose <strong>Back</strong> and <strong>Recessed</strong>, and leave the sticker recess off. Use <strong>View back</strong> on the bench to inspect the result. The exported model places the engraved face upward for slicing.</p>
+</main></body></html>

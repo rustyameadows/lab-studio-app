@@ -37,7 +37,7 @@ let houseStyle;
 let studioFilaments = [];
 export const rgb = color => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255);
 export function textColor(style) {
-  if (style?.style?.startsWith("custom-") || !style?.fields?.length || !style.text_filament || style.text_filament === "same") return null;
+  if (style?.mark_relief === "recessed" || !style?.fields?.length || !style.text_filament || style.text_filament === "same") return null;
   return studioFilaments.find(row => row.id === style.text_filament)?.color || "#EEEEEE";
 }
 export function configureSwatchPreviews(house, filaments) {
@@ -326,9 +326,9 @@ export function canvasFor(id, color, name) {
     : 'aria-hidden="true"';
   return `<canvas ${access} data-id="${esc(id)}" data-color="${esc(color)}"></canvas>`;
 }
-export function mountGallery(root, mode, rows) {
+export function mountGallery(root, mode, rows, opening) {
   stopGallery();
-  cleanup = mountModels(root, mode, rows);
+  cleanup = mountModels(root, mode, rows, opening);
 }
 export function emptyPreview(root, mode, add) {
   const noun = mode === "spools" ? "spool" : "swatch";

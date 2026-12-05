@@ -8,8 +8,8 @@ import tempfile
 import zipfile
 from math import atan2, ceil, cos, pi, sin, sqrt, tau
 
-from .custom_swatches import filename_stem, is_custom, mesh_faces
-from .markings import Inscription, inscription, label_text, marking_fields, preview
+from .custom_swatches import is_custom
+from .markings import Inscription, label_text, marking_fields, preview
 from .store import SWATCH_STYLES, Conflict, Missing
 
 # Three-column glyphs, each digit a three-bit scanline read from top to bottom.
@@ -87,15 +87,22 @@ def text_filament(choice, store):
     return filament_row(store, choice)
 
 
-def preview_part(face):
-    return 2 if any(z > BASE for _, _, z in face) else 1
-
-
 def marking_previews(data, store):
     fields = marking_fields(data)
     _, _, sticker = options(data)
     row = filament_row(store, data.get("filament_id", 0))
-    return {style: preview(inscription(style, row, fields, sticker)) for style in SWATCH_STYLES}
+    from .swatch_design import make_design
+    styles = data.get("shapes", list(SWATCH_STYLES))
+    if not isinstance(styles,list) or len(styles)>64 or any(s not in SWATCH_STYLES and not is_custom(s) for s in styles):
+        raise ValueError("Choose valid swatch shapes.")
+    results = {}
+    for style in styles:
+        custom = store.custom_swatch(style) if is_custom(style) else None
+        try:
+            results[style] = preview(make_design(style,custom,row,fields,sticker,data).mark)
+        except ValueError as error:
+            results[style] = {"error":str(error)}
+    return results
 
 
 def card(style, label, sticker, part="whole"):
@@ -276,28 +283,8 @@ def lettering_faces(patches):
         yield tuple((x, y, round(z + BASE, 4)) for x, y, z in face)
 
 
-def swatch_faces(style, label, sticker, part="whole"):
-    if style in ("index", "tag"):
-        patches = card(style, label, sticker, part)
-        return lettering_faces(patches) if part == "text" else triangles(patches)
-    width, height = CONFIGS[style]
-    mark_center = width / 2 + (3 if style == "capsule" else 0)
-    if style == "medallion":
-        patches = [(8, 10, 36, 34, BASE)]
-        baseline, pocket_y = 11, 18
-    elif style == "viewfinder":
-        # A square opening with a 4 mm frame and a wider foot for identification.
-        patches = [(0, 0, width, height, BASE), (4, 16, width - 4, height - 4, 0)]
-        baseline, pocket_y = (1, 5.6) if label and sticker else (6, 3)
-    else:
-        radius = 5 if style == "tile" else height / 2
-        patches = [(radius, 0, width - radius, height, BASE)]
-        baseline, pocket_y = (7, 21) if style == "tile" else (5, 13)
-    if sticker:
-        patches.append((mark_center - 12, pocket_y, mark_center + 12, pocket_y + 10, BASE - RELIEF))
-    geometry_count = len(patches)
-    if part == "body":
-        label = ""
+def glyph_patches(label, mark_center=0, baseline=0):
+    patches = []
     if isinstance(label, Inscription):
         lines, pixel, left, bottom = label.lines, label.pixel, label.left, label.bottom
         row_step, ink_height = pixel * 1.125, pixel
@@ -322,6 +309,32 @@ def swatch_faces(style, label, sticker, part="whole"):
                     for run in re.finditer("1+", f"{shared:03b}"):
                         patches.append((x + run.start() * pixel, y + ink_height,
                                         x + run.end() * pixel, y + row_step, BASE + RELIEF))
+    return patches
+
+
+def swatch_faces(style, label, sticker, part="whole"):
+    if style in ("index", "tag"):
+        patches = card(style, label, sticker, part)
+        return lettering_faces(patches) if part == "text" else triangles(patches)
+    width, height = CONFIGS[style]
+    mark_center = width / 2 + (3 if style == "capsule" else 0)
+    if style == "medallion":
+        patches = [(8, 10, 36, 34, BASE)]
+        baseline, pocket_y = 11, 18
+    elif style == "viewfinder":
+        # A square opening with a 4 mm frame and a wider foot for identification.
+        patches = [(0, 0, width, height, BASE), (4, 16, width - 4, height - 4, 0)]
+        baseline, pocket_y = (1, 5.6) if label and sticker else (6, 3)
+    else:
+        radius = 5 if style == "tile" else height / 2
+        patches = [(radius, 0, width - radius, height, BASE)]
+        baseline, pocket_y = (7, 21) if style == "tile" else (5, 13)
+    if sticker:
+        patches.append((mark_center - 12, pocket_y, mark_center + 12, pocket_y + 10, BASE - RELIEF))
+    geometry_count = len(patches)
+    if part == "body":
+        label = ""
+    patches.extend(glyph_patches(label, mark_center, baseline))
     if part == "text":
         return lettering_faces(patches[geometry_count:])
     if style in ("tile", "capsule"):
@@ -373,6 +386,7 @@ def options(data):
 
 
 def kit_preview(data, store=None):
+    from .swatch_design import make_design
     style, label, sticker = options(data)
     texts = data.get("texts")
     custom = store.custom_swatch(style) if is_custom(style) and store else None
@@ -388,24 +402,24 @@ def kit_preview(data, store=None):
         if any(i and i not in rows for i in ids):
             raise Missing()
         fields = marking_fields(data)
-        texts = [""] * SLOTS if custom else [inscription(style, rows.get(i), fields, sticker) for i in ids]
-        label = bool(fields)
-    elif (not isinstance(texts, list) or len(texts) != SLOTS
-            or not all(isinstance(s, str) and re.fullmatch(r"[A-Z0-9 -]{0,10}", s) for s in texts)):
-        raise ValueError("Choose a swatch shape and six sample labels.")
+        designs = [make_design(style,custom,rows.get(i),fields,sticker,data) for i in ids]
+    else:
+        if (not isinstance(texts, list) or len(texts) != SLOTS
+                or not all(isinstance(s, str) and re.fullmatch(r"[A-Z0-9 -]{0,10}", s) for s in texts)):
+            raise ValueError("Choose a swatch shape and six sample labels.")
+        designs = [make_design(style,custom,None,["id"] if label else [],sticker,data,s if label else "") for s in texts]
     # This preview uses camera Y-up. Facet attributes index its color palette.
     base = ([(x, z, -y) for x, y, z in face] for face in triangles(stand()))
     parts = [binary_stl(base, 1)]
     width = custom["width"] if custom else CONFIGS[style][0]
     inset = (STAND_WIDTH - width) / 2
-    for i, text in enumerate(texts):
+    for i, design in enumerate(designs):
         slot = RAIL + SLOT_WIDTH / 2 + i * (RAIL + SLOT_WIDTH)
-        half = (BASE + (RELIEF if label and text else 0)) / 2
-        faces = mesh_faces(custom["mesh"]) if custom else swatch_faces(style, text if label else "", sticker)
-        if custom:
-            half = custom["thickness"] / 2
-        part = (lambda face: 8 if preview_part(face) == 2 else i + 2) if not custom and data.get("text_filament", "same") != "same" else i + 2
-        parts.append(binary_stl(faces, part, lambda x, y, z: (inset + x, FLOOR + y, z - half - slot)))
+        thickness = design.size[2] + (RELIEF if design.raised else 0)
+        if thickness >= SLOT_WIDTH:
+            raise ValueError("The marked swatch is too thick for the six-slot stand.")
+        text = 8 if data.get("text_filament", "same") != "same" else 0
+        parts.append(design.preview(i+2, text, transform=lambda x,y,z,t=thickness,s=slot: (inset+x, FLOOR+y, z-t/2-s)))
     return join_stls(parts)
 
 
@@ -414,16 +428,18 @@ def join_stls(parts):
     return parts[0][:80] + struct.pack("<I", count) + b"".join(part[84:] for part in parts)
 
 
-def swatch_file(style, mark, sticker, name, row, accent):
-    if accent:
+def swatch_file(design, name, row, accent):
+    if accent and design.relief == "raised":
         from .swatch_3mf import swatch_project
-        width, height = CONFIGS[style]
-        pieces = [(style, (180 - width) / 2, (180 - height) / 2, mark)]
-        return swatch_project(pieces, row, sticker, accent), "model/3mf", f"{name}-{style}.3mf"
-    return swatch_stl(style, mark, sticker), "model/stl", f"{name}-{style}.stl"
+        width, height, _ = design.size
+        pieces = [(design, (180-width)/2, (180-height)/2)]
+        return swatch_project(pieces,row,accent), "model/3mf", f"{name}-{design.stem}.3mf"
+    mesh = design.custom["mesh"] if design.custom and not design.mark else binary_stl(design.faces())
+    return mesh, "model/stl", f"{name}-{design.stem}.stl"
 
 
 def export(action, data, store, *, preview=False):
+    from .swatch_design import make_design
     if action == "comparison":
         from .comparison import comparison_file
         return comparison_file(data, store)
@@ -438,24 +454,21 @@ def export(action, data, store, *, preview=False):
         data = {**house, **data}
     style, show_label, sticker = options(data)
     custom = store.custom_swatch(style) if is_custom(style) else None
-    fields = [] if custom else marking_fields(data)
-    accent = text_filament(data.get("text_filament", "same"), store) if fields else None
+    fields = marking_fields(data)
+    accent = text_filament(data.get("text_filament", "same"), store) if fields and data.get("mark_relief","raised") == "raised" else None
     if action == "swatch":
-        if custom:
-            row = filament_row(store, data.get("filament_id", 0))
-            return custom["mesh"], "model/stl", f"{label_text(row)}-{filename_stem(custom)}.stl"
-        row = None
-        if "filament_id" in data:
-            row = filament_row(store, data["filament_id"])
-            mark, name = inscription(style, row, fields, sticker), label_text(row)
-        else:
-            mark = data.get("text", "SAMPLE") if show_label else ""
-            if not isinstance(mark, str) or not re.fullmatch(r"[A-Z0-9 -]{0,10}", mark):
+        row = filament_row(store, data.get("filament_id", 0))
+        literal = None
+        name = label_text(row)
+        if "filament_id" not in data and ("text" in data or (not custom and "fields" not in data)):
+            literal = data.get("text", "SAMPLE") if show_label and fields else ""
+            if not isinstance(literal, str) or not re.fullmatch(r"[A-Z0-9 -]{0,10}", literal):
                 raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
-            name = mark.strip().replace(" ", "-") or "blank"
-        if preview:
-            return binary_stl(swatch_faces(style, mark, sticker), preview_part if accent else 0), "model/stl", "preview.stl"
-        return swatch_file(style, mark, sticker, name, row, accent)
+            name = literal.strip().replace(" ", "-") or "blank"
+        design = make_design(style,custom,row,fields,sticker,data,literal)
+        if preview and (not custom or design.mark):
+            return design.preview(1 if accent else 0, 2 if accent else 0), "model/stl", "preview.stl"
+        return swatch_file(design,name,row,accent)
     if action != "library":
         raise Missing()
     rows = store.list("filaments")
@@ -486,10 +499,8 @@ def export(action, data, store, *, preview=False):
             )
             for row in rows:
                 label = label_text(row)
-                if custom:
-                    mesh, filename = custom["mesh"], f"{label}-{filename_stem(custom)}.stl"
-                else:
-                    mesh, _, filename = swatch_file(style, inscription(style, row, fields, sticker), sticker, label, row, accent)
+                design = make_design(style,custom,row,fields,sticker,data)
+                mesh, _, filename = swatch_file(design,label,row,accent)
                 archive.writestr(filename, mesh)
                 values = [
                     row[key]

@@ -7,3 +7,5 @@ __pycache__/
 .printer-deps/
 .desktop-deps/
 *.printer-links/
+
+.swatch-deps/

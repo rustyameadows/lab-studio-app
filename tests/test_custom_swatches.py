@@ -33,7 +33,7 @@ class CustomSwatchesTest(unittest.TestCase):
         house = studio.swatch_style()
         self.assertEqual(house["style"], "medallion")
         studio.save("filaments", {"name": "Mint", "material": "PLA"})
-        current = studio.save_swatch_style({**house, "style": first["id"], "text_filament": "slicer"})
+        current = studio.save_swatch_style({**house, "style": first["id"], "fields": [], "text_filament": "slicer"})
         args = {"filament_id": 1, "house_version": current["version"]}
         canonical = studio.custom_swatch(first["id"])["mesh"]
         self.assertEqual(list(mesh_faces(canonical)), list(mesh_faces(self.mesh)))

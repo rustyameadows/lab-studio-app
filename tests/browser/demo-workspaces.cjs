@@ -313,11 +313,18 @@ test("imported STLs can be selected, compared, and downloaded after reopening th
     await settings.click();
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", {name: "Import STL…"}).click();
+    files.push({name:"Flat chip.swatch.json", mimeType:"application/json",
+      buffer:Buffer.from(JSON.stringify({version:1,mark_areas:{back:[4,6,32,25]}}))});
     await (await chooser).setFiles(files);
     await page.getByRole("radio", {name: /Key tag/}).waitFor();
     assert.ok(await page.getByRole("radio", {name: /Key tag/}).isChecked());
     await page.getByRole("radio", {name: /Flat chip/}).check();
     assert.equal(await page.getByLabel("Sticker recess", {exact: false}).isVisible(), false);
+    await page.getByLabel("Face", {exact:true}).selectOption("back");
+    await page.getByLabel("Relief", {exact:true}).selectOption("recessed");
+    for (const name of ["Brand","Material line","Color name"]) await page.getByLabel(name,{exact:true}).check();
+    await page.waitForFunction(() => document.querySelector(".marking-proof samp")?.textContent.includes("ELEGOO"));
+    assert.equal(await page.getByLabel("Text filament").isVisible(),false);
     await page.getByRole("button", {name: "Print comparison"}).click();
     assert.ok(await page.getByRole("checkbox", {name: "Flat chip"}).isChecked());
     await page.getByRole("checkbox", {name: "Key tag"}).check();
@@ -329,6 +336,8 @@ test("imported STLs can be selected, compared, and downloaded after reopening th
     await page.getByRole("heading", {name: "Flat chip"}).waitFor();
     await page.reload();
     await page.getByRole("heading", {name: "Flat chip"}).waitFor();
+    await page.getByRole("button", {name:"View back"}).click();
+    assert.ok(await page.getByRole("button", {name:"View front"}).isVisible());
     const mesh = page.waitForEvent("download");
     await page.getByRole("button", {name: "Download STL"}).click();
     assert.match((await mesh).suggestedFilename(), /-Flat-chip\.stl$/);

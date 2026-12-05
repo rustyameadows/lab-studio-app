@@ -93,3 +93,23 @@ def import_stl(data):
         raise ValueError("Choose a valid, three-dimensional binary or ASCII STL in millimeters.") from None
     digest = hashlib.sha256(name.encode() + b"\0" + mesh).hexdigest()[:24]
     return ("custom-" + digest, name, *dimensions, mesh)
+
+
+def validate_areas(areas, size):
+    if not isinstance(areas, dict) or any(key not in ("front","back") for key in areas):
+        raise ValueError("mark_areas accepts front and back rectangles.")
+    for rect in areas.values():
+        if (not isinstance(rect,list) or len(rect)!=4
+                or any(type(n) not in (int,float) or not math.isfinite(n) for n in rect)):
+            raise ValueError("Use [x, y, width, height] in millimeters for each marking area.")
+        x,y,w,h = rect
+        if min(x,y)<0 or w<8 or h<3 or x+w>size[0]+1e-5 or y+h>size[1]+1e-5:
+            raise ValueError("Marking areas must fit the swatch and measure at least 8 × 3 mm.")
+    return areas
+
+
+def template_areas(template):
+    if (not isinstance(template,dict) or set(template) != {"version","mark_areas"}
+            or type(template["version"]) is not int or template["version"] != 1):
+        raise ValueError("Use a version 1 .swatch.json file with version and mark_areas.")
+    return template["mark_areas"]

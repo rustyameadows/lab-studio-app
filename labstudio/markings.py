@@ -86,10 +86,10 @@ def abbreviate(field, value, budget, family):
     return value[:budget-1].rstrip() + "." if budget > 1 else value[:1]
 
 
-def inscription(style, row, fields, sticker):
+def inscription(style, row, fields, sticker, box=None):
     if not fields:
         return ""
-    if style not in BOXES or (fields == ["id"] and len(label_text(row)) <= 10):
+    if box is None and (style not in BOXES or (fields == ["id"] and len(label_text(row)) <= 10)):
         return label_text(row)
     info = row or {"brand": "Maker", "material": "PLA", "name": "Sample"}
     catalog = MATERIALS.get(info.get("material_id"), {})
@@ -102,7 +102,7 @@ def inscription(style, row, fields, sticker):
     parts = [values[f] for f in present]
     if not parts:
         return Inscription((), 0, 0, 0, missing=missing)
-    left, bottom, right, top = BOXES[style][int(sticker)]
+    left, bottom, right, top = box or BOXES[style][int(sticker)]
     width, height = right-left, top-bottom
     # Preserve full words before splitting a long series name across lines.
     shortened = False
@@ -133,6 +133,8 @@ def inscription(style, row, fields, sticker):
             candidates = [i for i, b in enumerate(budgets) if b > 1 and present[i] != "id"]
             if not candidates:  # Extremely large IDs on a one-line face.
                 candidates = [i for i, b in enumerate(budgets) if b > 1]
+            if not candidates:
+                raise ValueError("The marking area is too small for these fields. Select fewer fields or use a larger area.")
             budgets[max(candidates, key=budgets.__getitem__)] -= 1
     longest = max(map(len, lines))
     x = (left + right - (longest * 4 - 1) * pixel) / 2
@@ -143,3 +145,9 @@ def inscription(style, row, fields, sticker):
 def preview(mark):
     return mark.preview() if isinstance(mark, Inscription) else {
         "lines": [mark] if mark else [], "shortened": False, "missing": []}
+
+def marking_placement(data):
+    face, relief = data.get("mark_face", "front"), data.get("mark_relief", "raised")
+    if face not in ("front", "back") or relief not in ("raised", "recessed"):
+        raise ValueError("Choose front or back and raised or recessed lettering.")
+    return face, relief

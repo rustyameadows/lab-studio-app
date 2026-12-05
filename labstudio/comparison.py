@@ -1,21 +1,27 @@
 """Arrange the selected swatches on one build plate."""
 
-from .custom_swatches import is_custom, mesh_faces
-from .swatch_3mf import swatch_project
-
-from .markings import inscription, label_text, marking_fields
+from .custom_swatches import is_custom
+from .markings import label_text, marking_fields
 from .store import SWATCH_STYLES, Conflict
-from .swatches import CONFIGS, binary_stl, join_stls, filament_row, options, swatch_faces, text_filament, preview_part
+from .swatch_3mf import swatch_project
+from .swatch_design import make_design
+from .swatches import CONFIGS, filament_row, join_stls, options, text_filament
 
 
 def plate_parts(data, store):
     chosen = data.get("shapes")
-    if (not isinstance(chosen, list) or not 1 <= len(chosen) <= 64
-            or any(s not in SWATCH_STYLES and not is_custom(s) for s in chosen) or len(set(chosen)) != len(chosen)):
+    if (
+        not isinstance(chosen, list)
+        or not 1 <= len(chosen) <= 64
+        or any(s not in SWATCH_STYLES and not is_custom(s) for s in chosen)
+        or len(set(chosen)) != len(chosen)
+    ):
         raise ValueError("Choose one or more different swatch shapes.")
     house = store.swatch_style()
     if data.get("version") != house["version"]:
-        raise Conflict("The swatch style changed. Reopen Print comparison to use the latest settings.")
+        raise Conflict(
+            "The swatch style changed. Reopen Print comparison to use the latest settings."
+        )
     _, _, sticker = options({**house, "sticker": data.get("sticker", house["sticker"])})
     fields = marking_fields(data if "fields" in data or "label" in data else house)
     row = filament_row(store, data.get("filament_id"))
@@ -38,7 +44,11 @@ def plate_parts(data, store):
         width, depth = sizes[style]
         if width > bed or depth > bed:
             raise ValueError("A selected swatch exceeds the 180 mm comparison plate.")
-        if not lines or len(lines[-1]) >= 2 or sizes[lines[-1][0]][0] + gap + width > bed:
+        if (
+            not lines
+            or len(lines[-1]) >= 2
+            or sizes[lines[-1][0]][0] + gap + width > bed
+        ):
             lines.append([])
         lines[-1].append(style)
     heights = [max(sizes[s][1] for s in line) for line in lines]
@@ -49,28 +59,33 @@ def plate_parts(data, store):
         x = (bed - sum(sizes[s][0] for s in line) - gap * (len(line) - 1)) / 2
         for style in line:
             width, depth = sizes[style]
-            geometry = custom[style] if style in custom else inscription(style, row, fields, sticker)
-            pieces.append((style, x, y + (height - depth) / 2, geometry))
+            geometry = make_design(
+                style, custom.get(style), row, fields, sticker, {**house, **data}
+            )
+            pieces.append((geometry, x, y + (height - depth) / 2))
             x += width + gap
         y += height + gap
     accent = None
-    if fields and any(s in SWATCH_STYLES for s in chosen):
+    if fields and data.get("mark_relief", house["mark_relief"]) == "raised":
         accent = text_filament(data.get("text_filament", house["text_filament"]), store)
-    return pieces, row, label, sticker, accent
+    return pieces, row, label, accent
 
 
 def plate_preview(data, store):
-    parts, _, _, sticker, accent = plate_parts(data, store)
-    # An imported relief can be taller than a built-in label and still belongs to the body.
-    chunks = []
-    for style, dx, dy, mark in parts:
-        custom = is_custom(style)
-        faces = mesh_faces(mark["mesh"]) if custom else swatch_faces(style, mark, sticker)
-        part = (1 if custom else preview_part) if accent else 0
-        chunks.append(binary_stl(faces, part, lambda x, y, z: (x + dx, y + dy, z)))
-    return join_stls(chunks)
+    parts, _, _, accent = plate_parts(data, store)
+    return join_stls(
+        [
+            design.preview(
+                1 if accent else 0,
+                2 if accent else 0,
+                design_front=False,
+                transform=lambda x, y, z, dx=dx, dy=dy: (x + dx, y + dy, z),
+            )
+            for design, dx, dy in parts
+        ]
+    )
 
 
 def comparison_file(data, store):
-    parts, row, label, sticker, accent = plate_parts(data, store)
-    return swatch_project(parts, row, sticker, accent), "model/3mf", f"{label}-comparison.3mf"
+    parts, row, label, accent = plate_parts(data, store)
+    return swatch_project(parts, row, accent), "model/3mf", f"{label}-comparison.3mf"

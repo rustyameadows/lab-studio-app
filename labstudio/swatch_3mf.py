@@ -4,9 +4,6 @@ import io
 import zipfile
 from xml.etree import ElementTree as ET
 
-from .custom_swatches import is_custom, mesh_faces
-from .swatches import swatch_faces
-
 
 def mesh_object(resources, obj_id, name, material, faces):
     obj = ET.SubElement(resources, "object", id=str(obj_id), type="model", name=name,
@@ -30,7 +27,7 @@ def metadata(parent, key, value):
     ET.SubElement(parent, "metadata", key=key, value=str(value))
 
 
-def swatch_project(pieces, row, sticker, accent=None):
+def swatch_project(pieces, row, accent=None):
     # All volumes share coordinates. Only the assembly is placed on the plate.
     model = ET.Element("model", {"unit": "millimeter", "xml:lang": "en-US",
         "xmlns": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"})
@@ -45,13 +42,12 @@ def swatch_project(pieces, row, sticker, accent=None):
     config = ET.Element("config") if accent else None
     build = ET.SubElement(model, "build")
     next_id = 2
-    for style, x, y, mark in pieces:
-        custom = is_custom(style)
-        name = mark["name"] if custom else style.title()
+    for design, x, y in pieces:
+        name = design.name
         obj_id = next_id
         if accent:
             parts = [(f"Body · {base['name']}", "body", 0)]
-            if not custom and mark and (not isinstance(mark, str) or mark.strip()):
+            if design.raised:
                 text_name = f"Raised text · {accent['name']}" if accent.get("id") else "Raised text"
                 parts.append((text_name, "text", 1))
             obj_id = next_id + len(parts)
@@ -59,7 +55,7 @@ def swatch_project(pieces, row, sticker, accent=None):
             metadata(spec, "name", name)
             metadata(spec, "extruder", 1)
             for i, (part_name, part, material) in enumerate(parts, next_id):
-                faces = mesh_faces(mark["mesh"]) if custom else swatch_faces(style, mark, sticker, part)
+                faces = design.faces(part)
                 mesh_object(resources, i, part_name, material, faces)
                 volume = ET.SubElement(spec, "part", id=str(i), subtype="normal_part")
                 metadata(volume, "name", part_name)
@@ -69,7 +65,7 @@ def swatch_project(pieces, row, sticker, accent=None):
             for i in range(next_id, obj_id):
                 ET.SubElement(components, "component", objectid=str(i))
         else:
-            faces = mesh_faces(mark["mesh"]) if custom else swatch_faces(style, mark, sticker)
+            faces = design.faces()
             mesh_object(resources, obj_id, name, 0, faces)
         ET.SubElement(build, "item", objectid=str(obj_id), transform=f"1 0 0 0 1 0 0 0 1 {x} {y} 0")
         next_id = obj_id + 1

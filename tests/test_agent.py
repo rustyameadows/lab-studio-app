@@ -384,11 +384,25 @@ class AgentTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 source = Path(folder) / "Sample.stl"
                 source.write_bytes(stl([(0, 0, 42, 42, 2)]))
+                areas = {"back": [4, 8, 32, 24]}
+                source.with_suffix(".swatch.json").write_text(json.dumps({"version":1, "mark_areas":areas}))
                 registered = await call("register_custom_swatch", stl_path=str(source))
+                self.assertEqual(registered["mark_areas"], areas)
                 self.assertEqual(registered["name"], "Sample")
                 result = await client.call_tool("list_custom_swatches", {})
                 self.assertIn(registered["id"], str(result.content))
-                await call("set_swatch_style", style=registered["id"], version=style["version"], sticker=False, fields=[])
+                selection = dict(mark_face="back", mark_relief="recessed", fields=["brand","color","id"], sticker=False)
+                saved = await call("set_swatch_style", style=registered["id"], version=style["version"], **selection)
+                proof = await call("preview_swatch_markings", shapes=[registered["id"]], filament_id=pink["id"], **selection)
+                self.assertIn("SAKURA PINK", proof[registered["id"]]["lines"])
+                result = await call("export_swatches", kind="swatch", filament_id=pink["id"], version=saved["version"])
+                exported = Path(result["path"])
+                try:
+                    self.assertEqual(exported.suffix, ".stl")
+                    from labstudio.custom_swatches import mesh_faces
+                    self.assertIn(1.4, {round(v[2],1) for f in mesh_faces(exported.read_bytes()) for v in f})
+                finally:
+                    exported.unlink()
             if shutil.which("node"):
                 glb = await call("export_printer_model", printer_id=printer["id"])
                 target = Path(glb["path"])

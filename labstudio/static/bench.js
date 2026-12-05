@@ -56,23 +56,29 @@ export function showBench(state, addFilament, refresh) {
     };
   }
 
+  let back = false;
   function showPreview(row) {
     const house = state.house, shape = swatchShapes(state)[house.style];
-    const format = !shape.custom && house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
+    const format = house.mark_relief !== "recessed" && house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
     const label = row ? idLabel(row.id) : "SAMPLE";
     const catalog = row && materialFor(row.material_id);
     const available = { brand: row?.brand || catalog?.maker, material: catalog?.name || row?.material,
       color: row?.name, id: label };
-    const raised = house.fields.some(f => !row || available[f]);
+    const raised = house.mark_relief !== "recessed" && house.fields.some(f => !row || available[f]);
     q("#stand").hidden = shape.fitsStand === false;
     preview.innerHTML = `<div class="bench-preview-head"><h2>${esc(shape.name)}</h2>
-      <small>${shape.footprint} · ${shape.thickness ?? (raised ? "3" : "2.4")} mm thick</small></div>
-      <div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
+      <small>${shape.footprint} · ${Number(((shape.thickness ?? 2.4) + (raised ? .6 : 0)).toFixed(2))} mm thick</small></div>
+      <button class="flip-swatch" type="button">${back ? "View front" : "View back"}</button><div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
       <div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
       ${row ? `<small>${esc(material(row))} · ${label}</small>` : ""}</div>
       <div class="bench-actions"><button class="secondary" id="slicer" hidden>Open in slicer</button><button class="secondary" id="one">Download ${format.toUpperCase()}</button>
       ${row ? `<button class="primary" id="mark-swatch">${row.swatched ? "Move to print queue" : "Mark printed"}</button>` : ""}</div></div>`;
-    mountGallery(q(".bench-model", preview), "swatches", row ? [row] : []);
+    function showFace() {
+      mountGallery(q(".bench-model", preview), "swatches", row ? [row] : [], {pose:[(back ? Math.PI : 0)-.25,-.28,0]});
+      q(".flip-swatch",preview).textContent = back ? "View front" : "View back";
+    }
+    q(".flip-swatch",preview).onclick = () => { back = !back; showFace(); };
+    showFace();
     bindSlicer(q("#slicer"), row);
     q("#one").onclick = event => download(event.currentTarget, "swatch", { house_version: house.version, filament_id: row?.id || 0 },
       label + "-" + house.style + "." + format);

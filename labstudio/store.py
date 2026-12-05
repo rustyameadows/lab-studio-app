@@ -20,7 +20,7 @@ from .catalog import (
     resolve_legacy_carrier,
 )
 from .custom_swatches import import_stl, is_custom
-from .markings import marking_fields
+from .markings import marking_fields, marking_placement
 
 KINDS = ("filaments", "devices", "preferences", "palettes")
 FIELDS = {
@@ -241,10 +241,20 @@ class Store:
             db.execute("""CREATE TABLE IF NOT EXISTS custom_swatches (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL NOT NULL, depth REAL NOT NULL,
                 thickness REAL NOT NULL, mesh BLOB NOT NULL)""")
+            custom_columns = {r[1] for r in db.execute("PRAGMA table_info(custom_swatches)")}
+            if "mark_areas" not in custom_columns:
+                db.execute("ALTER TABLE custom_swatches ADD COLUMN mark_areas TEXT NOT NULL DEFAULT '{}'")
+                db.execute("ALTER TABLE custom_swatches ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
             db.execute("""CREATE TABLE IF NOT EXISTS swatch_style (
                 id INTEGER PRIMARY KEY CHECK(id=1), style TEXT NOT NULL, label INTEGER NOT NULL,
                 sticker INTEGER NOT NULL, version INTEGER NOT NULL)""")
             columns = {col[1] for col in db.execute("PRAGMA table_info(swatch_style)")}
+            if "mark_face" not in columns:
+                db.execute("ALTER TABLE swatch_style ADD COLUMN mark_face TEXT NOT NULL DEFAULT 'front'")
+                db.execute("ALTER TABLE swatch_style ADD COLUMN mark_relief TEXT NOT NULL DEFAULT 'raised'")
+                # Existing imported models printed as authored, even with hidden fields set.
+                if "fields" in columns:
+                    db.execute("UPDATE swatch_style SET fields='[]', label=0, version=version+1 WHERE style LIKE 'custom-%'")
             if "fields" not in columns:
                 db.execute("ALTER TABLE swatch_style ADD COLUMN fields TEXT")
             if "separate_text" not in columns:
@@ -252,23 +262,48 @@ class Store:
                 db.execute("ALTER TABLE swatch_style ADD COLUMN text_filament_id INTEGER REFERENCES records(id) ON DELETE SET NULL")
             db.execute("INSERT OR IGNORE INTO swatch_style(id,style,label,sticker,version) VALUES (1, 'medallion', 1, 0, 1)")
 
+    @staticmethod
+    def _custom_row(row):
+        return {**row, "mark_areas":json.loads(row["mark_areas"])}
+
     def custom_swatches(self):
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,name,width,depth,thickness FROM custom_swatches ORDER BY name COLLATE NOCASE,id")]
+            return [self._custom_row(row) for row in db.execute(
+                "SELECT id,name,width,depth,thickness,mark_areas,version FROM custom_swatches ORDER BY name COLLATE NOCASE,id")]
 
     def register_custom_swatch(self, data):
+        from .custom_swatches import template_areas, validate_areas
         values = import_stl(data)
+        areas = None
+        if "template" in data or "mark_areas" in data:
+            raw = template_areas(data["template"]) if "template" in data else data["mark_areas"]
+            areas = validate_areas(raw, values[2:4])
         with closing(self.connect()) as db, db:
             db.execute("INSERT OR IGNORE INTO custom_swatches(id,name,width,depth,thickness,mesh) VALUES(?,?,?,?,?,?)", values)
-            return dict(db.execute("SELECT id,name,width,depth,thickness FROM custom_swatches WHERE id=?", (values[0],)).fetchone())
+            change = {}
+            if areas is not None:
+                encoded = json.dumps(areas,sort_keys=True)
+                updated = db.execute("UPDATE custom_swatches SET mark_areas=?, version=version+1 WHERE id=? AND mark_areas!=?",
+                                     (encoded, values[0], encoded))
+                if updated.rowcount:
+                    house = self._saved_style(db)
+                    if house["style"] == values[0]:
+                        if house["fields"]:
+                            from .marking_mesh import marking_box
+                            area = areas.get(house["mark_face"])
+                            marking_box(values[-1], house["mark_face"], house["mark_relief"], tuple(area) if area else None)
+                        db.execute("UPDATE swatch_style SET version=version+1 WHERE id=1")
+                        change["previous_style_version"] = house["version"]
+            row = db.execute("SELECT id,name,width,depth,thickness,mark_areas,version FROM custom_swatches WHERE id=?",
+                             (values[0],)).fetchone()
+            return {**self._custom_row(row), **change}
 
     def custom_swatch(self, style):
         with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM custom_swatches WHERE id=?", (style,)).fetchone()
             if row is None:
                 raise ValueError("This custom swatch is unavailable in this studio.")
-            return dict(row)
+            return self._custom_row(row)
 
     def swatch_style(self):
         with closing(self.connect()) as db:
@@ -276,7 +311,7 @@ class Store:
 
     @staticmethod
     def _saved_style(db):
-        row = dict(db.execute("""SELECT style,label,sticker,version,fields,
+        row = dict(db.execute("""SELECT style,label,sticker,version,fields,mark_face,mark_relief,
             CASE WHEN separate_text THEN COALESCE(text_filament_id, 'slicer') ELSE 'same' END AS text_filament
             FROM swatch_style WHERE id=1""").fetchone())
         row["fields"] = json.loads(row["fields"]) if row["fields"] is not None else (["id"] if row["label"] else [])
@@ -286,17 +321,25 @@ class Store:
         style, sticker, version = (data.get(k) for k in ("style", "sticker", "version"))
         fields = marking_fields(data)
         label = bool(fields)
-        if is_custom(style):
-            self.custom_swatch(style)
-        elif style not in SWATCH_STYLES:
+        if not is_custom(style) and style not in SWATCH_STYLES:
             raise ValueError("Choose a swatch shape.")
         if type(sticker) is not bool:
             raise ValueError("Choose a swatch shape and valid marking options.")
         if type(version) is not int:
             raise ValueError("The swatch style revision is required.")
         with closing(self.connect()) as db, db:
-            changed = db.execute("""UPDATE swatch_style SET style=?, label=?, sticker=?, fields=?, version=version+1
-                                 WHERE id=1 AND version=?""", (style, label, sticker, json.dumps(fields), version))
+            db.execute("BEGIN IMMEDIATE")
+            face, relief = marking_placement({**self._saved_style(db), **data})
+            if is_custom(style):
+                row = db.execute("SELECT mesh,mark_areas FROM custom_swatches WHERE id=?", (style,)).fetchone()
+                if row is None:
+                    raise ValueError("This custom swatch is unavailable in this studio.")
+                if fields:
+                    from .marking_mesh import marking_box
+                    area = json.loads(row["mark_areas"]).get(face)
+                    marking_box(row["mesh"], face, relief, tuple(area) if area else None)
+            changed = db.execute("""UPDATE swatch_style SET style=?, label=?, sticker=?, fields=?, mark_face=?, mark_relief=?, version=version+1
+                                 WHERE id=1 AND version=?""", (style, label, sticker, json.dumps(fields), face, relief, version))
             if not changed.rowcount:
                 raise Conflict("The swatch style changed in another window. Reopen it to see the latest settings.")
             if "text_filament" in data:
