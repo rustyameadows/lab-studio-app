@@ -2,6 +2,7 @@ import csv
 import io
 import struct
 import tempfile
+from math import pi
 from pathlib import Path
 import unittest
 import zipfile
@@ -27,6 +28,9 @@ class GeometryTest(unittest.TestCase):
         edges = Counter()
         volume = 0
         for a, b, c in decode(mesh):
+            if a[2] == b[2] == c[2]:
+                normal_z = (b[0]-a[0]) * (c[1]-a[1]) - (b[1]-a[1]) * (c[0]-a[0])
+                self.assertGreater(normal_z if a[2] > 0 else -normal_z, 0)
             for p, q in ((a, b), (b, c), (c, a)):
                 edges[p, q] += 1
             volume += (
@@ -46,16 +50,18 @@ class GeometryTest(unittest.TestCase):
         )
 
     def test_every_style_is_closed_and_consistently_wound(self):
-        for style in ("index", "tag", "medallion", "viewfinder"):
+        for style in ("index", "tag", "medallion", "viewfinder", "tile", "capsule"):
             for label in ("", "F-0123", "WIDE LABEL"):
                 for pocket in (True, False):
                     with self.subTest(style=style, label=label, pocket=pocket):
                         self.assert_solid(swatch_stl(style, label, pocket))
         self.assert_solid(stl(stand()))
 
-    def test_frame_and_disc_footprints(self):
+    def test_swatch_footprints(self):
         for style, width, height, area in (("viewfinder", 48, 60, 48 * 60 - 40 * 40),
-                                           ("medallion", 44, 44, 3.14159 * 22 ** 2)):
+                                           ("medallion", 44, 44, pi * 22 ** 2),
+                                           ("tile", 42, 42, 42 ** 2 - (4 - pi) * 5 ** 2),
+                                           ("capsule", 62, 28, 34 * 28 + pi * (14 ** 2 - 2.5 ** 2))):
             faces = list(decode(swatch_stl(style, "", False)))
             vertices = [v for face in faces for v in face]
             for axis, dim in enumerate((width, height, 2.4)):

@@ -33,7 +33,7 @@ def open_swatch(store, data):
     label = label_text({"id": item}) if item else "SAMPLE"
     house = store.swatch_style()
     if house["version"] != data.get("version"):
-        raise ValueError("The house style changed. Refresh the bench before opening the slicer.")
+        raise ValueError("The swatch style changed. Refresh the bench before opening the slicer.")
     mesh, _, _ = export("swatch", {**house, "text": label}, store)
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     folder = cache / "lab-studio-app" / "swatches" / hashlib.sha256(mesh).hexdigest()[:16]

@@ -38,28 +38,27 @@ export function configureSwatchPreviews(house) {
   if (houseStyle?.version !== house.version) swatches.clear();
   houseStyle = house;
 }
-function geometry(mode, id, row, profile) {
+function geometry(mode, id, row, profile, draft) {
   if (mode === "spools") {
     return cachedReelMesh(profile, row.diameter_mm, row.grams);
   }
   const label = id ? idLabel(id) : "SAMPLE";
-  if (!swatches.has(label)) {
+  const options = draft || { house_version: houseStyle?.version };
+  const meshKey = JSON.stringify([label, options]);
+  if (!swatches.has(meshKey)) {
     if (swatches.size >= 32) swatches.delete(swatches.keys().next().value);
     swatches.set(
-      label,
-      api("exports/swatch", "POST", {
-        house_version: houseStyle?.version,
-        text: label,
-      })
+      meshKey,
+      api("exports/swatch", "POST", { ...options, text: label })
         .then((r) => r.arrayBuffer())
         .then(swatchMesh)
         .catch((error) => {
-          swatches.delete(label);
+          swatches.delete(meshKey);
           throw error;
         }),
     );
   }
-  return swatches.get(label);
+  return swatches.get(meshKey);
 }
 export function stopGallery() {
   cleanup?.();
@@ -173,10 +172,11 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
             item.row.id,
             item.row,
             item.profile,
+            opening?.swatch,
           );
-          repaint(canvas);
+          if (!handlers.signal.aborted) repaint(canvas);
         } catch {
-          if (canvas.isConnected)
+          if (!handlers.signal.aborted && canvas.isConnected)
             canvas.replaceWith(
               document.createTextNode(
                 "Preview unavailable. Reopen this view to retry.",
@@ -258,7 +258,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
       item.pitch = Math.max(-1.45, Math.min(1.45, item.pitch + y));
       repaint(canvas);
     };
-    const card = canvas.closest(".catalog-card-button, .gallery-model-button");
+    const card = canvas.closest(".catalog-card-button, .gallery-model-button, .shape-stage");
     const control = card || canvas;
     let dragged = false;
     control.onpointerdown = (e) => {

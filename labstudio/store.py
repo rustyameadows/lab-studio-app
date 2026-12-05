@@ -241,15 +241,15 @@ class Store:
 
     def save_swatch_style(self, data):
         style, label, sticker, version = (data.get(k) for k in ("style", "label", "sticker", "version"))
-        if style not in ("medallion", "viewfinder") or type(label) is not bool or type(sticker) is not bool:
-            raise ValueError("Choose a house shape and valid marking options.")
+        if style not in ("medallion", "viewfinder", "tile", "capsule") or type(label) is not bool or type(sticker) is not bool:
+            raise ValueError("Choose a swatch shape and valid marking options.")
         if type(version) is not int:
-            raise ValueError("The house style revision is required.")
+            raise ValueError("The swatch style revision is required.")
         with closing(self.connect()) as db, db:
             changed = db.execute("""UPDATE swatch_style SET style=?, label=?, sticker=?, version=version+1
                                  WHERE id=1 AND version=?""", (style, label, sticker, version))
             if not changed.rowcount:
-                raise Conflict("The house style changed in another window. Reopen it to see the latest settings.")
+                raise Conflict("The swatch style changed in another window. Reopen it to see the latest settings.")
         return {"style": style, "label": label, "sticker": sticker, "version": version + 1}
 
     def connect(self):

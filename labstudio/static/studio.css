@@ -738,17 +738,25 @@ legend {
 .bench-downloads { border-top: 1px solid; margin-top: 24px; padding: 14px 0; }
 .bench-downloads summary { width: fit-content; cursor: pointer; font-weight: 600; }
 .bench-downloads > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.house-shapes { border: 0; margin: 0 0 18px; padding: 0; }
+dialog:has(#house-form) { width: min(640px, 94vw); }
+.house-shapes { min-width: 0; border: 0; margin: 0 0 18px; padding: 0; }
 .house-shapes legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 .house-shapes > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.house-shapes label { cursor: pointer; position: relative; }
-.house-shapes input { position: absolute; opacity: 0; }
-.house-shapes span { display: grid; justify-items: center; align-content: end; border: 1px solid #888; padding: 16px 6px; }
-.house-shapes input:checked + span { border-color: black; box-shadow: inset 0 0 0 1px black; }
-.house-shapes input:focus-visible + span { outline: 2px dashed; outline-offset: 2px; }
-.house-shapes i { display: block; margin-bottom: 14px; }
-.shape-medallion { width: 44px; height: 44px; background: currentColor; border-radius: 50%; }
-.shape-viewfinder { width: 36px; height: 44px; border: solid currentColor; border-width: 3px 3px 12px; }
+.shape-option { border: 1px solid #aaa; min-width: 0; cursor: pointer; }
+.shape-option:has(input:checked) { border-color: #000; box-shadow: inset 0 0 0 1px #000; }
+.shape-option:has(:focus-visible) { outline: 2px dashed; outline-offset: 2px; }
+.shape-stage { height: clamp(100px, 17vh, 168px); margin: 2px; }
+.shape-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.shape-stage canvas:active { cursor: grabbing; }
+.shape-option label { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 6px;
+  padding: 6px 12px 11px; cursor: pointer; }
+.shape-option input { margin: 0; width: 13px; height: 13px; align-self: center; accent-color: black; }
+.shape-option small { white-space: nowrap; }
+@media (max-width: 520px) {
+  .shape-option label { grid-template-columns: auto 1fr; row-gap: 1px; padding-inline: 8px; }
+  .shape-option small { grid-column: 2; }
+  .shape-stage { height: clamp(94px, 15vh, 130px); }
+}
 #house-form .hint { margin: 12px 0 0; }
 
 .palette-list {

@@ -27,7 +27,7 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
    Switch between **Spools**, **Spool shelf**, **Spool color wheel**, **Swatches**, **Colors** and **List**. The wheel arranges filament hues clockwise. Neutrals run from dark to light below the wheel on tall canvases. On wide canvases they stack beside it, filling the left strip first and then the right. Hover or focus a reel to spread its neighbors and see its label. Select a filament to inspect its model, swatch and label photo in a pop-up over the library. Choose **Edit filament** to switch that same pop-up to the editor. Use **Log a print** to save a project name, print date and optional photo of the finished result.
 3. In **Palettes**, pair two or more spools by color, material or both. Give them roles, relative parts and notes. Each palette stays linked to the spools on your shelf.
 4. Use **Print preferences** to keep slicer or support notes for a particular material, printer or the whole studio.
-5. In **Swatch bench**, open **House style** to save a Medallion or Viewfinder for the whole studio. Raised filament IDs and sticker recesses are optional. Select a material in **To print** to preview it, download its STL or open it in an installed slicer on the Linux host. After printing, choose **Mark printed**. Under **Batch files & stand**, export the outstanding swatches or the entire library with a CSV index.
+5. In **Swatch bench**, open **Swatch style** to save a Medallion, Viewfinder, Tile or Capsule for the whole studio. Drag a preview to see the shape and markings in the selected filament color. Raised filament IDs and sticker recesses are optional. Select a material in **To print** to preview it, download its STL or open it in an installed slicer on the Linux host. After printing, choose **Mark printed**. Under **Batch files & stand**, export the outstanding swatches or the entire library with a CSV index.
 6. Install the optional MCP bridge to let an agent query the same inventory, palettes, preferences and printers. [Agent connection example](docs/connections.md)
 
 ## Filament catalog
@@ -46,10 +46,12 @@ Studio data, label photos and photos of finished prints live together in `$XDG_D
 | --- | --- |
 | Medallion | Ø 44 × 2.4, or 3 thick with raised ID |
 | Viewfinder | 48 × 60 × 2.4, or 3 thick with raised ID. Opening 40 × 40 |
+| Tile | 42 × 42 × 2.4, with 5 mm corner radii |
+| Capsule | 62 × 28 × 2.4, with a 5 mm hanging hole |
 | Sticker pocket | 24 × 10, recessed 0.6 |
 | Six-slot stand | 66 × 43.8 × 13, with 3.8-wide slots |
 
-Import STLs as millimeters and place the flat side on the bed. The Medallion and Viewfinder pass closed-mesh checks and an offline Bambu Studio slice at 0.2 mm layer height. Print one sample to check label readability, sticker dimensions and slot clearance on your machine.
+Import STLs as millimeters and place the flat side on the bed. All four swatch shapes pass closed-mesh checks and an offline Bambu Studio slice at 0.2 mm layer height. Print one sample to check label readability, sticker dimensions and slot clearance on your machine.
 
 ## Development
 

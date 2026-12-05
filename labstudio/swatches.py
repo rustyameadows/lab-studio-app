@@ -56,7 +56,8 @@ FONT = dict(
         ),
     )
 )
-CONFIGS = {"index": (64, 36), "tag": (56, 26), "medallion": (44, 44), "viewfinder": (48, 60)}
+CONFIGS = {"index": (64, 36), "tag": (56, 26), "medallion": (44, 44),
+           "viewfinder": (48, 60), "tile": (42, 42), "capsule": (62, 28)}
 BASE, RELIEF = 2.4, 0.6
 SLOT_WIDTH, SLOTS = 3.8, 6
 
@@ -107,12 +108,12 @@ def stand():
     return patches
 
 
-def triangles(patches):
+def triangles(patches, y_breaks=()):
     # A shared rectilinear grid ensures that every face boundary has the same
     # vertices on both sides, including the vertical sides of stepped features.
     patches = [tuple(round(v, 4) for v in patch) for patch in patches]
     xs = sorted({x for x, _, xx, _, _ in patches for x in (x, xx)})
-    ys = sorted({y for _, y, _, yy, _ in patches for y in (y, yy)})
+    ys = sorted({y for _, y, _, yy, _ in patches for y in (y, yy)}.union(y_breaks))
     levels = sorted({0, *(p[4] for p in patches)})
     nx, ny = len(xs) - 1, len(ys) - 1
     heights = [[0] * ny for _ in range(nx)]
@@ -180,23 +181,80 @@ def medallion_faces(patches):
             yield tuple((*p, 0) for p in reversed(face))
 
 
+def rounded_faces(patches, radius, hole=False):
+    # The rectangular middle carries the markings. Two rounded ends share
+    # its exact edge vertices, including the subdivisions from the lettering.
+    left, _, right, height, _ = patches[0]
+    # Short seam segments keep the bore triangulation visible from each
+    # segment's endpoints, even when the middle has no lettering or pocket.
+    breaks = range(2, height, 2) if hole else ()
+    for face in triangles(patches, breaks):
+        if not any(all(p[0] == edge for p in face) for edge in (left, right)):
+            yield face
+    ys = sorted({round(y, 4) for p in patches for y in (p[1], p[3])}.union(breaks))
+    levels = sorted({0, BASE, *(p[4] for p in patches if p[4] < BASE)})
+    perimeter = [(left, y) for y in ys]
+    for cy, start in ((height - radius, pi / 2), (radius, pi)):
+        for step in range(33):
+            angle = start + step * pi / 64
+            point = (round(left + radius * cos(angle), 6), round(cy + radius * sin(angle), 6))
+            if point != perimeter[-1] and point != perimeter[0]:
+                perimeter.append(point)
+
+    def end_faces(pierced):
+        center = (left - radius / 2, height / 2)
+        for i, a in enumerate(perimeter):
+            b = perimeter[(i + 1) % len(perimeter)]
+            if not (a[0] == b[0] == left):
+                for lo, hi in zip(levels, levels[1:]):
+                    yield (*a, lo), (*b, lo), (*b, hi)
+                    yield (*a, lo), (*b, hi), (*a, hi)
+            surfaces = [(center, a, b)]
+            if pierced:
+                # Subdivide the bore independently so its circular wall stays
+                # smooth even beside a long, unsplit edge of the middle.
+                start, finish = (atan2(p[1] - center[1], p[0] - center[0]) for p in (a, b))
+                delta = (finish - start) % tau
+                steps = max(1, ceil(delta / (pi / 32)))
+                arc = [(round(center[0] + 2.5 * cos(start + delta * j / steps), 6),
+                        round(center[1] + 2.5 * sin(start + delta * j / steps), 6))
+                       for j in range(steps + 1)]
+                surfaces = [(a, b, arc[-1])]
+                for u, v in zip(arc, arc[1:]):
+                    surfaces.append((a, v, u))
+                    yield (*v, 0), (*u, 0), (*u, BASE)
+                    yield (*v, 0), (*u, BASE), (*v, BASE)
+            for face in surfaces:
+                yield tuple((*p, BASE) for p in face)
+                yield tuple((*p, 0) for p in reversed(face))
+
+    yield from end_faces(hole)
+    for face in end_faces(False):
+        yield tuple((left + right - x, y, z) for x, y, z in reversed(face))
+
+
 def swatch_stl(style, label, sticker):
     if style in ("index", "tag"):
         return stl(card(style, label, sticker))
     width, height = CONFIGS[style]
+    mark_center = width / 2 + (3 if style == "capsule" else 0)
     if style == "medallion":
         patches = [(8, 10, 36, 34, BASE)]
         baseline, pocket_y = 11, 18
-    else:
+    elif style == "viewfinder":
         # A square opening with a 4 mm frame and a wider foot for identification.
         patches = [(0, 0, width, height, BASE), (4, 16, width - 4, height - 4, 0)]
         baseline, pocket_y = (1, 5.6) if label and sticker else (6, 3)
+    else:
+        radius = 5 if style == "tile" else height / 2
+        patches = [(radius, 0, width - radius, height, BASE)]
+        baseline, pocket_y = (7, 21) if style == "tile" else (5, 13)
     if sticker:
-        patches.append((width / 2 - 12, pocket_y, width / 2 + 12, pocket_y + 10, BASE - RELIEF))
+        patches.append((mark_center - 12, pocket_y, mark_center + 12, pocket_y + 10, BASE - RELIEF))
     if label:
         # Keep stable spool IDs centered and readable within a 26 mm marking area.
         pixel = min(0.68, 26 / (4 * len(label) - 1))
-        left = (width - (4 * len(label) - 1) * pixel) / 2
+        left = mark_center - (4 * len(label) - 1) * pixel / 2
         for i, char in enumerate(label):
             for line, mask in enumerate(FONT[char]):
                 y = baseline + (4 - line) * 0.85
@@ -204,6 +262,8 @@ def swatch_stl(style, label, sticker):
                     x = left + i * 4 * pixel
                     patches.append((x + run.start() * pixel, y, x + run.end() * pixel,
                                     y + 0.68, BASE + RELIEF))
+    if style in ("tile", "capsule"):
+        return binary_stl(rounded_faces(patches, radius, hole=style == "capsule"))
     return binary_stl(medallion_faces(patches) if style == "medallion" else triangles(patches))
 
 
@@ -250,7 +310,7 @@ def export(action, data, store):
     if "style" not in data:
         house = store.swatch_style()
         if "house_version" in data and data["house_version"] != house["version"]:
-            raise Conflict("The house style changed. Refresh the studio to use the latest style.")
+            raise Conflict("The swatch style changed. Refresh the studio to use the latest style.")
         data = {**house, **data}
     style, show_label, sticker = options(data)
     if action == "swatch":
