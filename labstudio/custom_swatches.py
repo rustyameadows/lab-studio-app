@@ -56,7 +56,7 @@ def ascii_faces(raw):
         raise ValueError
 
 
-def import_stl(data):
+def import_stl(data, *, preserve_position=False):
     from .swatches import binary_stl
 
     name, encoded = data.get("name"), data.get("stl_base64")
@@ -88,7 +88,7 @@ def import_stl(data):
             raise ValueError
         # Keep scale and orientation. Bed placement, normals and material attributes
         # are canonical so the preview, slicer and comparison plate agree.
-        mesh = binary_stl(faces, transform=lambda x, y, z: (x - low[0], y - low[1], z - low[2]))
+        mesh = binary_stl(faces) if preserve_position else binary_stl(faces, transform=lambda x, y, z: (x - low[0], y - low[1], z - low[2]))
     except (ValueError, ZeroDivisionError, OverflowError, struct.error):
         raise ValueError("Choose a valid, three-dimensional binary or ASCII STL in millimeters.") from None
     digest = hashlib.sha256(name.encode() + b"\0" + mesh).hexdigest()[:24]

@@ -1,0 +1,51 @@
+"""Shared HTTP surface workflows for the desktop, web and MCP clients."""
+import re
+
+from . import surface_library as library
+from . import surface_mesh as geometry
+from .custom_swatches import import_stl
+
+
+def route(handler, parts, method, params):
+    store, reply = handler.server.store, handler.reply
+    if parts == ["profiles"]:
+        if method == "GET":
+            return reply(200, library.profiles(store))
+        if method == "POST":
+            return reply(201, library.save(store, handler.body()))
+    if len(parts) >= 2 and parts[0] == "profiles" and re.fullmatch(r"[1-9]\d{0,9}", parts[1]):
+        item = int(parts[1])
+        if len(parts) == 2:
+            if method == "GET":
+                revision = int(params["revision"][0]) if "revision" in params else None
+                return reply(200, library.read(store, item, revision))
+            if method == "PUT":
+                return reply(200, library.save(store, handler.body(), item))
+        if parts[2:] == ["samples"] and method == "GET":
+            return reply(200, library.samples(store, item))
+    if parts == ["preview"] and method == "POST":
+        spec = library.validated(handler.body())
+        body = geometry.preview(*(spec[k] for k in ("kind","height","pitch","angle","seed")))
+        return reply(200, body, "model/stl")
+    if parts in (["plate"], ["plan"]) and method == "POST":
+        tiles = library.plan(store, handler.body())
+        if parts == ["plan"]:
+            return reply(200, tiles)
+        body = geometry.plate(tiles)
+        library.register(store, tiles)
+        return reply(200, body, "model/3mf", f"surface-{tiles[0]['code']}.3mf")
+    if len(parts) == 3 and parts[0] == "tiles" and parts[2] == "results" and method == "POST":
+        return reply(201, library.observe(store, parts[1], handler.body()))
+    if len(parts) == 3 and parts[0] == "results" and parts[2] == "photo" and parts[1].isdigit() and method == "GET":
+        return reply(200, library.photo(store, int(parts[1])), "image/jpeg")
+    if parts == ["apply"] and method == "POST":
+        data = handler.body(limit=2_900_000)
+        if type(data.get("id")) is not int or type(data.get("revision")) is not int:
+            raise ValueError("Choose a saved surface revision.")
+        spec = library.read(store, data["id"], data["revision"])
+        values = [library.number(data.get(k), 2, 80, k) for k in ("width","height")]
+        offsets = [library.number(data.get(k, 0), -1000, 1000, k) for k in ("offset_u","offset_v")]
+        mesh = import_stl(dict(name="surface", stl_base64=data.get("stl_base64")), preserve_position=True)[-1]
+        return reply(200, geometry.apply_face(mesh,spec,data.get("face"),*values,*offsets),
+                     "model/stl", "surfaced-part.stl")
+    return reply(404, {"error":"Unknown surface operation."})

@@ -241,6 +241,8 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("BEGIN IMMEDIATE")
+            from .surface_library import initialize
+            initialize(db)
             db.execute("""CREATE TABLE IF NOT EXISTS records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, version INTEGER NOT NULL,
                 updated TEXT NOT NULL, body TEXT NOT NULL, photo BLOB)""")
