@@ -96,7 +96,7 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
   <figcaption><strong>Print layers</strong><span></span></figcaption><button type="button" class="secondary" data-paint>Paint lines</button></figure>
 </section>`;
 
-export function editProfile(profile, refresh, filaments) {
+export function editProfile(profile, refresh, filaments, startPainting = false) {
   const edit = Boolean(profile.id);
   const initial = {
     edge_layers: 8,
@@ -169,7 +169,7 @@ export function editProfile(profile, refresh, filaments) {
       </details>
     </section>${painterPanel}</div>
     <div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button>
-      <p class="error" role="alert"></p>${edit ? '<button type="submit" class="secondary" data-save-copy hidden>Save as copy</button>' : ""}<button class="primary" type="submit">Save profile</button></div></form>`,
+      <p class="error" role="alert"></p>${edit ? '<button type="button" class="secondary" data-save-copy hidden>Save as copy</button>' : ""}<button class="primary" type="submit">Save profile</button></div></form>`,
   );
   const form = q("#surface-editor"),
     dialog = q("#dialog"),
@@ -378,18 +378,25 @@ export function editProfile(profile, refresh, filaments) {
     syncRange(q(`[data-range="${key}"]`, form), initial[key]);
   showControls();
   update();
+  if (startPainting) openPaint(true);
   q(".cancel", form).onclick = () => dialog.close();
   form.addEventListener(
     "invalid",
     (event) => {
+      if (inspector.hidden && inspector.contains(event.target)) openPaint(false);
       const details = event.target.closest("details");
       if (details) details.open = true;
     },
     true,
   );
-  form.onsubmit = async (event) => {
+  form.onsubmit = (event) => {
     event.preventDefault();
-    const copy = event.submitter?.hasAttribute("data-save-copy");
+    persist(false);
+  };
+  if (edit) q("[data-save-copy]", form).onclick = () => {
+    if (form.reportValidity()) persist(true);
+  };
+  async function persist(copy) {
     const save = q("button.primary", form);
     if (save.disabled) return;
     const data = { ...profile, kind: fields.kind.value };
@@ -444,5 +451,5 @@ export function editProfile(profile, refresh, filaments) {
     } finally {
       save.disabled = false;
     }
-  };
+  }
 }

@@ -72,7 +72,7 @@ function card(profile) {
     <h2>${esc(profile.name)}</h2><small>${settings(profile)}</small></a>`;
 }
 
-export async function showSurfaces(state, id) {
+export async function showSurfaces(state, id, openPainter = false) {
   const main = q("#main");
   const panel = document.createElement("section");
   main.replaceChildren(panel);
@@ -108,6 +108,7 @@ export async function showSurfaces(state, id) {
     preview();
     if (!isCheck(profile)) q("#apply-surface",panel).onclick = () => applyToPart(profile);
     q("#edit-surface",panel).onclick = () => editProfile(profile, () => showSurfaces(state,id),state.filaments);
+    if (openPainter && isCheck(profile)) editProfile(profile, () => showSurfaces(state,id),state.filaments,true);
     const history = () => showHistory(q(".surface-history",panel),id);
     await Promise.all([testPlate(panel,profile,state,history), history()]);
   } catch (error) { if (panel.isConnected) panel.textContent = error.message; }

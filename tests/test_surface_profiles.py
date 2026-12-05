@@ -317,6 +317,61 @@ class SurfaceProfiles(unittest.TestCase):
                 dict(id=p["id"], revision=1, mode="relief", filaments=[self.first]),
             )
 
+    def test_all_lines_can_use_one_filament_and_rims_stay_continuous(self):
+        from labstudio import layered_check as checks
+
+        starter = next(
+            p for p in lib.profiles(self.store) if p["kind"] == "layered_check"
+        )
+        body = dict(starter, band_layers=6, edge_layers=2)
+        for invalid in (
+            {"lower:1": ["weft", "ground"]},
+            {"bad:1": ["warp", "warp"]},
+            {"crossing:0": ["ground", "ground"]},
+            {"crossing:1": ["missing", "weft"]},
+        ):
+            with self.assertRaises(ValueError):
+                lib.validated(dict(body, line_paint=invalid))
+        paint = {
+            f"{zone}:{n}": ["warp", "warp"]
+            for zone, count in [
+                ("plain", 6),
+                ("crossing", 2),
+                ("lower", 2),
+                ("upper", 2),
+            ]
+            for n in range(1, count + 1)
+        }
+        saved = lib.save(self.store, dict(body, line_paint=paint), starter["id"])
+        for shape in ("tile", "cube", "cylinder", "sphere"):
+            (tile,) = lib.plan(
+                self.store,
+                dict(
+                    id=starter["id"],
+                    revision=saved["revision"],
+                    shape=shape,
+                    filaments=[self.first],
+                    warp_id=self.second,
+                    weft_id=self.first,
+                ),
+            )
+            parts = checks.material_parts(tile)
+            self.assertEqual(
+                [not solid.is_empty() for _, _, solid in parts], [False, True, False]
+            )
+            self.assertAlmostEqual(
+                parts[1][2].volume(), geo.tile_solid(tile).volume(), delta=0.01
+            )
+            with zipfile.ZipFile(io.BytesIO(geo.plate([tile]))) as archive:
+                cfg = ET.fromstring(archive.read("Metadata/model_settings.config"))
+                self.assertEqual(
+                    [
+                        part.find("metadata[@key='extruder']").get("value")
+                        for part in cfg.findall("object/part")
+                    ],
+                    ["2"],
+                )
+
     def test_weave_starter_upgrades_an_occupied_library(self):
         p = next(p for p in lib.profiles(self.store) if p["kind"] == "weave")
         with self.store.connect() as db:

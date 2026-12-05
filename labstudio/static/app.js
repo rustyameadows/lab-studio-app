@@ -174,7 +174,7 @@ function render() {
     view = view.slice("bench/".length);
     history.replaceState(null, "", "#" + view);
   }
-  const surfacePage = /^surfaces(?:\/([1-9]\d*))?$/.exec(view);
+  const surfacePage = /^surfaces(?:\/([1-9]\d*)(\/paint)?)?$/.exec(view);
   const catalogPage = view === "library/catalog";
   const printerLink = /^devices\/([1-9]\d*)$/.exec(view);
   if (printerLink) {
@@ -192,7 +192,13 @@ function render() {
       a.setAttribute("aria-current", catalogPage || surfacePage?.[1] ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
-  if (surfacePage) showSurfaces(state, Number(surfacePage[1]) || null);
+  if (surfacePage) {
+    if (surfacePage[2]) {
+      view = "surfaces/" + surfacePage[1];
+      history.replaceState(null, "", "#" + view);
+    }
+    showSurfaces(state, Number(surfacePage[1]) || null, Boolean(surfacePage[2]));
+  }
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "parts") showParts(state, openEditor, openLatest);
