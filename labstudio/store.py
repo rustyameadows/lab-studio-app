@@ -225,6 +225,11 @@ class Store:
                 spool_id INTEGER NOT NULL REFERENCES records(id) ON DELETE RESTRICT,
                 role TEXT NOT NULL, parts INTEGER NOT NULL,
                 PRIMARY KEY(palette_id, position), UNIQUE(palette_id, spool_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS device_loads (
+                device_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+                slot TEXT NOT NULL,
+                filament_id INTEGER NOT NULL REFERENCES records(id) ON DELETE RESTRICT,
+                PRIMARY KEY(device_id, slot))""")
             db.execute("""CREATE TABLE IF NOT EXISTS filament_prints (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 filament_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
@@ -284,6 +289,13 @@ class Store:
                 )
                 for r in rows
             ]
+            if kind == "devices":
+                by_id = {r["id"]: r for r in result}
+                for row in result:
+                    row.setdefault("accessory", "")
+                    row["loads"] = {}
+                for device, slot, filament in db.execute("SELECT device_id, slot, filament_id FROM device_loads"):
+                    by_id[device]["loads"][slot] = filament
             if kind == "palettes":
                 by_id = {r["id"]: r for r in result}
                 for r in result:
@@ -395,6 +407,14 @@ class Store:
                             row[field] = previous[field]
             if kind == "filaments":
                 resolve_legacy_carrier(row)
+            if kind == "devices":
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("SELECT body FROM records WHERE kind='devices' AND id=?", (item,)).fetchone()
+                previous = json.loads(old[0]) if old else {}
+                accessory = data.get("accessory", previous.get("accessory", ""))
+                if accessory not in ("", "ams-2-pro"):
+                    raise ValueError("Choose a supported feeder.")
+                row["accessory"] = accessory
             body = json.dumps(row, ensure_ascii=False)
             if item is None:
                 cursor = db.execute(
@@ -413,6 +433,12 @@ class Store:
                 )
                 self.check_change(db, cursor, kind, item)
                 version += 1
+            if kind == "devices":
+                if not accessory:
+                    db.execute("DELETE FROM device_loads WHERE device_id=? AND slot!='rear'", (item,))
+                if "loads" in data:
+                    self.replace_loads(db, item, data["loads"], accessory)
+                row["loads"] = dict(db.execute("SELECT slot, filament_id FROM device_loads WHERE device_id=?", (item,)))
             if kind == "palettes":
                 self.replace_members(db, item, data.get("members"))
             has_photo = db.execute(
@@ -421,6 +447,19 @@ class Store:
         return dict(
             row, id=item, version=version, updated=updated, has_photo=bool(has_photo)
         )
+
+    @staticmethod
+    def replace_loads(db, item, loads, accessory):
+        slots = {"rear", "ams1", "ams2", "ams3", "ams4"} if accessory else {"rear"}
+        if not isinstance(loads, dict) or not loads.keys() <= slots:
+            raise ValueError("Choose slots on the configured printer or feeder.")
+        db.execute("DELETE FROM device_loads WHERE device_id=?", (item,))
+        for slot, filament in loads.items():
+            if type(filament) is not int or not 0 < filament < 2**63 or not db.execute(
+                "SELECT 1 FROM records WHERE kind='filaments' AND id=?", (filament,)
+            ).fetchone():
+                raise ValueError("Choose an existing library filament for each loaded spool.")
+            db.execute("INSERT INTO device_loads VALUES (?,?,?)", (item, slot, filament))
 
     @staticmethod
     def replace_members(db, item, members):
@@ -472,6 +511,8 @@ class Store:
                     (kind, item, version),
                 )
             except sqlite3.IntegrityError:
+                if db.execute("SELECT 1 FROM device_loads WHERE filament_id=?", (item,)).fetchone():
+                    raise Conflict("Unload this filament from its printer before deleting it.") from None
                 raise Conflict(
                     "This spool belongs to a palette. Update that palette before deleting the spool."
                 ) from None
