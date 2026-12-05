@@ -16,6 +16,26 @@ ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 user@linux-
 
 Keep that terminal open and open [Lab Studio](http://127.0.0.1:8765) on the Mac. Both computers edit the Linux host's database. If port 8765 is busy on the Mac, change only the first port in the forward and use that port in the browser and MCP configuration. Closing the tunnel disconnects the client.
 
+## Connect a Bambu printer on the LAN
+
+On the Linux host, install the optional MQTT dependency once from the checkout. A private pure-Python target works with the system GTK interpreter and the desktop/server launcher.
+
+```sh
+.venv/bin/python -m pip install --target .printer-deps -r requirements-printers.txt
+```
+
+Any Python environment with pip can run this install. Alternatively install the requirements directly in the interpreter running the host. Monitoring uses a direct TLS connection to the printer on TCP port 8883. The Linux host and printer need a network path to each other.
+
+1. On the P1S, look in the printer’s WLAN/network settings for its IP and LAN access code. On the P2S, open the Network or LAN Only screen. Read the printer serial from Device info or its product label. Firmware can change the menu wording.
+2. In **Devices**, open that printer and choose **Connect printer**. Enter the private IPv4 address, serial and eight-character access code. Leave **Allow pause and resume** unchecked for monitoring. The app verifies the printer’s certificate against its serial number, signs in and waits for its first report before saving the link. Enter the code in this local form.
+3. Start with the current printer network mode if it supplies an access code and reports. Bambu distinguishes status reporting from authorization-controlled operations. If firmware blocks third-party control, the P2S manual documents **LAN Only → Developer Mode**. LAN Only disconnects Bambu cloud features, including Bambu Handy remote access. Use those settings only if that tradeoff suits your setup. [Bambu authorization guidance](https://blog.bambulab.com/firmware-update-introducing-new-authorization-control-system-2/) · [P2S manual, Network settings](https://csm.bblcdn.com/hub/9425242c00344b0e801b6179f9a243aa.pdf#page=70)
+4. A linked printer shows live job state in the Devices list. Open it for job name, progress, time remaining, temperatures and reported AMS tray colors/materials when available. Each library spool assignment remains an owner-maintained record. An AMS report may identify a material and color without identifying its exact library entry.
+5. With controls enabled, a running job offers **Pause print** and a paused job offers **Resume print**. The monitor waits for a state change from the printer. On rejection or timeout it reports that outcome. A disconnected or stale printer has no available control. To replace a code or change permissions, use **Connection settings** and pair again. **Disconnect** forgets the saved link.
+
+Credentials are stored on the Linux host in owner-only files (0600) under a private directory next to that studio’s SQLite database. The printer list, MCP tools and exports do not return the code. The demo uses an in-memory simulator and never opens a printer connection. It supports practising pause/resume on the demo P2S.
+
+The trusted CA bundle is the [public certificate bundle from Bambu Studio](https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/resources/cert/printer.cer). If identity verification fails, recheck the IP, serial and host clock before retrying. For an unreachable printer, check its network mode and whether guest Wi-Fi or VLAN isolation separates it from the host. A rejected login usually means the access code needs to be checked at the printer.
+
 ## MCP for agents
 
 On the computer running the MCP client, clone this repo, then install the optional bridge in its own environment. Use Python 3.10 or newer with pip and venv available.
@@ -53,7 +73,7 @@ For a disposable studio, start `./lab-studio demo` and set `LAB_STUDIO_PORT=8766
 Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is it in, and how do I like to print it?”**
 
 1. Use `list_printers` to identify a printer by nickname or model. Call `get_print_context` with `query="pink"` and its numeric `printer_id`. Omit the printer to compare across the studio.
-2. The response identifies the studio as personal or demo. Each matching owned filament includes a `loaded_on` list. The selected printer’s `slots` show the current filament in each position or `null` when empty. Matches already on the selected printer appear first. Status, last use and loads reflect the owner’s records.
+2. The response identifies the studio as personal or demo. Each matching owned filament includes a `loaded_on` list. The selected printer’s `slots` show the current filament in each position or `null` when empty. Matches already on the selected printer appear first. The separate `live_status` object identifies a current, stale, offline, unpaired or simulated hardware connection. Last use and library slot assignments reflect the owner’s records.
 3. The response includes studio-wide and applicable material and printer preferences. Each preference retains its original scope. Material-line settings are keyed by catalog material ID and include their sources. A spool’s `product_settings` adds any published ranges for its exact shade, diameter and packaging. An empty `loaded_on` means that filament has no recorded assignment. An empty preference list means the studio has no matching saved preference.
 4. If the owner asks to record a load, call `set_filament_load` with the printer ID and version, the slot (`rear` or `ams1` through `ams4`) and owned filament ID. Pass `null` to unload. Physical loading and starting a print take place at the printer or in its slicer.
 
@@ -62,6 +82,7 @@ Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is
 | Studio task | MCP tools |
 | --- | --- |
 | Identify a label, material, carrier or color | `scan_filament_label`, `find_catalog_materials`, `find_spool_profiles` |
+| See current printer telemetry or request a pause/resume on an opted-in printer | `get_printer_status`, `control_printer_job` |
 | Find owned records | `find_filaments`, `find_print_preferences`, `list_printers`, `find_palettes` |
 | Add, edit or delete a library filament, printer, preference or palette | `create_studio_record`, `update_studio_record`, `delete_studio_record` |
 | Keep a print history and inspect a label or print photo | `list_filament_prints`, `log_filament_print`, `remove_filament_print`, `view_filament_photo` |

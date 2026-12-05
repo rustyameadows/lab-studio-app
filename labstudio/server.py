@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .catalog import CATALOG
+from .printer_links import PrinterLinks
 from .store import KINDS, Conflict, Missing, Store
 
 STATIC = Path(__file__).with_name("static")
@@ -89,6 +90,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"value": scan_label(self.body().get("photo"))})
         prefix = "/api/v1/"
         parts = path[len(prefix) :].split("/") if path.startswith(prefix) else []
+        if parts == ["printer-status"] and method == "GET":
+            return self.reply(200, self.server.printers.all())
+        if (len(parts) == 3 and parts[0] == "devices" and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1])):
+            item = int(parts[1])
+            links = self.server.printers
+            if parts[2] == "connection":
+                if method == "GET":
+                    return self.reply(200, links.get(item))
+                if method == "POST":
+                    return self.reply(200, links.pair(item, self.body()))
+                if method == "DELETE":
+                    # Require a same-origin JSON request for this credential-changing operation.
+                    self.body()
+                    links.device(item)
+                    links.forget(item)
+                    return self.reply(204)
+            if parts[2] == "job-control" and method == "POST":
+                return self.reply(200, links.control(item, self.body()))
         if parts == ["slicer"]:
             from .slicer import installed_slicer, open_swatch
 
@@ -155,6 +174,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, store.save(kind, self.body(), item))
             if len(parts) == 2 and method == "DELETE":
                 store.remove(kind, item, int(params.get("version", ["0"])[0]))
+                if kind == "devices":
+                    self.server.printers.forget(item)
                 return self.reply(204)
         raise Missing()
 
@@ -179,11 +200,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class StudioServer(ThreadingHTTPServer):
+    def server_close(self):
+        if hasattr(self, "printers"):
+            self.printers.close()
+        super().server_close()
+
+
 def make_server(database, port, *, demo=False):
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = StudioServer(("127.0.0.1", port), Handler)
     try:
         server.demo = demo
         server.store = Store(database)
+        server.printers = PrinterLinks(server.store, demo)
     except Exception:
         server.server_close()
         raise

@@ -1,0 +1,2 @@
+# Optional live LAN monitoring and commands. Pure Python, used only by the host.
+paho-mqtt==2.1.0

@@ -203,6 +203,23 @@ class AgentTest(unittest.TestCase):
             context = await call(
                 "get_print_context", query="pink", printer_id=printer["id"]
             )
+            live = await call("get_printer_status", printer_id=printer["id"])
+            self.assertEqual(live["connection"], "demo")
+            self.assertEqual(live["action"], "pause")
+            paused = await call(
+                "control_printer_job",
+                printer_id=printer["id"],
+                action="pause",
+                token=live["token"],
+            )
+            self.assertEqual(paused["report"]["state"], "PAUSE")
+            await fails(
+                "control_printer_job",
+                "409",
+                printer_id=printer["id"],
+                action="pause",
+                token=live["token"],
+            )
             self.assertEqual(context["studio_mode"], "demo")
             self.assertEqual(context["filaments"][0]["id"], other_pink["id"])
             self.assertEqual(context["filaments"][1]["loaded_on"], [])

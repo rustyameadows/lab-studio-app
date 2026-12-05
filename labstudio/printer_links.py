@@ -1,0 +1,171 @@
+"""Keep LAN credentials out of studio records, MCP results and demo databases."""
+
+import json
+import os
+import secrets
+import tempfile
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .printer_lan import LiveSession, credentials
+from .store import Conflict, Missing
+
+
+class PrinterLinks:
+    def __init__(self, store, demo=False, factory=LiveSession):
+        self.store, self.demo, self.factory = store, demo, factory
+        self.folder = Path(str(store.path) + ".printer-links")
+        self.lock = threading.RLock()
+        self.sessions, self.pairing, self.samples = {}, {}, {}
+
+    def device(self, item):
+        for row in self.store.list("devices"):
+            if row["id"] == item:
+                return row
+        raise Missing()
+
+    def file(self, item):
+        return self.folder / f"{item}.json"
+
+    def sample(self, row):
+        item = row["id"]
+        if item not in self.samples:
+            self.samples[item] = {
+                "state": "RUNNING" if row["model"] == "P2S" else "IDLE",
+                "token": secrets.token_urlsafe(16),
+            }
+        sample = self.samples[item]
+        active = sample["state"] != "IDLE"
+        report = {
+            "state": sample["state"],
+            "nozzle_c": 216 if active else 24,
+            "bed_c": 55 if active else 23,
+        }
+        if active:
+            report.update(
+                job="Swatch stand",
+                progress=42,
+                remaining_minutes=18,
+                layer=34,
+                total_layers=80,
+            )
+            if row.get("accessory"):
+                report["ams_slots"] = {
+                    "0:0": {"material": "PLA", "color": "#78bedd"},
+                    "0:1": None,
+                    "0:2": {"material": "PLA", "color": "#f5cb54"},
+                    "0:3": None,
+                }
+        return {
+            "connection": "demo",
+            "report": report,
+            "seen_at": datetime.now(timezone.utc).isoformat(),
+            "controls": active,
+            "action": {"RUNNING": "pause", "PAUSE": "resume"}.get(sample["state"]),
+            "token": sample["token"] if active else None,
+            "pending": None,
+            "message": "",
+        }
+
+    def get(self, item, row=None):
+        with self.lock:
+            row = row or self.device(item)
+            if self.demo:
+                return self.sample(row)
+            if item not in self.sessions:
+                try:
+                    cfg = credentials(json.loads(self.file(item).read_text()))
+                except FileNotFoundError:
+                    return {"connection": "unpaired"}
+                session = self.factory(cfg)
+                self.sessions[item] = session
+                session.start()
+            return self.sessions[item].snapshot()
+
+    def all(self):
+        return {
+            str(row["id"]): self.get(row["id"], row)
+            for row in self.store.list("devices")
+        }
+
+    def pair(self, item, data):
+        if self.demo:
+            raise ValueError("The demo uses simulated printers.")
+        cfg = credentials(data)
+        candidate = self.factory(cfg)
+        with self.lock:
+            self.device(item)
+            if item in self.pairing:
+                raise Conflict("Pairing is already in progress for this printer.")
+            self.pairing[item] = candidate
+            candidate.start()
+        try:
+            candidate.first.wait(15)
+            with self.lock:
+                self.device(item)
+                if self.pairing.get(item) is not candidate:
+                    raise Conflict("Pairing was cancelled.")
+                status = candidate.snapshot()
+                if status["connection"] != "live":
+                    raise ValueError(
+                        status.get("message")
+                        or "Timed out waiting for the first printer status report."
+                    )
+                self.folder.mkdir(mode=0o700, exist_ok=True)
+                with tempfile.NamedTemporaryFile(
+                    dir=self.folder, mode="w", delete=False
+                ) as file:
+                    tmp = Path(file.name)
+                    try:
+                        json.dump(cfg, file)
+                        file.flush()
+                        os.fsync(file.fileno())
+                        os.replace(tmp, self.file(item))
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                old = self.sessions.get(item)
+                self.sessions[item] = candidate
+                if old:
+                    old.close()
+                return status
+        finally:
+            with self.lock:
+                if self.pairing.get(item) is candidate:
+                    self.pairing.pop(item)
+                if self.sessions.get(item) is not candidate:
+                    candidate.close()
+
+    def forget(self, item):
+        with self.lock:
+            if not self.demo:
+                self.file(item).unlink(missing_ok=True)
+            for mapping in (self.sessions, self.pairing):
+                session = mapping.pop(item, None)
+                if session:
+                    session.close()
+
+    def control(self, item, data):
+        with self.lock:
+            row = self.device(item)
+            action, token = data.get("action"), data.get("token")
+            if self.demo:
+                status = self.sample(row)
+                if not token or token != status["token"] or action != status["action"]:
+                    raise Conflict("Read the current simulated printer state.")
+                self.samples[item] = {
+                    "state": "PAUSE" if action == "pause" else "RUNNING",
+                    "token": secrets.token_urlsafe(16),
+                }
+                return self.sample(row)
+            self.get(item, row)
+            if item not in self.sessions:
+                raise Conflict("Pair this printer first.")
+            return self.sessions[item].control(action, token)
+
+    def close(self):
+        with self.lock:
+            for session in (*self.sessions.values(), *self.pairing.values()):
+                session.close()
+            self.sessions.clear()
+            self.pairing.clear()

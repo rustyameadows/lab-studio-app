@@ -1972,3 +1972,17 @@ device-portrait canvas { display: block; width: 100%; height: 100%; }
 .load-chevron { width: 6px; height: 6px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); flex: none; }
 .load-panel button[aria-disabled=true] { cursor: default; }
 @media (pointer:coarse) { .load-panel button { min-height: 44px; } }
+
+.printer-live:empty, .printer-feedback:empty, .printer-live-actions:empty { display: none; }
+.printer-live-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.printer-feedback, .pair-printer p { font-size: 13px; line-height: 1.4; margin: 8px 0; }
+.pair-printer { display: grid; gap: 8px; }
+.pair-printer h3, .pair-printer p { margin: 0; }
+
+.reported-trays { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.reported-trays span { display: inline-flex; gap: 4px; align-items: center; }
+.reported-trays i { width: 10px; height: 10px; border: 1px solid #888; border-radius: 50%; }
+.device-caption .device-live-summary { font-size: 13px; margin: 0; }
+
+.device-panel:has(.pair-printer) > :not(.printer-live),
+.device-panel:has(.printer-live[data-observed]) .recorded-state { display: none; }

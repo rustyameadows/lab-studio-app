@@ -1,5 +1,6 @@
 import { api, esc, modal, notice, q } from "./ui.js";
 import { materialFor, profileFor } from "./catalog-data.js";
+import { bindPrinterStatus, bindPrinterSummaries, observedLoads } from "./printer-live.js";
 import { deviceGlb } from "./device-export.js";
 import "./device-model.js";
 import { printerModel, resolvedLoads } from "./device-scene.js";
@@ -38,21 +39,27 @@ export function deviceList(main, rows, filaments) {
         (context
           ? '<span class="record-context">' + esc(context) + "</span>"
           : "") +
-        "</span></button>"
+        '<span class="device-context device-live-summary" hidden></span></span></button>'
       );
     })
     .join("");
   // Connect the custom elements before configuring their canvases.
   main.append(group);
-  rows.forEach((row, i) =>
-    group.children[i]
-      .querySelector("device-portrait")
-      ?.configure(
-        row.model,
-        row.accessory,
-        resolvedLoads(row.loads || {}, filaments, profileFor),
-      ),
-  );
+  const recordedColors = new Map();
+  rows.forEach((row, i) => {
+    const colors = resolvedLoads(row.loads || {}, filaments, profileFor);
+    recordedColors.set(String(row.id), colors);
+    group.children[i].querySelector("device-portrait")?.configure(row.model, row.accessory, colors);
+  });
+  bindPrinterSummaries(group, (card, status) => {
+    const portrait = q("device-portrait", card);
+    if (!portrait) return;
+    const colors = observedLoads(recordedColors.get(card.dataset.id), status);
+    if (JSON.stringify(colors) !== JSON.stringify(portrait.loads)) {
+      portrait.loads = colors;
+      portrait.schedule();
+    }
+  });
 }
 
 function facts(items) {
@@ -61,7 +68,7 @@ function facts(items) {
     items
       .map(
         ([label, value]) =>
-          "<div><dt>" + esc(label) + "</dt><dd>" + esc(value) + "</dd></div>",
+          (label === "Recorded status" ? '<div class="recorded-state"><dt>' : "<div><dt>") + esc(label) + "</dt><dd>" + esc(value) + "</dd></div>",
       )
       .join("") +
     "</dl>"
@@ -206,7 +213,9 @@ export function inspectPrinter(row, filaments, edit, updated) {
   }
   function overview(restoreFocus) {
     editButton.hidden = false;
-    panel.innerHTML = printerOverview(row, model, filaments);
+    panel.innerHTML = '<section class="printer-live"></section>' + printerOverview(row, model, filaments);
+    const colors = resolvedLoads(row.loads || {}, filaments, profileFor);
+    bindPrinterStatus(q(".printer-live", panel), row, status => preview(observedLoads(colors, status)));
     const setButton = q("#set-filaments", panel);
     setButton.onclick = setFilaments;
     if (restoreFocus) setButton.focus({ preventScroll: true });

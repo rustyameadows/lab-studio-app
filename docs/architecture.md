@@ -14,7 +14,7 @@ Run the service on loopback. A Mac on the same network can forward its own loopb
 - Python standard-library service for inventory, preferences, printer registration and geometry. SQLite assigns durable IDs and a revision to each record. A stale edit must be reopened before saving.
 - An HTML interface has separate views for the filament library, palettes, swatch bench, devices and preferences. Linux can open it in a GTK/WebKit desktop window or a regular browser. Both use the same assets.
 - A local MCP adapter uses stdio and the host API. It combines owned filament, recorded slot assignments, scoped preferences and manufacturer settings for print planning. Edits use the same revisions and validation as the desktop. File exports run on the MCP client, and slicer handoff runs on the host.
-- A parametric solid generator creates flat-bottom swatches and a slotted stand in millimeters. The UI previews the same geometry that it exports. The host stores a versioned swatch style shared by the bench, library previews, exports and MCP. The bench can hand a single STL or a single-material comparison plate in 3MF to an installed Linux slicer. Stand previews use the printable meshes and physical slot positions. Slicing and printer commands stay in that application.
+- A parametric solid generator creates flat-bottom swatches and a slotted stand in millimeters. The UI previews the same geometry that it exports. The host stores a versioned swatch style shared by the bench, library previews, exports and MCP. The bench can hand a single STL or a single-material comparison plate in 3MF to an installed Linux slicer. Stand previews use the printable meshes and physical slot positions. Slicing and starting a print stay in that application.
 - A user data directory holds studio records and label photos outside the checkout. Publishing the source repository publishes only the application.
 
 ## Data ownership
@@ -24,3 +24,5 @@ A filament record describes one spool, including an approximate display color an
 ## Next architecture decision
 
 After the first physical print, test a Mac browser against this host. Build the Mac shell around that connection, then add authenticated pairing and service discovery. A future offline Mac client would need sync and conflict resolution, which are separate from hosting one shared studio.
+
+The optional printer monitor keeps one authenticated TLS/MQTT session per paired device. Hardware observations live in memory and are exposed separately from the versioned library and device records. Only the host holds LAN credentials. A simulated transport serves the demo.

@@ -229,3 +229,27 @@ test("single-printer menu skips printer selection and rejects stale slot choices
     await page.getByRole("menuitem", { name: /Add printer/ }).click();
     await page.getByRole("dialog").getByRole("heading", { name: "Add printer" }).waitFor();
   }));
+
+test("demo printer reports and controls stay in the simulator", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#devices");
+    await page.getByRole("button", {name:/P2S/}).click();
+    const section = page.locator(".printer-live");
+    await section.getByText("Simulated status").waitFor();
+    await section.getByRole("button",{name:"Pause print"}).click();
+    await section.getByText("Paused",{exact:true}).waitFor();
+    await section.getByRole("button",{name:"Resume print"}).click();
+    await section.getByText("Printing",{exact:true}).waitFor();
+    assert.equal(await section.getByRole("button",{name:"Connect printer"}).count(),0);
+    // Isolate the personal pairing form from all networks and saved credentials.
+    await page.route("**/api/v1/devices/*/connection", r => r.fulfill({json:{connection:"unpaired"}}));
+    await page.getByRole("button",{name:"Close",exact:true}).click();
+    await page.getByRole("button",{name:/P1S/}).click();
+    await section.getByRole("button",{name:"Connect printer"}).click();
+    await section.getByLabel("Printer IP address").waitFor();
+    assert.equal(await section.getByLabel("LAN access code").getAttribute("type"),"password");
+    assert.equal(await section.getByLabel("Allow pause and resume").isChecked(),false);
+    await section.getByRole("button",{name:"Cancel"}).click();
+    await section.getByRole("button",{name:"Connect printer"}).waitFor();
+  })
+);
