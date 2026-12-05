@@ -445,8 +445,8 @@ def export(action, data, store, *, preview=False):
         return comparison_file(data, store)
     if action == "stand":
         from .stands import stand_model
-        mesh, _, filename = stand_model(data, store)
-        return mesh, "model/stl", filename
+        model = stand_model(data, store)
+        return model.mesh, "model/stl", model.filename
     if "style" not in data or "house_version" in data:
         house = store.swatch_style()
         if "house_version" in data and data["house_version"] != house["version"]:

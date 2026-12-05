@@ -114,8 +114,9 @@ export function kitSamples(rows, front) {
 }
 
 function previewMesh(type, data) {
-  const framing = data.stand?.layout === "radial" ? "radial" : type === "stand" || type === "kit";
-  return api("previews/" + type, "POST", data).then(r => r.arrayBuffer()).then(buf => swatchMesh(buf, framing));
+  return api("previews/" + type, "POST", data).then(async response =>
+    swatchMesh(await response.arrayBuffer(), type === "stand" || type === "kit",
+      Number(response.headers.get("X-Stand-Preview-Radius"))));
 }
 
 export function editStyle(state, download, saved, refresh, draft = state.house, stand = false) {

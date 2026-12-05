@@ -1,3 +1,4 @@
+import json
 import math
 import struct
 import tempfile
@@ -22,10 +23,14 @@ class StandsTest(unittest.TestCase):
     def test_closed_single_part_and_flat_floor_for_all_shapes_and_layouts(self):
         for shape in [*SWATCH_STYLES, self.custom]:
             for layout in ["strip", "radial", "stacked"]:
-                for count, stacks in [(1, 1), (8, 3), (48, 4)]:
+                for count, stacks in (
+                    [(6, 1), (12, 1), (24, 1), (48, 1)]
+                    if layout == "radial"
+                    else [(1, 1), (8, 3), (48, 4)]
+                ):
                     with self.subTest(shape=shape, layout=layout, count=count):
                         spec = {"layout": layout, "count": count, "stacks": stacks}
-                        mesh, size, _ = stand_model(
+                        mesh, size, _, _ = stand_model(
                             {"style": shape, "stand": spec}, self.store
                         )
                         model = oriented_solid(mesh, False)
@@ -55,7 +60,7 @@ class StandsTest(unittest.TestCase):
             "fields": ["id"],
             "mark_relief": "raised",
         }
-        mesh, _, _ = stand_model(data, self.store)
+        mesh, _, _, _ = stand_model(data, self.store)
         section = oriented_solid(mesh, False).slice(FLOOR + 1)
         _, _, _, seats = strip(58, 3.8, 8, settings)
         for seat in seats:
@@ -64,13 +69,16 @@ class StandsTest(unittest.TestCase):
 
         # Check the whole tilted board and its extraction path against the
         # exported ring and the neighboring boards, including at minimum spacing.
-        for n in (2, 7, 24, 48):
+        for n in (6, 12, 24, 48):
             settings = StandSettings.parse(
                 {"layout": "radial", "count": n, "clearance_mm": 0.2}
             )
-            ring, seats = radial(58, 3, 8.4, settings)
-            board = m.Manifold.cube((58, 42, 3)).translate((-29, 0, -1.5))
-            travel = m.Manifold.cube((58, 84, 3)).translate((-29, 0, -1.5))
+            ring, seats, _ = radial(58, 42, 3, settings)
+            edge, height = (42, 58) if seats[0].short_edge else (58, 42)
+            board = m.Manifold.cube((edge, height, 3)).translate((-edge / 2, 0, -1.5))
+            travel = m.Manifold.cube((edge, height * 2, 3)).translate(
+                (-edge / 2, 0, -1.5)
+            )
 
             def insert(part, seat):
                 return part.rotate(
@@ -82,7 +90,7 @@ class StandsTest(unittest.TestCase):
             for neighbor in seats[1:]:
                 self.assertLess((insert(board, neighbor) ^ swept).volume(), 1e-5)
             # Opening a real exported file must produce the same angled pockets.
-            file, _, _ = stand_model(
+            file, _, _, _ = stand_model(
                 {
                     **data,
                     "stand": {"layout": "radial", "count": n, "clearance_mm": 0.2},
@@ -92,7 +100,7 @@ class StandsTest(unittest.TestCase):
             solid = oriented_solid(file, False)
             self.assertLess((solid ^ swept).volume(), 1e-5)
         for count in (1, 10):
-            mesh, _, _ = stand_model(
+            mesh, _, _, _ = stand_model(
                 {
                     "style": "medallion",
                     "stand": {"layout": "stacked", "count": count, "stacks": 2},
@@ -116,7 +124,7 @@ class StandsTest(unittest.TestCase):
 
         _, np = kernel()
         ids = [r["id"] for r in self.store.list("filaments")[:6]]
-        for slots in (7, 24, 48):
+        for slots in (6, 12, 24, 48):
             for fill in ("empty", "half", "full"):
                 with self.subTest(slots=slots, fill=fill):
                     data = {
@@ -129,7 +137,7 @@ class StandsTest(unittest.TestCase):
                         "filament_ids": ids,
                         "fill": fill,
                     }
-                    mesh, _, _ = stand_model(data, self.store, True)
+                    mesh, _, _, _ = stand_model(data, self.store, True)
                     facets = np.frombuffer(mesh, dtype=facet_type(), offset=84)
                     # Each swatch's broad front face has a unique outward normal.
                     # Its high edge deliberately overhangs the neighboring slot.
@@ -149,7 +157,7 @@ class StandsTest(unittest.TestCase):
                     self.assertEqual(occupied, expected)
                     if fill != "empty":
                         self.assertIn(8, facets["color"])  # inlaid lettering
-                    standalone, _, _ = stand_model(data, self.store)
+                    standalone, _, _, _ = stand_model(data, self.store)
                     self.assertEqual(
                         len(oriented_solid(standalone, False).decompose()), 1
                     )
@@ -162,6 +170,54 @@ class StandsTest(unittest.TestCase):
                         )
                     )
 
+    def test_radial_presets_cut_distinct_sockets_and_share_one_preview_scale(self):
+        m, _ = kernel()
+        radii = set()
+        diameters = []
+        for n in (6, 12, 24, 48):
+            data = {"style": self.custom, "stand": {"layout": "radial", "count": n}}
+            model = stand_model(data, self.store)
+            solid = oriented_solid(model.mesh, False)
+            diameter = model.size[0]
+            bore = min(
+                math.hypot(x, y)
+                for poly in solid.slice(1).to_polygons()
+                for x, y in poly
+            )
+            r = (diameter / 2 + bore) / 2
+            band = m.CrossSection.circle(r + 0.25, 192) - m.CrossSection.circle(
+                r - 0.25, 192
+            )
+            # Count actual slot voids in the STL even when their outer ends are open.
+            self.assertEqual(len((band - solid.slice(FLOOR + 1)).decompose()), n)
+            diameters.append(diameter)
+            for fill in ("empty", "full"):
+                preview = stand_model(
+                    {**data, "fill": fill, "filament_ids": [0]}, self.store, True
+                )
+                radii.add(preview.preview_radius)
+                self.assertEqual(preview.size, model.size)
+        self.assertEqual(len(radii), 1)
+        for smaller, larger in zip(diameters, diameters[1:]):
+            self.assertLess(smaller, larger * 0.85)
+
+    def test_older_radial_capacities_keep_room_for_their_swatches(self):
+        from contextlib import closing
+
+        with closing(self.store.connect()) as db, db:
+            db.execute(
+                "UPDATE stand_style SET body=?, version=4 WHERE id=1",
+                (json.dumps({"layout": "radial", "count": 17, "spacing_mm": 3}),),
+            )
+        saved = self.store.stand_style()
+        self.assertEqual(
+            (saved["count"], saved["spacing_mm"], saved["version"]), (24, 3, 4)
+        )
+        self.assertEqual(stand_model({}, self.store).filename, "radial-24-stand.stl")
+        with self.assertRaisesRegex(ValueError, "6, 12, 24 or 48"):
+            self.store.save_stand_style({**saved, "count": 17})
+        self.assertEqual(StandSettings.parse({"layout": "radial"}).count, 24)
+
     def test_settings_persistence_preview_and_separate_stl_export(self):
         saved = self.store.save_stand_style(
             {**self.store.stand_style(), "layout": "stacked", "count": 5, "stacks": 3}
@@ -173,11 +229,11 @@ class StandsTest(unittest.TestCase):
             Store(self.store.path.with_name("demo.db")).stand_style()["layout"], "strip"
         )
         data = {"style": self.custom, "filament_ids": [0, 0, 0]}
-        packed, size, _ = stand_model(data, self.store, True)
+        packed, size, _, _ = stand_model(data, self.store, True)
         self.assertEqual(
             {f[-1] for f in struct.iter_unpack("<12fH", packed[84:])}, {1, 2, 3, 4}
         )
-        empty, _, _ = stand_model({**data, "filament_ids": []}, self.store, True)
+        empty, _, _, _ = stand_model({**data, "filament_ids": []}, self.store, True)
         drawable = {tuple(f[3:12]) for f in struct.iter_unpack("<12fH", empty[84:])}
         mesh, mime, name = export("stand", data, self.store)
         self.assertEqual((mime, name), ("model/stl", "stacked-3x5-stand.stl"))

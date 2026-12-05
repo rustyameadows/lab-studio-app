@@ -139,8 +139,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, store.save_stand_style(self.body()))
         if parts == ["previews", "stand"] and method == "POST":
             from .stands import stand_model
-            mesh, size, _ = stand_model(self.body(), store, preview=True)
-            return self.reply(200, mesh, "model/stl", headers=[("X-Stand-Size", ",".join(f"{v:.2f}" for v in size))])
+            model = stand_model(self.body(), store, preview=True)
+            headers = [("X-Stand-Size", ",".join(f"{v:.2f}" for v in model.size))]
+            if model.preview_radius:
+                headers.append(("X-Stand-Preview-Radius", str(model.preview_radius)))
+            return self.reply(200, model.mesh, "model/stl", headers=headers)
         if parts == ["previews", "swatch"] and method == "POST":
             from .swatches import export
             payload, mime, _ = export("swatch", self.body(), store, preview=True)

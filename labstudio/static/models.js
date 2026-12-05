@@ -1,6 +1,6 @@
 import { faceTexture } from "./surfaces.js";
 
-export function swatchMesh(buffer, kit = false) {
+export function swatchMesh(buffer, kit = false, referenceRadius = 0) {
   const view = new DataView(buffer),
     count = view.getUint32(80, true);
   const data = new Float32Array(count * 21);
@@ -26,9 +26,9 @@ export function swatchMesh(buffer, kit = false) {
   const center = high.map((v, axis) => (v + low[axis]) / 2);
   const extent = high.map((v, axis) => v - low[axis]);
   // Reserve room for the depth of the filled stand as it rotates.
-  // The radial rack fits a cylinder around the upright axis, including during a drag.
-  const radius = kit === "radial" ? Math.hypot(Math.max(extent[0], extent[2]), extent[1]) / 2
-    : (kit ? Math.hypot(...extent) * 0.88 : Math.max(extent[0], extent[1])) / 2;
+  // Radial stands share one physical scale across capacities and fill levels.
+  const radius = referenceRadius || (kit ? Math.hypot(...extent) * 0.88 : Math.max(extent[0], extent[1])) / 2;
+  if (referenceRadius) data.shadowRadius = Math.max(extent[0], extent[2]) / (2 * radius);
   for (let i = 0; i < data.length; i += 7) {
     for (let axis = 0; axis < 3; axis++) data[i + axis] = (data[i + axis] - center[axis]) / radius;
   }
@@ -463,8 +463,9 @@ export function drawModel(
     }
   }
   ctx.save();
-  ctx.translate(w / 2 + scale * 0.1, h / 2 + scale * verticalExtent);
-  ctx.scale(scale * radius, scale * radius * 0.12);
+  const shadowRadius = data.shadowRadius ?? radius;
+  ctx.translate(w / 2 + scale * 0.1 * (data.shadowRadius ?? 1), h / 2 + scale * verticalExtent);
+  ctx.scale(scale * shadowRadius, scale * shadowRadius * 0.12);
   const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
   shadow.addColorStop(0, "rgba(0,0,0,.24)");
   shadow.addColorStop(0.5, "rgba(0,0,0,.09)");

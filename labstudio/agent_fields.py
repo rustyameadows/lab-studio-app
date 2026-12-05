@@ -15,7 +15,7 @@ TextFilament = Literal["same", "slicer"] | Id
 class StandOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     layout: Literal["strip", "radial", "stacked"] = "strip"
-    count: int = Field(8, ge=1, le=48, description="Slots, or swatches per stack.")
+    count: int | None = Field(None, ge=1, le=48, description="Radial capacity: 6, 12, 24 (default), or 48. For strip or stacked, 1–48 (default 8).")
     stacks: int = Field(1, ge=1, le=4)
     spacing_mm: float | None = Field(None, ge=1.2, le=15, description="Gap in mm. Radial defaults to 1.2, strip to 4 (minimum 2).")
     clearance_mm: float = Field(0.6, ge=0.2, le=2, description="Total additional fit clearance.")

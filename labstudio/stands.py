@@ -3,6 +3,7 @@
 import functools
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from .custom_swatches import is_custom
 from .marking_mesh import kernel
@@ -14,6 +15,14 @@ FLOOR = 2.4
 WALL = 2.4
 RADIAL_LEAN = math.radians(35)
 RADIAL_SPACING = 1.2
+RADIAL_SIZES = (6, 12, 24, 48)
+
+
+class StandModel(NamedTuple):
+    mesh: bytes
+    size: tuple[float, float, float]
+    filename: str
+    preview_radius: float | None = None
 
 
 @dataclass(frozen=True)
@@ -32,7 +41,7 @@ class StandSettings:
         ):
             raise ValueError("Choose valid stand settings.")
         if values.get("layout") == "radial":
-            values = {"spacing_mm": RADIAL_SPACING, **values}
+            values = {"count": 24, "spacing_mm": RADIAL_SPACING, **values}
         s = cls(**values)
         if s.layout not in ("strip", "radial", "stacked"):
             raise ValueError("Choose a strip, radial or stacked stand.")
@@ -42,6 +51,8 @@ class StandSettings:
         ):
             if type(value) is not int or not lo <= value <= hi:
                 raise ValueError(f"{name} must be a whole number from {lo} to {hi}.")
+        if s.layout == "radial" and s.count not in RADIAL_SIZES:
+            raise ValueError("Choose a radial stand with 6, 12, 24 or 48 slots.")
         for name, value, lo, hi in (
             (
                 "Spacing",
@@ -63,6 +74,7 @@ class Seat:
     z: float
     angle: float = 0
     lean: float = 0
+    short_edge: bool = False
 
 
 def box(width, depth, radius=0):
@@ -86,18 +98,41 @@ def strip(width, slot, grip, s):
     return floor, floor - openings, grip, seats
 
 
-def radial(width, thickness, grip, s):
+def radial(width, depth, thickness, s):
     m, _ = kernel()
-    length = width + s.clearance_mm
+    short_edge = s.count < 48 and depth < width
+    edge, upright = (depth, width) if short_edge else (width, depth)
+    length = edge + s.clearance_mm
     cosine, sine = math.cos(RADIAL_LEAN), math.sin(RADIAL_LEAN)
     slope = math.tan(RADIAL_LEAN)
-    # Clearance is measured normal to the swatch, not horizontally across the inclined slot.
     mouth = (thickness + s.clearance_mm) / cosine
-    inner = max(4, (mouth + s.spacing_mm) / (2 * math.tan(math.pi / max(3, s.count))))
+
+    def hub(count):
+        return max(4, (mouth + s.spacing_mm) / (2 * math.tan(math.pi / count)))
+
+    def pocket_depth(height):
+        return min(height * 0.45, max(4, min(12, height * 0.20)))
+
+    # Use the 48-slot enclosure as the common footprint and camera reference.
+    # The smaller bodies target floor area proportional to their capacity.
+    full_edge = hub(48) + width + s.clearance_mm
+    full_outer = math.hypot(full_edge, slope * pocket_depth(depth) + mouth / 2) + WALL
+    grip = pocket_depth(upright)
+    side = slope * grip + mouth / 2
+    inner = hub(s.count)
+    closed_outer = math.hypot(inner + length, side) + WALL
+    # Where the rim ends before the chip, keep the socket open and support
+    # at least two thirds of its bottom edge so the chip rests over the base.
+    minimum_outer = math.hypot(inner + 2 * length / 3, side) + WALL
+    outer = min(closed_outer, max(minimum_outer, full_outer * math.sqrt(s.count / 48)))
     radius = inner + length / 2
-    outer = math.hypot(inner + length, slope * grip + mouth / 2) + WALL
     bore = max(1.5, inner - WALL)
     height = grip + FLOOR
+    tallest = max(width, depth)
+    sample_radius = math.hypot(full_edge, tallest * sine + thickness)
+    preview_radius = math.hypot(
+        max(full_outer, sample_radius), (FLOOR + tallest * cosine + thickness) / 2
+    )
     bevel = min(0.8, (inner - bore) / 2)
     profile = m.CrossSection(
         [
@@ -113,7 +148,12 @@ def radial(width, thickness, grip, s):
         ]
     )
     body = profile.revolve(192)
-    cutter = box(length, mouth).translate((radius, 0)).extrude(grip + 0.1)
+    cut_length = length if outer == closed_outer else max(length, outer - inner + WALL)
+    cutter = (
+        box(cut_length, mouth)
+        .translate((inner + cut_length / 2, 0))
+        .extrude(grip + 0.1)
+    )
     cutter = cutter.transform([[1, 0, 0, 0], [0, 1, slope, 0], [0, 0, 1, FLOOR]])
     angles = [360 * i / s.count for i in range(s.count)]
     pockets = [cutter.rotate((0, 0, angle)) for angle in angles]
@@ -131,9 +171,14 @@ def radial(width, thickness, grip, s):
                 FLOOR + lift,
                 angle,
                 RADIAL_LEAN,
+                short_edge,
             )
         )
-    return m.Manifold.batch_boolean([body, *pockets], m.OpType.Subtract), seats
+    return (
+        m.Manifold.batch_boolean([body, *pockets], m.OpType.Subtract),
+        seats,
+        preview_radius,
+    )
 
 
 def stacked(mesh, width, depth, thickness, s):
@@ -225,6 +270,11 @@ def placed_sample(blob, seat, width, depth, thickness, flat):
     else:
         basis = yaw if flat else yaw @ upright
     origin = (width / 2, depth / 2, 0) if flat else (width / 2, 0, thickness / 2)
+    if seat.short_edge:
+        # Turn the full-size chip in its own plane so its shorter edge rests in
+        # the socket. In print coordinates the original left edge is now down.
+        basis = basis @ [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
+        origin = (0, depth / 2, thickness / 2)
     # The kit renderer uses Y-up; the downloadable stand always uses Z-up.
     camera = upright.T
     basis = camera @ basis
@@ -264,8 +314,9 @@ def stand_model(data, store, preview=False):
     thickness = base + (RELIEF if fields and data["mark_relief"] == "raised" else 0)
     slot = thickness + s.clearance_mm
     grip = min(depth * 0.45, max(4, min(12, depth * 0.20)))
+    preview_radius = None
     if s.layout == "radial":
-        solid, seats = radial(width, thickness, grip, s)
+        solid, seats, preview_radius = radial(width, depth, thickness, s)
     else:
         if s.layout == "stacked":
             mesh = custom["mesh"] if custom else swatch_stl(style, "", False)
@@ -286,7 +337,7 @@ def stand_model(data, store, preview=False):
         else f"{s.layout}-{s.count}"
     )
     if not preview:
-        return binary_stl(faces), size, f"{name}-stand.stl"
+        return StandModel(binary_stl(faces), size, f"{name}-stand.stl")
     parts = [binary_stl(faces, 1, lambda x, y, z: (x, z, -y))]
     ids = data.get("filament_ids", [])
     if (
@@ -330,4 +381,4 @@ def stand_model(data, store, preview=False):
                     samples[i], seat, width, depth, thickness, s.layout == "stacked"
                 )
             )
-    return join_stls(parts), size, f"{name}-stand.stl"
+    return StandModel(join_stls(parts), size, f"{name}-stand.stl", preview_radius)

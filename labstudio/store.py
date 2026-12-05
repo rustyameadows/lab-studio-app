@@ -310,10 +310,14 @@ class Store:
 
     def stand_style(self):
         from dataclasses import asdict
-        from .stands import StandSettings
+        from .stands import RADIAL_SIZES, StandSettings
         with closing(self.connect()) as db:
             body, version = db.execute("SELECT body,version FROM stand_style WHERE id=1").fetchone()
-        return {**asdict(StandSettings.parse(json.loads(body))), "version": version}
+        values = json.loads(body)
+        if values.get("layout") == "radial" and values.get("count") not in RADIAL_SIZES:
+            # Older studios allowed any capacity. Preserve room for all their swatches.
+            values["count"] = next(n for n in RADIAL_SIZES if n >= values.get("count", 8))
+        return {**asdict(StandSettings.parse(values)), "version": version}
 
     def save_stand_style(self, data):
         from dataclasses import asdict

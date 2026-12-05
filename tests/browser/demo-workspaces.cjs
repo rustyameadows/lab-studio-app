@@ -360,8 +360,10 @@ test("stand maker previews, exports and saves fitted stands on a narrow screen",
     const layout = page.getByRole("combobox", { name: "Layout" });
     await layout.selectOption("radial");
     const fill = page.getByRole("combobox", { name: "Preview fill" });
-    for (const slots of [24, 48]) {
-      await page.getByLabel("Slots", {exact:true}).fill(String(slots));
+    const capacity = page.getByLabel("Capacity", {exact:true});
+    assert.deepEqual(await capacity.locator("option").allTextContents(), ["6 slots", "12 slots", "24 slots", "48 slots"]);
+    for (const slots of [6, 12, 24, 48]) {
+      await capacity.selectOption(String(slots));
       await page.getByText(`${slots} of ${slots} slots filled`, {exact:false}).waitFor();
       await fill.selectOption("half");
       await page.getByText(`${slots / 2} of ${slots} slots filled`, {exact:false}).waitFor();
@@ -369,13 +371,13 @@ test("stand maker previews, exports and saves fitted stands on a narrow screen",
       await page.getByText(`0 of ${slots} slots filled`, {exact:false}).waitFor();
       await fill.selectOption("full");
     }
-    await page.getByLabel("Slots", {exact:true}).fill("7");
-    await page.getByText(/7 of 7 slots filled/).waitFor();
+    await capacity.selectOption("12");
+    await page.getByText(/12 of 12 slots filled/).waitFor();
     const [file] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("dialog").getByRole("button", {name:"Download STL", exact:true}).click(),
     ]);
-    assert.equal(file.suggestedFilename(), "radial-7-stand.stl");
+    assert.equal(file.suggestedFilename(), "radial-12-stand.stl");
     await layout.selectOption("stacked");
     await page.getByLabel("Swatches per stack").fill("5");
     await page.getByLabel("Stacks", {exact:true}).fill("3");

@@ -20,7 +20,9 @@ export function openStandMaker(state, download) {
       <p class="stand-measure" aria-live="polite"></p>
       <div class="stand-controls">
         <label><span id="stand-layout-label">Layout</span><select name="layout" aria-labelledby="stand-layout-label"><option value="strip">Strip</option><option value="radial">Radial</option><option value="stacked">Stacked</option></select></label>
-        <label><span id="stand-count-label">Slots</span><input name="count" type="number" min="1" max="48" required aria-labelledby="stand-count-label"></label>
+        <label data-control="capacity" hidden><span id="stand-capacity-label">Capacity</span><select name="capacity" aria-labelledby="stand-capacity-label">
+          <option value="6">6 slots</option><option value="12">12 slots</option><option value="24">24 slots</option><option value="48">48 slots</option></select></label>
+        <label data-control="count"><span id="stand-count-label">Slots</span><input name="count" type="number" min="1" max="48" required aria-labelledby="stand-count-label"></label>
         <label data-control="stacks">Stacks<input name="stacks" type="number" min="1" max="4" required></label>
         <label data-control="spacing">Slot spacing (mm)<input name="spacing_mm" type="number" min="2" max="15" step="0.1" required></label>
         <label>Fit clearance (mm)<input name="clearance_mm" type="number" min="0.2" max="2" step="0.1" required></label>
@@ -41,8 +43,11 @@ export function openStandMaker(state, download) {
   let previousLayout = initial.layout;
   for (const key of ["layout","count","stacks","spacing_mm","clearance_mm"]) controls.namedItem(key).value = initial[key];
 
+  controls.capacity.value = initial.layout === "radial" ? initial.count : 24;
+  if (initial.layout === "radial") controls.count.value = 8;
+
   function settings() {
-    return { layout: layout.value, count: controls.count.valueAsNumber, stacks: controls.stacks.disabled ? saved.stacks : controls.stacks.valueAsNumber,
+    return { layout: layout.value, count: layout.value === "radial" ? Number(controls.capacity.value) : controls.count.valueAsNumber, stacks: controls.stacks.disabled ? saved.stacks : controls.stacks.valueAsNumber,
       spacing_mm: controls.spacing_mm.disabled ? Math.max(2, saved.spacing_mm) : controls.spacing_mm.valueAsNumber, clearance_mm: controls.clearance_mm.valueAsNumber };
   }
   function payload() { return {stand: settings(), house_version: house.version}; }
@@ -60,6 +65,10 @@ export function openStandMaker(state, download) {
       controls.spacing_mm.value = gaps[layout.value] ?? gaps.strip;
       previousLayout = layout.value;
     }
+    q("[data-control=capacity]",form).hidden = !radial;
+    q("[data-control=count]",form).hidden = radial;
+    controls.count.disabled = radial;
+    controls.capacity.disabled = !radial;
     controls.spacing_mm.min = radial ? "1.2" : "2";
     q("[data-preview=fill]",form).hidden = !radial;
     q("[data-preview=samples]",form).hidden = radial;
@@ -86,7 +95,7 @@ export function openStandMaker(state, download) {
         const dimensions = res.headers.get("X-Stand-Size").split(",").map(v => Number(Number(v).toFixed(1)));
         const buffer = await res.arrayBuffer();
         if (serial !== revision || !form.isConnected) return;
-        const mesh = swatchMesh(buffer, radial ? "radial" : true);
+        const mesh = swatchMesh(buffer, true, Number(res.headers.get("X-Stand-Preview-Radius")));
         const pose = paintedPose(q("canvas",stage));
         if (lastLayout && pose) poses[lastLayout] = pose;
         stop?.();
@@ -97,7 +106,8 @@ export function openStandMaker(state, download) {
         const filled = fill === "empty" ? 0 : fill === "half" ? Math.ceil(count / 2) : count;
         const occupancy = radial ? `${filled} of ${count} ${count === 1 ? "slot" : "slots"} filled`
           : count + (count === 1 ? " swatch" : " swatches");
-        measure.textContent = dimensions.join(" × ") + " mm · " + occupancy;
+        const size = radial ? `Ø ${dimensions[0]} × ${dimensions[2]} mm` : dimensions.join(" × ") + " mm";
+        measure.textContent = size + " · " + occupancy;
         ready = true;
       } catch (e) {
         if (serial !== revision || !form.isConnected) return;
