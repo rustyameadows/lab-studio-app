@@ -1,9 +1,13 @@
 import asyncio
+import json
 import os
+import shutil
+import struct
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import asynccontextmanager
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -14,12 +18,36 @@ from labstudio.server import make_server
     find_spec("mcp"), "Install requirements-mcp.txt to run the stdio integration test"
 )
 class AgentTest(unittest.TestCase):
-    def test_stdio_client_queries_host_data(self):
+    @asynccontextmanager
+    async def studio(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
-        with tempfile.TemporaryDirectory() as tmp:
-            host = make_server(Path(tmp) / "studio.db", 0)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            make_server(Path(tmp) / "studio.db", 0, demo=True) as host,
+        ):
+            threading.Thread(target=host.serve_forever, daemon=True).start()
+            config = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "labstudio.agent"],
+                env={**os.environ, "LAB_STUDIO_PORT": str(host.server_port)},
+            )
+            try:
+                async with (
+                    stdio_client(config) as streams,
+                    ClientSession(*streams) as client,
+                ):
+                    await client.initialize()
+                    yield host, client
+            finally:
+                host.shutdown()
+
+    def test_stdio_client_queries_host_data(self):
+        asyncio.run(self.query_host())
+
+    async def query_host(self):
+        async with self.studio() as (host, client):
             olive = host.store.save(
                 "filaments", {"name": "Olive", "material": "PETG", "color": "#508144"}
             )
@@ -44,69 +72,332 @@ class AgentTest(unittest.TestCase):
                     "notes": "Use a dedicated interface.",
                 },
             )
-            threading.Thread(target=host.serve_forever, daemon=True).start()
+            tools = (await client.list_tools()).tools
+            annotations = {tool.name: tool.annotations for tool in tools}
+            for name in (
+                "get_print_context",
+                "find_filaments",
+                "list_printers",
+                "find_print_preferences",
+            ):
+                self.assertTrue(annotations[name].readOnlyHint)
+            for name in (
+                "create_studio_record",
+                "set_filament_load",
+                "delete_studio_record",
+            ):
+                self.assertFalse(annotations[name].readOnlyHint)
+            self.assertTrue(annotations["delete_studio_record"].destructiveHint)
+            for name, args, expected in [
+                (
+                    "find_filaments",
+                    {"query": "green", "material": "PETG"},
+                    "Olive",
+                ),
+                ("list_printers", {}, "Bench"),
+                ("get_swatch_style", {}, "medallion"),
+                (
+                    "find_catalog_materials",
+                    {"query": "Panchroma Matte refill"},
+                    "Matte Arctic Teal",
+                ),
+                (
+                    "find_spool_profiles",
+                    {"query": "polymaker 2.85"},
+                    "published_mm",
+                ),
+                (
+                    "find_catalog_materials",
+                    {"query": "Bambu 56501 2.85mm"},
+                    "Grass Green",
+                ),
+                (
+                    "find_catalog_materials",
+                    {"query": "HATCHBOX 3.00mm black"},
+                    "3.0",
+                ),
+                (
+                    "find_catalog_materials",
+                    {"query": "SUNLU PLA 3.00mm olive green"},
+                    "line_specification",
+                ),
+                ("find_palettes", {"query": "green shell"}, "Olive and oat"),
+                (
+                    "find_print_preferences",
+                    {"query": "supports"},
+                    "dedicated interface",
+                ),
+            ]:
+                result = await client.call_tool(name, args)
+                self.assertFalse(result.isError)
+                self.assertIn(expected, str(result.content))
 
-            async def check():
-                config = StdioServerParameters(
-                    command=sys.executable,
-                    args=["-m", "labstudio.agent"],
-                    env={**os.environ, "LAB_STUDIO_PORT": str(host.server_port)},
-                )
-                async with (
-                    stdio_client(config) as streams,
-                    ClientSession(*streams) as client,
-                ):
-                    await client.initialize()
-                    tools = (await client.list_tools()).tools
-                    self.assertEqual(len(tools), 7)
-                    for tool in tools:
-                        self.assertTrue(tool.annotations.readOnlyHint)
-                    for name, args, expected in [
-                        (
-                            "find_filaments",
-                            {"query": "green", "material": "PETG"},
-                            "Olive",
-                        ),
-                        ("list_printers", {}, "Bench"),
-                        ("get_swatch_style", {}, "medallion"),
-                        (
-                            "find_catalog_materials",
-                            {"query": "Panchroma Matte refill"},
-                            "Matte Arctic Teal",
-                        ),
-                        (
-                            "find_spool_profiles",
-                            {"query": "polymaker 2.85"},
-                            "published_mm",
-                        ),
-                        (
-                            "find_catalog_materials",
-                            {"query": "Bambu 56501 2.85mm"},
-                            "Grass Green",
-                        ),
-                        (
-                            "find_catalog_materials",
-                            {"query": "HATCHBOX 3.00mm black"},
-                            "3.0",
-                        ),
-                        (
-                            "find_catalog_materials",
-                            {"query": "SUNLU PLA 3.00mm olive green"},
-                            "line_specification",
-                        ),
-                        ("find_palettes", {"query": "green shell"}, "Olive and oat"),
-                        (
-                            "find_print_preferences",
-                            {"query": "supports"},
-                            "dedicated interface",
-                        ),
-                    ]:
-                        result = await client.call_tool(name, args)
-                        self.assertFalse(result.isError)
-                        self.assertIn(expected, str(result.content))
+    def test_agent_plans_and_manages_a_print(self):
+        asyncio.run(self.plan_and_manage())
 
+    async def plan_and_manage(self):
+        async with self.studio() as (host, client):
+            olive = host.store.save(
+                "filaments", {"name": "Olive", "material": "PETG", "color": "#508144"}
+            )
+
+            async def call(tool, **args):
+                result = await client.call_tool(tool, args)
+                self.assertFalse(result.isError, str(result.content))
+                return result.structuredContent
+
+            async def fails(tool, fragment, **args):
+                result = await client.call_tool(tool, args)
+                self.assertTrue(result.isError, str(result.content))
+                self.assertIn(fragment, str(result.content))
+
+            pink = await call(
+                "create_studio_record",
+                record={
+                    "kind": "filaments",
+                    "name": "sakura pink",
+                    "material_id": "ele-pla-matte",
+                    "profile_id": "elegoo-card",
+                    "location": "Dry box",
+                },
+            )
+            self.assertEqual(
+                (
+                    pink["name"],
+                    pink["brand"],
+                    pink["material"],
+                    pink["diameter_mm"],
+                ),
+                ("Sakura Pink", "ELEGOO", "PLA", 1.75),
+            )
+            other_pink = await call(
+                "create_studio_record",
+                record={
+                    "kind": "filaments",
+                    "name": "Petal",
+                    "material": "PLA",
+                    "color": "#efafce",
+                },
+            )
+            printer = await call(
+                "create_studio_record",
+                record={
+                    "kind": "devices",
+                    "name": "Color bench",
+                    "model": "P2S",
+                    "accessory": "ams-2-pro",
+                    "loads": {"rear": olive["id"], "ams1": other_pink["id"]},
+                },
+            )
+            rule = await call(
+                "create_studio_record",
+                record={
+                    "kind": "preferences",
+                    "name": "Pink samples",
+                    "notes": "Use two walls.",
+                    "category": "Slicer",
+                    "material": "PLA",
+                    "printer": "Color bench",
+                },
+            )
+            context = await call(
+                "get_print_context", query="pink", printer_id=printer["id"]
+            )
+            self.assertEqual(context["studio_mode"], "demo")
+            self.assertEqual(context["filaments"][0]["id"], other_pink["id"])
+            self.assertEqual(context["filaments"][1]["loaded_on"], [])
+            self.assertEqual(
+                context["printers"][0]["slots"]["ams1"]["id"], other_pink["id"]
+            )
+            self.assertIsNone(context["printers"][0]["slots"]["ams2"])
+            self.assertIn(rule["id"], [p["id"] for p in context["preferences"]])
+            self.assertEqual(
+                context["manufacturer_settings"]["ele-pla-matte"]["settings"][
+                    "nozzle_c"
+                ],
+                [190, 230],
+            )
+            await fails(
+                "set_filament_load",
+                "existing library filament",
+                printer_id=printer["id"],
+                version=printer["version"],
+                slot="ams2",
+                filament_id=99999,
+            )
+            loaded = await call(
+                "set_filament_load",
+                printer_id=printer["id"],
+                version=printer["version"],
+                slot="ams2",
+                filament_id=pink["id"],
+            )
+            self.assertEqual(loaded["loads"], {**printer["loads"], "ams2": pink["id"]})
+            # The UI/API races the agent. A stale second write cannot undo either edit.
+            host.store.save(
+                "devices", {**loaded, "notes": "from the desktop"}, loaded["id"]
+            )
+            await fails(
+                "set_filament_load",
+                "changed",
+                printer_id=loaded["id"],
+                version=loaded["version"],
+                slot="ams2",
+                filament_id=None,
+            )
+            ctx = await call(
+                "get_print_context", query="Sakura", printer_id=printer["id"]
+            )
+            self.assertEqual(ctx["filaments"][0]["loaded_on"][0]["slot"], "ams2")
+            updated = await call(
+                "update_studio_record",
+                record_id=pink["id"],
+                version=pink["version"],
+                changes={"kind": "filaments", "swatched": True},
+            )
+            self.assertTrue(updated["swatched"])
+            self.assertEqual(updated["location"], "Dry box")
+            await fails(
+                "update_studio_record",
+                "changed",
+                record_id=pink["id"],
+                version=pink["version"],
+                changes={"kind": "filaments", "name": "old"},
+            )
+            await fails(
+                "delete_studio_record",
+                "Unload",
+                kind="filaments",
+                record_id=pink["id"],
+                version=updated["version"],
+            )
+            palette = await call(
+                "create_studio_record",
+                record={
+                    "kind": "palettes",
+                    "name": "Petals",
+                    "members": [
+                        {"spool_id": pink["id"], "role": "Body", "parts": 3},
+                        {"spool_id": other_pink["id"]},
+                    ],
+                },
+            )
+            await call(
+                "update_studio_record",
+                record_id=palette["id"],
+                version=palette["version"],
+                changes={"kind": "palettes", "notes": "Keep the order"},
+            )
+            self.assertEqual(
+                [m["spool_id"] for m in host.store.list("palettes")[-1]["members"]],
+                [pink["id"], other_pink["id"]],
+            )
+            await call(
+                "update_studio_record",
+                record_id=rule["id"],
+                version=rule["version"],
+                changes={"kind": "preferences", "notes": "Use three walls."},
+            )
+            history = await call(
+                "log_filament_print",
+                filament_id=pink["id"],
+                name="Desk tray",
+                printed_on="2026-10-15",
+                photo="data:image/jpeg;base64,/9j/2Q==",
+            )
+            result = await client.call_tool(
+                "view_filament_photo",
+                {"filament_id": pink["id"], "print_id": history["id"]},
+            )
+            self.assertEqual(result.content[0].type, "image")
+            log = await call("list_filament_prints", filament_id=pink["id"])
+            self.assertEqual(log["result"][0]["name"], "Desk tray")
+            await call(
+                "remove_filament_print",
+                filament_id=pink["id"],
+                print_id=history["id"],
+            )
+            style = await call("get_swatch_style")
+            await call(
+                "set_swatch_style",
+                version=style["version"],
+                style="tile",
+                fields=["brand", "color"],
+                sticker=True,
+            )
+            style = await call("get_swatch_style")
+            self.assertEqual(style["fields"], ["brand", "color"])
+            proof = await call(
+                "preview_swatch_markings",
+                filament_id=pink["id"],
+                fields=["brand", "color"],
+                sticker=True,
+            )
+            self.assertTrue(proof["tile"]["lines"])
+            self.assertIsNone((await call("get_slicer"))["name"])
+            await fails(
+                "open_swatch_in_slicer",
+                "403",
+                version=style["version"],
+                filament_id=pink["id"],
+            )
+            catalog_file = Path((await call("export_filament_catalog"))["path"])
             try:
-                asyncio.run(check())
+                self.assertTrue(json.loads(catalog_file.read_bytes())["materials"])
             finally:
-                host.shutdown()
-                host.server_close()
+                catalog_file.unlink()
+            for kind in ("swatch", "comparison", "library", "stand"):
+                args = {"shapes": ["tile", "capsule"]} if kind == "comparison" else {}
+                file = await call(
+                    "export_swatches",
+                    kind=kind,
+                    filament_id=pink["id"],
+                    version=style["version"],
+                    **args,
+                )
+                target = Path(file["path"])
+                try:
+                    self.assertGreater(target.stat().st_size, 84)
+                    if kind in ("library", "comparison"):
+                        self.assertTrue(target.read_bytes().startswith(b"PK"))
+                finally:
+                    target.unlink()
+            if shutil.which("node"):
+                glb = await call("export_printer_model", printer_id=printer["id"])
+                target = Path(glb["path"])
+                try:
+                    raw = target.read_bytes()
+                    self.assertEqual(raw[:4], b"glTF")
+                    scene = json.loads(
+                        raw[20 : 20 + struct.unpack_from("<I", raw, 12)[0]]
+                    )
+                    self.assertEqual(
+                        {n["name"] for n in scene["nodes"]},
+                        {"Printer", "rear", "AMS 2 Pro", "ams1", "ams2"},
+                    )
+                    self.assertIn(
+                        "Filament " + pink["color"].upper(),
+                        [m["name"] for m in scene["materials"]],
+                    )
+                finally:
+                    target.unlink()
+            removed = await call(
+                "update_studio_record",
+                record_id=printer["id"],
+                version=ctx["printers"][0]["version"],
+                changes={"kind": "devices", "accessory": ""},
+            )
+            self.assertEqual(removed["loads"], {"rear": olive["id"]})
+            await call(
+                "set_filament_load",
+                printer_id=printer["id"],
+                version=removed["version"],
+                slot="rear",
+                filament_id=None,
+            )
+            await call(
+                "delete_studio_record",
+                kind="preferences",
+                record_id=rule["id"],
+                version=rule["version"] + 1,
+            )

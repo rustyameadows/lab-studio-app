@@ -1,0 +1,82 @@
+"""Writable fields exposed to MCP clients; omitted fields survive partial edits."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+RecordKind = Literal["filaments", "devices", "preferences", "palettes"]
+Slot = Literal["rear", "ams1", "ams2", "ams3", "ams4"]
+Shape = Literal["medallion", "viewfinder", "tile", "capsule"]
+Mark = Literal["brand", "material", "color", "id"]
+Id = Annotated[int, Field(gt=0, lt=10**18, strict=True)]
+
+
+class Editable(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
+    notes: str = ""
+
+
+class Filament(Editable):
+    kind: Literal["filaments"]
+    material: str = ""
+    brand: str = ""
+    finish: str = ""
+    color: str = Field(default="", description="Display color in #RRGGBB.")
+    material_id: str = Field(
+        default="", description="Material line ID from find_catalog_materials."
+    )
+    profile_id: str = Field(
+        default="", description="Physical carrier or refill ID from the catalog."
+    )
+    diameter_mm: float | None = None
+    location: str = ""
+    code: str = ""
+    url: str = ""
+    grams: int | None = None
+    swatched: bool = False
+    photo: str | None = Field(
+        default=None,
+        description="JPEG data URL, up to 900 KB decoded. Null clears the label photo.",
+    )
+
+
+class Printer(Editable):
+    kind: Literal["devices"]
+    model: str = ""
+    location: str = ""
+    accessory: Literal["", "ams-2-pro"] = ""
+    status: Literal["", "Ready", "Printing", "Paused", "Maintenance", "Offline"] = ""
+    last_used: str = Field(default="", description="Recorded date YYYY-MM-DD or empty.")
+    loads: dict[Slot, Id] = Field(
+        default_factory=dict,
+        description="Full replacement slot map. Use set_filament_load for a single slot.",
+    )
+
+
+class Preference(Editable):
+    kind: Literal["preferences"]
+    category: Literal["Slicer", "Supports", "Material", "Other"] = "Other"
+    material: str = ""
+    printer: str = ""
+
+
+class Member(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    spool_id: Id
+    role: str = ""
+    parts: int = Field(default=1, ge=1, le=99)
+
+
+class Palette(Editable):
+    kind: Literal["palettes"]
+    focus: Literal["Color", "Material", "Color & material"] = "Color"
+    members: list[Member] = Field(
+        default_factory=list,
+        description="Two to 32 distinct owned filaments, in display order.",
+    )
+
+
+Record = Annotated[
+    Filament | Printer | Preference | Palette, Field(discriminator="kind")
+]

@@ -1,24 +1,12 @@
 import { api, esc, modal, notice, q } from "./ui.js";
 import { materialFor, profileFor } from "./catalog-data.js";
 import { deviceGlb } from "./device-export.js";
-import { printerModel } from "./device-model.js";
+import "./device-model.js";
+import { printerModel, resolvedLoads } from "./device-scene.js";
 
 const bays = ["ams1", "ams2", "ams3", "ams4"];
 const hasFeeder = (row) => row.accessory === "ams-2-pro";
 export const slotNames = (row) => (hasFeeder(row) ? [...bays, "rear"] : ["rear"]);
-function resolvedLoads(loads, filaments) {
-  return Object.fromEntries(
-    Object.entries(loads).flatMap(([slot, id]) => {
-      const spool = filaments.find((f) => f.id === id);
-      if (!spool) return [];
-      const profile = profileFor(spool.profile_id);
-      // A refill in a feeder is installed on a reusable carrier.
-      const carrier =
-        profile.format === "refill" ? "#d4d3cd" : profile.appearance?.tone;
-      return [[slot, { color: spool.color, carrier }]];
-    }),
-  );
-}
 function configuration(row) {
   return [
     row.name.toLowerCase() === row.model.toLowerCase()
@@ -62,7 +50,7 @@ export function deviceList(main, rows, filaments) {
       ?.configure(
         row.model,
         row.accessory,
-        resolvedLoads(row.loads || {}, filaments),
+        resolvedLoads(row.loads || {}, filaments, profileFor),
       ),
   );
 }
@@ -185,7 +173,7 @@ export function inspectPrinter(row, filaments, edit, updated) {
     portrait.configure(
       row.model,
       row.accessory,
-      resolvedLoads(row.loads || {}, filaments),
+      resolvedLoads(row.loads || {}, filaments, profileFor),
       true,
     );
     const angle = q(".angle-button", dialog);
@@ -240,7 +228,7 @@ export function inspectPrinter(row, filaments, edit, updated) {
     }
     function paint() {
       const chosen = loads(),
-        colors = resolvedLoads(chosen, filaments);
+        colors = resolvedLoads(chosen, filaments, profileFor);
       for (const slot of slots) {
         const chip = form.elements[slot].previousElementSibling;
         chip.style.backgroundColor = colors[slot]?.color || "";
@@ -251,7 +239,7 @@ export function inspectPrinter(row, filaments, edit, updated) {
     }
     form.onchange = paint;
     q("#cancel-loads", form).onclick = () => {
-      preview(resolvedLoads(initial, filaments));
+      preview(resolvedLoads(initial, filaments, profileFor));
       overview(true);
     };
     form.onsubmit = async (event) => {
@@ -261,7 +249,7 @@ export function inspectPrinter(row, filaments, edit, updated) {
       for (const control of form.elements) control.disabled = true;
       try {
         row = await (await api("devices/" + row.id, "PUT", change)).json();
-        updated(row, resolvedLoads(row.loads, filaments));
+        updated(row, resolvedLoads(row.loads, filaments, profileFor));
         if (form.isConnected && dialog.open) overview(true);
         notice("Saved filament loads.");
       } catch (err) {
