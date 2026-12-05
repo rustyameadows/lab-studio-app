@@ -299,3 +299,38 @@ test("demo printer reports and controls stay in the simulator", () =>
     await section.getByRole("button",{name:"Connect printer"}).waitFor();
   })
 );
+
+test("imported STLs can be selected, compared, and downloaded after reopening the bench", () =>
+  withDemo(async (page, url) => {
+    const files = [];
+    for (const [style, name] of [["tile", "Flat chip"], ["capsule", "Key tag"]]) {
+      const response = await page.request.post(url + "/api/v1/exports/swatch", { data: {style, fields: []} });
+      assert.ok(response.ok());
+      files.push({name: name + ".stl", mimeType: "model/stl", buffer: await response.body()});
+    }
+    await page.goto(url + "/#bench");
+    const settings = page.getByRole("button", {name: "Swatch style"});
+    await settings.click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", {name: "Import STL…"}).click();
+    await (await chooser).setFiles(files);
+    await page.getByRole("radio", {name: /Key tag/}).waitFor();
+    assert.ok(await page.getByRole("radio", {name: /Key tag/}).isChecked());
+    await page.getByRole("radio", {name: /Flat chip/}).check();
+    assert.equal(await page.getByLabel("Sticker recess", {exact: false}).isVisible(), false);
+    await page.getByRole("button", {name: "Print comparison"}).click();
+    assert.ok(await page.getByRole("checkbox", {name: "Flat chip"}).isChecked());
+    await page.getByRole("checkbox", {name: "Key tag"}).check();
+    const plate = page.waitForEvent("download");
+    await page.getByRole("button", {name: "Download 3MF"}).click();
+    assert.match((await plate).suggestedFilename(), /comparison\.3mf$/);
+    await page.getByRole("button", {name: "Back", exact: true}).click();
+    await page.getByRole("button", {name: "Save swatch style"}).click();
+    await page.getByRole("heading", {name: "Flat chip"}).waitFor();
+    await page.reload();
+    await page.getByRole("heading", {name: "Flat chip"}).waitFor();
+    const mesh = page.waitForEvent("download");
+    await page.getByRole("button", {name: "Download STL"}).click();
+    assert.match((await mesh).suggestedFilename(), /-Flat-chip\.stl$/);
+  })
+);

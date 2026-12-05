@@ -379,6 +379,16 @@ class AgentTest(unittest.TestCase):
                         self.assertTrue(target.read_bytes().startswith(b"PK"))
                 finally:
                     target.unlink()
+            from labstudio.swatches import stl
+
+            with tempfile.TemporaryDirectory() as folder:
+                source = Path(folder) / "Sample.stl"
+                source.write_bytes(stl([(0, 0, 42, 42, 2)]))
+                registered = await call("register_custom_swatch", stl_path=str(source))
+                self.assertEqual(registered["name"], "Sample")
+                result = await client.call_tool("list_custom_swatches", {})
+                self.assertIn(registered["id"], str(result.content))
+                await call("set_swatch_style", style=registered["id"], version=style["version"], sticker=False, fields=[])
             if shutil.which("node"):
                 glb = await call("export_printer_model", printer_id=printer["id"])
                 target = Path(glb["path"])

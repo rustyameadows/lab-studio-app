@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 RecordKind = Literal["filaments", "devices", "preferences", "palettes"]
 Slot = Literal["rear", "ams1", "ams2", "ams3", "ams4"]
-Shape = Literal["medallion", "viewfinder", "tile", "capsule"]
+Shape = Literal["medallion", "viewfinder", "tile", "capsule"] | Annotated[str, Field(pattern=r"^custom-[a-f0-9]{24}$")]
 Mark = Literal["brand", "material", "color", "id"]
 Id = Annotated[int, Field(gt=0, lt=10**18, strict=True)]
 TextFilament = Literal["same", "slicer"] | Id

@@ -2,7 +2,7 @@ import { canvasFor, configureSwatchPreviews, mountGallery } from "./gallery.js";
 import { materialFor } from "./catalog-data.js";
 import { api, esc, header, idLabel, notice, q } from "./ui.js";
 
-import { editStyle, shapes } from "./swatch-dialogs.js";
+import { editStyle, swatchShapes } from "./swatch-dialogs.js";
 
 function material(row) {
   return [row.brand, materialFor(row.material_id)?.name || row.material].filter(Boolean).join(" · ");
@@ -14,10 +14,11 @@ async function download(button, kind, options, filename, errorBox) {
   button.disabled = true;
   if (errorBox) errorBox.textContent = "";
   try {
-    const blob = await (await api("exports/" + kind, "POST", options)).blob();
+    const response = await api("exports/" + kind, "POST", options);
+    const blob = await response.blob();
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = filename;
+    link.download = kind === "swatch" ? (response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] || filename) : filename;
     document.body.append(link);
     link.click();
     link.remove();
@@ -56,15 +57,16 @@ export function showBench(state, addFilament, refresh) {
   }
 
   function showPreview(row) {
-    const house = state.house, shape = shapes[house.style];
-    const format = house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
+    const house = state.house, shape = swatchShapes(state)[house.style];
+    const format = !shape.custom && house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
     const label = row ? idLabel(row.id) : "SAMPLE";
     const catalog = row && materialFor(row.material_id);
     const available = { brand: row?.brand || catalog?.maker, material: catalog?.name || row?.material,
       color: row?.name, id: label };
     const raised = house.fields.some(f => !row || available[f]);
-    preview.innerHTML = `<div class="bench-preview-head"><h2>${shape.name}</h2>
-      <small>${shape.footprint} · ${raised ? "3" : "2.4"} mm thick</small></div>
+    q("#stand").hidden = shape.fitsStand === false;
+    preview.innerHTML = `<div class="bench-preview-head"><h2>${esc(shape.name)}</h2>
+      <small>${shape.footprint} · ${shape.thickness ?? (raised ? "3" : "2.4")} mm thick</small></div>
       <div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
       <div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
       ${row ? `<small>${esc(material(row))} · ${label}</small>` : ""}</div>

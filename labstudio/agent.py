@@ -1,5 +1,6 @@
 """MCP tools for a running Lab Studio host (stdio transport)."""
 
+import base64
 import json
 import re
 import shutil
@@ -12,6 +13,7 @@ from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 
 from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, TextFilament
+from .custom_swatches import MAX_FILE
 from .agent_io import current, download, records, request, response
 
 mcp = FastMCP(
@@ -486,6 +488,26 @@ def scan_filament_label(photo: str) -> dict[str, Any]:
     return request("scan-label", "POST", {"photo": photo})
 
 
+@mcp.tool(annotations=READ)
+def list_custom_swatches() -> list[dict]:
+    """List uploaded shapes with their style IDs and width, depth and thickness in millimeters."""
+    return request("custom-swatches")
+
+
+@mcp.tool(annotations=CREATE)
+def register_custom_swatch(stl_path: str, name: str | None = None) -> dict[str, Any]:
+    """Register a local binary or ASCII STL in millimeters (up to 2 MiB). Uses the MCP client's file system. Returns a reusable style ID. Registering a shape does not switch the studio default."""
+    path = Path(stl_path).expanduser()
+    if path.suffix.lower() != ".stl" or not path.is_file():
+        raise ValueError("Choose a local STL file.")
+    with path.open("rb") as source:
+        mesh = source.read(MAX_FILE + 1)
+    if len(mesh) > MAX_FILE:
+        raise ValueError("Choose an STL up to 2 MiB.")
+    return request("custom-swatches", "POST", {"name": name if name is not None else path.stem,
+                   "stl_base64": base64.b64encode(mesh).decode("ascii")})
+
+
 @mcp.tool(annotations=EDIT)
 def set_swatch_style(
     version: Id, style: Shape, fields: list[Mark], sticker: bool,
@@ -560,13 +582,18 @@ def export_swatches(
     fields: list[Mark] | None = None,
     sticker: bool | None = None,
     text_filament: TextFilament | None = None,
+    shape: Shape | None = None,
 ) -> dict[str, Any]:
-    """Save a swatch, stand, library ZIP or comparison plate. Raised text exports as a second 3MF part when text_filament is 'slicer' or an owned filament ID. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version."""
+    """Save a swatch, stand, library ZIP or comparison plate. Raised text exports as a second 3MF part when text_filament is 'slicer' or an owned filament ID. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. For a single swatch, pass shape to export a built-in or registered custom style without changing the default."""
     data = {
         "filament_id": filament_id or 0,
         "house_version": version,
         "pending_only": pending_only,
     }
+    if shape is not None:
+        if kind != "swatch":
+            raise ValueError("A shape override applies to a single swatch.")
+        data["style"] = shape
     if fields is not None:
         data["fields"] = fields
     if text_filament is not None:

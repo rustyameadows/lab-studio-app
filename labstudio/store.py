@@ -19,6 +19,7 @@ from .catalog import (
     packaging_fields,
     resolve_legacy_carrier,
 )
+from .custom_swatches import import_stl, is_custom
 from .markings import marking_fields
 
 KINDS = ("filaments", "devices", "preferences", "palettes")
@@ -237,6 +238,9 @@ class Store:
             db.execute("""CREATE INDEX IF NOT EXISTS prints_by_filament
                 ON filament_prints(filament_id, printed_on DESC, id DESC)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS custom_swatches (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL NOT NULL, depth REAL NOT NULL,
+                thickness REAL NOT NULL, mesh BLOB NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS swatch_style (
                 id INTEGER PRIMARY KEY CHECK(id=1), style TEXT NOT NULL, label INTEGER NOT NULL,
                 sticker INTEGER NOT NULL, version INTEGER NOT NULL)""")
@@ -247,6 +251,24 @@ class Store:
                 db.execute("ALTER TABLE swatch_style ADD COLUMN separate_text INTEGER NOT NULL DEFAULT 0")
                 db.execute("ALTER TABLE swatch_style ADD COLUMN text_filament_id INTEGER REFERENCES records(id) ON DELETE SET NULL")
             db.execute("INSERT OR IGNORE INTO swatch_style(id,style,label,sticker,version) VALUES (1, 'medallion', 1, 0, 1)")
+
+    def custom_swatches(self):
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,name,width,depth,thickness FROM custom_swatches ORDER BY name COLLATE NOCASE,id")]
+
+    def register_custom_swatch(self, data):
+        values = import_stl(data)
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT OR IGNORE INTO custom_swatches(id,name,width,depth,thickness,mesh) VALUES(?,?,?,?,?,?)", values)
+            return dict(db.execute("SELECT id,name,width,depth,thickness FROM custom_swatches WHERE id=?", (values[0],)).fetchone())
+
+    def custom_swatch(self, style):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM custom_swatches WHERE id=?", (style,)).fetchone()
+            if row is None:
+                raise ValueError("This custom swatch is unavailable in this studio.")
+            return dict(row)
 
     def swatch_style(self):
         with closing(self.connect()) as db:
@@ -264,7 +286,11 @@ class Store:
         style, sticker, version = (data.get(k) for k in ("style", "sticker", "version"))
         fields = marking_fields(data)
         label = bool(fields)
-        if style not in SWATCH_STYLES or type(sticker) is not bool:
+        if is_custom(style):
+            self.custom_swatch(style)
+        elif style not in SWATCH_STYLES:
+            raise ValueError("Choose a swatch shape.")
+        if type(sticker) is not bool:
             raise ValueError("Choose a swatch shape and valid marking options.")
         if type(version) is not int:
             raise ValueError("The swatch style revision is required.")

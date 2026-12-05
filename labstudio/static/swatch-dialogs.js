@@ -2,12 +2,36 @@ import { canvasFor, mountModels, paintedPose, rgb, textColor } from "./gallery.j
 import { swatchMesh } from "./models.js";
 import { api, esc, idLabel, modal, notice, q } from "./ui.js";
 
-export const shapes = {
+const builtins = {
   medallion: { name: "Medallion", footprint: "Ø 44 mm" },
   viewfinder: { name: "Viewfinder", footprint: "48 × 60 mm" },
   tile: { name: "Tile", footprint: "42 × 42 mm" },
   capsule: { name: "Capsule", footprint: "62 × 28 mm" },
 };
+
+const mm = n => Number(n.toFixed(2));
+
+export function swatchShapes(state) {
+  const shapes = { ...builtins };
+  for (const {id, name, width, depth, thickness} of state["custom-swatches"]) {
+    shapes[id] = { name, footprint: `${mm(width)} × ${mm(depth)} mm`, thickness: mm(thickness),
+      fitsStand: width <= 66 && thickness < 3.8, custom: true };
+  }
+  return shapes;
+}
+
+async function importFile(file) {
+  if (file.size > 2 * 1024 * 1024) throw new Error("Choose an STL up to 2 MiB.");
+  const reader = new FileReader();
+  const encoded = await new Promise((resolve, reject) => {
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(new Error("Could not read the file."));
+    reader.readAsDataURL(file);
+  });
+  return (await api("custom-swatches", "POST", {
+    name: file.name.replace(/\.stl$/i, ""), stl_base64: encoded,
+  })).json();
+}
 
 const markingNames = { brand: "Brand", material: "Material line", color: "Color name", id: "Filament ID" };
 
@@ -38,6 +62,7 @@ function markingProof(form) {
   return async (filamentId, styles, marks) => {
     const request = ++revision;
     box.replaceChildren();
+    styles = styles.filter(s => Object.hasOwn(builtins, s));
     if (!styles.length || !marks.fields.some(f => f !== "id")) return;
     const data = { filament_id: filamentId, ...marks };
     const key = JSON.stringify(data);
@@ -52,7 +77,7 @@ function markingProof(form) {
       for (const style of styles) {
         const layout = layouts[style], k = JSON.stringify(layout);
         if (!groups.has(k)) groups.set(k, { layout, names: [] });
-        groups.get(k).names.push(shapes[style].name);
+        groups.get(k).names.push(builtins[style].name);
       }
       box.innerHTML = [...groups.values()].map(({layout, names}) => {
         const notes = [];
@@ -89,6 +114,7 @@ function previewMesh(type, data) {
 
 export function editStyle(state, download, saved, refresh, draft = state.house, stand = false) {
   const row = state.filaments.find(s => s.id === state.selected);
+  const shapes = swatchShapes(state);
   const version = draft.version;
   const samples = kitSamples(state.filaments, row);
   const palette = ["#484b4d", ...samples.map(s => s.color)].map(rgb);
@@ -99,8 +125,11 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     ${Object.entries(shapes).map(([key, shape]) => `<div class="shape-option">
       <div class="shape-stage"></div>
       <label><input type="radio" name="style" value="${key}" ${draft.style === key ? "checked" : ""}>
-      <b>${shape.name}</b><small>${shape.footprint}</small></label></div>`).join("")}
+      <b>${esc(shape.name)}</b><small>${shape.footprint}</small></label></div>`).join("")}
     </div></fieldset>
+    <div class="shape-import"><button id="import-stl" class="secondary" type="button">Import STL…</button>
+      <input type="file" name="models" accept=".stl" multiple hidden></div>
+    <p class="custom-as-authored" hidden>Uploaded swatches use the markings in the STL.</p>
     ${markingRow(draft, state.filaments)}<p class="error" role="alert"></p></div>
     <div class="dialog-foot">
       <button type="button" class="secondary" id="style-compare">Print comparison</button>
@@ -114,15 +143,21 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
   function values() {
     return { style: fields.style.value, ...currentMarking(form), version };
   }
+  function showMarkings() {
+    const custom = shapes[fields.style.value].custom;
+    q(".swatch-markings", form).hidden = Boolean(custom);
+    q(".custom-as-authored", form).hidden = !custom;
+    proof(row?.id || 0, [fields.style.value], currentMarking(form));
+  }
   function render() {
-    const kit = fields.stand.checked;
-    const mode = kit ? "kit" : "single";
     const marks = currentMarking(form);
     q(".text-filament", form).hidden = !marks.fields.length;
     q(".text-filament-help", form).hidden = !marks.fields.length || marks.text_filament === "same";
-    proof(row?.id || 0, [fields.style.value], marks);
+    showMarkings();
     for (const card of cards) {
       const { stage, style } = card;
+      const kit = fields.stand.checked && shapes[style].fitsStand !== false;
+      const mode = kit ? "kit" : "single";
       const oldCanvas = q("canvas", stage);
       const lastPose = oldCanvas && paintedPose(oldCanvas);
       if (lastPose) card.poses[card.mode] = lastPose;
@@ -130,7 +165,7 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
       const name = shapes[style].name + (kit ? " stand with six swatches" : " preview");
       // A fresh canvas prevents a late result from painting the previous mode.
       stage.innerHTML = canvasFor(row?.id || 0, row?.color || "#adadad", name);
-      const options = { style, ...marks };
+      const options = shapes[style].custom ? { style, fields: [], sticker: false } : { style, ...marks };
       const view = { pose: card.poses[mode] || (kit ? [-0.78, 0.54, 0] : [-0.36, -0.81, -0.08]), swatch: options };
       if (kit) {
         const accent = textColor(marks);
@@ -160,8 +195,34 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     if (option && !event.target.closest("label")) q("input", option).click();
   };
   form.onchange = event => {
-    if (event.target.name === "style") proof(row?.id || 0, [fields.style.value], currentMarking(form));
-    else render();
+    if (event.target.name === "style") showMarkings();
+    else if (event.target !== fields.models) render();
+  };
+  const upload = q("#import-stl", form);
+  upload.onclick = () => fields.models.click();
+  fields.models.onchange = async () => {
+    const files = [...fields.models.files];
+    if (!files.length) return;
+    upload.disabled = true;
+    const failures = [];
+    let added;
+    try {
+      for (const file of files) {
+        try {
+          added = await importFile(file);
+          if (!state["custom-swatches"].some(s => s.id === added.id)) state["custom-swatches"].push(added);
+        } catch (error) { failures.push(file.name + " — " + error.message); }
+      }
+      if (!form.isConnected || !q("#dialog").open) return;
+      if (added) {
+        const draft = { ...values(), style: added.id };
+        const stand = fields.stand.checked;
+        stop();
+        editStyle(state, download, saved, refresh, draft, stand);
+        q("#house-form input:checked[name=style]").focus();
+      }
+      q("#house-form .error").textContent = failures.join(" ");
+    } finally { upload.disabled = false; fields.models.value = ""; }
   };
   q("#style-compare").onclick = () => {
     const draft = values(), stand = fields.stand.checked;
@@ -186,13 +247,15 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
 }
 
 function printComparison(state, download, style, back) {
+  const shapes = swatchShapes(state);
+  const initialShapes = shapes[style.style].custom ? [style.style] : Object.keys(builtins);
   const initial = state.filaments.find(s => s.id === state.selected) || state.filaments[0];
   modal("Print comparison", `<form id="comparison-form"><div class="dialog-body">
     <div class="swatch-setting"><label for="plate-filament">Filament</label><select id="plate-filament" name="filament">${state.filaments.map(s =>
       `<option value="${s.id}" ${s.id === initial?.id ? "selected" : ""}>${esc([s.name, s.material, s.brand].filter(Boolean).join(" · "))} · ${idLabel(s.id)}</option>`
     ).join("") || '<option value="0">Sample filament</option>'}</select></div>
     <fieldset class="plate-shapes"><legend>Shapes on plate</legend>${Object.entries(shapes).map(([key, s]) =>
-      `<label><input type="checkbox" name="shape" value="${key}" checked>${s.name}</label>`).join("")}</fieldset>
+      `<label><input type="checkbox" name="shape" value="${key}" ${initialShapes.includes(key) ? "checked" : ""}>${esc(s.name)}</label>`).join("")}</fieldset>
     <div class="plate-preview"></div>
     <div class="marking-proof" aria-live="polite"></div>
     <p class="error" role="alert"></p></div><div class="dialog-foot">

@@ -86,6 +86,7 @@ Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is
 | Find owned records | `find_filaments`, `find_print_preferences`, `list_printers`, `find_palettes` |
 | Add, edit or delete a library filament, printer, preference or palette | `create_studio_record`, `update_studio_record`, `delete_studio_record` |
 | Keep a print history and inspect a label or print photo | `list_filament_prints`, `log_filament_print`, `remove_filament_print`, `view_filament_photo` |
+| Register or find custom swatch STL files | `register_custom_swatch`, `list_custom_swatches` |
 | Change the shapes and markings used for swatches | `get_swatch_style`, `preview_swatch_markings`, `set_swatch_style` |
 | Prepare a swatch, stand, library batch or comparison plate | `export_swatches`, `get_slicer`, `open_swatch_in_slicer` |
 | Save the filament catalog or a printer with its recorded reels | `export_filament_catalog`, `export_printer_model` |
@@ -99,6 +100,8 @@ For example, to add a catalog filament, first search for an existing owned spool
 Catalog-backed creation fills the recorded line’s maker, material, finish and exact shade color. Ambiguous packaging and diameters stay unspecified unless supplied. A custom filament takes a name and material. Set `swatched` on the filament to mark a printed swatch or return it to the queue. Label and print photos accept JPEG data URLs.
 
 Updates accept a record ID, its current version and only the fields to change. A palette’s `members` are ordered spool IDs with optional roles and relative parts. On a concurrent edit the host rejects the stale revision. Read the new values before choosing whether to reapply the edit. The host also protects filaments that are in a palette or assigned to a printer.
+
+Upload one or more STL files under **Swatch bench → Swatch style → Import STL**. An agent can call `register_custom_swatch(stl_path, name)` with a file on the MCP machine. Binary and ASCII STL files use millimeters and may be up to 2 MiB each. The returned style ID works in `set_swatch_style` and comparison plates. Imports retain their own geometry and markings. Registering the same name and geometry again returns the existing shape.
 
 Exports return a temporary file path on the machine running the MCP bridge. Copy it to your project to keep it. Configured printer GLB exports use Node.js 22.12 or newer and the same scene and color code as the Devices view. Slicer handoff opens a swatch or comparison plate on the studio host. Demo studios support downloads.
 

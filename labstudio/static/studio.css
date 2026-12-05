@@ -756,6 +756,10 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
 #house-form .dialog-foot, #comparison-form .dialog-foot { flex-wrap: wrap; gap: 8px; }
 .house-shapes { min-width: 0; border: 0; margin: 0 0 18px; padding: 0; }
 .house-shapes > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.shape-import { margin: -6px 0 18px; }
+.shape-import button { min-height: 34px; padding: 5px 12px; }
+.shape-option b { min-width: 0; overflow-wrap: anywhere; }
+.custom-as-authored { margin: 0; font-size: 14px; }
 .shape-option { border: 1px solid #aaa; min-width: 0; cursor: pointer; }
 .shape-option:has(input:checked) { border-color: #000; box-shadow: inset 0 0 0 1px #000; }
 .shape-option:has(:focus-visible) { outline: 2px dashed; outline-offset: 2px; }

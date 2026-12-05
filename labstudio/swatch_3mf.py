@@ -4,6 +4,7 @@ import io
 import zipfile
 from xml.etree import ElementTree as ET
 
+from .custom_swatches import is_custom, mesh_faces
 from .swatches import swatch_faces
 
 
@@ -45,11 +46,12 @@ def swatch_project(pieces, row, sticker, accent=None):
     build = ET.SubElement(model, "build")
     next_id = 2
     for style, x, y, mark in pieces:
-        name = style.title()
+        custom = is_custom(style)
+        name = mark["name"] if custom else style.title()
         obj_id = next_id
         if accent:
             parts = [(f"Body · {base['name']}", "body", 0)]
-            if mark and (not isinstance(mark, str) or mark.strip()):
+            if not custom and mark and (not isinstance(mark, str) or mark.strip()):
                 text_name = f"Raised text · {accent['name']}" if accent.get("id") else "Raised text"
                 parts.append((text_name, "text", 1))
             obj_id = next_id + len(parts)
@@ -57,7 +59,8 @@ def swatch_project(pieces, row, sticker, accent=None):
             metadata(spec, "name", name)
             metadata(spec, "extruder", 1)
             for i, (part_name, part, material) in enumerate(parts, next_id):
-                mesh_object(resources, i, part_name, material, swatch_faces(style, mark, sticker, part))
+                faces = mesh_faces(mark["mesh"]) if custom else swatch_faces(style, mark, sticker, part)
+                mesh_object(resources, i, part_name, material, faces)
                 volume = ET.SubElement(spec, "part", id=str(i), subtype="normal_part")
                 metadata(volume, "name", part_name)
                 metadata(volume, "extruder", material + 1)
@@ -66,7 +69,8 @@ def swatch_project(pieces, row, sticker, accent=None):
             for i in range(next_id, obj_id):
                 ET.SubElement(components, "component", objectid=str(i))
         else:
-            mesh_object(resources, obj_id, name, 0, swatch_faces(style, mark, sticker))
+            faces = mesh_faces(mark["mesh"]) if custom else swatch_faces(style, mark, sticker)
+            mesh_object(resources, obj_id, name, 0, faces)
         ET.SubElement(build, "item", objectid=str(obj_id), transform=f"1 0 0 0 1 0 0 0 1 {x} {y} 0")
         next_id = obj_id + 1
     if accent:

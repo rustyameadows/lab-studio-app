@@ -50,11 +50,11 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.wfile.write(body)
 
-    def body(self):
+    def body(self, limit=MAX_BODY):
         if self.headers.get_content_type() != "application/json":
             raise ValueError("Use application/json.")
         length = int(self.headers.get("Content-Length", "0"))
-        if not 0 < length <= MAX_BODY:
+        if not 0 < length <= limit:
             raise ValueError("Request is empty or too large.")
         data = json.loads(self.rfile.read(length))
         if not isinstance(data, dict):
@@ -119,6 +119,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"name": installed_slicer()[1]})
             if method == "POST":
                 return self.reply(200, open_swatch(store, self.body()))
+        if parts == ["custom-swatches"]:
+            if method == "GET":
+                return self.reply(200, store.custom_swatches())
+            if method == "POST":
+                from .custom_swatches import MAX_FILE
+                return self.reply(201, store.register_custom_swatch(self.body(4 * ((MAX_FILE + 2) // 3) + 2048)))
         if parts == ["swatch-style"]:
             if method == "GET":
                 return self.reply(200, store.swatch_style())

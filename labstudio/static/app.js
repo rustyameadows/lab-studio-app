@@ -41,6 +41,7 @@ const state = {
   devices: [],
   preferences: [],
   palettes: [],
+  "custom-swatches": [],
   query: "",
   material: "",
   swatch: "",
@@ -105,7 +106,7 @@ q("#connections").onclick = () =>
 
 async function refresh() {
   const number = ++refreshNumber;
-  const kinds = ["filaments", "devices", "preferences", "palettes"];
+  const kinds = ["filaments", "devices", "preferences", "palettes", "custom-swatches"];
   await loadCatalog();
   const [house, ...result] = await Promise.all(
     ["swatch-style", ...kinds].map(async k => (await api(k)).json()),

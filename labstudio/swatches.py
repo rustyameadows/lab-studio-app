@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 from math import atan2, ceil, cos, pi, sin, sqrt, tau
 
+from .custom_swatches import filename_stem, is_custom, mesh_faces
 from .markings import Inscription, inscription, label_text, marking_fields, preview
 from .store import SWATCH_STYLES, Conflict, Missing
 
@@ -363,7 +364,7 @@ def options(data):
     label, sticker = data.get("label", True), data.get("sticker", False)
     if (
         not isinstance(style, str)
-        or style not in CONFIGS
+        or (style not in CONFIGS and not is_custom(style))
         or type(label) is not bool
         or type(sticker) is not bool
     ):
@@ -374,7 +375,10 @@ def options(data):
 def kit_preview(data, store=None):
     style, label, sticker = options(data)
     texts = data.get("texts")
-    if style not in SWATCH_STYLES:
+    custom = store.custom_swatch(style) if is_custom(style) and store else None
+    if custom and (custom["width"] > STAND_WIDTH or custom["thickness"] >= SLOT_WIDTH):
+        raise ValueError("This swatch is too large for the six-slot stand.")
+    if not custom and style not in SWATCH_STYLES:
         raise ValueError("Choose a swatch shape.")
     if "filament_ids" in data:
         ids = data["filament_ids"]
@@ -384,7 +388,7 @@ def kit_preview(data, store=None):
         if any(i and i not in rows for i in ids):
             raise Missing()
         fields = marking_fields(data)
-        texts = [inscription(style, rows.get(i), fields, sticker) for i in ids]
+        texts = [""] * SLOTS if custom else [inscription(style, rows.get(i), fields, sticker) for i in ids]
         label = bool(fields)
     elif (not isinstance(texts, list) or len(texts) != SLOTS
             or not all(isinstance(s, str) and re.fullmatch(r"[A-Z0-9 -]{0,10}", s) for s in texts)):
@@ -392,13 +396,20 @@ def kit_preview(data, store=None):
     # This preview uses camera Y-up. Facet attributes index its color palette.
     base = ([(x, z, -y) for x, y, z in face] for face in triangles(stand()))
     parts = [binary_stl(base, 1)]
-    inset = (STAND_WIDTH - CONFIGS[style][0]) / 2
+    width = custom["width"] if custom else CONFIGS[style][0]
+    inset = (STAND_WIDTH - width) / 2
     for i, text in enumerate(texts):
         slot = RAIL + SLOT_WIDTH / 2 + i * (RAIL + SLOT_WIDTH)
         half = (BASE + (RELIEF if label and text else 0)) / 2
-        faces = swatch_faces(style, text if label else "", sticker)
-        part = (lambda face: 8 if preview_part(face) == 2 else i + 2) if data.get("text_filament", "same") != "same" else i + 2
+        faces = mesh_faces(custom["mesh"]) if custom else swatch_faces(style, text if label else "", sticker)
+        if custom:
+            half = custom["thickness"] / 2
+        part = (lambda face: 8 if preview_part(face) == 2 else i + 2) if not custom and data.get("text_filament", "same") != "same" else i + 2
         parts.append(binary_stl(faces, part, lambda x, y, z: (inset + x, FLOOR + y, z - half - slot)))
+    return join_stls(parts)
+
+
+def join_stls(parts):
     count = sum((len(part) - 84) // 50 for part in parts)
     return parts[0][:80] + struct.pack("<I", count) + b"".join(part[84:] for part in parts)
 
@@ -418,7 +429,7 @@ def export(action, data, store, *, preview=False):
         return comparison_file(data, store)
     if action == "stand":
         return stl(stand()), "model/stl", "lab-studio-six-slot-stand.stl"
-    if "style" not in data:
+    if "style" not in data or "house_version" in data:
         house = store.swatch_style()
         if "house_version" in data and data["house_version"] != house["version"]:
             raise Conflict("The swatch style changed. Refresh the studio to use the latest style.")
@@ -426,9 +437,13 @@ def export(action, data, store, *, preview=False):
             data = {**data, "fields": marking_fields(data)}
         data = {**house, **data}
     style, show_label, sticker = options(data)
-    fields = marking_fields(data)
+    custom = store.custom_swatch(style) if is_custom(style) else None
+    fields = [] if custom else marking_fields(data)
     accent = text_filament(data.get("text_filament", "same"), store) if fields else None
     if action == "swatch":
+        if custom:
+            row = filament_row(store, data.get("filament_id", 0))
+            return custom["mesh"], "model/stl", f"{label_text(row)}-{filename_stem(custom)}.stl"
         row = None
         if "filament_id" in data:
             row = filament_row(store, data["filament_id"])
@@ -471,7 +486,10 @@ def export(action, data, store, *, preview=False):
             )
             for row in rows:
                 label = label_text(row)
-                mesh, _, filename = swatch_file(style, inscription(style, row, fields, sticker), sticker, label, row, accent)
+                if custom:
+                    mesh, filename = custom["mesh"], f"{label}-{filename_stem(custom)}.stl"
+                else:
+                    mesh, _, filename = swatch_file(style, inscription(style, row, fields, sticker), sticker, label, row, accent)
                 archive.writestr(filename, mesh)
                 values = [
                     row[key]
