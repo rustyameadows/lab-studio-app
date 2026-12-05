@@ -240,15 +240,25 @@ class Store:
             db.execute("""CREATE TABLE IF NOT EXISTS swatch_style (
                 id INTEGER PRIMARY KEY CHECK(id=1), style TEXT NOT NULL, label INTEGER NOT NULL,
                 sticker INTEGER NOT NULL, version INTEGER NOT NULL)""")
-            if "fields" not in {col[1] for col in db.execute("PRAGMA table_info(swatch_style)")}:
+            columns = {col[1] for col in db.execute("PRAGMA table_info(swatch_style)")}
+            if "fields" not in columns:
                 db.execute("ALTER TABLE swatch_style ADD COLUMN fields TEXT")
+            if "separate_text" not in columns:
+                db.execute("ALTER TABLE swatch_style ADD COLUMN separate_text INTEGER NOT NULL DEFAULT 0")
+                db.execute("ALTER TABLE swatch_style ADD COLUMN text_filament_id INTEGER REFERENCES records(id) ON DELETE SET NULL")
             db.execute("INSERT OR IGNORE INTO swatch_style(id,style,label,sticker,version) VALUES (1, 'medallion', 1, 0, 1)")
 
     def swatch_style(self):
         with closing(self.connect()) as db:
-            row = dict(db.execute("SELECT style,label,sticker,version,fields FROM swatch_style WHERE id=1").fetchone())
-            row["fields"] = json.loads(row["fields"]) if row["fields"] is not None else (["id"] if row["label"] else [])
-            return {**row, "label": bool(row["label"]), "sticker": bool(row["sticker"])}
+            return self._saved_style(db)
+
+    @staticmethod
+    def _saved_style(db):
+        row = dict(db.execute("""SELECT style,label,sticker,version,fields,
+            CASE WHEN separate_text THEN COALESCE(text_filament_id, 'slicer') ELSE 'same' END AS text_filament
+            FROM swatch_style WHERE id=1""").fetchone())
+        row["fields"] = json.loads(row["fields"]) if row["fields"] is not None else (["id"] if row["label"] else [])
+        return {**row, "label": bool(row["label"]), "sticker": bool(row["sticker"])}
 
     def save_swatch_style(self, data):
         style, sticker, version = (data.get(k) for k in ("style", "sticker", "version"))
@@ -263,7 +273,16 @@ class Store:
                                  WHERE id=1 AND version=?""", (style, label, sticker, json.dumps(fields), version))
             if not changed.rowcount:
                 raise Conflict("The swatch style changed in another window. Reopen it to see the latest settings.")
-        return {"style": style, "label": label, "fields": fields, "sticker": sticker, "version": version + 1}
+            if "text_filament" in data:
+                choice = data["text_filament"]
+                if choice not in ("same", "slicer"):
+                    if type(choice) is not int or not 0 < choice < 10**18 or not db.execute(
+                        "SELECT 1 FROM records WHERE kind='filaments' AND id=?", (choice,)
+                    ).fetchone():
+                        raise ValueError("Choose a text filament from the library.")
+                db.execute("UPDATE swatch_style SET separate_text=?, text_filament_id=? WHERE id=1",
+                           (choice != "same", choice if type(choice) is int else None))
+            return self._saved_style(db)
 
     def connect(self):
         conn = sqlite3.connect(self.path, timeout=8)
@@ -518,6 +537,8 @@ class Store:
 
     def remove(self, kind, item, version):
         with closing(self.connect()) as db, db:
+            if kind == "filaments":
+                db.execute("UPDATE swatch_style SET version=version+1 WHERE text_filament_id=?", (item,))
             try:
                 cursor = db.execute(
                     "DELETE FROM records WHERE kind=? AND id=? AND version=?",

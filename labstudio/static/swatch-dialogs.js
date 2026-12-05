@@ -1,4 +1,4 @@
-import { canvasFor, mountModels, paintedPose } from "./gallery.js";
+import { canvasFor, mountModels, paintedPose, rgb, textColor } from "./gallery.js";
 import { swatchMesh } from "./models.js";
 import { api, esc, idLabel, modal, notice, q } from "./ui.js";
 
@@ -11,18 +11,24 @@ export const shapes = {
 
 const markingNames = { brand: "Brand", material: "Material line", color: "Color name", id: "Filament ID" };
 
-function markingRow(style) {
+function markingRow(style, filaments) {
   const fields = style.fields || (style.label ? ["id"] : []);
   return `<div class="swatch-markings"><fieldset><legend>Raised text</legend><div class="mark-options">
     ${Object.entries(markingNames).map(([key, name]) => `<label><input type="checkbox" name="mark" value="${key}" ${fields.includes(key) ? "checked" : ""}>${name}</label>`).join("")}
-    </div></fieldset><label class="recess-option"><input type="checkbox" name="sticker" ${style.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
+    </div></fieldset><label class="swatch-setting text-filament" ${fields.length ? "" : "hidden"}>Text filament
+      <select name="text_filament"><option value="same">Same as swatch</option>
+      <option value="slicer" ${style.text_filament === "slicer" ? "selected" : ""}>Choose in slicer</option>
+      ${filaments.map(row => `<option value="${row.id}" ${style.text_filament === row.id ? "selected" : ""}>${esc([row.name, row.material, row.brand].filter(Boolean).join(" · "))} · ${idLabel(row.id)}</option>`).join("")}</select></label>
+    <small class="text-filament-help" hidden>In Bambu Studio, choose the filaments for Body and Raised text under Objects.</small>
+    <label class="recess-option"><input type="checkbox" name="sticker" ${style.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
     </div><div class="marking-proof" aria-live="polite"></div>`;
 }
 
 function currentMarking(form) {
   const fields = [...form.querySelectorAll("[name=mark]:checked")].map(input => input.value);
   const sticker = form.elements.sticker.checked;
-  return { fields, label: fields.length > 0, sticker };
+  const choice = form.elements.text_filament.value;
+  return { fields, label: fields.length > 0, sticker, text_filament: Number(choice) || choice };
 }
 
 // The host returns the very same fitted lines it sends to the mesh generator.
@@ -62,10 +68,6 @@ function markingProof(form) {
   };
 }
 
-function rgb(color) {
-  return [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255);
-}
-
 // Use distinct library filaments first, with sample colors for any empty slots.
 function kitSamples(rows, front) {
   const references = ["#498bd3", "#79c9a5", "#ebcb48", "#e75947", "#cf8fad", "#9977c7"];
@@ -99,7 +101,7 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
       <label><input type="radio" name="style" value="${key}" ${draft.style === key ? "checked" : ""}>
       <b>${shape.name}</b><small>${shape.footprint}</small></label></div>`).join("")}
     </div></fieldset>
-    ${markingRow(draft)}<p class="error" role="alert"></p></div>
+    ${markingRow(draft, state.filaments)}<p class="error" role="alert"></p></div>
     <div class="dialog-foot">
       <button type="button" class="secondary" id="style-compare">Print comparison</button>
       <button class="primary" type="submit">Save swatch style</button></div></form>`);
@@ -116,6 +118,8 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     const kit = fields.stand.checked;
     const mode = kit ? "kit" : "single";
     const marks = currentMarking(form);
+    q(".text-filament", form).hidden = !marks.fields.length;
+    q(".text-filament-help", form).hidden = !marks.fields.length || marks.text_filament === "same";
     proof(row?.id || 0, [fields.style.value], marks);
     for (const card of cards) {
       const { stage, style } = card;
@@ -129,7 +133,8 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
       const options = { style, ...marks };
       const view = { pose: card.poses[mode] || (kit ? [-0.78, 0.54, 0] : [-0.36, -0.81, -0.08]), swatch: options };
       if (kit) {
-        view.palette = palette;
+        const accent = textColor(marks);
+        view.palette = accent ? [...palette, rgb(accent)] : palette;
         const key = JSON.stringify(options);
         view.loadMesh = () => {
           if (!cache.has(key)) {
@@ -199,7 +204,7 @@ function printComparison(state, download, style, back) {
   let unmount;
   const proof = markingProof(form);
   function chosen() {
-    return { filament_id: Number(form.elements.filament.value), version: style.version, fields: style.fields, label: style.label, sticker: style.sticker,
+    return { filament_id: Number(form.elements.filament.value), version: style.version, fields: style.fields, label: style.label, sticker: style.sticker, text_filament: style.text_filament,
       shapes: [...form.querySelectorAll("[name=shape]:checked")].map(input => input.value) };
   }
   function render() {
@@ -216,7 +221,7 @@ function printComparison(state, download, style, back) {
     }
     const row = state.filaments.find(s => s.id === data.filament_id);
     stage.innerHTML = canvasFor(data.filament_id, row?.color || "#adadad", "Comparison plate");
-    unmount = mountModels(stage, "swatches", [], { pose, loadMesh: () => previewMesh("comparison", data) });
+    unmount = mountModels(stage, "swatches", [], { pose, swatch: data, loadMesh: () => previewMesh("comparison", data) });
   }
   const stop = () => { unmount?.(); q("#dialog").removeEventListener("close", stop); };
   q("#dialog").addEventListener("close", stop, { once: true });

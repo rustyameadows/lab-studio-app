@@ -739,6 +739,9 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
 .mark-options { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .swatch-markings label { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; cursor: pointer; font-size: 14px; }
 .swatch-markings input { margin: 0; }
+.swatch-markings .text-filament { display: flex; margin: 6px 0; }
+.text-filament select { flex: 0 1 72%; }
+.text-filament-help { display: block; margin-bottom: 6px; }
 .recess-option small { font-weight: 400; }
 .marking-proof:not(:empty) { margin-top: 10px; border-top: 1px solid #ccc; padding-top: 10px;
   display: flex; flex-wrap: wrap; gap: 10px 22px; }

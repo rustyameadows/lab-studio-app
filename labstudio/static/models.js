@@ -9,6 +9,7 @@ export function swatchMesh(buffer, kit = false) {
   for (let i = 0; i < count; i++) {
     const offset = 84 + i * 50;
     const normal = [0, 4, 8].map((k) => view.getFloat32(offset + k, true));
+    const part = view.getUint16(offset + 48, true);
     for (let v = 0; v < 3; v++) {
       const base = offset + 12 + v * 12;
       for (let axis = 0; axis < 3; axis++) {
@@ -18,7 +19,7 @@ export function swatchMesh(buffer, kit = false) {
         data[dest + axis] = value;
       }
       data.set(normal, dest + 3);
-      data[dest + 6] = kit ? 7 + view.getUint16(offset + 48, true) : 3;
+      data[dest + 6] = part ? 7 + part : 3;
       dest += 7;
     }
   }
@@ -49,7 +50,7 @@ precision highp float;
 varying vec3 N,P;
 varying float material;
 uniform vec3 filament, flange, binding;
-uniform vec3 kitColors[7];
+uniform vec3 kitColors[8];
 uniform mat3 rotation;
 uniform sampler2D faceArt;
 uniform float strand,roughness,isPaper,barrel,shellPass,printedFace,frosted;
@@ -90,7 +91,7 @@ void main(){
   }
   if(strap){base=mix(filament,binding,.75);r=.22;}
   if(material>7.5){
-    for(int i=0;i<7;i++){
+    for(int i=0;i<8;i++){
       if(abs(material-8.-float(i))<.25)base=kitColors[i];
     }
     r=.55;

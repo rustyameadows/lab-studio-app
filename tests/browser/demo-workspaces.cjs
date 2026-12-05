@@ -62,6 +62,36 @@ test("a demo visitor can compare shapes, keep a style draft and work through the
   })
 );
 
+test("a raised-text filament follows the swatch style into the bench and comparison plate", () =>
+  withDemo(async (page, url) => {
+    const rows = await (await page.request.get(url + "/api/v1/filaments")).json();
+    const black = rows.find(row => row.name === "Black");
+    await page.goto(url + "/#bench");
+    await page.getByRole("button", { name: "Swatch style" }).click();
+    const choice = page.getByLabel("Text filament");
+    assert.equal(await choice.inputValue(), "same");
+    await page.getByLabel("Filament ID", { exact: true }).uncheck();
+    assert.equal(await choice.isVisible(), false);
+    await page.getByLabel("Color name", { exact: true }).check();
+    await choice.selectOption(String(black.id));
+    await page.getByLabel("Show stand").check();
+    await page.getByRole("button", { name: "Print comparison" }).click();
+    const request = page.waitForRequest(r => r.url().endsWith("/exports/comparison"));
+    await page.getByRole("button", { name: "Download 3MF" }).click();
+    assert.equal((await request).postDataJSON().text_filament, black.id);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    assert.equal(await choice.inputValue(), String(black.id));
+    await page.getByRole("button", { name: "Save swatch style" }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.reload();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download 3MF", exact: true }).click(),
+    ]);
+    assert.match(download.suggestedFilename(), /-medallion\.3mf$/);
+  })
+);
+
 test("printer overview keeps load editing separate and unloaded slots text-only", () =>
   withDemo(async (page, url) => {
     await page.goto(url + "/#devices");

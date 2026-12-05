@@ -1,4 +1,4 @@
-"""Flat-bottom solids in millimeters. The same STL drives preview and export."""
+"""Flat-bottom swatches in millimeters, shared by previews, STL and 3MF exports."""
 
 import csv
 import io
@@ -76,6 +76,20 @@ def filament_row(store, item):
         return row
 
 
+def text_filament(choice, store):
+    if choice == "same":
+        return None
+    if choice == "slicer":
+        return {"name": "Text filament", "color": "#EEEEEE"}
+    if type(choice) is not int or choice <= 0:
+        raise ValueError("Choose a text filament.")
+    return filament_row(store, choice)
+
+
+def preview_part(face):
+    return 2 if any(z > BASE for _, _, z in face) else 1
+
+
 def marking_previews(data, store):
     fields = marking_fields(data)
     _, _, sticker = options(data)
@@ -83,7 +97,7 @@ def marking_previews(data, store):
     return {style: preview(inscription(style, row, fields, sticker)) for style in SWATCH_STYLES}
 
 
-def card(style, label, sticker):
+def card(style, label, sticker, part="whole"):
     width, depth = CONFIGS[style]
     # Later rectangles replace the previous height inside their footprint.
     patches = [(0, 0, width, depth, BASE)]
@@ -97,6 +111,10 @@ def card(style, label, sticker):
     for i in range(5):
         x = width - 16 + i * 2.4
         patches.append((x, depth - 14, x + 1.2, depth - 6, BASE + RELIEF))
+    if part == "body":
+        return patches
+    if part == "text":
+        patches = []
     for index, char in enumerate(label):
         x = 4 + index * 4.8
         for line, mask in enumerate(FONT[char]):
@@ -250,9 +268,17 @@ def rounded_faces(patches, radius, hole=False):
         yield tuple((left + right - x, y, z) for x, y, z in reversed(face))
 
 
-def swatch_faces(style, label, sticker):
+def lettering_faces(patches):
+    # Close the lettering at its contact plane, in the body's coordinate system.
+    relief = [(x, y, xx, yy, RELIEF) for x, y, xx, yy, _ in patches]
+    for face in triangles(relief):
+        yield tuple((x, y, round(z + BASE, 4)) for x, y, z in face)
+
+
+def swatch_faces(style, label, sticker, part="whole"):
     if style in ("index", "tag"):
-        return triangles(card(style, label, sticker))
+        patches = card(style, label, sticker, part)
+        return lettering_faces(patches) if part == "text" else triangles(patches)
     width, height = CONFIGS[style]
     mark_center = width / 2 + (3 if style == "capsule" else 0)
     if style == "medallion":
@@ -268,6 +294,9 @@ def swatch_faces(style, label, sticker):
         baseline, pocket_y = (7, 21) if style == "tile" else (5, 13)
     if sticker:
         patches.append((mark_center - 12, pocket_y, mark_center + 12, pocket_y + 10, BASE - RELIEF))
+    geometry_count = len(patches)
+    if part == "body":
+        label = ""
     if isinstance(label, Inscription):
         lines, pixel, left, bottom = label.lines, label.pixel, label.left, label.bottom
         row_step, ink_height = pixel * 1.125, pixel
@@ -292,6 +321,8 @@ def swatch_faces(style, label, sticker):
                     for run in re.finditer("1+", f"{shared:03b}"):
                         patches.append((x + run.start() * pixel, y + ink_height,
                                         x + run.end() * pixel, y + row_step, BASE + RELIEF))
+    if part == "text":
+        return lettering_faces(patches[geometry_count:])
     if style in ("tile", "capsule"):
         return rounded_faces(patches, radius, hole=style == "capsule")
     return medallion_faces(patches) if style == "medallion" else triangles(patches)
@@ -305,11 +336,13 @@ def stl(patches):
     return binary_stl(triangles(patches))
 
 
-def binary_stl(faces, part=0):
+def binary_stl(faces, part=0, transform=None):
     data = io.BytesIO()
     data.write(b"Lab Studio | millimeters".ljust(80, b" ") + bytes(4))
     count = 0
-    for a, b, c in faces:
+    for face in faces:
+        material = part(face) if callable(part) else part
+        a, b, c = (transform(*v) for v in face) if transform else face
         u = [b[k] - a[k] for k in range(3)]
         v = [c[k] - a[k] for k in range(3)]
         n = (
@@ -318,7 +351,7 @@ def binary_stl(faces, part=0):
             u[0] * v[1] - u[1] * v[0],
         )
         length = sqrt(sum(x * x for x in n))
-        data.write(struct.pack("<12fH", *(x / length for x in n), *a, *b, *c, part))
+        data.write(struct.pack("<12fH", *(x / length for x in n), *a, *b, *c, material))
         count += 1
     data.seek(80)
     data.write(struct.pack("<I", count))
@@ -364,13 +397,22 @@ def kit_preview(data, store=None):
         slot = RAIL + SLOT_WIDTH / 2 + i * (RAIL + SLOT_WIDTH)
         half = (BASE + (RELIEF if label and text else 0)) / 2
         faces = swatch_faces(style, text if label else "", sticker)
-        placed = ([(inset + x, FLOOR + y, z - half - slot) for x, y, z in face] for face in faces)
-        parts.append(binary_stl(placed, i + 2))
+        part = (lambda face: 8 if preview_part(face) == 2 else i + 2) if data.get("text_filament", "same") != "same" else i + 2
+        parts.append(binary_stl(faces, part, lambda x, y, z: (inset + x, FLOOR + y, z - half - slot)))
     count = sum((len(part) - 84) // 50 for part in parts)
     return parts[0][:80] + struct.pack("<I", count) + b"".join(part[84:] for part in parts)
 
 
-def export(action, data, store):
+def swatch_file(style, mark, sticker, name, row, accent):
+    if accent:
+        from .swatch_3mf import swatch_project
+        width, height = CONFIGS[style]
+        pieces = [(style, (180 - width) / 2, (180 - height) / 2, mark)]
+        return swatch_project(pieces, row, sticker, accent), "model/3mf", f"{name}-{style}.3mf"
+    return swatch_stl(style, mark, sticker), "model/stl", f"{name}-{style}.stl"
+
+
+def export(action, data, store, *, preview=False):
     if action == "comparison":
         from .comparison import comparison_file
         return comparison_file(data, store)
@@ -384,25 +426,23 @@ def export(action, data, store):
             data = {**data, "fields": marking_fields(data)}
         data = {**house, **data}
     style, show_label, sticker = options(data)
+    fields = marking_fields(data)
+    accent = text_filament(data.get("text_filament", "same"), store) if fields else None
     if action == "swatch":
+        row = None
         if "filament_id" in data:
             row = filament_row(store, data["filament_id"])
-            mark = inscription(style, row, marking_fields(data), sticker)
-            return swatch_stl(style, mark, sticker), "model/stl", f"{label_text(row)}-{style}.stl"
-        label = data.get("text", "SAMPLE")
-        if not isinstance(label, str) or not re.fullmatch(r"[A-Z0-9 -]{0,10}", label):
-            raise ValueError(
-                "Use up to 10 uppercase letters, digits, spaces or dashes."
-            )
-        name = label.strip().replace(" ", "-") if show_label else ""
-        return (
-            swatch_stl(style, label if show_label else "", sticker),
-            "model/stl",
-            f"{name or 'blank'}-{style}.stl",
-        )
+            mark, name = inscription(style, row, fields, sticker), label_text(row)
+        else:
+            mark = data.get("text", "SAMPLE") if show_label else ""
+            if not isinstance(mark, str) or not re.fullmatch(r"[A-Z0-9 -]{0,10}", mark):
+                raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
+            name = mark.strip().replace(" ", "-") or "blank"
+        if preview:
+            return binary_stl(swatch_faces(style, mark, sticker), preview_part if accent else 0), "model/stl", "preview.stl"
+        return swatch_file(style, mark, sticker, name, row, accent)
     if action != "library":
         raise Missing()
-    fields = marking_fields(data)
     rows = store.list("filaments")
     if type(data.get("pending_only", False)) is not bool:
         raise ValueError("Choose a valid print queue filter.")
@@ -431,10 +471,8 @@ def export(action, data, store):
             )
             for row in rows:
                 label = label_text(row)
-                filename = f"{label}-{style}.stl"
-                archive.writestr(
-                    filename, swatch_stl(style, inscription(style, row, fields, sticker), sticker)
-                )
+                mesh, _, filename = swatch_file(style, inscription(style, row, fields, sticker), sticker, label, row, accent)
+                archive.writestr(filename, mesh)
                 values = [
                     row[key]
                     for key in (

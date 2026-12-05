@@ -113,7 +113,6 @@ async function refresh() {
   if (number !== refreshNumber) return;
   let changed = state.house?.version !== house.version;
   state.house = house;
-  configureSwatchPreviews(house);
   kinds.forEach((kind, i) => {
     const previous = state[kind];
     const rows = result[i];
@@ -128,6 +127,7 @@ async function refresh() {
       changed = true;
     }
   });
+  configureSwatchPreviews(house, state.filaments);
   ready = true;
   q("#light").className = "online";
   q("#host-text").textContent = "Host connected";

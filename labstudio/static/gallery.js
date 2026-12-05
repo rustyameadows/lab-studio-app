@@ -34,9 +34,16 @@ export function setView(value) {
 let cleanup;
 const swatches = new Map();
 let houseStyle;
-export function configureSwatchPreviews(house) {
+let studioFilaments = [];
+export const rgb = color => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255);
+export function textColor(style) {
+  if (!style?.fields?.length || !style.text_filament || style.text_filament === "same") return null;
+  return studioFilaments.find(row => row.id === style.text_filament)?.color || "#EEEEEE";
+}
+export function configureSwatchPreviews(house, filaments) {
   if (houseStyle?.version !== house.version) swatches.clear();
   houseStyle = house;
+  studioFilaments = filaments;
 }
 function geometry(mode, id, row, profile, draft) {
   if (mode === "spools") {
@@ -48,7 +55,7 @@ function geometry(mode, id, row, profile, draft) {
     if (swatches.size >= 32) swatches.delete(swatches.keys().next().value);
     swatches.set(
       meshKey,
-      api("exports/swatch", "POST", { ...options, filament_id: id || 0 })
+      api("previews/swatch", "POST", { ...options, filament_id: id || 0 })
         .then((r) => r.arrayBuffer())
         .then(swatchMesh)
         .catch((error) => {
@@ -83,7 +90,7 @@ export function returnPosePainter(preview, targetPose) {
     const t = progress * progress * (3 - 2 * progress);
     const [yaw, pitch, roll] = start.map((angle, i) => angle + arc[i] * t);
     drawModel(canvas, mesh, preview.dataset.color, yaw, pitch, item.surface,
-      canvas.getBoundingClientRect(), 1, roll);
+      canvas.getBoundingClientRect(), 1, roll, item.palette);
   };
 }
 
@@ -142,7 +149,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
           target.dataset.color,
           item.yaw,
           item.pitch,
-          item.surface, undefined, 1, item.roll, opening?.palette,
+          item.surface, undefined, 1, item.roll, item.palette,
         );
         item.pose = [item.yaw, item.pitch, item.roll];
         paintedModels.set(target, item);
@@ -182,6 +189,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
   );
   for (const canvas of root.querySelectorAll("canvas")) {
     const row = byId.get(canvas.dataset.id) || {};
+    const accent = mode === "swatches" && textColor(opening?.swatch || houseStyle);
     const profile = profileFor(row.profile_id);
     if (mode === "spools" && profile.appearance.face === "unverified") {
       canvas.title = "Filament only · reel appearance unverified";
@@ -189,6 +197,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
     const item = {
       row,
       profile,
+      palette: opening?.palette || (accent ? [rgb(canvas.dataset.color), rgb(accent)] : undefined),
       surface:
         mode === "spools"
           ? surface(profile, row.diameter_mm, row.finish)

@@ -52,5 +52,6 @@ def single_swatch(store, data):
     house = store.swatch_style()
     if house["version"] != data.get("version"):
         raise ValueError("The swatch style changed. Refresh the bench before opening the slicer.")
-    mesh, _, filename = export("swatch", {**house, "filament_id": item}, store)
+    mesh, _, filename = export("swatch", {**house, "filament_id": item,
+        "text_filament": data.get("text_filament", house["text_filament"])}, store)
     return mesh, filename

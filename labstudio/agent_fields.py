@@ -9,6 +9,7 @@ Slot = Literal["rear", "ams1", "ams2", "ams3", "ams4"]
 Shape = Literal["medallion", "viewfinder", "tile", "capsule"]
 Mark = Literal["brand", "material", "color", "id"]
 Id = Annotated[int, Field(gt=0, lt=10**18, strict=True)]
+TextFilament = Literal["same", "slicer"] | Id
 
 
 class Editable(BaseModel):

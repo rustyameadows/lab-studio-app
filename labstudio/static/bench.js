@@ -57,6 +57,7 @@ export function showBench(state, addFilament, refresh) {
 
   function showPreview(row) {
     const house = state.house, shape = shapes[house.style];
+    const format = house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
     const label = row ? idLabel(row.id) : "SAMPLE";
     const catalog = row && materialFor(row.material_id);
     const available = { brand: row?.brand || catalog?.maker, material: catalog?.name || row?.material,
@@ -67,12 +68,12 @@ export function showBench(state, addFilament, refresh) {
       <div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
       <div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
       ${row ? `<small>${esc(material(row))} · ${label}</small>` : ""}</div>
-      <div class="bench-actions"><button class="secondary" id="slicer" hidden>Open in slicer</button><button class="secondary" id="one">Download STL</button>
+      <div class="bench-actions"><button class="secondary" id="slicer" hidden>Open in slicer</button><button class="secondary" id="one">Download ${format.toUpperCase()}</button>
       ${row ? `<button class="primary" id="mark-swatch">${row.swatched ? "Move to print queue" : "Mark printed"}</button>` : ""}</div></div>`;
     mountGallery(q(".bench-model", preview), "swatches", row ? [row] : []);
     bindSlicer(q("#slicer"), row);
     q("#one").onclick = event => download(event.currentTarget, "swatch", { house_version: house.version, filament_id: row?.id || 0 },
-      label + "-" + house.style + ".stl");
+      label + "-" + house.style + "." + format);
     if (row) q("#mark-swatch").onclick = async event => {
       const button = event.currentTarget;
       if (button.disabled) return;
@@ -138,7 +139,7 @@ export function showBench(state, addFilament, refresh) {
   };
   q("#house-settings").onclick = () => editStyle(state, download, next => {
     state.house = next;
-    configureSwatchPreviews(next);
+    configureSwatchPreviews(next, state.filaments);
     if (preview.isConnected) renderQueue();
     notice("Swatch style saved.");
   }, async () => {

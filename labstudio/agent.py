@@ -11,7 +11,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 
-from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot
+from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, TextFilament
 from .agent_io import current, download, records, request, response
 
 mcp = FastMCP(
@@ -488,13 +488,17 @@ def scan_filament_label(photo: str) -> dict[str, Any]:
 
 @mcp.tool(annotations=EDIT)
 def set_swatch_style(
-    version: Id, style: Shape, fields: list[Mark], sticker: bool
+    version: Id, style: Shape, fields: list[Mark], sticker: bool,
+    text_filament: TextFilament | None = None,
 ) -> dict[str, Any]:
-    """Save the studio-wide swatch shape, raised fields ([] for blank) and sticker recess using the revision from get_swatch_style."""
+    """Save shape, raised fields ([] for blank), and sticker recess. For text_filament use 'same', 'slicer' for an assignable second part, or an owned filament ID. Omit it to keep the current choice."""
+    data = {"version": version, "style": style, "fields": fields, "sticker": sticker}
+    if text_filament is not None:
+        data["text_filament"] = text_filament
     return request(
         "swatch-style",
         "PUT",
-        {"version": version, "style": style, "fields": fields, "sticker": sticker},
+        data,
     )
 
 
@@ -527,9 +531,12 @@ def open_swatch_in_slicer(
     shapes: list[Shape] | None = None,
     fields: list[Mark] | None = None,
     sticker: bool | None = None,
+    text_filament: TextFilament | None = None,
 ) -> dict[str, Any]:
     """Open a swatch or selected comparison plate in the installed host slicer. Use current swatch style version. This opens the slicer UI without starting a printer."""
     data = {"version": version, "filament_id": filament_id or 0}
+    if text_filament is not None:
+        data["text_filament"] = text_filament
     if shapes is not None:
         data["shapes"] = shapes
         if fields is not None:
@@ -552,8 +559,9 @@ def export_swatches(
     pending_only: bool = False,
     fields: list[Mark] | None = None,
     sticker: bool | None = None,
+    text_filament: TextFilament | None = None,
 ) -> dict[str, Any]:
-    """Save a temporary STL (swatch or stand), library ZIP, or single-color comparison 3MF on the MCP client's machine. Use current style version. 'comparison' takes the shapes to include. Returns path, filename and MIME type."""
+    """Save a swatch, stand, library ZIP or comparison plate. Raised text exports as a second 3MF part when text_filament is 'slicer' or an owned filament ID. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version."""
     data = {
         "filament_id": filament_id or 0,
         "house_version": version,
@@ -561,6 +569,8 @@ def export_swatches(
     }
     if fields is not None:
         data["fields"] = fields
+    if text_filament is not None:
+        data["text_filament"] = text_filament
     if sticker is not None:
         data["sticker"] = sticker
     if kind == "comparison":

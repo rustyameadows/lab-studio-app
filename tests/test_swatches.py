@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from labstudio.markings import BOXES, FIELDS, inscription, preview
 from labstudio.slicer import open_swatch
 from labstudio.store import Conflict, Store
-from labstudio.swatches import export, stand, stl, swatch_stl
+from labstudio.swatches import BASE, binary_stl, export, stand, stl, swatch_faces, swatch_stl
 
 
 def decode(mesh):
@@ -57,6 +57,20 @@ class GeometryTest(unittest.TestCase):
                     with self.subTest(style=style, label=label, pocket=pocket):
                         self.assert_solid(swatch_stl(style, label, pocket))
         self.assert_solid(stl(stand()))
+
+    def test_lettering_is_closed_and_sits_on_the_body_for_all_four_shapes(self):
+        row = {"id": 12, "name": "Sakura Pink", "material": "PLA Matte", "brand": "ELEGOO"}
+        for style in ("medallion", "viewfinder", "tile", "capsule"):
+            for pocket in (True, False):
+                for fields in (["id"], ["brand", "material", "color"]):
+                    with self.subTest(style=style, pocket=pocket, fields=fields):
+                        mark = inscription(style, row, fields, pocket)
+                        body = binary_stl(swatch_faces(style, mark, pocket, "body"))
+                        text = list(swatch_faces(style, mark, pocket, "text"))
+                        self.assert_solid(body)
+                        self.assert_solid(binary_stl(text, transform=lambda x, y, z: (x, y, z-BASE)))
+                        self.assertAlmostEqual(max(v[2] for f in decode(body) for v in f), BASE, places=5)
+                        self.assertEqual({v[2] for f in text for v in f}, {BASE, 3.0})
 
     def test_swatch_footprints(self):
         for style, width, height, area in (("viewfinder", 48, 60, 48 * 60 - 40 * 40),

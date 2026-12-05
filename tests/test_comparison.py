@@ -10,7 +10,7 @@ from xml.etree import ElementTree as ET
 from labstudio.comparison import comparison_file, plate_parts
 from labstudio.slicer import open_swatch
 from labstudio.store import SWATCH_STYLES, Conflict, Missing, Store
-from labstudio.swatches import CONFIGS, kit_preview
+from labstudio.swatches import CONFIGS, export, kit_preview
 
 
 class ComparisonTest(unittest.TestCase):
@@ -67,6 +67,34 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual(target.read_bytes(), comparison_file(self.data, self.store)[0])
         self.assertEqual(self.store.swatch_style(), style)
         self.assertFalse(self.store.list("filaments")[0]["swatched"])
+
+    def test_two_filament_assignments_survive_single_comparison_and_library_exports(self):
+        accent = self.store.save("filaments", {"name": "Black", "color": "#101010", "material": "PLA"})
+        house = self.store.save_swatch_style({**self.store.swatch_style(), "text_filament": accent["id"]})
+        data = {"filament_id": self.row["id"], "version": house["version"]}
+        single, mime, filename = export("swatch", data, self.store)
+        self.assertEqual((mime, filename), ("model/3mf", "F-0001-medallion.3mf"))
+        for blob, count in ((single, 1), (comparison_file({**data, "shapes": list(SWATCH_STYLES)}, self.store)[0], 4)):
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                model = ET.fromstring(z.read("3D/3dmodel.model"))
+                ns = {"": model.tag[1:].split("}")[0]}
+                self.assertEqual([b.get("displaycolor").lower() for b in model.findall("resources/basematerials/base", ns)],
+                                 ["#77bb99", "#101010"])
+                self.assertEqual(len(model.findall("build/item", ns)), count)
+                config = ET.fromstring(z.read("Metadata/model_settings.config"))
+                for obj in config.findall("object"):
+                    for i, part in enumerate(obj.findall("part"), 1):
+                        mesh = model.find(f"resources/object[@id='{part.get('id')}']", ns)
+                        self.assertEqual(mesh.get("pindex"), str(i-1))
+                        self.assertEqual(part.find("metadata[@key='extruder']").get("value"), str(i))
+                    self.assertEqual(len(obj.findall("part")), 2)
+        buf, _, _ = export("library", {}, self.store)
+        with buf, zipfile.ZipFile(buf) as batch:
+            self.assertEqual(batch.read(filename), single)
+        self.store.remove("filaments", accent["id"], accent["version"])
+        self.assertEqual(self.store.swatch_style()["text_filament"], "slicer")
+        self.assertGreater(self.store.swatch_style()["version"], house["version"])
+        self.assertEqual(export("swatch", {**data, "fields": []}, self.store)[1], "model/stl")
 
     def test_stand_slots_and_colors(self):
         for shape in SWATCH_STYLES:

@@ -124,6 +124,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, store.swatch_style())
             if method == "PUT":
                 return self.reply(200, store.save_swatch_style(self.body()))
+        if parts == ["previews", "swatch"] and method == "POST":
+            from .swatches import export
+            payload, mime, _ = export("swatch", self.body(), store, preview=True)
+            return self.reply(200, payload, mime)
         if parts == ["previews", "markings"] and method == "POST":
             from .swatches import marking_previews
             return self.reply(200, marking_previews(self.body(), store))
