@@ -351,3 +351,34 @@ test("imported STLs can be selected, compared, and downloaded after reopening th
     await page.getByRole("button", {name: "Download STL"}).waitFor();
   })
 );
+
+test("stand maker previews, exports and saves fitted stands on a narrow screen", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#bench");
+    const open = page.getByRole("button", { name: "Stand maker" });
+    await open.click();
+    const layout = page.getByRole("combobox", { name: "Layout" });
+    await layout.selectOption("radial");
+    await page.getByLabel("Slots", {exact:true}).fill("7");
+    await page.getByLabel("Show swatches").uncheck();
+    await page.getByText(/mm · 7 swatches/).waitFor();
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("dialog").getByRole("button", {name:"Download STL", exact:true}).click(),
+    ]);
+    assert.equal(file.suggestedFilename(), "radial-7-stand.stl");
+    await layout.selectOption("stacked");
+    await page.getByLabel("Swatches per stack").fill("5");
+    await page.getByLabel("Stacks", {exact:true}).fill("3");
+    await page.getByLabel("Show swatches").check();
+    await page.getByText(/mm · 15 swatches/).waitFor();
+    assert.equal(await page.getByLabel("Slot spacing (mm)").isVisible(), false);
+    assert.ok(await page.locator("#stand-maker").evaluate(f => f.scrollWidth <= f.clientWidth + 1));
+    await page.getByRole("button", {name:"Save settings"}).click();
+    await page.getByText("Stand settings saved.").waitFor();
+    await page.reload();
+    await open.click();
+    assert.equal(await layout.inputValue(), "stacked");
+    await page.getByText(/mm · 15 swatches/).waitFor();
+  })
+);

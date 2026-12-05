@@ -108,11 +108,12 @@ async function refresh() {
   const number = ++refreshNumber;
   const kinds = ["filaments", "devices", "preferences", "palettes", "custom-swatches"];
   await loadCatalog();
-  const [house, ...result] = await Promise.all(
-    ["swatch-style", ...kinds].map(async k => (await api(k)).json()),
+  const [house, stand, ...result] = await Promise.all(
+    ["swatch-style", "stand-style", ...kinds].map(async k => (await api(k)).json()),
   );
   if (number !== refreshNumber) return;
-  let changed = state.house?.version !== house.version;
+  let changed = state.house?.version !== house.version || state.stand?.version !== stand.version;
+  state.stand = stand;
   state.house = house;
   kinds.forEach((kind, i) => {
     const previous = state[kind];

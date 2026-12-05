@@ -15,7 +15,7 @@ export function swatchShapes(state) {
   const shapes = { ...builtins };
   for (const {id, name, width, depth, thickness} of state["custom-swatches"]) {
     shapes[id] = { name, footprint: `${mm(width)} × ${mm(depth)} mm`, thickness: mm(thickness),
-      fitsStand: width <= 66 && thickness < 3.8, custom: true };
+      custom: true };
   }
   return shapes;
 }
@@ -99,7 +99,7 @@ function markingProof(form, shapes) {
 }
 
 // Use distinct library filaments first, with sample colors for any empty slots.
-function kitSamples(rows, front) {
+export function kitSamples(rows, front) {
   const references = ["#498bd3", "#79c9a5", "#ebcb48", "#e75947", "#cf8fad", "#9977c7"];
   const byColor = new Map(rows.map(row => [row.color.toLowerCase(), row]));
   return references.map((color, index) => {
@@ -114,13 +114,14 @@ function kitSamples(rows, front) {
 }
 
 function previewMesh(type, data) {
-  return api("previews/" + type, "POST", data).then(r => r.arrayBuffer()).then(buf => swatchMesh(buf, type === "kit"));
+  return api("previews/" + type, "POST", data).then(r => r.arrayBuffer()).then(buf => swatchMesh(buf, type === "kit" || type === "stand"));
 }
 
 export function editStyle(state, download, saved, refresh, draft = state.house, stand = false) {
   const row = state.filaments.find(s => s.id === state.selected);
   const shapes = swatchShapes(state);
   let version = draft.version;
+  const {version: standVersion, ...standOptions} = state.stand;
   const samples = kitSamples(state.filaments, row);
   const palette = ["#484b4d", ...samples.map(s => s.color)].map(rgb);
   modal("Swatch style", `<form id="house-form"><div class="dialog-body">
@@ -167,13 +168,13 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     showMarkings();
     for (const card of cards) {
       const { stage, style } = card;
-      const kit = fields.stand.checked && shapes[style].fitsStand !== false;
+      const kit = fields.stand.checked;
       const mode = kit ? "kit" : marks.mark_face;
       const oldCanvas = q("canvas", stage);
       const lastPose = oldCanvas && paintedPose(oldCanvas);
       if (lastPose) card.poses[card.mode] = lastPose;
       card.stop?.();
-      const name = shapes[style].name + (kit ? " stand with six swatches" : " preview");
+      const name = shapes[style].name + (kit ? " stand with swatches" : " preview");
       // A fresh canvas prevents a late result from painting the previous mode.
       stage.innerHTML = canvasFor(row?.id || 0, row?.color || "#adadad", name);
       const options = { style, ...marks };
@@ -186,7 +187,7 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
         view.loadMesh = () => {
           if (!cache.has(key)) {
             if (cache.size >= 8) cache.delete(cache.keys().next().value);
-            cache.set(key, previewMesh("kit", { ...options, filament_ids: samples.map(s => s.id) })
+            cache.set(key, previewMesh("stand", { ...options, stand: standOptions, filament_ids: samples.map(s => s.id) })
               .catch(error => { cache.delete(key); throw error; }));
           }
           return cache.get(key);

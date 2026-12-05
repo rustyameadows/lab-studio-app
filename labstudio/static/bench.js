@@ -2,6 +2,7 @@ import { canvasFor, configureSwatchPreviews, mountGallery } from "./gallery.js";
 import { materialFor } from "./catalog-data.js";
 import { api, esc, header, idLabel, notice, q } from "./ui.js";
 
+import { openStandMaker } from "./stand-maker.js";
 import { editStyle, swatchShapes } from "./swatch-dialogs.js";
 
 function material(row) {
@@ -18,7 +19,7 @@ async function download(button, kind, options, filename, errorBox) {
     const blob = await response.blob();
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = kind === "swatch" ? (response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] || filename) : filename;
+    link.download = (kind === "swatch" || kind === "stand") ? (response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] || filename) : filename;
     document.body.append(link);
     link.click();
     link.remove();
@@ -34,10 +35,10 @@ async function download(button, kind, options, filename, errorBox) {
 
 export function showBench(state, addFilament, refresh) {
   const main = q("#main");
-  main.innerHTML = header("Swatch bench", '<button class="secondary" id="house-settings">Swatch style</button>') +
+  main.innerHTML = header("Swatch bench", '<div class="bench-actions"><button class="secondary" id="stand">Stand maker</button><button class="secondary" id="house-settings">Swatch style</button></div>') +
     `<div class="bench-layout"><div class="bench-work"><section id="swatch-preview" aria-label="Swatch preview"></section>
-      <section class="bench-downloads" aria-label="Batch and stand downloads">
-        <button id="remaining">To-print ZIP</button><button id="batch">Full library ZIP</button><button id="stand">Six-slot stand STL</button>
+      <section class="bench-downloads" aria-label="Batch downloads">
+        <button id="remaining">To-print ZIP</button><button id="batch">Full library ZIP</button>
       </section></div><section class="swatch-queue" aria-label="Library swatches"><div class="queue-rows"></div></section></div>`;
   const preview = q("#swatch-preview");
   const queue = q(".queue-rows");
@@ -65,7 +66,6 @@ export function showBench(state, addFilament, refresh) {
     const available = { brand: row?.brand || catalog?.maker, material: catalog?.name || row?.material,
       color: row?.name, id: label };
     const raised = house.mark_relief !== "recessed" && house.fields.some(f => !row || available[f]);
-    q("#stand").hidden = shape.fitsStand === false;
     preview.innerHTML = `<div class="bench-preview-head"><h2>${esc(shape.name)}</h2>
       <small>${shape.footprint} · ${Number(((shape.thickness ?? 2.4) + (raised ? .6 : 0)).toFixed(2))} mm thick</small></div>
       <button class="flip-swatch" type="button">${back ? "View front" : "View back"}</button><div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
@@ -157,7 +157,7 @@ export function showBench(state, addFilament, refresh) {
   q("#remaining").onclick = event => download(event.currentTarget, "library",
     { house_version: state.house.version, pending_only: true }, "lab-studio-to-print.zip");
   q("#batch").onclick = event => download(event.currentTarget, "library", { house_version: state.house.version }, "lab-studio-swatches.zip");
-  q("#stand").onclick = event => download(event.currentTarget, "stand", {}, "lab-studio-six-slot-stand.stl");
+  q("#stand").onclick = () => openStandMaker(state, download);
   renderQueue();
   api("slicer").then(r => r.json()).then(({name}) => {
     state.slicer = name;
