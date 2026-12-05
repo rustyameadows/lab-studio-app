@@ -127,6 +127,12 @@ async function testPlate(panel, p, state, history) {
     ${spools.length>1 ? '<option value="filaments">Compare filaments</option>' : ""}</select></label>
     <label>${usesFilaments(p)?"Ground":"Filament"}<select name="first">${options}</select></label>
     ${usesFilaments(p) ? rolesFor(p).slice(1).map(([key,label])=>`<label>${label}<select name="${key}_id">${options}</select></label>`).join(""):""}<div class="surface-extras"></div>${profileChoice(state.preferences,"",["P1S","P2S"])}`;
+  if (isCheck(p)) {
+    for (const machine of ["P1S","P2S"]) {
+      const option = controls.querySelector(`[name="project_profile"] option[value="${machine}"]`);
+      if (option) option.textContent = `${machine} · ${p.layer.toFixed(2)} mm`;
+    }
+  }
   actions.innerHTML='<small></small><button class="primary">Download 3MF</button>';
   const exportButton=q("button",actions), mode=q('[name="mode"]',controls), first=q('[name="first"]',controls), extras=q(".surface-extras",controls);
   if (usesFilaments(p)) {

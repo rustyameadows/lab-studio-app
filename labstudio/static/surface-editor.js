@@ -168,7 +168,7 @@ export function editProfile(profile, refresh, filaments) {
       </details>
     </section>${painterPanel}</div>
     <div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button>
-      <p class="error" role="alert"></p><button class="primary" type="submit">Save profile</button></div></form>`,
+      <p class="error" role="alert"></p>${edit ? '<button type="submit" class="secondary" data-save-copy hidden>Save as copy</button>' : ""}<button class="primary" type="submit">Save profile</button></div></form>`,
   );
   const form = q("#surface-editor"),
     dialog = q("#dialog"),
@@ -212,6 +212,7 @@ export function editProfile(profile, refresh, filaments) {
     }
     const layered = fields.kind.value === "layered_check";
     const woven = fields.kind.value === "weave";
+    if (edit) q("[data-save-copy]", form).hidden = !layered;
     for (const key of ["angle", "height", "band_layers", "edge_layers"]) {
       const hidden = key.endsWith("_layers") ? !layered : layered;
       q(`[data-parameter="${key}"]`, form).hidden = hidden;
@@ -380,7 +381,8 @@ export function editProfile(profile, refresh, filaments) {
   );
   form.onsubmit = async (event) => {
     event.preventDefault();
-    const save = q('[type="submit"]', form);
+    const copy = event.submitter?.hasAttribute("data-save-copy");
+    const save = q("button.primary", form);
     if (save.disabled) return;
     const data = { ...profile, kind: fields.kind.value };
     for (const key of ["name", "notes", "description"])
@@ -414,17 +416,18 @@ export function editProfile(profile, refresh, filaments) {
       data.angle = 0;
     }
     if (data.kind === "smooth") data.height = 0;
+    if (copy && data.name.trim() === profile.name) data.name = profile.name.slice(0,67) + " copy";
     save.disabled = true;
     try {
       const res = await api(
-        "surfaces/profiles" + (edit ? "/" + profile.id : ""),
-        edit ? "PUT" : "POST",
+        "surfaces/profiles" + (edit && !copy ? "/" + profile.id : ""),
+        edit && !copy ? "PUT" : "POST",
         data,
       );
       const saved = await res.json();
       if (closed || !dialog.open || !form.isConnected) return;
       dialog.close();
-      if (edit) refresh();
+      if (edit && !copy) refresh();
       else location.hash = "surfaces/" + saved.id;
     } catch (error) {
       q(".error", form).textContent = error.message;

@@ -37,4 +37,8 @@ This finish divides a smooth upright wall between three filaments. In a plain ro
 
 The tile prints upright as a 42 × 4 × 16 mm coupon. The cylinder, cube and sphere keep their usual envelopes. A Bambu project sets both the first and subsequent layer heights from the recipe. For portable 3MF, set the same fixed layer height in your slicer. Choose the three physical filaments when mapping project colors to the printer.
 
+In **Edit profile → Paint lines**, select a filament brush and paint either half of the plain row or crossing. Each stroke repeats across the sample. Painting a lower or upper edge assigns that course around the full perimeter. Line 1 is the bottom of the selected section. The arrow keys select a line and side, and Space applies the brush. Undo reverses a stroke. **Save as copy** keeps a variation beside its source profile. Reassigning a filament recolors every course painted with its role.
+
+In MCP, optional `line_paint` maps a section and line number to the left and right filament roles. For example, `{"crossing:3":["weft","ground"],"upper:1":["warp","warp"]}` paints the right side of crossing line 3 with the ground filament and both sides of the first upper edge line with the column filament. For a shorter section, lines beyond its current length remain available when it is expanded again.
+
 In MCP, save a surface profile with `kind="layered_check"`, `height=0`, `pitch`, `layer`, `band_layers`, and `edge_layers`. The existing binding keys `ground`, `warp`, and `weft` correspond to ground, column, and band. Use `prepare_surface_plate` to export it.
