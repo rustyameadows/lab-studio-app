@@ -1,5 +1,6 @@
 """A disposable, self-contained studio for trying the real application."""
 
+import base64
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -8,6 +9,8 @@ from .server import make_server
 
 
 def seed(store):
+    sample = Path(__file__).resolve().parents[1] / "examples/switchback/Switchback.stl"
+    store.register_custom_swatch({"name": sample.stem, "stl_base64": base64.b64encode(sample.read_bytes()).decode()})
     # Resolve colors and carriers from the same catalog used by the material picker.
     samples = [
         ("ele-pla-matte", "Ice Blue", "elegoo-card"),
