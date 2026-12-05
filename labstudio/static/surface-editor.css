@@ -393,3 +393,10 @@
     line-height: 11px;
   }
 }
+
+.cad-yarns { margin: 0; padding: 0; border: 0; min-width: 0; }
+.cad-yarns legend { font-weight: 650; margin-bottom: 8px; }
+.cad-yarns label { display: grid; grid-template-columns: 12px 104px minmax(0,1fr); column-gap: 7px; align-items: center; margin-bottom: 8px; }
+.cad-yarns i { width: 12px; height: 12px; border: 1px solid #0003; border-radius: 50%; }
+.cad-yarns select { width: 100%; min-width: 0; min-height: 30px; padding: 3px 5px; font: inherit; font-weight: 400; background-color: #fff; color: #111; border: 1px solid #aaa; }
+.cad-parameter[hidden], .cad-yarns[hidden] { display:none; }

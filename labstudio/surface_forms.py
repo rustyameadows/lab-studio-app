@@ -138,6 +138,19 @@ def displaced_points(shape, points, spec):
     xyz = points[:, :3].astype(float)
     if spec["kind"] != "smooth":
         u, v, rim, circumference = points[:, 6:].astype(float).T
+        if spec["kind"] == "weave":
+            # Fit whole over/under repeats around the equator for a continuous seam.
+            wrap = circumference > 0
+            a = math.radians(spec["angle"])
+            c, s = math.cos(a), math.sin(a)
+            period = 2 * spec["pitch"]
+            turns = circumference[wrap] / period
+            du = np.floor(turns * c + 0.5) / turns - c
+            dv = np.floor(-turns * s + 0.5) / turns + s
+            arc = u[wrap].copy()
+            u[wrap] += arc * (du * c - dv * s)
+            v[wrap] += arc * (du * s + dv * c)
+            circumference = np.zeros_like(circumference)
         field = relief(u, v, spec)
         # Blend the periodic join over one pitch, including angled and stochastic textures.
         blend = np.clip(1 - (circumference - u) / spec["pitch"], 0, 1)
@@ -168,9 +181,11 @@ def solid_sample(shape, spec):
     # Cube panels and caps retain separate lighting normals in the preview but
     # share indexed edges in the printable solid.
     welded, mapped = np.unique(xyz.round(6), axis=0, return_inverse=True)
-    solid = m.Manifold(m.Mesh64(welded, mapped[indices].astype(np.uint64))).simplify(
-        0.012
-    )
+    solid = m.Manifold(m.Mesh64(welded, mapped[indices].astype(np.uint64)))
+    if spec["kind"] != "weave" and not spec.get("_exact"):
+        solid = solid.simplify(0.012)
+    elif spec["kind"] == "smooth":
+        solid = solid.simplify(0)
     if solid.status() != m.Error.NoError or solid.volume() <= 0:
         raise ValueError("Unable to generate this surface sample.")
     return solid.translate((0, 0, -solid.bounding_box()[2]))

@@ -714,3 +714,41 @@ test("surface shapes follow the finish through the gallery, editor, comparison a
     assert.deepEqual(errors, []);
   })
 );
+
+test("basket weave colors follow owned filaments from the editor to the plate", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280,height:880});
+    await page.goto(url+"/#surfaces");
+    await page.getByRole("link",{name:/Basket Weave/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const form=page.locator("#surface-editor");
+    const canvas=form.locator(".cad-object canvas");
+    await form.getByLabel("Swatch shape",{exact:true}).selectOption("cylinder");
+    await page.waitForFunction(()=>document.querySelector(".cad-reading")?.textContent.includes("31.4"));
+    const before=await canvas.screenshot();
+    const pick=async (role,name)=> {
+      const select=form.locator('[name="'+role+'"]');
+      const id=await select.getByRole("option",{name:new RegExp("^"+name+" ·")}).getAttribute("value");
+      await select.selectOption(id);
+      return id;
+    };
+    const ground=await pick("ground","Jade White"), warp=await pick("warp","Pumpkin Orange"), weft=await pick("weft","Ice Blue");
+    assert.ok(!before.equals(await canvas.screenshot()));
+    await form.getByLabel("Ribbon width (%)",{exact:true}).fill("67");
+    await form.getByRole("button",{name:"Save profile"}).click();
+    const controls=page.locator(".surface-controls");
+    await page.waitForFunction(()=>!document.querySelector("#dialog").open);
+    await page.waitForFunction(ground=>document.querySelector(".surface-controls [name=first]")?.value===ground,ground);
+    assert.equal(await controls.locator("[name=warp_id]").inputValue(),warp);
+    assert.equal(await controls.locator("[name=weft_id]").inputValue(),weft);
+    await page.locator("#main").getByLabel("Swatch shape",{exact:true}).selectOption("tile");
+    const picker=controls.locator("[name=weft_id]");
+    const plan=page.waitForResponse(r=>r.url().endsWith("/surfaces/plan") && r.request().postDataJSON().weft_id===Number(ground));
+    await picker.selectOption(ground);
+    const [sample]=await (await plan).json();
+    assert.deepEqual([sample.profile.band_width,sample.yarns.warp.name,sample.yarns.weft.name],[67,"Pumpkin Orange","Jade White"]);
+    const file=page.waitForEvent("download");
+    await page.getByRole("button",{name:"Download 3MF"}).click();
+    assert.match((await file).suggestedFilename(),/\.3mf$/);
+  })
+);

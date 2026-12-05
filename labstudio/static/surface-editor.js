@@ -1,6 +1,8 @@
 import { api, esc, modal, q } from "./ui.js";
 import { mountSurfaceViewport } from "./surface-viewport.js";
 
+import { roles, weaveColors } from "./surface-weave.js";
+import { rgb } from "./gallery.js";
 import { selectedShape, shapes } from "./surface-shapes.js";
 
 export const kinds = {
@@ -9,9 +11,18 @@ export const kinds = {
   stipple: "Stipple",
   ribs: "Parallel ribs",
   knurl: "Diamond knurl",
+  weave: "Basket weave",
 };
 
 const parameters = [
+  {
+    key: "band_width",
+    label: "Ribbon width",
+    unit: "%",
+    min: 40,
+    max: 92,
+    step: 1,
+  },
   {
     key: "height",
     label: "Relief",
@@ -64,9 +75,20 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
       <span aria-hidden="true">1.8 mm<br>0</span></div></figure>
 </section>`;
 
-export function editProfile(profile, refresh) {
+export function editProfile(profile, refresh, filaments) {
   const edit = Boolean(profile.id);
-  const initial = { ...profile, height: profile.height || 0.6 };
+  const initial = { band_width: 60, ...profile, height: profile.height || 0.6 };
+  const filamentLabel = (f) => {
+    const duplicate = filaments.some(
+      (other) =>
+        other.id !== f.id &&
+        other.name === f.name &&
+        other.material === f.material,
+    );
+    return [f.name, f.material, duplicate ? f.brand : ""]
+      .filter(Boolean)
+      .join(" · ");
+  };
   modal(
     edit ? "Surface editor" : "New surface profile",
     `<form id="surface-editor">
@@ -81,7 +103,17 @@ export function editProfile(profile, refresh) {
             `<option value="${k}" ${k === profile.kind ? "selected" : ""}>${v}</option>`,
         )
         .join("")}</select></label>
+      <fieldset class="cad-yarns" hidden><legend>Filaments</legend>${roles
+        .map(([role, label]) => {
+          const selected = profile.bindings?.[role];
+          return `<label><i aria-hidden="true"></i><span>${label}</span><select name="${role}">
+          <option value="">Example · ${{ ground: "Ivory", warp: "Apricot", weft: "Sky blue" }[role]}</option>
+          ${selected && !filaments.some((f) => f.id === selected) ? `<option selected value="${selected}">Missing filament</option>` : ""}
+          ${filaments.map((f) => `<option value="${f.id}" ${selected === f.id ? "selected" : ""}>${esc(filamentLabel(f))}</option>`).join("")}</select></label>`;
+        })
+        .join("")}</fieldset>
       <div class="cad-parameters">${parameters.map((p) => parameter(p, initial[p.key])).join("")}</div>
+
       <label class="cad-field" data-seed hidden>Pattern seed<input type="number" name="seed" min="0" max="65535" step="1" required value="${profile.seed}"></label>
       <details class="cad-details"><summary>Print settings and notes</summary>
         <div class="cad-guidance">
@@ -117,8 +149,19 @@ export function editProfile(profile, refresh) {
       fields.namedItem(key).disabled = smooth;
       q(`[data-range="${key}"]`, form).disabled = smooth;
     }
+    const woven = fields.kind.value === "weave";
+    q(".cad-yarns", form).hidden = !woven;
+    q('[data-parameter="band_width"]', form).hidden = !woven;
+    fields.band_width.disabled = !woven;
     q("[data-seed]", form).hidden = !random;
     fields.seed.disabled = !random;
+  }
+  function readBindings() {
+    return Object.fromEntries(
+      roles
+        .filter(([key]) => fields[key].value)
+        .map(([key]) => [key, Number(fields[key].value)]),
+    );
   }
   function update() {
     const smooth = fields.kind.value === "smooth";
@@ -134,6 +177,14 @@ export function editProfile(profile, refresh) {
         input.validity.valid && Number.isFinite(input.valueAsNumber)
           ? input.valueAsNumber
           : initial[key];
+    }
+    if (geometry.kind === "weave") {
+      const bindings = readBindings();
+      const colors = weaveColors({ bindings }, filaments);
+      geometry.colors = colors.map(rgb);
+      q(".cad-yarns", form)
+        .querySelectorAll("i")
+        .forEach((dot, i) => (dot.style.backgroundColor = colors[i]));
     }
     if (smooth) geometry.height = 0;
     if (geometry.kind === "stipple") {
@@ -162,8 +213,27 @@ export function editProfile(profile, refresh) {
     } else if (parameters.some((p) => p.key === input.name)) {
       if (input.validity.valid)
         syncRange(q(`[data-range="${input.name}"]`, form), input.value);
-    } else if (input.name === "kind") showControls();
-    else if (input.name !== "seed") return;
+    } else if (input.name === "kind") {
+      if (
+        input.value === "weave" &&
+        profile.kind !== "weave" &&
+        !form.dataset.triedWeave
+      ) {
+        form.dataset.triedWeave = "1";
+        for (const [name, value] of [
+          ["pitch", 6],
+          ["height", 1.2],
+        ]) {
+          fields[name].value = value;
+          syncRange(q(`[data-range="${name}"]`, form), value);
+        }
+      }
+      showControls();
+    } else if (
+      input.name !== "seed" &&
+      !roles.some(([key]) => key === input.name)
+    )
+      return;
     update();
   });
   for (const { key } of parameters)
@@ -200,6 +270,10 @@ export function editProfile(profile, refresh) {
       const inRange =
         Number.isFinite(v) && v >= Number(el.min) && v <= Number(el.max);
       data[key] = inRange ? v : initial[key];
+    }
+    if (data.kind === "weave") {
+      data.band_width = fields.band_width.valueAsNumber;
+      data.bindings = readBindings();
     }
     if (data.kind === "smooth") data.height = 0;
     save.disabled = true;

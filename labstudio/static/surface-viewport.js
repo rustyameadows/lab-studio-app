@@ -219,6 +219,7 @@ export function mountSurfaceViewport(form) {
       solid ? recipe.height : "",
       recipe.kind,
       recipe.pitch,
+      recipe.band_width,
       recipe.angle,
       recipe.kind === "stipple" ? recipe.seed : "",
     ].join("/");
@@ -255,7 +256,7 @@ export function mountSurfaceViewport(form) {
       key = nextKey;
       sectionDirty = true;
     }
-    if (drawModel) engine.draw(mesh, recipe.height, cam);
+    if (drawModel) engine.draw(mesh, recipe.height, cam, recipe.colors);
     drawModel = false;
     if (sectionDirty) {
       drawSection(plot, section, recipe.height, probe);

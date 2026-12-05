@@ -5,12 +5,26 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 
-def mesh_object(resources, obj_id, name, material, faces):
+def mesh_elements(resources, obj_id, name, material):
     obj = ET.SubElement(resources, "object", id=str(obj_id), type="model", name=name,
                         pid="1", pindex=str(material))
     mesh = ET.SubElement(obj, "mesh")
     vertices = ET.SubElement(mesh, "vertices")
     triangles = ET.SubElement(mesh, "triangles")
+    return vertices, triangles
+
+
+def indexed_mesh_object(resources, obj_id, name, material, mesh):
+    # Two shells can touch at a point or edge without sharing topological vertices.
+    vertices, triangles = mesh_elements(resources, obj_id, name, material)
+    for x, y, z in mesh.vert_properties[:, :3].tolist():
+        ET.SubElement(vertices, "vertex", x=f"{x:.12g}", y=f"{y:.12g}", z=f"{z:.12g}")
+    for a, b, c in mesh.tri_verts.tolist():
+        ET.SubElement(triangles, "triangle", v1=str(a), v2=str(b), v3=str(c))
+
+
+def mesh_object(resources, obj_id, name, material, faces):
+    vertices, triangles = mesh_elements(resources, obj_id, name, material)
     indices = {}
     for face in faces:
         corners = []

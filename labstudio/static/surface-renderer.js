@@ -20,7 +20,8 @@ void main() {
 }`;
 const fragmentShader = `precision mediump float;
 varying float shade;
-void main() { gl_FragColor = vec4(vec3(shade),1.); }`;
+uniform vec3 tint;
+void main() { gl_FragColor = vec4(tint*shade,1.); }`;
 
 function gpu(canvas) {
   const gl = canvas.getContext("webgl", {
@@ -61,14 +62,14 @@ function gpu(canvas) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces);
     gl.enable(gl.DEPTH_TEST);
     const u = Object.fromEntries(
-      ["right", "up", "eye", "height", "scale", "solid"].map((k) => [
+      ["right", "up", "eye", "height", "scale", "solid", "tint"].map((k) => [
         k,
         gl.getUniformLocation(program, k),
       ]),
     );
     let previous;
     return {
-      draw(mesh, height, cam) {
+      draw(mesh, height, cam, colors) {
         if (previous !== mesh) {
           gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
           gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
@@ -85,12 +86,23 @@ function gpu(canvas) {
         );
         gl.uniform1i(u.solid, mesh.solid ? 1 : 0);
         gl.uniform1f(u.height, height);
-        gl.drawElements(
-          gl.TRIANGLES,
-          mesh.indices.length,
-          gl.UNSIGNED_SHORT,
-          0,
-        );
+        if (mesh.groups) {
+          for (const { role, offset, count } of mesh.groups) {
+            gl.uniform3fv(
+              u.tint,
+              colors[role].map((c) => 1.35 * c),
+            );
+            gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, offset * 2);
+          }
+        } else {
+          gl.uniform3f(u.tint, 1, 1, 1);
+          gl.drawElements(
+            gl.TRIANGLES,
+            mesh.indices.length,
+            gl.UNSIGNED_SHORT,
+            0,
+          );
+        }
       },
       dispose() {
         gl.deleteBuffer(pos);
@@ -111,7 +123,7 @@ function software(canvas) {
   const ctx = canvas.getContext("2d");
   let image, depth, projected;
   return {
-    draw(mesh, height, cam) {
+    draw(mesh, height, cam, colors) {
       const w = canvas.width,
         h = canvas.height,
         v = mesh.vertices;
@@ -159,10 +171,18 @@ function software(canvas) {
       const p = projected,
         pixels = image.data,
         indices = mesh.indices;
+      let group = 0;
       for (let i = 0; i < indices.length; i += 3) {
         const a = indices[i] * 4,
           b = indices[i + 1] * 4,
           c = indices[i + 2] * 4;
+        while (
+          mesh.groups &&
+          group < 2 &&
+          i >= mesh.groups[group].offset + mesh.groups[group].count
+        )
+          group++;
+        const tint = mesh.groups ? colors[group] : null;
         const x = p[a],
           y = p[a + 1],
           bx = p[b] - x,
@@ -190,10 +210,9 @@ function software(canvas) {
             depth[offset] = z;
             const shade =
               p[a + 3] + s * (p[b + 3] - p[a + 3]) + t * (p[c + 3] - p[a + 3]);
-            pixels[offset * 4] =
-              pixels[offset * 4 + 1] =
-              pixels[offset * 4 + 2] =
-                shade;
+            pixels[offset * 4] = tint ? shade * tint[0] * 1.35 : shade;
+            pixels[offset * 4 + 1] = tint ? shade * tint[1] * 1.35 : shade;
+            pixels[offset * 4 + 2] = tint ? shade * tint[2] * 1.35 : shade;
             pixels[offset * 4 + 3] = 255;
           }
         }
@@ -218,7 +237,7 @@ export function surfaceRenderer(container, onLoss, softwareOnly = false) {
   canvas.addEventListener("webglcontextlost", onLoss);
   const engine = accelerated || software(canvas);
   return {
-    draw(mesh, height, cam) {
+    draw(mesh, height, cam, colors) {
       const ratio = Math.min(devicePixelRatio || 1, accelerated ? 2 : 1.35);
       const w = Math.round(cam.width * ratio),
         h = Math.round(cam.height * ratio);
@@ -226,7 +245,7 @@ export function surfaceRenderer(container, onLoss, softwareOnly = false) {
         canvas.width = w;
         canvas.height = h;
       }
-      engine.draw(mesh, height, cam);
+      engine.draw(mesh, height, cam, colors);
     },
     dispose() {
       canvas.removeEventListener("webglcontextlost", onLoss);

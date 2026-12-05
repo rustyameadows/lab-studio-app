@@ -44,7 +44,7 @@ def route(handler, parts, method, params):
         if shape != "tile":
             return reply(200, geometry.stl(solid_sample(shape, spec)), "model/stl")
         body = geometry.preview(
-            *(spec[k] for k in ("kind", "height", "pitch", "angle", "seed"))
+            *(spec[k] for k in ("kind", "height", "pitch", "angle", "seed")), spec.get("band_width", 60)
         )
         return reply(200, body, "model/stl")
     if parts in (["plate"], ["plan"], ["tile-preview"]) and method == "POST":
@@ -61,7 +61,7 @@ def route(handler, parts, method, params):
             tile = next((t for t in tiles if t["code"] == data.get("code")), None)
             if not tile:
                 raise ValueError("The filament changed. Refresh the plate.")
-            return reply(200, geometry.stl(geometry.tile_solid(tile)), "model/stl")
+            return reply(200, geometry.tile_preview(tile), "model/stl")
         if parts == ["plan"]:
             return reply(200, tiles)
         if data.get("standard_machine") or data.get("print_profile_id"):

@@ -3,13 +3,15 @@ export function bindCardOrbit(card, canvas, { move, reset, settle }, signal) {
   const options = { signal };
   let pointer = null;
   let rotated = false;
+  let touchTap = false;
 
   card.setAttribute("aria-description", "Drag or use the arrow keys to rotate. Home resets the view.");
   card.addEventListener("pointerdown", e => {
     if (!e.isPrimary || e.button !== 0) return;
     rotated = false;
+    touchTap = false;
     if (e.target !== canvas || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, started: e.timeStamp };
     canvas.setPointerCapture(e.pointerId);
   }, options);
   card.addEventListener("dragstart", e => {
@@ -27,11 +29,22 @@ export function bindCardOrbit(card, canvas, { move, reset, settle }, signal) {
   }, options);
   const finish = e => {
     if (e.pointerId !== pointer?.id) return;
+    touchTap = e.type === "pointerup" && e.pointerType === "touch" && !rotated &&
+      e.timeStamp - pointer.started < 500 && Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y) < 6;
     pointer = null;
     if (rotated) settle?.();
   };
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     canvas.addEventListener(type, finish, options);
+  }
+  if (card instanceof HTMLAnchorElement) {
+    // Browsers can suppress the compatibility click immediately after a touch orbit.
+    canvas.addEventListener("touchend", e => {
+      if (!touchTap || e.touches.length || !e.cancelable) return;
+      touchTap = false;
+      e.preventDefault();
+      card.click();
+    }, {signal, passive:false});
   }
   card.addEventListener("click", e => {
     if (!rotated || e.detail === 0) return;

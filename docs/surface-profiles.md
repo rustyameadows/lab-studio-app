@@ -20,3 +20,11 @@ Height is peak relief in millimeters; pitch is repeat spacing in millimeters. Or
 ## Agent use
 
 Read `find_surface_profiles` and pin the `id` and `revision` with `get_surface_profile`. For a case, `apply_surface_to_face` takes a closed local STL, face, patch size and optional offsets, and writes a new STL. For test tiles, call `prepare_surface_plate` or `prepare_surface_sampler` with owned filament IDs and the optional `shape` (`tile`, `cylinder`, `cube`, or `sphere`). Both return the file and its tile identities. Use `get_surface_samples` to read prepared tiles and print observations, `record_surface_result` to attach an actual outcome, and `get_surface_result_photo` to inspect the print. The isolated tester includes an explicitly labeled example observation.
+
+## Basket Weave
+
+The ground supports two sets of ribbons. Warp runs vertically at zero orientation and weft runs horizontally. Their order reverses at each crossing. Pitch is the distance between adjacent ribbons, width is a percentage of pitch, and relief sets the height of the highest crossing. Around the cylinder the pattern fits whole repeats to close the seam.
+
+In **Edit profile**, choose a ground, warp and weft from the filament library to save your colors with the finish. Unassigned roles show labeled example colors in the editor. **Test plate** shows the actual spools before download and lets you change them for a single print. The 3MF keeps the materials aligned as parts of one object. Assign each project filament to its physical slot in the slicer. Applying the finish to an STL exports the relief in a single material.
+
+For MCP, pass `kind="weave"`, `band_width` (40–92), and `bindings` with owned filament IDs for `ground`, `warp`, and `weft` to `save_surface_profile`. On `prepare_surface_plate`, `filaments` supplies the ground, while `warp_id` and `weft_id` optionally override the saved assignments. An unassigned ribbon uses the ground on MCP exports. Sample history records all three actual filaments.

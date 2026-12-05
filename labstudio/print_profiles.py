@@ -117,7 +117,8 @@ def project_file(action, data, store, *, surface_tiles=None):
         profile = validate_profile(dict(machine=machine, preset="0.20mm Standard @BBL " + ("X1C" if machine=="P1S" else "P2S")))
     if action == "surface" and surface_tiles:
         # Channel order matches first appearance in the physical plate.
-        rows = list({t["filament"]["id"]:t["filament"] for t in surface_tiles}.values())
+        from .surface_mesh import plate_materials
+        rows = plate_materials(surface_tiles)
     elif action == "palette":
         pal = next((p for p in store.list("palettes") if p["id"] == data.get("palette_id")), None)
         if not pal:

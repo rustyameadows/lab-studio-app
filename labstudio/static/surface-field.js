@@ -1,3 +1,4 @@
+import { weaveHeight, groupRibbons } from "./surface-weave.js";
 // Sampling coordinates and units match surface_mesh.relief on the print host.
 export const TILE = 42;
 export const BASE = 2.4;
@@ -29,6 +30,8 @@ export function textureField(recipe, noise) {
     if (recipe.kind === "smooth") return 0;
     let u = x * c + y * s;
     const v = -x * s + y * c;
+    if (recipe.kind === "weave")
+      return weaveHeight(u, v, recipe.band_width ?? 60, recipe.warpOnly);
     if (recipe.kind === "ribs") return (0.5 + 0.5 * Math.cos(TAU * u)) ** 1.4;
     if (recipe.kind === "knurl")
       return (
@@ -65,15 +68,22 @@ export function surfaceField(recipe, noise) {
 // Six millimeters of flat material at the front edge fits the swatch stand.
 export function buildField(recipe, noise) {
   const sample = surfaceField(recipe, noise);
+  const warp =
+    recipe.kind === "weave" &&
+    surfaceField({ ...recipe, warpOnly: true }, noise);
   const n =
     recipe.kind === "smooth"
       ? 7
-      : Math.min(224, Math.max(56, 7 * Math.ceil(TILE / recipe.pitch)));
+      : Math.min(
+          224,
+          Math.max(56, (warp ? 20 : 7) * Math.ceil(TILE / recipe.pitch)),
+        );
   const stride = n + 1,
     step = TILE / n;
   const count = stride * stride;
   const vertices = new Float32Array((count + 20) * 6);
   const indices = new Uint16Array(n * n * 6 + 30);
+  const exposed = warp && new Uint8Array(count + 20);
   let index = 0;
   for (let j = 0; j <= n; j++) {
     for (let i = 0; i <= n; i++) {
@@ -82,6 +92,11 @@ export function buildField(recipe, noise) {
       vertices[k] = i * step - TILE / 2;
       vertices[k + 1] = j * step - TILE / 2;
       vertices[k + 2] = sample(i * step, j * step);
+      if (warp) {
+        const top = vertices[k + 2];
+        exposed[v] =
+          top < 0.0001 ? 0 : top - warp(i * step, j * step) > 0.0001 ? 2 : 1;
+      }
       vertices[k + 5] = 1;
       if (i < n && j < n) {
         indices[index++] = v;
@@ -141,5 +156,6 @@ export function buildField(recipe, noise) {
     [...corners].reverse().map((p) => [...p, 0]),
     [0, 0, -1],
   );
-  return { vertices, indices, count, sample };
+  const groups = warp ? groupRibbons(indices, exposed) : null;
+  return { vertices, indices, count, sample, groups };
 }

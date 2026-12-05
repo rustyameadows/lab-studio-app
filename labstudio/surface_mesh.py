@@ -7,7 +7,7 @@ from xml.etree import ElementTree as ET
 
 from .marking_mesh import kernel, oriented_solid, rectangle
 from .markings import Inscription
-from .swatch_3mf import mesh_object, metadata, package_model
+from .swatch_3mf import indexed_mesh_object, metadata, package_model
 from .swatches import glyph_patches
 
 BASE = 2.4
@@ -27,6 +27,19 @@ def relief(x, y, spec):
     u = (x * math.cos(a) + y * math.sin(a)) / p
     v = (-x * math.sin(a) + y * math.cos(a)) / p
     kind = spec["kind"]
+    if kind == "weave":
+        half = spec.get("band_width", 60) / 200
+
+        def ribbon(t):
+            d = abs(t - np.floor(t + 0.5)) / half
+            # Flat ribbon crown with a short rounded shoulder at each selvage.
+            return np.clip((1 - d) * 6, 0, 1) * (1 - 0.10 * np.minimum(d, 1) ** 2)
+
+        crossing = np.cos(np.pi * u) * np.cos(np.pi * v)
+        warp = ribbon(u) * (0.65 + 0.35 * crossing)
+        if spec.get("_warp_only"):
+            return warp
+        return np.maximum(warp, ribbon(v) * (0.65 - 0.35 * crossing))
     if kind == "ribs":
         return (0.5 + 0.5 * np.cos(2 * np.pi * u)) ** 1.4
     if kind == "knurl":
@@ -59,6 +72,8 @@ def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
     if spec["kind"] == "smooth":
         return m.Manifold.cube((width, length, base))
     step = min(0.65, spec["pitch"] / 7)
+    if spec["kind"] == "weave":
+        step = min(0.30, spec["pitch"] / 12)
     nx, ny = math.ceil(width / step) + 1, math.ceil(length / step) + 1
     ys = np.linspace(0, length, ny)
     if foot:
@@ -97,7 +112,9 @@ def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
             )
         ]
     )
-    solid = m.Manifold(m.Mesh64(vertices, faces.astype(np.uint64))).simplify(0.012)
+    solid = m.Manifold(m.Mesh64(vertices, faces.astype(np.uint64)))
+    if spec["kind"] != "weave":
+        solid = solid.simplify(0.012)
     if solid.status() != m.Error.NoError or solid.volume() <= 0:
         raise ValueError("Unable to generate this surface.")
     if foot:
@@ -106,13 +123,21 @@ def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
     return solid
 
 
-def tile_solid(tile):
+def sample_solid(shape, spec):
+    if shape == "tile":
+        return slab(spec, foot=6)
+    from .surface_forms import solid_sample
+
+    return solid_sample(shape, spec)
+
+
+def tile_solid(tile, *, backing=False):
     spec = dict(tile["profile"], height=tile["height"])
+    if backing:
+        spec.update(kind="smooth", _exact=True)
     shape = tile.get("shape", "tile")
     if shape != "tile":
-        from .surface_forms import solid_sample
-
-        solid = solid_sample(shape, spec)
+        solid = sample_solid(shape, spec)
         code = tile["code"]
         mark = Inscription((code[:5], code[5:]), 0.48, -4.56, -3)
         return solid - inscription_cutter(mark)
@@ -151,7 +176,7 @@ def stl(solid):
 
 
 @lru_cache(maxsize=16)
-def preview(kind, height, pitch, angle, seed):
+def preview(kind, height, pitch, angle, seed, band_width=60):
     return stl(
         slab(
             {
@@ -160,10 +185,64 @@ def preview(kind, height, pitch, angle, seed):
                 "pitch": pitch,
                 "angle": angle,
                 "seed": seed,
+                "band_width": band_width,
             },
             foot=6,
         )
     )
+
+
+def plate_materials(tiles):
+    rows = {}
+    for tile in tiles:
+        for filament in (tile["filament"], *tile.get("yarns", {}).values()):
+            rows[filament["id"]] = filament
+    return list(rows.values())
+
+
+def weave_parts(tile):
+    spec = dict(tile["profile"], height=tile["height"])
+    shape = tile.get("shape", "tile")
+    base = sample_solid(shape, dict(spec, kind="smooth", _exact=True))
+    warp = sample_solid(shape, dict(spec, _warp_only=True))
+    woven = sample_solid(shape, spec)
+    return [
+        ("Ground", tile["filament"], tile_solid(tile, backing=True)),
+        ("Warp", tile["yarns"]["warp"], warp - base),
+        ("Weft", tile["yarns"]["weft"], woven - warp),
+    ]
+
+
+def tile_preview(tile):
+    if not tile.get("yarns"):
+        return stl(tile_solid(tile))
+    # The gallery reads the 16-bit facet attribute as a palette index.
+    import struct
+
+    _, np = kernel()
+    packets = []
+    for material, (_, _, solid) in enumerate(weave_parts(tile), 1):
+        mesh = solid.to_mesh64()
+        triangles = mesh.vert_properties[mesh.tri_verts, :3]
+        normals = np.cross(
+            triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+        )
+        lengths = np.linalg.norm(normals, axis=1)
+        valid = lengths > 0
+        packet = np.empty(
+            int(valid.sum()),
+            dtype=[
+                ("normal", "<f4", 3),
+                ("vertices", "<f4", (3, 3)),
+                ("material", "<u2"),
+            ],
+        )
+        packet["vertices"] = triangles[valid]
+        packet["normal"] = normals[valid] / lengths[valid, None]
+        packet["material"] = material
+        packets.append(packet.tobytes())
+    data = b"".join(packets)
+    return b"Lab Studio".ljust(80, b" ") + struct.pack("<I", len(data) // 50) + data
 
 
 def plate(tiles):
@@ -183,18 +262,39 @@ def plate(tiles):
     materials = ET.SubElement(res, "basematerials", id="1")
     build = ET.SubElement(model, "build")
     config = ET.Element("config")
-    slots = {}
+    rows = plate_materials(tiles)
+    slots = {row["id"]: n for n, row in enumerate(rows)}
+    for row in rows:
+        ET.SubElement(materials, "base", name=row["name"], displaycolor=row["color"])
+    next_id = 2
     for i, tile in enumerate(tiles):
         f = tile["filament"]
-        if f["id"] not in slots:
-            slots[f["id"]] = len(slots)
-            ET.SubElement(materials, "base", name=f["name"], displaycolor=f["color"])
         slot = slots[f["id"]]
-        oid = i + 2
         name = f"{tile['profile']['name']} · {tile['height']:g} mm · {f['name']} · {tile['code']}"
         if "shape" in tile:
             name = f"{tile['shape'].title()} · {name}"
-        mesh_object(res, oid, name, slot, faces(tile_solid(tile)))
+        multicolor = any(y["id"] != f["id"] for y in tile.get("yarns", {}).values())
+        pieces = weave_parts(tile) if multicolor else [(name, f, tile_solid(tile))]
+        oid = next_id + len(pieces) if multicolor else next_id
+        obj = ET.SubElement(config, "object", id=str(oid))
+        metadata(obj, "name", name)
+        metadata(obj, "extruder", slot + 1)
+        for pid, (label, material, solid) in enumerate(pieces, next_id):
+            if solid.is_empty() or solid.status() != kernel()[0].Error.NoError:
+                raise ValueError(f"Unable to generate the {label} volume.")
+            channel = slots[material["id"]]
+            indexed_mesh_object(res, pid, label, channel, solid.to_mesh64())
+            part = ET.SubElement(obj, "part", id=str(pid), subtype="normal_part")
+            metadata(part, "name", label)
+            metadata(part, "extruder", channel + 1)
+        if multicolor:
+            assembly = ET.SubElement(
+                res, "object", id=str(oid), type="model", name=name
+            )
+            components = ET.SubElement(assembly, "components")
+            for pid in range(next_id, oid):
+                ET.SubElement(components, "component", objectid=str(pid))
+        next_id = oid + 1
         origin = 8 if tile.get("shape", "tile") == "tile" else 26
         ET.SubElement(
             build,
@@ -202,12 +302,6 @@ def plate(tiles):
             objectid=str(oid),
             transform=f"1 0 0 0 1 0 0 0 1 {origin + (i % 3) * 48} {origin + (i // 3) * 48} 0",
         )
-        obj = ET.SubElement(config, "object", id=str(oid))
-        metadata(obj, "name", name)
-        metadata(obj, "extruder", slot + 1)
-        part = ET.SubElement(obj, "part", id=str(oid), subtype="normal_part")
-        metadata(part, "name", name)
-        metadata(part, "extruder", slot + 1)
     layout = ET.SubElement(config, "plate")
     metadata(layout, "plater_id", 1)
     for obj in build:

@@ -801,14 +801,17 @@ def get_surface_profile(profile_id: Id, revision: Id | None = None) -> dict[str,
 
 
 @mcp.tool(annotations=EDIT)
-def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ribs","knurl"],
+def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ribs","knurl","weave"],
                          height: float, pitch: float, angle: float = 0, seed: int = 17,
                          description: str = "", notes: str = "", nozzle: float = .4,
                          layer: float = .16, wall: float = 1.2,
-                         profile_id: Id | None = None, revision: Id | None = None) -> dict[str, Any]:
-    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is repeat spacing in mm."""
+                         profile_id: Id | None = None, revision: Id | None = None,
+                         band_width: float = 60, bindings: dict[Literal["ground","warp","weft"], Id] | None = None) -> dict[str, Any]:
+    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs."""
     data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,
                 description=description,notes=notes,nozzle=nozzle,layer=layer,wall=wall,revision=revision)
+    if kind == "weave":
+        data.update(band_width=band_width, bindings=bindings or {})
     return request("surfaces/profiles" + (f"/{profile_id}" if profile_id else ""), "PUT" if profile_id else "POST", data)
 
 
@@ -817,9 +820,14 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
                           mode: Literal["single","relief","filaments"]="single",
                           standard_machine: Literal["P1S","P2S"] | None = None,
                           print_profile_id: Id | None = None, print_profile_version: Id | None = None,
-                          shape: Literal["tile","cylinder","cube","sphere"] = "tile") -> dict[str, Any]:
-    """Prepare a labeled 3MF in mm. Choose a tile, cylinder, cube or sphere. Use one owned filament for one sample or three relief levels, or choose up to three distinct filaments for a material comparison. No print is started."""
+                          shape: Literal["tile","cylinder","cube","sphere"] = "tile",
+                          warp_id: Id | None = None, weft_id: Id | None = None) -> dict[str, Any]:
+    """Prepare a labeled 3MF in mm. Choose a tile, cylinder, cube or sphere. Use one owned filament for one sample or three relief levels, or choose up to three distinct filaments for a material comparison. For weave, filaments sets the ground and optional warp_id and weft_id override saved ribbon filaments. Unassigned ribbons use the ground. No print is started."""
     data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode,shape=shape)
+    if warp_id is not None:
+        data["warp_id"] = warp_id
+    if weft_id is not None:
+        data["weft_id"] = weft_id
     if standard_machine:
         data["standard_machine"] = standard_machine
     if print_profile_id:

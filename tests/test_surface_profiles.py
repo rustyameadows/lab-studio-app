@@ -191,6 +191,79 @@ class SurfaceProfiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             lib.plan(self.store, dict(request, shape="torus"))
 
+    def test_weave_assignments_printable_volumes_and_history(self):
+        m, np = kernel()
+        profile = next(p for p in lib.profiles(self.store) if p["kind"] == "weave")
+        third = self.store.list("filaments")[2]["id"]
+        p = lib.save(
+            self.store,
+            dict(
+                profile,
+                band_width=70,
+                bindings={"ground": self.first, "warp": self.second, "weft": third},
+            ),
+            profile["id"],
+        )
+        x, y = np.array([0.0, p["pitch"]]), np.zeros(2)
+        top = geo.relief(x, y, p)
+        warp = geo.relief(x, y, dict(p, _warp_only=True))
+        np.testing.assert_allclose(top, 1)
+        np.testing.assert_allclose(warp, [1, 0.3])
+        data = dict(id=p["id"], revision=p["revision"], filaments=[self.first])
+        (tile,) = lib.plan(self.store, data)
+        self.assertEqual(
+            [r["id"] for r in geo.plate_materials([tile])],
+            [self.first, self.second, third],
+        )
+        self.assertNotEqual(
+            tile["code"],
+            lib.plan(self.store, dict(data, weft_id=self.first))[0]["code"],
+        )
+        lib.register(self.store, [tile])
+        self.assertEqual(lib.samples(self.store, p["id"])[0]["yarns"], tile["yarns"])
+        with self.assertRaises(ValueError):
+            lib.save(self.store, dict(p, bindings={"warp": 999999}), p["id"])
+        with self.assertRaises(ValueError):
+            lib.plan(self.store, dict(data, warp_id=999999))
+        for shape in ("tile", "cylinder", "cube", "sphere"):
+            (sample,) = lib.plan(self.store, dict(data, shape=shape))
+            parts = [s for _, _, s in geo.weave_parts(sample)]
+            self.assertTrue(
+                all(s.status() == m.Error.NoError and s.volume() > 1 for s in parts)
+            )
+            self.assertAlmostEqual(
+                sum(s.volume() for s in parts),
+                geo.tile_solid(sample).volume(),
+                delta=0.01,
+            )
+        with zipfile.ZipFile(io.BytesIO(geo.plate([tile]))) as archive:
+            cfg = ET.fromstring(archive.read("Metadata/model_settings.config"))
+            self.assertEqual(
+                [
+                    part.find("metadata[@key='extruder']").get("value")
+                    for part in cfg.findall("object/part")
+                ],
+                ["1", "2", "3"],
+            )
+
+    def test_weave_starter_upgrades_an_occupied_library(self):
+        p = next(p for p in lib.profiles(self.store) if p["kind"] == "weave")
+        with self.store.connect() as db:
+            db.execute("DELETE FROM surface_revisions WHERE profile_id=?", (p["id"],))
+            db.execute(
+                "INSERT INTO surface_revisions VALUES (?,1,?)",
+                (
+                    p["id"],
+                    json.dumps(dict(lib.read(self.store, 1), name="Personal finish")),
+                ),
+            )
+            lib.initialize(db)
+            lib.initialize(db)
+        self.assertEqual(lib.read(self.store, p["id"])["name"], "Personal finish")
+        weaves = [r for r in lib.profiles(self.store) if r["kind"] == "weave"]
+        self.assertEqual(len(weaves), 1)
+        self.assertGreater(weaves[0]["id"], p["id"])
+
     def test_tile_engineering(self):
         m, _ = kernel()
         for p in lib.profiles(self.store):

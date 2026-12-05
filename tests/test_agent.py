@@ -50,8 +50,8 @@ class AgentTest(unittest.TestCase):
         from labstudio.demo import seed
         async with self.studio() as (host, client):
             seed(host.store)
-            async def call(name, **args):
-                result = await client.call_tool(name, args)
+            async def call(tool, **args):
+                result = await client.call_tool(tool, args)
                 self.assertFalse(result.isError, str(result.content))
                 return result.structuredContent
             row, = (await call("find_surface_profiles", query="Ribbed Grip"))["result"]
@@ -66,6 +66,16 @@ class AgentTest(unittest.TestCase):
             tiles = (await call("get_surface_samples",profile_id=row["id"]))["result"]
             tile, = [t for t in tiles if t["code"] == code]
             self.assertEqual(tile["results"][0]["notes"], "Demo observation")
+
+            second, third = [f["id"] for f in host.store.list("filaments")[1:3]]
+            woven = await call("save_surface_profile", name="Basket test", kind="weave",
+                               height=1.2, pitch=6, band_width=60,
+                               bindings={"ground":filament,"warp":second,"weft":third})
+            plate = await call("prepare_surface_plate", profile_id=woven["id"],revision=woven["revision"],
+                               filaments=[filament],weft_id=filament)
+            self.addCleanup(Path(plate["path"]).unlink, missing_ok=True)
+            yarns = plate["tiles"][0]["yarns"]
+            self.assertEqual([yarns[k]["id"] for k in ("warp","weft")],[second,filament])
 
     def test_stdio_client_queries_host_data(self):
         asyncio.run(self.query_host())

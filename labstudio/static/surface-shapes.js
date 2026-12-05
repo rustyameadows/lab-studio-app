@@ -1,5 +1,6 @@
 import { api } from "./ui.js";
-import { textureField } from "./surface-field.js";
+import { groupRibbons } from "./surface-weave.js";
+import { BASE, buildField, textureField } from "./surface-field.js";
 
 export const shapes = {
   tile: { name: "Tile", dimensions: "42 × 42 mm" },
@@ -91,24 +92,56 @@ export function formTemplate(shape) {
 
 export function buildSolid(recipe, noise, template) {
   const field = textureField(recipe, noise);
-  function sample(u, v, rim, circumference) {
+  const warp =
+    recipe.kind === "weave" &&
+    textureField({ ...recipe, warpOnly: true }, noise);
+  function sample(u, v, rim, circumference, texture = field) {
     if (rim <= 0 || recipe.kind === "smooth") return 0;
-    let value = field(u, v);
+    if (circumference && recipe.kind === "weave") {
+      const angle = (recipe.angle * Math.PI) / 180,
+        c = Math.cos(angle),
+        s = Math.sin(angle);
+      const turns = circumference / (2 * recipe.pitch);
+      const du = Math.round(turns * c) / turns - c,
+        dv = Math.round(-turns * s) / turns + s;
+      return (
+        rim * texture(u + u * (du * c - dv * s), v + u * (du * s + dv * c))
+      );
+    }
+    let value = texture(u, v);
     const t = 1 - (circumference - u) / recipe.pitch;
     if (circumference && t > 0)
-      value += t * t * (3 - 2 * t) * (field(u - circumference, v) - value);
+      value += t * t * (3 - 2 * t) * (texture(u - circumference, v) - value);
     return rim * value;
   }
-  const { points, indices } = template;
+  const { points } = template;
+  const indices = warp ? template.indices.slice() : template.indices;
+  const exposed = warp && new Uint8Array(points.length / 10);
   const vertices = new Float32Array((points.length / 10) * 6);
-  for (let i = 0, k = 0; i < points.length; i += 10, k += 6) {
+  function displacement(i, texture) {
     const rim = points[i + 8];
-    let amount = sample(points[i + 6], points[i + 7], rim, points[i + 9]);
+    let amount = sample(
+      points[i + 6],
+      points[i + 7],
+      rim,
+      points[i + 9],
+      texture,
+    );
     if (template.shape === "sphere" && rim && Math.abs(points[i + 5]) > 0.55) {
       const t = Math.min(1, (Math.abs(points[i + 5]) - 0.55) / 0.3);
       amount +=
-        t * t * (3 - 2 * t) * (rim * field(points[i], points[i + 1]) - amount);
+        t *
+        t *
+        (3 - 2 * t) *
+        (rim * texture(points[i], points[i + 1]) - amount);
     }
+    return amount;
+  }
+  for (let i = 0, k = 0; i < points.length; i += 10, k += 6) {
+    const amount = displacement(i, field);
+    if (warp)
+      exposed[i / 10] =
+        amount < 0.0001 ? 0 : amount - displacement(i, warp) > 0.0001 ? 2 : 1;
     const height = recipe.height * amount;
     for (let axis = 0; axis < 3; axis++)
       vertices[k + axis] = points[i + axis] + height * points[i + 3 + axis];
@@ -141,7 +174,8 @@ export function buildSolid(recipe, noise, template) {
     vertices[i + 1] /= length;
     vertices[i + 2] /= length;
   }
-  return { vertices, indices, sample, solid: true };
+  const groups = warp ? groupRibbons(indices, exposed) : null;
+  return { vertices, indices, sample, groups, solid: true };
 }
 
 // A section across the forward face or the front half of the equator, in mm.
@@ -186,12 +220,16 @@ export async function gallerySolid(recipe, shape) {
     });
   }
   const [template, noise] = await Promise.all([
-    formTemplate(shape),
+    shape === "tile" ? null : formTemplate(shape),
     noises.get(recipe.seed),
   ]);
-  const { vertices, indices } = buildSolid(recipe, noise, template);
+  const tile = shape === "tile";
+  const { vertices, indices, groups } = tile
+    ? buildField(recipe, noise)
+    : buildSolid(recipe, noise, template);
   const data = new Float32Array(indices.length * 7),
-    radius = shapes[shape].radius;
+    radius = tile ? 21 : shapes[shape].radius;
+  let g = 0;
   for (let i = 0; i < indices.length; i++) {
     const v = indices[i] * 6,
       k = i * 7;
@@ -201,7 +239,28 @@ export async function gallerySolid(recipe, shape) {
     data[k + 3] = vertices[v + 3];
     data[k + 4] = vertices[v + 5];
     data[k + 5] = -vertices[v + 4];
-    data[k + 6] = 8;
+    if (tile) {
+      const top = vertices[v + 5] > 0.5;
+      data[k + 1] = vertices[v + 1] / radius;
+      data[k + 2] =
+        ((top ? BASE + vertices[v + 2] * recipe.height : vertices[v + 2]) -
+          BASE / 2) /
+        radius;
+      const dx = vertices[v + 3] * (top ? recipe.height : 1),
+        dy = vertices[v + 4] * (top ? recipe.height : 1),
+        dz = vertices[v + 5];
+      const n = Math.hypot(dx, dy, dz) || 1;
+      data[k + 3] = dx / n;
+      data[k + 4] = dy / n;
+      data[k + 5] = dz / n;
+    }
+    while (
+      groups &&
+      g < groups.length - 1 &&
+      i >= groups[g].offset + groups[g].count
+    )
+      g++;
+    data[k + 6] = 8 + g;
   }
   data.shadowRadius = shape === "cylinder" ? 0.5 : 0.88;
   return data;

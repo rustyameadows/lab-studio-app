@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from .surface_forms import shape_name
 from .store import Conflict, Missing, decode_photo
 
-TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl")
+TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl", "weave")
 STARTERS = (
     (
         "Smooth Show Face",
@@ -91,6 +91,24 @@ def initialize(db):
             (i, json.dumps(fields)),
         )
 
+    # A studio may already have allocated the next ID to a personal finish.
+    if not db.execute("""SELECT 1 FROM surface_revisions WHERE revision=1
+            AND json_extract(body,'$.starter')='basket-weave'""").fetchone():
+        starter = validated(
+            dict(
+                name="Basket Weave",
+                kind="weave",
+                height=1.2,
+                pitch=6,
+                description="Broad ribbons cross over and under each other on a solid ground.",
+            )
+        )
+        db.execute(
+            """INSERT INTO surface_revisions SELECT COALESCE(MAX(profile_id),0)+1,1,?
+            FROM surface_revisions""",
+            (json.dumps(dict(starter, starter="basket-weave")),),
+        )
+
 
 def number(value, low, high, label):
     if (
@@ -118,7 +136,20 @@ def validated(data):
     seed = data.get("seed", 17)
     if type(seed) is not int or not 0 <= seed <= 65535:
         raise ValueError("Use a seed from 0 to 65535.")
+    weave = {}
+    if kind == "weave":
+        weave["band_width"] = number(
+            data.get("band_width", 60), 40, 92, "Ribbon width (%)"
+        )
+        assignments = data.get("bindings", {})
+        if not isinstance(assignments, dict) or any(
+            role not in ("ground", "warp", "weft") or type(key) is not int or key < 1
+            for role, key in assignments.items()
+        ):
+            raise ValueError("Assign library filament IDs to ground, warp or weft.")
+        weave["bindings"] = assignments
     return {
+        **weave,
         "name": name,
         "kind": kind,
         "process": "FDM",
@@ -167,6 +198,13 @@ def save(store, data, item=None):
     body = validated(data)
     with closing(store.connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        for key in body.get("bindings", {}).values():
+            if not db.execute(
+                "SELECT 1 FROM records WHERE kind='filaments' AND id=?", (key,)
+            ).fetchone():
+                raise ValueError(
+                    "A ribbon or ground filament is missing from the library."
+                )
         if item is None:
             item = db.execute(
                 "SELECT COALESCE(MAX(profile_id),0)+1 FROM surface_revisions"
@@ -181,7 +219,7 @@ def save(store, data, item=None):
             )
             if data.get("revision") != previous["revision"]:
                 raise Conflict("This profile changed. Reopen it before saving.")
-            if all(previous[k] == v for k, v in body.items()):
+            if all(previous.get(k) == v for k, v in body.items()):
                 return previous
             revision = previous["revision"] + 1
         db.execute(
@@ -232,8 +270,9 @@ def plan(store, data):
             heights.add(centre)
         variants = [(recipe, h) for h in sorted(heights)]
     tiles = []
-    for key in ids:
-        spool = {
+
+    def snapshot(key):
+        return {
             f: rows[key].get(f)
             for f in (
                 "id",
@@ -245,6 +284,9 @@ def plan(store, data):
                 "diameter_mm",
             )
         }
+
+    for key in ids:
+        spool = snapshot(key)
         for recipe, height in variants:
             tile = {
                 "generator": 1,
@@ -252,6 +294,15 @@ def plan(store, data):
                 "filament": spool,
                 "height": height,
             }
+            if recipe["kind"] == "weave":
+                bindings = recipe.get("bindings", {})
+                yarns = {}
+                for role in ("warp", "weft"):
+                    fil = data.get(role + "_id", bindings.get(role, key))
+                    if type(fil) is not int or fil not in rows:
+                        raise ValueError(f"Choose an available {role} filament.")
+                    yarns[role] = snapshot(fil)
+                tile["yarns"] = yarns
             if shape != "tile":  # Preserve the identity of existing flat samples.
                 tile["shape"] = shape
             signature = json.dumps(tile, sort_keys=True, separators=(",", ":")).encode()
