@@ -71,20 +71,20 @@ def initialize(db):
         id INTEGER PRIMARY KEY, code TEXT NOT NULL REFERENCES surface_tiles(code),
         created TEXT NOT NULL, notes TEXT NOT NULL, favorite INTEGER NOT NULL, photo BLOB)""")
     for i, (name, kind, height, pitch, angle, description) in enumerate(STARTERS, 1):
-        fields = dict(
-            name=name,
-            kind=kind,
-            height=height,
-            pitch=pitch,
-            angle=angle,
-            seed=17,
-            description=description,
-            notes="",
-            nozzle=0.4,
-            layer=0.16,
-            wall=1.2,
-            process="FDM",
-        )
+        fields = {
+            "name": name,
+            "kind": kind,
+            "height": height,
+            "pitch": pitch,
+            "angle": angle,
+            "seed": 17,
+            "description": description,
+            "notes": "",
+            "nozzle": 0.4,
+            "layer": 0.16,
+            "wall": 1.2,
+            "process": "FDM",
+        }
         db.execute(
             "INSERT OR IGNORE INTO surface_revisions VALUES (?,1,?)",
             (i, json.dumps(fields)),
@@ -117,22 +117,22 @@ def validated(data):
     seed = data.get("seed", 17)
     if type(seed) is not int or not 0 <= seed <= 65535:
         raise ValueError("Use a seed from 0 to 65535.")
-    return dict(
-        name=name,
-        kind=kind,
-        process="FDM",
-        height=0
+    return {
+        "name": name,
+        "kind": kind,
+        "process": "FDM",
+        "height": 0
         if kind == "smooth"
         else number(data.get("height"), 0.12, 1.8, "Relief"),
-        pitch=number(data.get("pitch", 2.4), 1.2, 10, "Pitch"),
-        angle=number(data.get("angle", 0), -180, 180, "Angle"),
-        seed=seed,
-        description=string(data.get("description", ""), 800, "Description"),
-        notes=string(data.get("notes", ""), 1600, "Notes"),
-        layer=number(data.get("layer", 0.16), 0.05, 0.6, "Suggested layer height"),
-        nozzle=number(data.get("nozzle", 0.4), 0.2, 1.2, "Suggested nozzle"),
-        wall=number(data.get("wall", 1.2), 0.4, 6, "Suggested minimum wall"),
-    )
+        "pitch": number(data.get("pitch", 2.4), 1.2, 10, "Pitch"),
+        "angle": number(data.get("angle", 0), -180, 180, "Angle"),
+        "seed": seed,
+        "description": string(data.get("description", ""), 800, "Description"),
+        "notes": string(data.get("notes", ""), 1600, "Notes"),
+        "layer": number(data.get("layer", 0.16), 0.05, 0.6, "Suggested layer height"),
+        "nozzle": number(data.get("nozzle", 0.4), 0.2, 1.2, "Suggested nozzle"),
+        "wall": number(data.get("wall", 1.2), 0.4, 6, "Suggested minimum wall"),
+    }
 
 
 def profile(row):
@@ -244,7 +244,12 @@ def plan(store, data):
             )
         }
         for recipe, height in variants:
-            tile = dict(generator=1, profile=recipe, filament=spool, height=height)
+            tile = {
+                "generator": 1,
+                "profile": recipe,
+                "filament": spool,
+                "height": height,
+            }
             signature = json.dumps(tile, sort_keys=True, separators=(",", ":")).encode()
             tile["code"] = hashlib.sha256(signature).hexdigest()[:10].upper()
             tiles.append(tile)
@@ -303,14 +308,14 @@ def observe(store, code, data):
             "INSERT INTO surface_results(code,created,notes,favorite,photo) VALUES(?,?,?,?,?)",
             (code, created, notes, favorite, photo),
         )
-        return dict(
-            id=result.lastrowid,
-            code=code,
-            created=created,
-            favorite=favorite,
-            notes=notes,
-            has_photo=bool(photo),
-        )
+        return {
+            "id": result.lastrowid,
+            "code": code,
+            "created": created,
+            "favorite": favorite,
+            "notes": notes,
+            "has_photo": bool(photo),
+        }
 
 
 def photo(store, item):

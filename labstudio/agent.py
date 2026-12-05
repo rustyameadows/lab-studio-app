@@ -826,6 +826,7 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
         if print_profile_version:
             data["print_profile_version"] = print_profile_version
     tiles = request("surfaces/plan","POST",data)
+    data["expected_codes"] = [t["code"] for t in tiles]
     return dict(download("surfaces/plate","POST",data,"surface-plate.3mf"),tiles=tiles)
 
 
@@ -835,6 +836,7 @@ def prepare_surface_sampler(profiles: list[dict[str, int]], filament_id: Id,
     """Compare one to six distinct finishes in one owned filament. Each profile needs id and revision. Returns a 3MF plate and the tile identities."""
     data = dict(mode="profiles",profiles=profiles,filaments=[filament_id],standard_machine=standard_machine)
     tiles = request("surfaces/plan","POST",data)
+    data["expected_codes"] = [t["code"] for t in tiles]
     return dict(download("surfaces/plate","POST",data,"surface-sampler.3mf"),tiles=tiles)
 
 

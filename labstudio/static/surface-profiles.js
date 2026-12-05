@@ -161,7 +161,7 @@ async function testPlate(panel, p, state, history) {
     try {
       const tiles=await json("plan","POST",data);
       if (!panel.isConnected || serial!==ticket) return;
-      current=data;
+      current={...data,expected_codes:tiles.map(t=>t.code)};
       variants.innerHTML=tiles.map(t=>`<figure><surface-model></surface-model><figcaption><strong>${esc(t.filament.name)}</strong><small>${t.height} mm relief</small></figcaption></figure>`).join("");
       variants.querySelectorAll("surface-model").forEach((model,i)=>model.show({...p,height:tiles[i].height},tiles[i].filament.color,true,{...data,code:tiles[i].code}));
       exportButton.disabled=false;

@@ -6,7 +6,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from labstudio import surface_library as lib, surface_mesh as geo
+from labstudio import surface_library as lib
+from labstudio import surface_mesh as geo
 from labstudio.demo import seed
 from labstudio.marking_mesh import kernel, oriented_solid
 from labstudio.store import Conflict, Store
@@ -19,7 +20,12 @@ class SurfaceProfiles(unittest.TestCase):
         self.store = Store(Path(self.tmp.name) / "test.sqlite3")
         seed(self.store)
         self.first, self.second = [r["id"] for r in self.store.list("filaments")[:2]]
-        self.data = dict(id=5, revision=1, filaments=[self.first], mode="relief")
+        self.data = {
+            "id": 5,
+            "revision": 1,
+            "filaments": [self.first],
+            "mode": "relief",
+        }
 
     def test_revisions_and_actual_results(self):
         original = lib.read(self.store, 5)
@@ -29,7 +35,7 @@ class SurfaceProfiles(unittest.TestCase):
         lib.register(self.store, tiles)
         lib.register(self.store, tiles)
         notes = lib.observe(
-            self.store, tiles[0]["code"], dict(notes="Printed example", favorite=True)
+            self.store, tiles[0]["code"], {"notes": "Printed example", "favorite": True}
         )
         self.assertTrue(notes["favorite"])
         revised = lib.save(self.store, dict(original, height=0.44), 5)

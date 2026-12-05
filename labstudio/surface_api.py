@@ -37,6 +37,13 @@ def route(handler, parts, method, params):
     if parts in (["plate"], ["plan"], ["tile-preview"]) and method == "POST":
         data = handler.body()
         tiles = library.plan(store, data)
+        if parts == ["plate"] and "expected_codes" in data:
+            if data["expected_codes"] != [t["code"] for t in tiles]:
+                from .store import Conflict
+
+                raise Conflict(
+                    "A selected filament changed. Refresh the preview before exporting."
+                )
         if parts == ["tile-preview"]:
             tile = next((t for t in tiles if t["code"] == data.get("code")), None)
             if not tile:
@@ -78,7 +85,7 @@ def route(handler, parts, method, params):
             for k in ("offset_u", "offset_v")
         ]
         mesh = import_stl(
-            dict(name="surface", stl_base64=data.get("stl_base64")),
+            {"name": "surface", "stl_base64": data.get("stl_base64")},
             preserve_position=True,
         )[-1]
         return reply(

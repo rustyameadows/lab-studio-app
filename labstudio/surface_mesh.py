@@ -7,8 +7,8 @@ from xml.etree import ElementTree as ET
 
 from .marking_mesh import kernel, oriented_solid, rectangle
 from .markings import Inscription
-from .swatches import glyph_patches
 from .swatch_3mf import mesh_object, metadata, package_model
+from .swatches import glyph_patches
 
 BASE = 2.4
 SIZE = 42
@@ -138,7 +138,14 @@ def stl(solid):
 def preview(kind, height, pitch, angle, seed):
     return stl(
         slab(
-            dict(kind=kind, height=height, pitch=pitch, angle=angle, seed=seed), foot=6
+            {
+                "kind": kind,
+                "height": height,
+                "pitch": pitch,
+                "angle": angle,
+                "seed": seed,
+            },
+            foot=6,
         )
     )
 

@@ -43,6 +43,30 @@ class AgentTest(unittest.TestCase):
             finally:
                 host.shutdown()
 
+    def test_surface_recipes_and_print_results(self):
+        asyncio.run(self.surface_samples())
+
+    async def surface_samples(self):
+        from labstudio.demo import seed
+        async with self.studio() as (host, client):
+            seed(host.store)
+            async def call(name, **args):
+                result = await client.call_tool(name, args)
+                self.assertFalse(result.isError, str(result.content))
+                return result.structuredContent
+            row, = (await call("find_surface_profiles", query="Ribbed Grip"))["result"]
+            filament = host.store.list("filaments")[0]["id"]
+            prepared = await call("prepare_surface_plate",profile_id=row["id"],revision=row["revision"],
+                                  filaments=[filament],mode="relief")
+            path = Path(prepared["path"])
+            self.addCleanup(path.unlink, missing_ok=True)
+            self.assertTrue(path.read_bytes().startswith(b"PK"))
+            code = prepared["tiles"][0]["code"]
+            await call("record_surface_result",tile_code=code,notes="Demo observation")
+            tiles = (await call("get_surface_samples",profile_id=row["id"]))["result"]
+            tile, = [t for t in tiles if t["code"] == code]
+            self.assertEqual(tile["results"][0]["notes"], "Demo observation")
+
     def test_stdio_client_queries_host_data(self):
         asyncio.run(self.query_host())
 
