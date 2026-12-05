@@ -9,3 +9,6 @@ __pycache__/
 *.printer-links/
 
 .swatch-deps/
+
+.build/
+.swiftpm/

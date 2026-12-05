@@ -21,6 +21,7 @@ import {
   emptyPreview,
   gallery,
   libraryViews,
+  paintedPose,
   savedView,
   setView,
   stopGallery,
@@ -48,6 +49,7 @@ const state = {
   parts: [],
   partsQuery: "",
   "custom-swatches": [],
+  "surface-profiles": [],
   query: "",
   material: "",
   swatch: "",
@@ -58,6 +60,8 @@ let view,
   ready = false,
   refreshNumber = 0;
 let libraryReturn;
+let syncPosition;
+let refreshBench;
 const openEditor = (kind, row, dismiss) =>
   editRecord(kind, row, state, async () => {
     if (view === "library" && row?.id)
@@ -110,42 +114,49 @@ q("#connections").onclick = () =>
       <h3>Agent access</h3><p>Set <code>LAB_STUDIO_PORT=${Number(location.port)}</code> for the MCP bridge. Client setup is in <code>docs/connections.md</code>.</p></div>`,
   );
 
-async function refresh() {
+async function refresh(background = false) {
   const number = ++refreshNumber;
-  const kinds = ["filaments", "devices", "preferences", "palettes", "custom-swatches", "parts"];
+  const kinds = ["filaments", "devices", "preferences", "palettes", "custom-swatches", "parts", "surface-profiles"];
   await loadCatalog();
-  const [house, stand, ...result] = await Promise.all(
-    ["swatch-style", "stand-style", ...kinds].map(async k => (await api(k)).json()),
-  );
-  if (number !== refreshNumber) return;
-  let changed = state.house?.version !== house.version || state.stand?.version !== stand.version;
+  const snapshot = await (await api("sync/snapshot")).json();
+  if (number !== refreshNumber || (background && !canRefresh())) return;
+  const { swatch_style: house, stand_style: stand, collections, studio_id, cursor } = snapshot;
+  const switched = syncPosition && syncPosition.studio_id !== studio_id;
+  const changed = new Set();
+  if (switched || state.house?.version !== house.version) changed.add("swatch-style");
+  if (switched || state.stand?.version !== stand.version) changed.add("stand-style");
   state.stand = stand;
   state.house = house;
-  kinds.forEach((kind, i) => {
+  for (const kind of kinds) {
     const previous = state[kind];
-    const rows = result[i];
+    const rows = collections[kind] || [];
     if (
       // Palette members include the current names and colors of their filaments.
-      (kind === "palettes" && changed) ||
+      switched || (kind === "palettes" && changed.has("filaments")) ||
       rows.length !== previous.length ||
       rows.some(
         (row, j) =>
-          row.id !== previous[j].id || row.version !== previous[j].version,
+          row.id !== previous[j].id || row.version !== previous[j].version || row.revision !== previous[j].revision,
       )
     ) {
       state[kind] = rows;
-      changed = true;
+      changed.add(kind);
     }
-  });
+  }
+  syncPosition = { studio_id, cursor };
   configureSwatchPreviews(house, state.filaments);
   ready = true;
-  q("#light").className = "online";
-  q("#host-text").textContent = "Host connected";
+  setHostAvailable(true);
   return changed;
 }
+function setHostAvailable(available) {
+  const label = available ? "Host connected" : "Host unavailable";
+  if (q("#host-text").textContent === label) return;
+  q("#light").className = available ? "online" : "";
+  q("#host-text").textContent = label;
+}
 function errorView(err) {
-  q("#light").className = "";
-  q("#host-text").textContent = "Host unavailable";
+  setHostAvailable(false);
   q("#main").innerHTML =
     header("Connection interrupted") +
     "<p>" +
@@ -161,7 +172,7 @@ async function start() {
     errorView(e);
   }
 }
-function render() {
+function render(poses) {
   closeLoadMenu();
   needsRefreshRender = false;
   stopGallery();
@@ -193,7 +204,7 @@ function render() {
     else a.removeAttribute("aria-current");
   });
   if (surfacePage) showSurfaces(state, Number(surfacePage[1]) || null);
-  else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
+  else if (view === "bench") refreshBench = showBench(state, () => openEditor("filaments"), refresh);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "parts") showParts(state, openEditor, openLatest);
   else if (view === "palettes")
@@ -207,7 +218,7 @@ function render() {
       },
     );
   else if (view === "library") {
-    library();
+    library(poses);
     if (oldDetail) {
       const row = state.filaments.find((f) => f.id === Number(oldDetail[1]));
       if (row) openFilament(row);
@@ -299,7 +310,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-function library() {
+function library(poses) {
   const count = state.filaments.length;
   const materials = [...new Set(state.filaments.map((r) => r.material))].sort();
   if (!materials.includes(state.material)) state.material = "";
@@ -359,11 +370,11 @@ function library() {
   q("#query").oninput = find;
   q("#material").onchange = find;
   q("#swatch").onchange = find;
-  renderSpools();
+  renderSpools(poses);
 }
 let searchVersion = 0,
   filteredLibrary;
-async function renderSpools() {
+async function renderSpools(poses) {
   closeLoadMenu();
   const version = ++searchVersion;
   const root = q("#spools");
@@ -440,7 +451,7 @@ async function renderSpools() {
     return;
   }
   if (state.display !== "list") {
-    gallery(root, rows, state.display, openFilament);
+    gallery(root, rows, state.display, openFilament, poses);
     restoreLibraryPosition(root);
     return;
   }
@@ -555,15 +566,61 @@ window.addEventListener("hashchange", () => {
 });
 let needsRefreshRender = false;
 let pointerDown = false;
+let polling = false;
+const viewCollections = {
+  library: ["filaments", "swatch-style"],
+  surfaces: ["surface-profiles", "filaments"],
+  parts: ["parts"],
+  palettes: ["palettes", "filaments"],
+  bench: ["filaments", "preferences", "custom-swatches", "swatch-style"],
+  devices: ["devices", "filaments"],
+  preferences: ["preferences"],
+};
+function canRefresh() {
+  return !document.hidden && document.hasFocus() && !pointerDown && !q("#dialog").open &&
+    !q(".filament-load-menu, #view-picker[open], .shelf-reel.is-active") &&
+    !document.activeElement?.matches("input, select, textarea, [contenteditable=true]");
+}
 function applyRefresh() {
-  if (
-    needsRefreshRender &&
-    !pointerDown &&
-    !q("#dialog").open &&
-    view !== "library/catalog" &&
-    document.activeElement?.tagName !== "INPUT"
-  )
-    render();
+  if (!needsRefreshRender || !canRefresh()) return;
+  const active = document.activeElement;
+  const dataKey = ["id", "open"].find((key) => active?.hasAttribute("data-" + key));
+  const tag = active?.classList[0] ? `${active.localName}.${CSS.escape(active.classList[0])}` : active?.localName;
+  const focusedControl = active?.id ? `#${CSS.escape(active.id)}` :
+    dataKey && `${tag}[data-${dataKey}="${CSS.escape(active.dataset[dataKey])}"]`;
+  if (view === "bench" && refreshBench) {
+    needsRefreshRender = false;
+    refreshBench();
+  } else {
+    const poses = new Map();
+    for (const canvas of document.querySelectorAll("#spools canvas[data-id]")) {
+      const pose = paintedPose(canvas);
+      if (pose) poses.set(canvas.dataset.id, pose);
+    }
+    render(poses);
+  }
+  if (focusedControl && !active.isConnected) q(focusedControl, q("#main"))?.focus({ preventScroll: true });
+}
+async function pollWorkspace() {
+  if (!ready || polling || !canRefresh()) return;
+  const position = syncPosition;
+  const query = new URLSearchParams({ studio_id: position.studio_id, after: position.cursor });
+  polling = true;
+  try {
+    const changes = await (await api("sync/changes?" + query)).json();
+    if (position !== syncPosition) return;
+    if (changes.reset || changes.cursor !== position.cursor) {
+      const changed = await refresh(true);
+      if (changed && viewCollections[view]?.some((kind) => changed.has(kind)))
+        needsRefreshRender = true;
+    }
+    setHostAvailable(true);
+    applyRefresh();
+  } catch {
+    setHostAvailable(false);
+  } finally {
+    polling = false;
+  }
 }
 document.addEventListener(
   "pointerdown",
@@ -585,21 +642,13 @@ for (const event of ["pointerup", "pointercancel"]) {
 window.addEventListener("blur", () => {
   pointerDown = false;
 });
-q("#dialog").addEventListener("close", applyRefresh);
-window.addEventListener("focus", () => {
-  if (
-    ready &&
-    !q("#dialog").open &&
-    view !== "library/catalog"
-  ) {
-    refresh()
-      .then((changed) => {
-        needsRefreshRender ||= Boolean(changed);
-        applyRefresh();
-      })
-      .catch(errorView);
-  }
+document.addEventListener("focusout", () => {
+  if (needsRefreshRender) requestAnimationFrame(applyRefresh);
 });
+q("#dialog").addEventListener("close", pollWorkspace);
+window.addEventListener("focus", pollWorkspace);
+document.addEventListener("visibilitychange", pollWorkspace);
+setInterval(pollWorkspace, 5000);
 start();
 
 // Desktop windows can live in the panel across several host releases.

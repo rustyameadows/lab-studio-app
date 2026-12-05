@@ -189,6 +189,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
   );
   for (const canvas of root.querySelectorAll("canvas")) {
     const row = byId.get(canvas.dataset.id) || {};
+    const initialPose = opening?.poses?.get(canvas.dataset.id) || startAngle;
     const style = opening?.swatch || houseStyle;
     let palette = opening?.palette;
     if (!palette && mode === "swatches" && style?.fields?.length) {
@@ -209,9 +210,9 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
         mode === "spools"
           ? surface(profile, row.diameter_mm, row.finish)
           : null,
-      yaw: startAngle[0],
-      pitch: startAngle[1],
-      roll: startAngle[2] ?? 0,
+      yaw: initialPose[0],
+      pitch: initialPose[1],
+      roll: initialPose[2] ?? 0,
       visible: false,
     };
     models.set(canvas, item);
@@ -327,9 +328,11 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
     models.clear();
   };
 }
+export const modelLabel = (name) => `${name}. Drag or use arrow keys to rotate. Home resets the view.`;
+
 export function canvasFor(id, color, name) {
   const access = name
-    ? `tabindex="0" aria-label="${esc(name)}. Drag or use arrow keys to rotate. Home resets the view."`
+    ? `tabindex="0" aria-label="${esc(modelLabel(name))}"`
     : 'aria-hidden="true"';
   return `<canvas ${access} data-id="${esc(id)}" data-color="${esc(color)}"></canvas>`;
 }
@@ -370,7 +373,7 @@ function filamentDetails(row) {
     .join(" · ");
 }
 
-export function gallery(root, rows, mode, open) {
+export function gallery(root, rows, mode, open, poses) {
   if (mode === "shelf" || mode === "wheel") {
     stopGallery();
     cleanup = mountSpoolShelf(root, rows, open, filamentDetails, mode);
@@ -419,5 +422,5 @@ export function gallery(root, rows, mode, open) {
       );
     }
   };
-  if (!flat) mountGallery(root, mode, rows);
+  if (!flat) mountGallery(root, mode, rows, { poses });
 }

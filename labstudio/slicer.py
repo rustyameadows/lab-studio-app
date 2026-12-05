@@ -4,13 +4,34 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from .swatches import export
 
+BAMBU_STUDIO_BUNDLES = ("BambuStudio.app", "Bambu Studio.app")
+
+
+def mac_application(bundles):
+    for root in (Path("/Applications"), Path.home() / "Applications"):
+        for bundle in bundles:
+            app = root / bundle
+            if (app / "Contents" / "Info.plist").is_file():
+                return app
+    return None
+
 
 def installed_slicer():
+    if sys.platform == "darwin":
+        for bundles, name in (
+            (BAMBU_STUDIO_BUNDLES, "Bambu Studio"),
+            (("OrcaSlicer.app", "Orca Slicer.app"), "OrcaSlicer"),
+            (("PrusaSlicer.app", "Prusa Slicer.app"), "PrusaSlicer"),
+        ):
+            app = mac_application(bundles)
+            if app:
+                return str(app), name
     if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         for binary, name in (("bambu-studio", "Bambu Studio"), ("orca-slicer", "OrcaSlicer"),
                              ("prusa-slicer", "PrusaSlicer")):
@@ -30,7 +51,8 @@ def open_swatch(store, data):
         mesh, _, filename = export("comparison", data, store)
     else:
         mesh, filename = single_swatch(store, data)
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    cache_dir = "Library/Caches" if sys.platform == "darwin" else ".cache"
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / cache_dir)
     folder = cache / "lab-studio-app" / "swatches" / hashlib.sha256(mesh).hexdigest()[:16]
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = folder / filename
@@ -42,9 +64,13 @@ def open_swatch(store, data):
         finally:
             Path(temp.name).unlink(missing_ok=True)
     try:
-        subprocess.Popen([executable, str(target)], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    except OSError as error:
+        if sys.platform == "darwin" and Path(executable).suffix == ".app":
+            subprocess.run(["/usr/bin/open", "-a", executable, str(target)], check=True,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen([executable, str(target)], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except (OSError, subprocess.CalledProcessError) as error:
         raise ValueError(f"Could not open {name}. Download the file and open it in your slicer.") from error
     return {"name": name}
 

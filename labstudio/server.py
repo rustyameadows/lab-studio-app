@@ -7,12 +7,15 @@ import re
 import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
+from .backup import DatabaseLease, backup_database
 from .catalog import CATALOG
 from .printer_links import PrinterLinks
 from .print_profiles import MAX_MODEL
 from .store import KINDS, Conflict, Missing, Store
+from .sync import changes, mutate, snapshot
 
 STATIC = Path(__file__).with_name("static")
 def ui_build():
@@ -106,6 +109,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"value": scan_label(self.body().get("photo"))})
         prefix = "/api/v1/"
         parts = path[len(prefix) :].split("/") if path.startswith(prefix) else []
+        if parts == ["backup"] and method == "GET":
+            with TemporaryDirectory(prefix="lab-studio-backup-") as folder:
+                filename = "lab-studio-backup.sqlite3"
+                backup = backup_database(store.path, Path(folder) / filename)
+                return self.reply(200, backup.open("rb"), "application/vnd.sqlite3", filename)
+        if parts == ["sync", "snapshot"] and method == "GET":
+            return self.reply(200, snapshot(store, KINDS))
+        if parts == ["sync", "changes"] and method == "GET":
+            after = params.get("after", ["0"])[0]
+            if not re.fullmatch(r"[0-9]{1,19}", after) or int(after) >= 2**63:
+                raise ValueError("Use a valid sync cursor.")
+            return self.reply(200, changes(store, params.get("studio_id", [None])[0], int(after)))
+        if parts == ["sync", "mutations"] and method == "POST":
+            data = self.body()
+            result = mutate(store, KINDS, data)
+            if data.get("collection") == "devices" and data.get("method") == "DELETE":
+                self.server.printers.forget(data["record_id"])
+            return self.reply(200, result)
         if parts[:1] == ["surfaces"]:
             from .surface_api import route
             return route(self, parts[1:], method, params)
@@ -256,9 +277,13 @@ class Handler(BaseHTTPRequestHandler):
 
 class StudioServer(ThreadingHTTPServer):
     def server_close(self):
-        if hasattr(self, "printers"):
-            self.printers.close()
-        super().server_close()
+        try:
+            if hasattr(self, "printers"):
+                self.printers.close()
+            super().server_close()
+        finally:
+            if hasattr(self, "database_lease"):
+                self.database_lease.close()
 
 
 def make_server(database, port, *, demo=False):
@@ -266,6 +291,7 @@ def make_server(database, port, *, demo=False):
     try:
         server.ui_build = ui_build()
         server.demo = demo
+        server.database_lease = DatabaseLease(database)
         server.store = Store(database)
         server.printers = PrinterLinks(server.store, demo)
     except Exception:

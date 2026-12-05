@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -31,13 +32,29 @@ def validate_profile(value):
     return dict(machine=machine, preset=preset, plate=plate, layer_height=height, supports=supports)
 
 
-def directories():
-    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "BambuStudio"
+def bambu_executable():
     executable = shutil.which("bambu-studio")
+    if not executable and sys.platform == "darwin":
+        from .slicer import BAMBU_STUDIO_BUNDLES, mac_application
+
+        app = mac_application(BAMBU_STUDIO_BUNDLES)
+        if app:
+            binary = app / "Contents" / "MacOS" / "BambuStudio"
+            if binary.is_file() and os.access(binary, os.X_OK):
+                return str(binary)
+    return executable
+
+
+def directories():
+    config_root = "Library/Application Support" if sys.platform == "darwin" else ".config"
+    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / config_root) / "BambuStudio"
+    executable = bambu_executable()
     roots = []
     if executable:
         base = Path(executable).resolve().parent
         roots.extend([base / "resources/profiles/BBL", base / "../share/BambuStudio/resources/profiles/BBL"])
+        if sys.platform == "darwin":
+            roots.append(base.parent / "Resources" / "profiles" / "BBL")
     roots.extend([Path("/usr/share/bambu-studio/resources/profiles/BBL"), config / "system/BBL"])
     return [p for p in roots if p.is_dir()], sorted((config / "user").glob("*/process"))
 
@@ -99,7 +116,7 @@ def filament_preset(row, machine, files):
 
 def project_file(action, data, store, *, surface_tiles=None):
     from .swatches import export, filament_row, text_filament
-    executable = shutil.which("bambu-studio")
+    executable = bambu_executable()
     if not executable:
         raise ValueError("Install Bambu Studio on the host to prepare a project with this profile.")
     profile_id = data.get("print_profile_id")

@@ -1,4 +1,4 @@
-import { canvasFor, mountModels, paintedPose, rgb } from "./gallery.js";
+import { canvasFor, modelLabel, mountModels, paintedPose, rgb } from "./gallery.js";
 import { swatchMesh } from "./models.js";
 import { api } from "./ui.js";
 
@@ -27,18 +27,26 @@ class PaletteSwatch extends HTMLElement {
     const key = JSON.stringify([parts, colors, layout]);
     if (this.key === key) return;
     this.key = key;
-    const pose = paintedPose(this.querySelector("canvas")) || [-0.43, 0.80, 0];
+    let canvas = this.querySelector("canvas");
+    const pose = paintedPose(canvas) || [-0.43, 0.80, 0];
     this.stop?.();
     const interactive = !this.closest("button");
     const label = layout === "pieces" ? "Separate palette swatch pieces" : "Joined palette swatch";
-    this.innerHTML = canvasFor(0, colors[0], interactive ? label : "");
-    const canvas = this.firstElementChild;
+    if (canvas && canvas.hasAttribute("tabindex") === interactive) {
+      // Keep one compositing context and the current focus through mesh swaps.
+      canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+      canvas.dataset.color = colors[0];
+      if (interactive) canvas.setAttribute("aria-label", modelLabel(label));
+    } else {
+      this.innerHTML = canvasFor(0, colors[0], interactive ? label : "");
+      canvas = this.firstElementChild;
+    }
     this.stop = mountModels(this, "swatches", [], {
       pose, palette: colors.map(rgb),
       loadMesh: async () => {
         try { return await geometry(parts, layout); }
         catch (error) {
-          if (canvas.isConnected && this.firstElementChild === canvas) {
+          if (canvas.isConnected && this.key === key) {
             this.stop?.();
             this.textContent = error.message;
             this.key = null;

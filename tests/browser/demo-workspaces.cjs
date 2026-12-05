@@ -141,6 +141,40 @@ test("panel printer shortcuts open the selected overview on first and repeated v
   })
 );
 
+test("the Spool color wheel keeps its chromatic ring and adapts the neutral positions", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({ width: 551, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("lab-studio.library-view", "wheel"));
+    await page.goto(url + "/#library");
+    const stage = page.getByRole("group", { name: "Spool color wheel", exact: true });
+    const ring = stage.getByRole("group", { name: "Chromatic spools", exact: true });
+    const neutrals = stage.getByRole("group", { name: "Neutral spools", exact: true });
+    await ring.getByRole("button").first().waitFor();
+    await neutrals.getByRole("button").first().waitFor();
+    const layout = () => stage.evaluate(el => {
+      const centers = selector => [...el.querySelectorAll(selector)].map(reel => {
+        const { x, y, width, height } = reel.getBoundingClientRect();
+        return { id: reel.dataset.open, x: x + width / 2, y: y + height / 2 };
+      });
+      return { chromatic: centers(".wheel-ring .shelf-reel"), neutral: centers(".wheel-neutrals .shelf-reel") };
+    });
+    await page.waitForFunction(() => {
+      const reel = document.querySelector(".wheel-ring .shelf-reel");
+      return reel?.style.left.endsWith("px");
+    });
+    const portrait = await layout();
+    assert.ok(portrait.chromatic.length > 4 && portrait.neutral.length > 0);
+    assert.ok(Math.min(...portrait.neutral.map(spool => spool.y)) > Math.max(...portrait.chromatic.map(spool => spool.y)));
+    assert.ok(Math.abs(portrait.chromatic[0].y - Math.min(...portrait.chromatic.map(spool => spool.y))) < 1);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.locator(".wheel-stage.wheel-with-strips").waitFor();
+    const landscape = await layout();
+    assert.deepEqual(landscape.chromatic.map(spool => spool.id), portrait.chromatic.map(spool => spool.id));
+    assert.deepEqual(landscape.neutral.map(spool => spool.id), portrait.neutral.map(spool => spool.id));
+    assert.ok(Math.max(...landscape.neutral.map(spool => spool.x)) < Math.min(...landscape.chromatic.map(spool => spool.x)));
+  })
+);
+
 test("a library filament can be loaded from any view or its overview", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({ width: 1280, height: 860 });
@@ -472,10 +506,36 @@ test("palette swatches render on cards, rotate, change layout and respond to dra
     await canvas.press("ArrowRight");
     await page.waitForFunction(image => document.querySelector("dialog canvas").toDataURL() !== image, original);
     const rotated = await painted(canvas);
+    const rotatedPixels = await canvas.evaluateHandle(el => el.getContext("2d").getImageData(0, 0, el.width, el.height));
     await dialog.getByLabel("Swatch layout").selectOption("pieces");
     assert.notEqual(await painted(canvas), rotated);
     await dialog.getByLabel("Swatch layout").selectOption("chip");
-    assert.equal(await painted(canvas), rotated);
+    await painted(canvas);
+    const difference = await canvas.evaluate((el, expected) => {
+      const { width, height } = el;
+      if (width !== expected.width || height !== expected.height)
+        return { size: [width, height], expected: [expected.width, expected.height] };
+      const actual = el.getContext("2d").getImageData(0, 0, width, height).data;
+      let roundedPixels = 0;
+      for (let i = 0; i < actual.length; i += 4) {
+        const alpha = actual[i + 3], expectedAlpha = expected.data[i + 3];
+        const translucent = alpha < 255 && expectedAlpha < 255;
+        const tolerance = translucent ? 1 : 0;
+        // Chrome rounded contact-shadow alpha by one level, including 17/18 and 0/1.
+        if (Math.abs(alpha - expectedAlpha) > tolerance) return { pixel: i / 4, alpha, expectedAlpha };
+        let rounded = alpha !== expectedAlpha;
+        for (let channel = 0; channel < 3; channel++) {
+          const got = translucent ? Math.round(actual[i + channel] * alpha / 255) : actual[i + channel];
+          const want = translucent ? Math.round(expected.data[i + channel] * expectedAlpha / 255) : expected.data[i + channel];
+          if (Math.abs(got - want) > tolerance) return { pixel: i / 4, channel, got, want };
+          rounded ||= got !== want;
+        }
+        if (rounded) roundedPixels++;
+      }
+      return roundedPixels <= width * height * 0.005 ? null : { roundedPixels };
+    }, rotatedPixels);
+    await rotatedPixels.dispose();
+    assert.equal(difference, null);
     await dialog.getByRole("button", {name:"Edit palette"}).click();
     const draft = await painted(canvas);
     await dialog.getByLabel("Parts").first().fill("2");

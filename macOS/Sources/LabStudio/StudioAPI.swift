@@ -1,0 +1,206 @@
+import Foundation
+
+nonisolated enum StudioValue: Sendable, Codable, Equatable {
+    case null, bool(Bool), int(Int), double(Double), string(String)
+    case array([Self]), object([String: Self])
+
+    init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let decoded = try? value.decode(Bool.self) { self = .bool(decoded) }
+        else if let decoded = try? value.decode(Int.self) { self = .int(decoded) }
+        else if let decoded = try? value.decode(Double.self) { self = .double(decoded) }
+        else if let decoded = try? value.decode(String.self) { self = .string(decoded) }
+        else if let decoded = try? value.decode([Self].self) { self = .array(decoded) }
+        else { self = .object(try value.decode([String: Self].self)) }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case .bool(let boolean): try value.encode(boolean)
+        case .int(let integer): try value.encode(integer)
+        case .double(let number): try value.encode(number)
+        case .string(let string): try value.encode(string)
+        case .array(let array): try value.encode(array)
+        case .object(let object): try value.encode(object)
+        }
+    }
+
+    var string: String? { if case .string(let value) = self { value } else { nil } }
+    var int: Int? { if case .int(let value) = self { value } else { nil } }
+    var bool: Bool? { if case .bool(let value) = self { value } else { nil } }
+    var array: [Self]? { if case .array(let value) = self { value } else { nil } }
+    var object: [String: Self]? { if case .object(let value) = self { value } else { nil } }
+    var number: Double? {
+        switch self {
+        case .int(let value): Double(value)
+        case .double(let value): value
+        default: nil
+        }
+    }
+}
+
+typealias StudioFields = [String: StudioValue]
+
+nonisolated struct StudioRecord: Identifiable, Sendable, Codable, Equatable {
+    var fields: StudioFields
+
+    init(_ fields: StudioFields) { self.fields = fields }
+    init(from decoder: any Decoder) throws {
+        fields = try decoder.singleValueContainer().decode(StudioFields.self)
+    }
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(fields)
+    }
+
+    var recordID: Int? { fields["id"]?.int }
+    var id: String { recordID.map(String.init) ?? text("id") }
+    var version: Int? { fields["version"]?.int ?? fields["revision"]?.int }
+    var title: String { text("name") }
+    func text(_ name: String, fallback: String = "") -> String { fields[name]?.string ?? fallback }
+    func flag(_ name: String) -> Bool { fields[name]?.bool ?? false }
+}
+
+nonisolated struct StudioHealth: Decodable, Sendable {
+    let service: String
+    let api: Int
+    let demo: Bool
+}
+
+nonisolated struct StudioSnapshot: Codable, Sendable, Equatable {
+    var studioID: String
+    var cursor: Int
+    var collections: [String: [StudioRecord]]
+    var swatchStyle: StudioFields
+    var standStyle: StudioFields
+    var printHistory: [String: [StudioRecord]]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case studioID = "studio_id"
+        case cursor, collections
+        case swatchStyle = "swatch_style"
+        case standStyle = "stand_style"
+        case printHistory = "print_history"
+    }
+}
+
+nonisolated struct StudioChanges: Decodable, Sendable {
+    let cursor: Int
+    let reset: Bool
+}
+
+nonisolated struct StudioMutation: Codable, Identifiable, Sendable, Equatable {
+    var id: UUID = UUID()
+    let studioID: String
+    let method: String
+    let collection: String
+    let recordID: Int?
+    let baseVersion: Int?
+    let body: StudioFields?
+    var title: String { body?["name"]?.string ?? collection.capitalized }
+
+    static func content(_ fields: StudioFields?) -> StudioFields? {
+        fields?.filter { !["id", "version", "revision", "updated", "has_photo", "pending"].contains($0.key) }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id = "operation_id"
+        case studioID = "studio_id"
+        case method, collection, body
+        case recordID = "record_id"
+        case baseVersion = "base_version"
+    }
+}
+
+nonisolated enum StudioAPIError: LocalizedError, Sendable {
+    case address
+    case service
+    case response
+    case http(Int, String)
+    case retry
+
+    var errorDescription: String? {
+        switch self {
+        case .address: "Enter a local Lab Studio URL, such as http://127.0.0.1:8765."
+        case .service: "The address did not respond as a compatible Lab Studio service."
+        case .response: "Lab Studio returned an unexpected response."
+        case .http(_, let message): message
+        case .retry: "Reconnect before trying this action again."
+        }
+    }
+
+    var status: Int? { if case .http(let code, _) = self { code } else { nil } }
+}
+
+nonisolated struct StudioAPI: Sendable {
+    let origin: URL
+    private let session: URLSession
+
+    init(origin: URL) {
+        self.origin = origin
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 120
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: config)
+    }
+
+    static func loopbackAddress(_ value: String) throws -> URL {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let input = trimmed.contains("://") ? trimmed : "http://" + trimmed
+        guard let parts = URLComponents(string: input),
+              parts.scheme == "http",
+              ["localhost", "127.0.0.1"].contains(parts.host?.lowercased() ?? ""),
+              let port = parts.port, (1...65535).contains(port),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              ["", "/"].contains(parts.path),
+              let url = parts.url else { throw StudioAPIError.address }
+        return url
+    }
+
+    func endpoint(_ resource: String, query: [URLQueryItem] = []) -> URL {
+        let base = origin.appending(path: "api/v1/" + resource)
+        guard !query.isEmpty, var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        else { return base }
+        parts.queryItems = query
+        return parts.url ?? base
+    }
+
+    func transfer(_ resource: String, method: String = "GET", query: [URLQueryItem] = [],
+                  body: Data? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
+        let url = endpoint(resource, query: query)
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse,
+              http.url?.host == url.host, http.url?.port == url.port else { throw StudioAPIError.response }
+        guard (200...299).contains(http.statusCode) else {
+            let detail = try? JSONDecoder().decode([String: String].self, from: data)
+            throw StudioAPIError.http(http.statusCode, detail?["error"] ?? "Studio request failed (\(http.statusCode)).")
+        }
+        return (data, http)
+    }
+
+    func read<T: Decodable>(_ resource: String, as type: T.Type = T.self,
+                            query: [URLQueryItem] = []) async throws -> T {
+        let reply = try await transfer(resource, query: query)
+        return try JSONDecoder().decode(T.self, from: reply.data)
+    }
+
+    func write<T: Decodable>(_ resource: String, method: String, body: some Encodable,
+                             as type: T.Type = T.self) async throws -> T {
+        let reply = try await transfer(resource, method: method, body: JSONEncoder().encode(body))
+        return try JSONDecoder().decode(T.self, from: reply.data)
+    }
+
+    func health() async throws -> StudioHealth {
+        let health: StudioHealth = try await read("health")
+        guard health.service == "lab-studio", health.api == 1 else { throw StudioAPIError.service }
+        return health
+    }
+}

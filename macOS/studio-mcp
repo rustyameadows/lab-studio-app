@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+engine_dir=$(CDPATH='' cd -- "$(/usr/bin/dirname -- "$0")" && pwd)
+export PATH="$engine_dir/tools/bin:${PATH:-/usr/bin:/bin}"
+exec "$engine_dir/python/bin/python3" -I -B "$engine_dir/studio_mcp.py" "$@"

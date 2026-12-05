@@ -4,6 +4,10 @@ A Linux desktop workspace for a personal creative studio. Catalog the filament y
 
 [Surface profiles](docs/surface-profiles.md) let you compare physical finishes on a labeled test plate, apply a saved texture to a flat STL face, and keep photos and notes from actual prints.
 
+## Run on macOS
+
+Build the Mac app for a local studio or connect it to an existing Linux host. [Build and connect Lab Studio on macOS](docs/macos.md)
+
 ## Run on Linux
 
 From the checkout, run:

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+engine_dir=$(CDPATH='' cd -- "$(/usr/bin/dirname -- "$0")" && pwd)
+exec "$engine_dir/python/bin/python3" -I -B "$engine_dir/studio_engine.py" "$@"

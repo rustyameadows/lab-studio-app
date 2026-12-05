@@ -1,0 +1,1058 @@
+import AppKit
+import MetalKit
+import SwiftUI
+import simd
+
+struct StudioSpoolPreview: View {
+    let colorHex: String
+    let finish: String
+    let fill: Double?
+    let interactive: Bool
+    var carrierHex: String? = nil
+    var carrierKind: String? = nil
+    var filamentDiameter: Double? = nil
+    var reelDiameter: Double? = nil
+    var profileJSON: Data? = nil
+    var remainingGrams: Double? = nil
+    var previewPose: SIMD3<Float>? = nil
+
+    var body: some View {
+        let amount = fill.flatMap { $0.isFinite ? $0 : nil } ?? 1
+        let reel = profileJSON.flatMap { StudioCatalogReel(json: $0, diameter: filamentDiameter, grams: remainingGrams) }
+            ?? StudioCatalogReel.loose(diameter: filamentDiameter, grams: remainingGrams)
+        let model = StudioRenderModel.catalogSpool(reel, colorHex, finish)
+        if amount <= 0, reel.profile.format == "refill", reel.profile.appearance.core == "none" {
+            Label("Empty refill", systemImage: "circle.dashed")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            StudioModelSurface(model: model, interactive: interactive, label: "3D filament reel", previewPose: previewPose)
+        }
+    }
+
+}
+
+struct StudioSTLPreview: View {
+    let data: Data
+    let colorHex: String
+    var partColors: [String] = []
+
+    var body: some View {
+        StudioModelSurface(model: .stl(data, colorHex, partColors), interactive: true, label: "3D print preview")
+    }
+}
+
+struct StudioPrinterPreview: View {
+    let origin: URL
+    let model: String
+    let accessory: String
+    let loads: [String: String]
+    var interactive = true
+    @State private var assets: StudioPrinterAssets?
+    @State private var failed: StudioPrinterRequest?
+
+    private var request: StudioPrinterRequest {
+        StudioPrinterRequest(origin: origin, model: model, hasFeeder: accessory == "ams-2-pro")
+    }
+
+    var body: some View {
+        let request = request
+        Group {
+            if let assets, assets.request == request {
+                StudioModelSurface(model: .printer(assets, loads), interactive: interactive, label: "3D preview of \(model)")
+            } else if request.assetName == nil || failed == request {
+                ContentUnavailableView("Printer model unavailable", systemImage: "printer")
+            } else {
+                ProgressView("Loading printer model")
+                    .controlSize(.small)
+            }
+        }
+        .task(id: request) {
+            guard let assetName = request.assetName else { return }
+            do {
+                async let body = request.asset(assetName)
+                async let feeder: Data? = request.hasFeeder ? request.asset("ams-2-pro") : nil
+                let result = try await StudioPrinterAssets(request: request, body: body, feeder: feeder)
+                guard !Task.isCancelled else { return }
+                assets = result
+                failed = nil
+            } catch {
+                if !Task.isCancelled { failed = request }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct StudioModelSurface: View {
+    let model: StudioRenderModel
+    let interactive: Bool
+    let label: String
+    var previewPose: SIMD3<Float>? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            GeometryReader { proxy in
+                let width = min(proxy.size.width, proxy.size.height)
+                Ellipse()
+                    .fill(.black.opacity(0.19))
+                    .frame(width: width * 0.45, height: width * 0.066)
+                    .blur(radius: width * 0.035)
+                    .position(x: proxy.size.width * 0.52, y: proxy.size.height * 0.81)
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+
+            if let renderer = StudioMetalResources.shared {
+                StudioMetalSurface(model: model, interactive: interactive, reduceMotion: reduceMotion,
+                                   label: label, resources: renderer, previewPose: previewPose)
+                    .allowsHitTesting(interactive)
+            } else {
+                ContentUnavailableView("3D preview unavailable", systemImage: "cube")
+                    .font(.caption)
+            }
+        }
+        .clipped()
+    }
+}
+
+private enum StudioRenderModel: Equatable {
+    case stl(Data, String, [String])
+    case printer(StudioPrinterAssets, [String: String])
+    case catalogSpool(StudioCatalogReel, String, String)
+
+    var startingPose: SIMD2<Float> {
+        switch self {
+        case .catalogSpool: return [-0.58, -0.24]
+        case .stl: return [-0.47, 0.32]
+        case .printer: return [-0.44, 0.17]
+        }
+    }
+}
+
+@MainActor
+private struct StudioMetalSurface: NSViewRepresentable {
+    let model: StudioRenderModel
+    let interactive: Bool
+    let reduceMotion: Bool
+    let label: String
+    let resources: StudioMetalResources
+    let previewPose: SIMD3<Float>?
+
+    func makeNSView(context: Context) -> StudioMetalViewport {
+        StudioMetalViewport(resources: resources)
+    }
+
+    func updateNSView(_ view: StudioMetalViewport, context: Context) {
+        view.configure(model: model, interactive: interactive, reduceMotion: reduceMotion, label: label, previewPose: previewPose)
+    }
+}
+
+@MainActor
+private final class StudioMetalViewport: MTKView {
+    private let resources: StudioMetalResources
+    private var model: StudioRenderModel?
+    private var scene: [StudioDraw] = []
+    private var pose: SIMD2<Float> = .zero
+    private var zoom: Float = 1
+    private var previewPose: SIMD3<Float>?
+    private var interactive = false
+    private var reduceMotion = false
+    private var lastDragTime: TimeInterval?
+    private var velocity: SIMD2<Float> = .zero
+    private var dragTimestamp = 0.0
+    private var isCoasting = false
+
+    init(resources: StudioMetalResources) {
+        self.resources = resources
+        super.init(frame: .zero, device: resources.device)
+        colorPixelFormat = .bgra8Unorm_srgb
+        depthStencilPixelFormat = .depth32Float
+        sampleCount = resources.samples
+        clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        layer?.isOpaque = false
+        preferredFramesPerSecond = 120
+        enableSetNeedsDisplay = true
+        isPaused = true
+        autoResizeDrawable = true
+    }
+
+    required init(coder: NSCoder) { fatalError("StudioMetalViewport is created by SwiftUI") }
+
+    override var isOpaque: Bool { false }
+    override var acceptsFirstResponder: Bool { interactive }
+
+    func configure(model: StudioRenderModel, interactive: Bool, reduceMotion: Bool, label: String,
+                   previewPose: SIMD3<Float>?) {
+        self.interactive = interactive
+        self.reduceMotion = reduceMotion
+        setAccessibilityElement(interactive)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(label)
+        setAccessibilityHelp(interactive ? "Drag or use the arrow keys to rotate. Use plus or minus to zoom. Press Home to reset." : nil)
+        if reduceMotion || !interactive { stopCoasting() }
+        let poseChanged = self.previewPose != previewPose
+        let modelChanged = self.model != model
+        guard poseChanged || modelChanged else { return }
+        if self.model == nil || poseChanged {
+            self.previewPose = previewPose
+            pose = previewPose.map { [$0.x, $0.y] } ?? model.startingPose
+        }
+        self.model = model
+        if modelChanged { scene = resources.scene(for: model) }
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopCoasting() }
+        needsDisplay = true
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if interactive { addCursorRect(bounds, cursor: .openHand) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard interactive else { return }
+        stopCoasting()
+        window?.makeFirstResponder(self)
+        if event.clickCount == 2 { resetPose() }
+        dragTimestamp = 0
+        velocity = .zero
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard interactive else { return }
+        let delta = SIMD2(Float(event.deltaX) * 0.010, Float(event.deltaY) * 0.010)
+        rotate(delta)
+        if dragTimestamp > 0 {
+            let elapsed = Float(max(0.008, event.timestamp - dragTimestamp))
+            let sample = delta / elapsed
+            velocity = simd_clamp(velocity * 0.25 + sample * 0.75,
+                                  SIMD2(repeating: -3), SIMD2(repeating: 3))
+        }
+        dragTimestamp = event.timestamp
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard interactive else { return }
+        NSCursor.openHand.set()
+        if !reduceMotion, event.timestamp - dragTimestamp < 0.07, simd_length(velocity) > 0.2 {
+            isCoasting = true
+            lastDragTime = CACurrentMediaTime()
+            enableSetNeedsDisplay = false
+            isPaused = false
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if interactive, event.modifierFlags.contains(.option) {
+            setZoom(zoom * exp(Float(event.scrollingDeltaY) * 0.012))
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard interactive else { return }
+        setZoom(zoom * exp(Float(event.magnification)))
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard interactive else { return super.keyDown(with: event) }
+        stopCoasting()
+        switch event.keyCode {
+        case 123: rotate([-0.17, 0])
+        case 124: rotate([0.17, 0])
+        case 125: rotate([0, -0.17])
+        case 126: rotate([0, 0.17])
+        case 115: resetPose()
+        default:
+            switch event.charactersIgnoringModifiers {
+            case "+", "=": setZoom(zoom * 1.12)
+            case "-", "_": setZoom(zoom / 1.12)
+            default: super.keyDown(with: event)
+            }
+        }
+    }
+
+    private func resetPose() {
+        pose = previewPose.map { [$0.x, $0.y] } ?? model?.startingPose ?? .zero
+        zoom = 1
+        needsDisplay = true
+    }
+
+    private func rotate(_ delta: SIMD2<Float>) {
+        pose.x = (pose.x + delta.x).truncatingRemainder(dividingBy: 2 * .pi)
+        pose.y = min(1.45, max(-1.45, pose.y + delta.y))
+        if !isCoasting { needsDisplay = true }
+    }
+
+    private func setZoom(_ next: Float) {
+        zoom = min(2.35, max(0.65, next))
+        needsDisplay = true
+    }
+
+    private func stopCoasting() {
+        isCoasting = false
+        lastDragTime = nil
+        velocity = .zero
+        isPaused = true
+        enableSetNeedsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isCoasting, let lastDragTime {
+            let now = CACurrentMediaTime()
+            let elapsed = Float(min(max(0, now - lastDragTime), 0.040))
+            self.lastDragTime = now
+            rotate(velocity * elapsed)
+            velocity *= exp(-elapsed * 9)
+            if simd_length(velocity) < 0.035 || window?.occlusionState.contains(.visible) != true {
+                stopCoasting()
+            }
+        }
+        guard drawableSize.width >= 1, drawableSize.height >= 1,
+              let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
+              let command = resources.queue.makeCommandBuffer(),
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let aspect = Float(drawableSize.width / drawableSize.height)
+        let yaw = simd_quatf(angle: pose.x, axis: [0, 1, 0])
+        let pitch = simd_quatf(angle: pose.y, axis: [1, 0, 0])
+        let roll = simd_quatf(angle: -(previewPose?.z ?? 0), axis: [0, 0, 1])
+        let rotation = simd_float4x4(roll * pitch * yaw)
+        let distance: Float = 4.8
+        let tangent: Float = 0.29 / zoom
+        let near: Float = 0.1
+        let far: Float = 20
+        let depth = far / (far - near)
+        let projection = simd_float4x4(columns: (
+            [1 / (tangent * max(aspect, 1)), 0, 0, 0],
+            [0, 1 / (tangent * max(1 / aspect, 1)), 0, 0],
+            [0, 0, -depth, -1],
+            [0, 0, distance * depth - near * depth, distance]
+        ))
+        var transforms = StudioTransforms(projection: projection * rotation, rotation: rotation)
+        encoder.setRenderPipelineState(resources.pipeline)
+        encoder.setVertexBytes(&transforms, length: MemoryLayout<StudioTransforms>.stride, index: 1)
+        for draw in scene {
+            var material = draw.material
+            let transparent = material.properties.z < 1
+            encoder.setDepthStencilState(transparent ? resources.transparentDepth : resources.depth)
+            encoder.setCullMode(transparent && material.catalog.w == 0 ? .back : .none)
+            encoder.setFragmentTexture(draw.texture ?? resources.whiteMap, index: 0)
+            encoder.setVertexBuffer(draw.mesh.vertices, offset: 0, index: 0)
+            encoder.setFragmentBytes(&material, length: MemoryLayout<StudioMaterial>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: draw.mesh.count)
+        }
+        encoder.endEncoding()
+        command.present(drawable)
+        command.commit()
+    }
+}
+
+private struct StudioVertex {
+    let position: SIMD4<Float>
+    let normal: SIMD4<Float>
+
+    init(_ p: SIMD3<Float>, _ n: SIMD3<Float>) {
+        position = [p.x, p.y, p.z, 1]
+        normal = [n.x, n.y, n.z, 0]
+    }
+}
+
+private struct StudioTransforms {
+    let projection: simd_float4x4
+    let rotation: simd_float4x4
+}
+
+private struct StudioMaterial {
+    let color: SIMD4<Float>
+    // roughness, surface kind, opacity, filament winding pitch
+    let properties: SIMD4<Float>
+    // Physical filament geometry, face map mode, opaque printed label, catalog shell.
+    let catalog: SIMD4<Float>
+
+    init(_ colorHex: String, roughness: Float, kind: Float = 0, opacity: Float = 1,
+         pitch: Float = 0.0175, mounted: Bool = false, catalog: SIMD4<Float> = .zero) {
+        let stripped = colorHex.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let value = stripped.count == 6 ? UInt32(stripped, radix: 16) ?? 0x888B90 : 0x888B90
+        func linear(_ n: UInt32) -> Float {
+            let srgb = Float(n & 255) / 255
+            return srgb <= 0.04045 ? srgb / 12.92 : pow((srgb + 0.055) / 1.055, 2.4)
+        }
+        color = [linear(value >> 16), linear(value >> 8), linear(value), mounted ? 1 : 0]
+        properties = [roughness, kind, opacity, pitch]
+        self.catalog = catalog
+    }
+
+    init(linearRGB: SIMD3<Float>, roughness: Float, metallic: Float, opacity: Float) {
+        color = [linearRGB.x, linearRGB.y, linearRGB.z, metallic]
+        properties = [roughness, 0, opacity, 0]
+        catalog = .zero
+    }
+
+    init(mixing first: StudioMaterial, with second: StudioMaterial, share: Float, roughness: Float) {
+        color = first.color * (1 - share) + second.color * share
+        properties = [roughness, 0, 1, 0]
+        catalog = .zero
+    }
+}
+
+private struct StudioGPUBuffer {
+    let vertices: MTLBuffer
+    let count: Int
+}
+
+private struct StudioDraw {
+    let mesh: StudioGPUBuffer
+    let material: StudioMaterial
+    var texture: MTLTexture? = nil
+}
+
+private struct StudioPrinterDraw {
+    let node: String
+    let surface: String
+    let draw: StudioDraw
+}
+
+@MainActor
+private final class StudioMetalResources {
+    static let shared = StudioMetalResources()
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let depth: MTLDepthStencilState
+    let transparentDepth: MTLDepthStencilState
+    let pipeline: MTLRenderPipelineState
+    let samples: Int
+    let whiteMap: MTLTexture
+    private var catalogMeshes: [StudioCatalogReel: [(Int, StudioGPUBuffer)]] = [:]
+    private var faceMaps: [String: MTLTexture] = [:]
+    private var printerMeshes: [StudioPrinterAssets: [StudioPrinterDraw]] = [:]
+
+    init?() {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+        let samples = device.supportsTextureSampleCount(4) ? 4 : 1
+        let map = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: 1, height: 1, mipmapped: false)
+        guard let whiteMap = device.makeTexture(descriptor: map) else { return nil }
+        var pixel: UInt32 = 0xffffffff
+        whiteMap.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &pixel, bytesPerRow: 4)
+        let pipeline = MTLRenderPipelineDescriptor()
+        pipeline.rasterSampleCount = samples
+        pipeline.depthAttachmentPixelFormat = .depth32Float
+        let color = pipeline.colorAttachments[0]!
+        color.pixelFormat = .bgra8Unorm_srgb
+        color.isBlendingEnabled = true
+        color.sourceRGBBlendFactor = .sourceAlpha
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        color.sourceAlphaBlendFactor = .one
+        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        let depth = MTLDepthStencilDescriptor()
+        depth.depthCompareFunction = .less
+        depth.isDepthWriteEnabled = true
+        let transparent = MTLDepthStencilDescriptor()
+        transparent.depthCompareFunction = .lessEqual
+        guard let opaqueDepth = device.makeDepthStencilState(descriptor: depth),
+              let transparentDepth = device.makeDepthStencilState(descriptor: transparent) else { return nil }
+        do {
+            let library = try device.makeLibrary(source: Self.shader, options: nil)
+            pipeline.vertexFunction = library.makeFunction(name: "studio_vertex")
+            pipeline.fragmentFunction = library.makeFunction(name: "studio_fragment")
+            self.pipeline = try device.makeRenderPipelineState(descriptor: pipeline)
+        } catch {
+            NSLog("Lab Studio Metal pipeline unavailable: %@", String(describing: error))
+            return nil
+        }
+        self.device = device
+        self.queue = queue
+        self.depth = opaqueDepth
+        self.transparentDepth = transparentDepth
+        self.samples = samples
+        self.whiteMap = whiteMap
+    }
+
+    private func catalogScene(_ reel: StudioCatalogReel, color: String, finish: String) -> [StudioDraw] {
+        let groups: [(Int, StudioGPUBuffer)]
+        if let existing = catalogMeshes[reel] {
+            groups = existing
+        } else {
+            if catalogMeshes.count >= 24, let first = catalogMeshes.keys.first { catalogMeshes.removeValue(forKey: first) }
+            groups = StudioCatalogMeshSource.shared?.mesh(for: reel) { floats in
+                var slices = Array(repeating: [StudioVertex](), count: 8)
+                for index in stride(from: 0, to: floats.count, by: 21) {
+                    let tag = floats[index + 6]
+                    guard tag.isFinite, (0..<8).contains(tag) else { continue }
+                    let material = Int(tag)
+                    for vertex in 0..<3 {
+                        let start = index + vertex * 7
+                        slices[material].append(StudioVertex([floats[start], floats[start + 1], floats[start + 2]],
+                                                            [floats[start + 3], floats[start + 4], floats[start + 5]]))
+                    }
+                }
+                return slices.enumerated().compactMap { index, vertices in
+                    buffer(vertices).map { (index, $0) }
+                }
+            } ?? buffer(StudioGeometry.looseCoil(pitch: reel.pitch)).map { [(1, $0)] } ?? []
+            catalogMeshes[reel] = groups
+        }
+
+        let appearance = reel.profile.appearance
+        let mounted = appearance.face != "unverified" && ["spool", "unspecified"].contains(reel.profile.format)
+        let paper = appearance.face.hasSuffix("card")
+        let clear = appearance.transparent == true || appearance.face == "ele-clear"
+        let frosted = appearance.transparent == true && appearance.face == "perforated"
+        let shellOpacity: Float = clear ? (frosted ? 0.58 : 0.16) : 1
+        let tone = appearance.tone ?? "#414044"
+        let paint = faceMap(for: reel.profile.id)
+        let (roughness, kind) = Self.filamentFinish(finish)
+        let materials = groups.map { tag, mesh -> StudioDraw in
+            let material: StudioMaterial
+            switch tag {
+            case 1, 2:
+                material = StudioMaterial(color, roughness: roughness, kind: kind, pitch: reel.pitch,
+                                          mounted: mounted, catalog: [tag == 1 ? 1 : 0, 0, 0, 0])
+            case 4:
+                material = StudioMaterial(tone, roughness: paper ? 0.83 : 0.40, kind: paper ? 2 : 0)
+            case 5:
+                let mapMode: Float = paint == nil ? 0 : (appearance.ink != nil && appearance.fullLabel != true ? 2 : 1)
+                material = StudioMaterial(tone, roughness: paper ? 0.83 : 0.40, kind: paper ? 2 : 0,
+                                          opacity: shellOpacity, catalog: [0, mapMode, appearance.fullLabel == true ? 1 : 0, 1])
+            case 6:
+                material = StudioMaterial("#997857", roughness: 0.84, kind: 2)
+            case 7:
+                material = StudioMaterial(mixing: StudioMaterial(color, roughness: 0.46),
+                                          with: StudioMaterial(appearance.band ?? "#dedcd0", roughness: 0.22), share: 0.75, roughness: 0.22)
+            default:
+                material = StudioMaterial(tone, roughness: 0.40, opacity: shellOpacity, catalog: [0, 0, 0, 1])
+            }
+            return StudioDraw(mesh: mesh, material: material, texture: tag == 5 ? paint : nil)
+        }
+        return materials.filter { $0.material.properties.z >= 1 } + materials.filter { $0.material.properties.z < 1 }
+    }
+
+    private func faceMap(for id: String) -> MTLTexture? {
+        if let texture = faceMaps[id] { return texture }
+        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+            return nil
+        }
+        let sourceDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let bundled = Bundle.main.resourceURL?.appending(path: "StudioEngine/reel-faces/\(id).png")
+        let debug = sourceDirectory.appending(path: ".build/reel-faces/\(id).png")
+        let loader = MTKTextureLoader(device: device)
+        for url in [bundled, debug].compactMap({ $0 }) where FileManager.default.fileExists(atPath: url.path) {
+            if let result = try? loader.newTexture(URL: url, options: [.SRGB: true, .generateMipmaps: true,
+                                                                       .origin: MTKTextureLoader.Origin.topLeft]) {
+                if faceMaps.count >= 40, let first = faceMaps.keys.first { faceMaps.removeValue(forKey: first) }
+                faceMaps[id] = result
+                return result
+            }
+        }
+        return nil
+    }
+
+    private static func filamentFinish(_ value: String) -> (Float, Float) {
+        let finish = value.lowercased()
+        if finish.contains("silk") { return (0.24, 1.1) }
+        if finish.contains("translucent") || finish.contains("transparent") || finish.contains("clear") { return (0.23, 1.2) }
+        if finish.contains("sparkle") || finish.contains("glitter") || finish.contains("galaxy") { return (0.41, 1.3) }
+        if finish.contains("carbon") || finish.contains("-cf") || finish.contains("composite") { return (0.78, 1.4) }
+        if finish.contains("gloss") || finish.contains("metal") { return (0.30, 1) }
+        if finish.contains("matte") { return (0.71, 1) }
+        return (0.46, 1)
+    }
+
+    func scene(for model: StudioRenderModel) -> [StudioDraw] {
+        switch model {
+        case let .catalogSpool(reel, color, finish):
+            return catalogScene(reel, color: color, finish: finish)
+        case let .stl(data, color, parts):
+            return StudioGeometry.stl(data).sorted(by: { $0.key < $1.key }).compactMap { part, vertices in
+                guard let mesh = buffer(vertices) else { return nil }
+                // The preview protocol assigns 0 to the body and positive IDs to indexed parts.
+                let partColor: String = if parts.indices.contains(part - 1) { parts[part - 1] } else { color }
+                return StudioDraw(mesh: mesh, material: StudioMaterial(partColor, roughness: 0.56, kind: 3))
+            }
+        case let .printer(assets, loads):
+            if printerMeshes[assets] == nil {
+                if printerMeshes.count >= 6, let first = printerMeshes.keys.first { printerMeshes.removeValue(forKey: first) }
+                printerMeshes[assets] = StudioGLB.printer(assets).compactMap { part in
+                    guard let mesh = buffer(part.vertices) else { return nil }
+                    return StudioPrinterDraw(node: part.node, surface: part.surface,
+                                             draw: StudioDraw(mesh: mesh, material: part.material))
+                }
+            }
+            let visible = printerMeshes[assets]?.compactMap { piece -> StudioDraw? in
+                if piece.node == "Printer" || piece.node == "AMS 2 Pro" { return piece.draw }
+                guard let shade = loads[piece.node] else { return nil }
+                if piece.surface == "Filament" {
+                    return StudioDraw(mesh: piece.draw.mesh, material: StudioMaterial(shade, roughness: 0.44))
+                }
+                return piece.draw
+            } ?? []
+            return visible.filter { $0.material.properties.z >= 1 } + visible.filter { $0.material.properties.z < 1 }
+        }
+    }
+
+    private func buffer(_ vertices: [StudioVertex]) -> StudioGPUBuffer? {
+        guard !vertices.isEmpty else { return nil }
+        return vertices.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress,
+                  let buffer = device.makeBuffer(bytes: base, length: bytes.count, options: .storageModeShared) else { return nil }
+            return StudioGPUBuffer(vertices: buffer, count: vertices.count)
+        }
+    }
+}
+
+private enum StudioGeometry {
+    // Fallback geometry for a loose sample when the bundled generator cannot load.
+    static func looseCoil(pitch: Float) -> [StudioVertex] {
+        let tau = Float.pi * 2
+        func vertex(_ t: Float, _ axis: Float) -> StudioVertex {
+            let turn = t * tau * 6.4
+            let strandRadius = pitch * 0.5
+            let radius = 0.91 + 0.037 * sin(t * tau * 2.3) + strandRadius * cos(axis)
+            let u = cos(turn)
+            let v = sin(turn)
+            let z = 0.08 * (t * 2 - 1) + 0.025 * sin(turn + 0.3) + strandRadius * sin(axis)
+            return StudioVertex([radius * u, radius * v, z], [cos(axis) * u, cos(axis) * v, sin(axis)])
+        }
+        var vertices: [StudioVertex] = []
+        vertices.reserveCapacity(18_000)
+        for turn in 0 ..< 500 {
+            let t = Float(turn) / 500
+            let u = Float(turn + 1) / 500
+            for side in 0 ..< 6 {
+                let a = Float(side) * tau / 6
+                let b = Float(side + 1) * tau / 6
+                let p = vertex(t, a)
+                let q = vertex(u, a)
+                let r = vertex(u, b)
+                let s = vertex(t, b)
+                vertices += [p, q, r, p, r, s]
+            }
+        }
+        return vertices
+    }
+
+    static func stl(_ data: Data) -> [Int: [StudioVertex]] {
+        guard data.count >= 84 else { return [:] }
+        return data.withUnsafeBytes { bytes in
+            let count = Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: 80, as: UInt32.self)))
+            guard count > 0, count <= 650_000, count == (bytes.count - 84) / 50,
+                  (bytes.count - 84).isMultiple(of: 50) else { return [:] }
+            var low = SIMD3<Float>(repeating: .infinity)
+            var high = SIMD3<Float>(repeating: -.infinity)
+            func vector(_ offset: Int) -> SIMD3<Float> {
+                let x = Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                let y = Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self)))
+                let z = Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 8, as: UInt32.self)))
+                return [x, y, z]
+            }
+            func face(_ offset: Int) -> (SIMD3<Float>, SIMD3<Float>, SIMD3<Float>) {
+                (vector(offset + 12), vector(offset + 24), vector(offset + 36))
+            }
+            for index in 0 ..< count {
+                let (a, b, c) = face(84 + index * 50)
+                for p in [a, b, c] {
+                    guard p.x.isFinite, p.y.isFinite, p.z.isFinite,
+                          max(abs(p.x), abs(p.y), abs(p.z)) < 1.0e8 else { return [:] }
+                    low = simd_min(low, p)
+                    high = simd_max(high, p)
+                }
+            }
+            let extent = high - low
+            let longest = max(extent.x, extent.y, extent.z)
+            guard longest > 1.0e-6 else { return [:] }
+            let center = (high + low) / 2
+            let radius = max(longest / 2, simd_length(extent) * 0.43)
+            var groups: [Int: [StudioVertex]] = [:]
+            for index in 0 ..< count {
+                let offset = 84 + index * 50
+                let (a, b, c) = face(offset)
+                let cross = simd_cross(b - a, c - a)
+                let area = simd_length_squared(cross)
+                guard area > 1.0e-16, area.isFinite else { continue }
+                // Unrecognized attribute codes come from ordinary STL editors. Render those as body.
+                let tag = Int(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 48, as: UInt16.self)))
+                let part = tag <= 64 ? tag : 0
+                let supplied = vector(offset)
+                let suppliedLength = simd_length_squared(supplied)
+                let normal = suppliedLength > 1e-12 && suppliedLength.isFinite ? simd_normalize(supplied) : simd_normalize(cross)
+                groups[part, default: []].append(StudioVertex((a - center) / radius, normal))
+                groups[part, default: []].append(StudioVertex((b - center) / radius, normal))
+                groups[part, default: []].append(StudioVertex((c - center) / radius, normal))
+            }
+            return groups
+        }
+    }
+}
+
+private extension StudioMetalResources {
+    static let shader = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct Vertex { float4 position; float4 normal; };
+    struct Transforms { float4x4 projection; float4x4 rotation; };
+    struct Material { float4 color; float4 properties; float4 catalog; };
+    struct Raster {
+        float4 clip [[position]];
+        float3 position;
+        float3 normal;
+        float3 world;
+        float3 axisX;
+        float3 axisY;
+        float3 axisZ;
+    };
+
+    vertex Raster studio_vertex(uint index [[vertex_id]], device const Vertex *mesh [[buffer(0)]],
+                                constant Transforms &t [[buffer(1)]]) {
+        Vertex sample = mesh[index];
+        Raster out;
+        out.clip = t.projection * sample.position;
+        out.position = sample.position.xyz;
+        out.normal = sample.normal.xyz;
+        out.world = (t.rotation * sample.position).xyz;
+        out.axisX = t.rotation[0].xyz;
+        out.axisY = t.rotation[1].xyz;
+        out.axisZ = t.rotation[2].xyz;
+        return out;
+    }
+
+    float hash21(float2 point) {
+        float3 p = fract(float3(point.xyx) * 0.1031);
+        p += dot(p, p.yzx + 33.33);
+        return fract((p.x + p.y) * p.z);
+    }
+
+    float fiber_noise(float2 p) {
+        float2 cell = floor(p);
+        float2 f = fract(p);
+        float2 ease = f * f * (3.0 - 2.0 * f);
+        float low = mix(hash21(cell), hash21(cell + float2(1, 0)), ease.x);
+        float high = mix(hash21(cell + float2(0, 1)), hash21(cell + 1.0), ease.x);
+        return mix(low, high, ease.y);
+    }
+
+    float softbox(float3 reflected, float3 direction, float roughness, float stretch) {
+        float3 up = normalize(float3(0.12, 1.0, 0.03) - direction * dot(float3(0.12, 1.0, 0.03), direction));
+        float3 side = normalize(cross(up, direction));
+        float spread = 0.16 + roughness * roughness * 1.65;
+        float x = dot(reflected, side) / spread;
+        float y = dot(reflected, up) / (spread * stretch);
+        return exp(-(x * x + y * y) * 1.8) * smoothstep(0.0, 0.35, dot(reflected, direction));
+    }
+
+    fragment float4 studio_fragment(Raster in [[stage_in]], constant Material &m [[buffer(0)]],
+                                    texture2d<float> faceMap [[texture(0)]]) {
+        float3 n = normalize(in.normal);
+        float3 base = m.color.rgb;
+        float roughness = m.properties.x;
+        float radius = length(in.position.xy);
+        float theta = atan2(in.position.y, in.position.x);
+        float3 radial = float3(in.position.xy / max(radius, 0.001), 0);
+        if (m.catalog.y > 0.0 && (m.catalog.y < 1.5 || in.position.z >= 0.0)) {
+            constexpr sampler faceSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+            float2 uv = float2(in.position.x * 0.5 + 0.5, 0.5 - in.position.y * 0.5);
+            if (n.z < 0.0) uv.x = 1.0 - uv.x;
+            base = faceMap.sample(faceSampler, uv).rgb;
+        }
+
+        float strandRidge = 0.0;
+        float surface = m.properties.y;
+        if (surface >= 1.0 && surface < 1.5) {
+            // On a flange-facing side the turns appear as a spiral. On the barrel
+            // they run along the reel width, with a slight slow traverse variation.
+            float side = smoothstep(0.4, 0.78, abs(n.z));
+            float wave = sin(theta * 2.0 + in.position.z * 17.0) * 0.12;
+            float axis = mix(in.position.z, radius, side);
+            // Use the continuous axis for the filter width so the atan seam does not blur the strand.
+            float phase = 6.2831853 * (axis / m.properties.w + wave) - theta;
+            float footprint = abs(fwidth(axis)) / m.properties.w;
+            float detail = 1.0 - smoothstep(0.36, 1.03, footprint);
+            float weave = sin(phase);
+            float ridge = 0.5 + 0.5 * cos(phase);
+            strandRidge = ridge * detail;
+            if (m.catalog.x < 0.5) {
+                n = normalize(n + mix(float3(0, 0, 1), radial, side) * weave * detail * 0.46);
+                base *= 0.97 - detail * 0.23 * pow(ridge, 5.0);
+            }
+            roughness = clamp(roughness + 0.035 * detail * weave, 0.15, 0.95);
+            base *= mix(0.82, 1.0, smoothstep(0.43, 0.56, radius));
+            if (m.color.a > 0.5) {
+                float edge = smoothstep(0.77, 0.93, radius);
+                base *= 1.0 - 0.16 * side * edge;
+            }
+            if (surface > 1.35) {
+                float fiber = fiber_noise(float2(axis * 360.0, theta * 140.0));
+                base *= 0.9 + 0.21 * detail * fiber;
+            }
+        } else if (surface == 2.0) {
+            float2 p = in.position.xy;
+            float medium = fiber_noise(p * float2(27.0, 58.0));
+            float fibers = fiber_noise(p * float2(83.0, 282.0));
+            float availableDetail = 1.0 - smoothstep(0.35, 1.2, abs(fwidth(p.y)) * 140.0);
+            base *= 0.94 + 0.13 * medium + 0.24 * availableDetail * (fibers - 0.5);
+            base *= mix(0.78, 1.02, abs(n.z));
+        } else if (surface == 3.0) {
+            float axis = in.position.y + in.position.z;
+            float stepping = sin(axis * 480.0);
+            float visible = 1.0 - smoothstep(0.7, 3.2, abs(fwidth(axis)) * 480.0);
+            base *= 1.0 + visible * stepping * 0.035 * (1.0 - max(abs(n.y), abs(n.z)));
+        }
+
+        n = normalize(in.axisX * n.x + in.axisY * n.y + in.axisZ * n.z);
+        float3 view = normalize(float3(0, 0, 4.8) - in.world);
+        float3 key = normalize(float3(-0.42, 0.68, 0.61));
+        float3 fill = normalize(float3(0.76, 0.22, 0.51));
+        float3 rim = normalize(float3(0.43, 0.63, -0.65));
+        float diffuse = 0.30 + 0.16 * (0.5 + 0.5 * n.y)
+            + 0.57 * max(0.0, dot(key, n)) + 0.24 * max(0.0, dot(fill, n)) + 0.22 * max(0.0, dot(rim, n));
+        diffuse *= 1.0 + 0.13 * clamp(dot(in.world, float3(-0.52, 0.69, 0.46)), -1.0, 1.0);
+        float3 reflected = reflect(-view, n);
+        float grazing = pow(1.0 - saturate(dot(n, view)), 5.0);
+        float reflection = softbox(reflected, key, roughness, 2.2) * 0.82
+                         + softbox(reflected, fill, roughness, 3.1) * 0.45
+                         + softbox(reflected, rim, roughness, 1.2) * 0.30;
+        float metallic = m.properties.y == 0.0 ? m.color.a : 0.0;
+        float3 specularColor = mix(float3(1.0), base, metallic * 0.8);
+        float3 lit = base * diffuse * (1.0 - metallic * 0.27)
+            + specularColor * reflection * (1.0 - roughness * 0.64) * (0.12 + 0.29 * metallic + 0.40 * grazing);
+        if (surface > 1.05 && surface < 1.15) {
+            lit += mix(sqrt(base), float3(1.0), 0.3) * reflection * (0.09 + 0.12 * strandRidge);
+        } else if (surface > 1.15 && surface < 1.25) {
+            float scattering = smoothstep(0.22, 0.83, 1.0 - dot(n, view));
+            lit += sqrt(base) * scattering * (0.08 + 0.07 * strandRidge);
+        } else if (surface > 1.25 && surface < 1.35) {
+            float flake = smoothstep(0.955, 0.997, hash21(floor(float2(radius * 214.0 + in.position.z * 170.0, theta * 116.0))));
+            float visible = 1.0 - smoothstep(0.24, 0.85, fwidth(radius + in.position.z) * 120.0);
+            lit += flake * visible * (0.12 + 0.62 * reflection);
+        }
+        float opacity = m.properties.z < 1.0 ? mix(m.properties.z, 0.88, grazing) : 1.0;
+        if (m.catalog.z > 0.5 && radius > 0.368 && radius < 0.875) opacity = 1.0;
+        return float4(lit, opacity);
+    }
+    """
+}
+
+private struct StudioPrinterRequest: Hashable {
+    let origin: URL
+    let model: String
+    let hasFeeder: Bool
+
+    var assetName: String? {
+        let name = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let key = name.hasPrefix("bambu lab ") ? String(name.dropFirst("bambu lab ".count)) : name
+        return ["p1s", "p2s"].contains(key) ? key : nil
+    }
+
+    func asset(_ name: String) async throws -> Data {
+        if let resources = Bundle.main.resourceURL {
+            let candidates = [resources.appending(path: "StudioEngine/labstudio/static/\(name).glb"),
+                              resources.appending(path: "\(name).glb")]
+            for url in candidates {
+                if let data = try? Data(contentsOf: url) { return data }
+            }
+        }
+        guard var address = URLComponents(url: origin, resolvingAgainstBaseURL: true) else {
+            throw URLError(.badURL)
+        }
+        address.path = "/\(name).glb"
+        address.query = nil
+        address.fragment = nil
+        guard let url = address.url else { throw URLError(.badURL) }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
+              data.count <= 8_000_000 else { throw URLError(.badServerResponse) }
+        return data
+    }
+}
+
+private struct StudioPrinterAssets: Hashable {
+    let request: StudioPrinterRequest
+    let body: Data
+    let feeder: Data?
+}
+
+private struct StudioGLB {
+    struct Part {
+        let node: String
+        let surface: String
+        let material: StudioMaterial
+        var vertices: [StudioVertex]
+    }
+
+    struct Document: Decodable {
+        struct Node: Decodable { let name: String; let mesh: Int }
+        struct Mesh: Decodable {
+            struct Primitive: Decodable {
+                let attributes: [String: Int]
+                let indices: Int
+                let material: Int
+                let mode: Int?
+            }
+            let primitives: [Primitive]
+        }
+        struct Accessor: Decodable {
+            let bufferView: Int
+            let byteOffset: Int?
+            let count: Int
+            let type: String
+            let componentType: Int
+        }
+        struct BufferView: Decodable {
+            let buffer: Int
+            let byteOffset: Int?
+            let byteLength: Int
+            let byteStride: Int?
+        }
+        struct Material: Decodable {
+            struct PBR: Decodable {
+                let baseColorFactor: [Float]?
+                let roughnessFactor: Float?
+                let metallicFactor: Float?
+            }
+            let name: String
+            let alphaMode: String?
+            let pbrMetallicRoughness: PBR
+        }
+        let nodes: [Node]
+        let meshes: [Mesh]
+        let accessors: [Accessor]
+        let bufferViews: [BufferView]
+        let materials: [Material]
+    }
+
+    struct Layout {
+        let offset: Int
+        let stride: Int
+        let count: Int
+        let componentType: Int
+    }
+
+    let document: Document
+    let binary: Data
+
+    init?(_ data: Data) {
+        guard data.count >= 28, data.count <= 8_000_000 else { return nil }
+        guard let ranges = data.withUnsafeBytes({ bytes -> (Range<Int>, Range<Int>)? in
+            func word(_ offset: Int) -> UInt32 {
+                UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+            }
+            guard word(0) == 0x46546C67, word(4) == 2, word(8) == data.count, word(16) == 0x4E4F534A else { return nil }
+            let jsonEnd = 20 + Int(word(12))
+            guard jsonEnd <= data.count - 8, word(jsonEnd + 4) == 0x004E4942 else { return nil }
+            let binaryEnd = jsonEnd + 8 + Int(word(jsonEnd))
+            guard binaryEnd == data.count else { return nil }
+            return (20 ..< jsonEnd, (jsonEnd + 8) ..< binaryEnd)
+        }), let document = try? JSONDecoder().decode(Document.self, from: data.subdata(in: ranges.0)) else { return nil }
+        self.document = document
+        binary = data.subdata(in: ranges.1)
+    }
+
+    static func printer(_ assets: StudioPrinterAssets) -> [Part] {
+        guard let body = StudioGLB(assets.body) else { return [] }
+        let lift: Float = assets.request.assetName == "p2s" ? 0.484 : 0.464
+        var parts = body.parts(lift: 0)
+        if let feeder = assets.feeder.flatMap(StudioGLB.init) { parts += feeder.parts(lift: lift) }
+        var low = SIMD3<Float>(repeating: .infinity)
+        var high = SIMD3<Float>(repeating: -.infinity)
+        for part in parts {
+            for vertex in part.vertices {
+                let v = vertex.position
+                low = simd_min(low, [v.x, v.y, v.z])
+                high = simd_max(high, [v.x, v.y, v.z])
+            }
+        }
+        let extent = high - low
+        let size = max(extent.x, extent.y, extent.z)
+        guard size.isFinite, size > 0 else { return [] }
+        let center = (high + low) / 2
+        let radius = max(size * 0.56, simd_length(extent) * 0.44)
+        for index in parts.indices {
+            parts[index].vertices = parts[index].vertices.map { vertex in
+                let p = vertex.position
+                let n = vertex.normal
+                return StudioVertex((SIMD3(p.x, p.y, p.z) - center) / radius, [n.x, n.y, n.z])
+            }
+        }
+        return parts
+    }
+
+    private func layout(_ index: Int, type: String, components: Int) -> Layout? {
+        guard document.accessors.indices.contains(index) else { return nil }
+        let accessor = document.accessors[index]
+        guard document.bufferViews.indices.contains(accessor.bufferView), accessor.type == type,
+              accessor.count > 0, accessor.count <= 500_000 else { return nil }
+        let view = document.bufferViews[accessor.bufferView]
+        let componentSize: Int
+        switch accessor.componentType {
+        case 5123: componentSize = 2
+        case 5125, 5126: componentSize = 4
+        default: return nil
+        }
+        let width = componentSize * components
+        let start = view.byteOffset ?? 0
+        let local = accessor.byteOffset ?? 0
+        let stride = view.byteStride ?? width
+        guard view.buffer == 0, start >= 0, start <= binary.count,
+              view.byteLength > 0, view.byteLength <= binary.count - start,
+              local >= 0, stride >= width, stride <= 256, local <= view.byteLength,
+              width + (accessor.count - 1) * stride <= view.byteLength - local else { return nil }
+        return Layout(offset: start + local, stride: stride, count: accessor.count, componentType: accessor.componentType)
+    }
+
+    private func parts(lift: Float) -> [Part] {
+        binary.withUnsafeBytes { bytes in
+            func vector(_ data: Layout, _ index: Int) -> SIMD3<Float> {
+                let offset = data.offset + data.stride * index
+                func value(_ axis: Int) -> Float {
+                    Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + axis * 4, as: UInt32.self)))
+                }
+                return [value(0), value(1), value(2)]
+            }
+            return document.nodes.flatMap { node -> [Part] in
+                guard document.meshes.indices.contains(node.mesh) else { return [] }
+                return document.meshes[node.mesh].primitives.compactMap { primitive -> Part? in
+                    guard (primitive.mode ?? 4) == 4, let p = primitive.attributes["POSITION"],
+                          let n = primitive.attributes["NORMAL"], let positions = layout(p, type: "VEC3", components: 3),
+                          let normals = layout(n, type: "VEC3", components: 3),
+                          let indices = layout(primitive.indices, type: "SCALAR", components: 1),
+                          positions.componentType == 5126, normals.componentType == 5126,
+                          indices.componentType != 5126, indices.count.isMultiple(of: 3), positions.count == normals.count,
+                          document.materials.indices.contains(primitive.material) else { return nil }
+                    var vertices: [StudioVertex] = []
+                    vertices.reserveCapacity(indices.count)
+                    for i in 0 ..< indices.count {
+                        let offset = indices.offset + indices.stride * i
+                        let index = indices.componentType == 5123
+                            ? Int(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt16.self)))
+                            : Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                        guard index < positions.count else { return nil }
+                        let position = vector(positions, index) + [0, lift, 0]
+                        let normal = vector(normals, index)
+                        guard position.x.isFinite, position.y.isFinite, position.z.isFinite,
+                              normal.x.isFinite, normal.y.isFinite, normal.z.isFinite else { return nil }
+                        vertices.append(StudioVertex(position, normal))
+                    }
+                    let m = document.materials[primitive.material]
+                    let params = m.pbrMetallicRoughness
+                    let factor = params.baseColorFactor ?? [1, 1, 1, 1]
+                    guard factor.count == 4 else { return nil }
+                    let material = StudioMaterial(linearRGB: [factor[0], factor[1], factor[2]],
+                                                  roughness: params.roughnessFactor ?? 0.5,
+                                                  metallic: params.metallicFactor ?? 0,
+                                                  opacity: m.alphaMode == "BLEND" ? factor[3] : 1)
+                    return Part(node: node.name, surface: m.name, material: material, vertices: vertices)
+                }
+            }
+        }
+    }
+}

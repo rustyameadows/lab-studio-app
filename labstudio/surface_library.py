@@ -141,8 +141,8 @@ def profile(row):
     return dict(json.loads(row["body"]), id=row["profile_id"], revision=row["revision"])
 
 
-def profiles(store):
-    with closing(store.connect()) as db:
+def profiles(store, *, connection=None):
+    with store.transaction(connection) as db:
         return [
             profile(r)
             for r in db.execute("""SELECT r.* FROM surface_revisions r
@@ -162,10 +162,9 @@ def read(store, item, revision=None):
         )
 
 
-def save(store, data, item=None):
+def save(store, data, item=None, *, connection=None):
     body = validated(data)
-    with closing(store.connect()) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with store.transaction(connection, begin="BEGIN IMMEDIATE") as db:
         if item is None:
             item = db.execute(
                 "SELECT COALESCE(MAX(profile_id),0)+1 FROM surface_revisions"

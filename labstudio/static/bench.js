@@ -1,6 +1,6 @@
 import { download } from "./download.js";
 import { profileChoice, profileRequest } from "./print-profiles.js";
-import { canvasFor, configureSwatchPreviews, mountGallery } from "./gallery.js";
+import { canvasFor, configureSwatchPreviews, mountGallery, paintedPose } from "./gallery.js";
 import { materialFor } from "./catalog-data.js";
 import { api, esc, header, idLabel, notice, q } from "./ui.js";
 
@@ -36,8 +36,10 @@ export function showBench(state, addFilament, refresh) {
   }
 
   let back = false, selectedProfile = "";
-  function showPreview(row) {
+  function showPreview(row, keepPose = false) {
     const house = state.house, shape = swatchShapes(state)[house.style];
+    const previous = q("canvas", preview);
+    const pose = keepPose && previous?.dataset.id === String(row?.id || 0) ? paintedPose(previous) : null;
     const format = house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
     const label = row ? idLabel(row.id) : "SAMPLE";
     const catalog = row && materialFor(row.material_id);
@@ -59,12 +61,12 @@ export function showBench(state, addFilament, refresh) {
       };
       profile.onchange();
     }
-    function showFace() {
-      mountGallery(q(".bench-model", preview), "swatches", row ? [row] : [], {pose:[(back ? Math.PI : 0)-.25,-.28,0]});
+    function showFace(restoredPose) {
+      mountGallery(q(".bench-model", preview), "swatches", row ? [row] : [], {pose: restoredPose || [(back ? Math.PI : 0)-.25,-.28,0]});
       q(".flip-swatch",preview).textContent = back ? "View front" : "View back";
     }
     q(".flip-swatch",preview).onclick = () => { back = !back; showFace(); };
-    showFace();
+    showFace(pose);
     bindSlicer(q("#slicer"), row);
     q("#one").onclick = event => download(event.currentTarget, "swatch", { house_version: house.version, filament_id: row?.id || 0, ...profileRequest(preview,state.preferences) },
       label + "-" + house.style + "." + format);
@@ -94,7 +96,7 @@ export function showBench(state, addFilament, refresh) {
     };
   }
 
-  function renderQueue() {
+  function renderQueue(keepPose = false) {
     const pending = state.filaments.filter(s => !s.swatched);
     const printed = state.filaments.filter(s => s.swatched);
     const row = state.filaments.find(s => s.id === state.selected) || pending[0] || printed[0];
@@ -116,7 +118,7 @@ export function showBench(state, addFilament, refresh) {
       button.dataset.empty = String(empty);
       button.disabled = empty || Boolean(button.dataset.downloading);
     }
-    showPreview(row);
+    showPreview(row, keepPose);
   }
   queue.onclick = event => {
     const button = event.target.closest(".queue-row");
@@ -149,4 +151,5 @@ export function showBench(state, addFilament, refresh) {
     state.slicer = name;
     if (preview.isConnected) bindSlicer(q("#slicer", preview), state.filaments.find(s => s.id === state.selected));
   }).catch(() => {});
+  return () => renderQueue(true);
 }
