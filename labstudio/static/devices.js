@@ -1,3 +1,4 @@
+import { reviewAms } from "./ams-match.js";
 import { api, esc, modal, notice, q } from "./ui.js";
 import { materialFor, profileFor } from "./catalog-data.js";
 import { bindPrinterStatus, bindPrinterSummaries, observedLoads } from "./printer-live.js";
@@ -54,7 +55,7 @@ export function deviceList(main, rows, filaments) {
   bindPrinterSummaries(group, (card, status) => {
     const portrait = q("device-portrait", card);
     if (!portrait) return;
-    const colors = observedLoads(recordedColors.get(card.dataset.id), status);
+    const colors = observedLoads(status.recorded_loads ? resolvedLoads(status.recorded_loads, filaments, profileFor) : recordedColors.get(card.dataset.id), status);
     if (JSON.stringify(colors) !== JSON.stringify(portrait.loads)) {
       portrait.loads = colors;
       portrait.schedule();
@@ -94,7 +95,7 @@ function printerOverview(row, model, filaments) {
   if (bayCount)
     loaded.push(bayCount + (bayCount === 1 ? " AMS bay" : " AMS bays"));
   if (rear) loaded.push(bayCount ? "rear spool" : rear.name + " · Rear spool");
-  activity.push(["Filament", loaded.join(" + ") || "None loaded"]);
+  activity.push(["Recorded filament", loaded.join(" + ") || "None loaded"]);
   const specs = model
     ? "<section><h3>Specifications</h3>" +
       facts([
@@ -215,7 +216,13 @@ export function inspectPrinter(row, filaments, edit, updated) {
     editButton.hidden = false;
     panel.innerHTML = '<section class="printer-live"></section>' + printerOverview(row, model, filaments);
     const colors = resolvedLoads(row.loads || {}, filaments, profileFor);
-    bindPrinterStatus(q(".printer-live", panel), row, status => preview(observedLoads(colors, status)));
+    bindPrinterStatus(q(".printer-live", panel), row, status => preview(observedLoads(status.recorded_loads ? resolvedLoads(status.recorded_loads, filaments, profileFor) : colors, status)), status => {
+      editButton.hidden = true;
+      reviewAms(panel, row, filaments, status, device => {
+        row = device;
+        updated(row, resolvedLoads(row.loads, filaments, profileFor));
+      }, () => overview(true));
+    });
     const setButton = q("#set-filaments", panel);
     setButton.onclick = setFilaments;
     if (restoreFocus) setButton.focus({ preventScroll: true });

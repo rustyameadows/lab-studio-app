@@ -143,7 +143,7 @@ def validate(kind, data):
         "filaments": ("name", "material"),
         "devices": ("name", "model"),
         "palettes": ("name", "focus"),
-        "preferences": ("name", "notes", "category"),
+        "preferences": ("name", "category") if data.get("print_profile") else ("name", "notes", "category"),
     }[kind]
     for field in required:
         if not row[field]:
@@ -156,6 +156,9 @@ def validate(kind, data):
         raise ValueError("Choose a palette type.")
     if kind == "preferences" and row["category"] not in CATEGORIES:
         raise ValueError("Choose a preference category.")
+    if kind == "preferences" and "print_profile" in data:
+        from .print_profiles import validate_profile
+        row["print_profile"] = validate_profile(data["print_profile"])
     if kind == "devices":
         row["brand"] = "Bambu Lab"
     if kind == "filaments":
@@ -230,6 +233,10 @@ class Store:
                 device_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
                 slot TEXT NOT NULL,
                 filament_id INTEGER NOT NULL REFERENCES records(id) ON DELETE RESTRICT,
+                PRIMARY KEY(device_id, slot))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS ams_confirmations (
+                device_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE, slot TEXT NOT NULL,
+                filament_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE, observation TEXT NOT NULL,
                 PRIMARY KEY(device_id, slot))""")
             db.execute("""CREATE TABLE IF NOT EXISTS filament_prints (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -524,6 +531,11 @@ class Store:
                     for field in ("profile_id", "diameter_mm", "material_id"):
                         if field not in data and field in previous:
                             row[field] = previous[field]
+            if kind == "preferences" and item is not None and "print_profile" not in data:
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("SELECT body FROM records WHERE kind='preferences' AND id=?", (item,)).fetchone()
+                if old and json.loads(old[0]).get("print_profile"):
+                    row["print_profile"] = json.loads(old[0])["print_profile"]
             if kind == "filaments":
                 resolve_legacy_carrier(row)
             if kind == "devices":
@@ -568,6 +580,9 @@ class Store:
                     db.execute("DELETE FROM device_loads WHERE device_id=? AND slot!='rear'", (item,))
                 if "loads" in data:
                     self.replace_loads(db, item, data["loads"], accessory)
+                db.execute("""DELETE FROM ams_confirmations WHERE device_id=? AND NOT EXISTS (
+                    SELECT 1 FROM device_loads d WHERE d.device_id=ams_confirmations.device_id
+                    AND d.slot=ams_confirmations.slot AND d.filament_id=ams_confirmations.filament_id)""", (item,))
                 row["loads"] = dict(db.execute("SELECT slot, filament_id FROM device_loads WHERE device_id=?", (item,)))
             if kind == "palettes":
                 self.replace_members(db, item, data.get("members"))
@@ -577,6 +592,27 @@ class Store:
         return dict(
             row, id=item, version=version, updated=updated, has_photo=bool(has_photo)
         )
+
+    def ams_confirmations(self, device):
+        with closing(self.connect()) as db:
+            return {slot: (item, stamp) for slot, item, stamp in db.execute(
+                "SELECT slot,filament_id,observation FROM ams_confirmations WHERE device_id=?", (device,))}
+
+    def confirm_ams(self, device, slot, spool, stamp, version):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""UPDATE records SET version=version+1, updated=?
+                WHERE id=? AND kind='devices' AND version=?""",
+                (datetime.now(timezone.utc).isoformat(timespec="seconds"), device, version))
+            self.check_change(db, cursor, "devices", device)
+            db.execute("DELETE FROM device_loads WHERE device_id=? AND slot=?", (device,slot))
+            db.execute("DELETE FROM ams_confirmations WHERE device_id=? AND slot=?", (device,slot))
+            if spool is not None:
+                if type(spool) is not int or not 0 < spool < 2**63 or not db.execute(
+                    "SELECT 1 FROM records WHERE kind='filaments' AND id=?", (spool,)).fetchone():
+                    raise ValueError("Choose a filament from this library.")
+                db.execute("INSERT INTO device_loads VALUES(?,?,?)", (device, slot, spool))
+                db.execute("INSERT INTO ams_confirmations VALUES(?,?,?,?)", (device, slot, spool, stamp))
 
     @staticmethod
     def replace_loads(db, item, loads, accessory):

@@ -440,6 +440,9 @@ def swatch_file(design, name, row, accent):
 
 def export(action, data, store, *, preview=False):
     from .swatch_design import make_design
+    if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview:
+        from .print_profiles import project_file
+        return project_file(action, data, store)
     if action == "palette":
         from .palette_print import palette_file
         return palette_file(data, store)

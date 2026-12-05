@@ -24,7 +24,7 @@ def open_swatch(store, data):
     executable, name = installed_slicer()
     if not executable:
         raise ValueError("Download the file and open it in your slicer.")
-    if data.get("kind") in ("palette", "stand"):
+    if data.get("kind") in ("palette", "stand", "model"):
         mesh, _, filename = export(data["kind"], data, store)
     elif "shapes" in data:
         mesh, _, filename = export("comparison", data, store)
@@ -55,6 +55,7 @@ def single_swatch(store, data):
     if house["version"] != data.get("version"):
         raise ValueError("The swatch style changed. Refresh the bench before opening the slicer.")
     mesh, _, filename = export("swatch", {**house, "filament_id": item,
+        **{key: data[key] for key in ("print_profile_id", "print_profile_version") if key in data},
         "mark_face":data.get("mark_face",house["mark_face"]), "mark_relief":data.get("mark_relief",house["mark_relief"]),
         "text_filament": data.get("text_filament", house["text_filament"])}, store)
     return mesh, filename

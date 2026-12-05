@@ -132,6 +132,48 @@ class AgentTest(unittest.TestCase):
                 self.assertFalse(result.isError)
                 self.assertIn(expected, str(result.content))
 
+    def test_agent_prepares_palettes_profiles_and_matches_a_bay(self):
+        asyncio.run(self.prepare_projects())
+
+    async def prepare_projects(self):
+        from labstudio.demo import seed
+        import zipfile
+        async with self.studio() as (host, client):
+            seed(host.store)
+
+            async def call(name, **args):
+                result = await client.call_tool(name, args)
+                self.assertFalse(result.isError, str(result.content))
+                return result.structuredContent
+
+            palette = host.store.list("palettes")[0]
+            file = await call("prepare_palette_swatch", palette_id=palette["id"], version=palette["version"], layout="pieces")
+            path = Path(file["path"])
+            self.addCleanup(path.unlink, missing_ok=True)
+            with zipfile.ZipFile(path) as z:
+                from xml.etree import ElementTree as ET
+                self.assertEqual(len(ET.fromstring(z.read("3D/3dmodel.model")).findall(".//{*}build/{*}item")),3)
+            printer = host.store.list("devices")[-1]
+            report = await call("get_printer_status", printer_id=printer["id"])
+            seen = report["ams_matches"]["ams1"]
+            await call("match_ams_slot", printer_id=printer["id"], version=report["device_version"],
+                       slot="ams1", observation=seen["observation"], filament_id=seen["recorded_id"])
+            ctx = await call("get_print_context", query="Ice Blue", printer_id=printer["id"])
+            self.assertEqual(ctx["filaments"][0]["loaded_on"][0]["source"],"confirmed")
+            presets = await call("list_process_presets")
+            self.assertIn("P2S",presets["machines"])
+            pref = await call("create_studio_record",record={"kind":"preferences","name":"Studio matte","printer":"P2S",
+                             "print_profile":{"machine":"P2S","preset":"0.20mm Standard @BBL P2S","layer_height":0.16}})
+            self.assertEqual(pref["print_profile"]["supports"],"preset")
+            if shutil.which("bambu-studio") and pref["print_profile"]["preset"] in presets["machines"]["P2S"]:
+                project = await call("prepare_model_project", stl_path=str(Path(__file__).resolve().parents[1]/"examples/switchback/Switchback.stl"),
+                                     filament_id=seen["recorded_id"], print_profile_id=pref["id"])
+                path = Path(project["path"])
+                self.addCleanup(path.unlink, missing_ok=True)
+                with zipfile.ZipFile(path) as z:
+                    config=json.loads(z.read("Metadata/project_settings.config"))
+                    self.assertEqual(config["layer_height"], "0.16")
+
     def test_agent_plans_and_manages_a_print(self):
         asyncio.run(self.plan_and_manage())
 
@@ -221,11 +263,10 @@ class AgentTest(unittest.TestCase):
                 token=live["token"],
             )
             self.assertEqual(context["studio_mode"], "demo")
-            self.assertEqual(context["filaments"][0]["id"], other_pink["id"])
-            self.assertEqual(context["filaments"][1]["loaded_on"], [])
-            self.assertEqual(
-                context["printers"][0]["slots"]["ams1"]["id"], other_pink["id"]
-            )
+            # The manual pink assignment conflicts with the blue telemetry.
+            self.assertTrue(all(not f["loaded_on"] for f in context["filaments"]))
+            self.assertIsNone(context["printers"][0]["slots"]["ams1"])
+            self.assertEqual(live["ams_matches"]["ams1"]["recorded_id"], other_pink["id"])
             self.assertIsNone(context["printers"][0]["slots"]["ams2"])
             self.assertIn(rule["id"], [p["id"] for p in context["preferences"]])
             self.assertEqual(
@@ -265,7 +306,8 @@ class AgentTest(unittest.TestCase):
             ctx = await call(
                 "get_print_context", query="Sakura", printer_id=printer["id"]
             )
-            self.assertEqual(ctx["filaments"][0]["loaded_on"][0]["slot"], "ams2")
+            self.assertEqual(ctx["filaments"][0]["loaded_on"], [])
+            self.assertEqual(ctx["printers"][0]["live_status"]["ams_matches"]["ams2"]["state"], "empty")
             updated = await call(
                 "update_studio_record",
                 record_id=pink["id"],

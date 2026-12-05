@@ -1,4 +1,5 @@
-import { download } from "./bench.js";
+import { profileChoice, profileRequest } from "./print-profiles.js";
+import { download } from "./download.js";
 import {
   api,
   esc,
@@ -53,14 +54,22 @@ function inspectPalette(state, row, reload) {
     <ul class="palette-recipe">${row.members.map(m => `<li><div><b>${esc(m.name)}</b><small>${esc([m.material, m.role].filter(Boolean).join(" · "))}</small></div>
       <span>${m.parts}/${total}</span><small data-load="${m.spool_id}"></small></li>`).join("")}</ul>
     ${row.notes ? `<p>${esc(row.notes)}</p>` : ""}
-    <label class="field"><span>Swatch layout</span><select id="palette-layout"><option value="chip">Joined chip</option>
+    <label class="field"><span>Swatch layout</span><select aria-label="Swatch layout" id="palette-layout"><option value="chip">Joined chip</option>
     <option value="pieces" ${row.focus === "Material" ? "selected" : ""}>Separate pieces on one plate</option></select></label>
-    <div class="profile-choice"></div><p class="error" role="alert"></p></div>
+    <div class="palette-profile">${profileChoice(state.preferences)}</div><p class="error" role="alert"></p></div>
     <div class="dialog-foot"><button class="secondary" id="edit-palette">Edit palette</button><div class="bench-actions">
     <button class="secondary" id="palette-slicer" hidden>Open in slicer</button>
     <button class="primary" id="make-palette">Make palette swatch</button></div></div>`);
   const root = q(".palette-preview"), error = q(".error", root);
-  const request = () => ({palette_id:row.id, version:row.version, layout:q("#palette-layout",root).value});
+  const profileBox = q(".palette-profile", root);
+  const outputButton = q("#make-palette");
+  outputButton.disabled = true;
+  api("process-presets").then(r => r.json()).then(choices => {
+    const available = ["P2S","P1S"].filter(m => choices.machines[m]?.length);
+    const preferred = available.find(m => state.devices.some(d => d.model === m)) || available[0] || "";
+    profileBox.innerHTML = profileChoice(state.preferences, preferred, available);
+  }).catch(() => {}).finally(() => {outputButton.disabled = false;});
+  const request = () => ({palette_id:row.id, version:row.version, layout:q("#palette-layout",root).value, ...profileRequest(root,state.preferences)});
   q("#edit-palette").onclick = () => editPalette(state, row, reload);
   q("#make-palette").onclick = e => download(e.currentTarget, "palette", request(), "palette.3mf", error);
   const open = q("#palette-slicer");
@@ -73,9 +82,11 @@ function inspectPalette(state, row, reload) {
   api("printer-status").then(r => r.json()).then(live => {
     const loads = new Map();
     for (const d of state.devices) {
-      for (const [slot, id] of Object.entries(d.loads || {})) {
-        const match = live[d.id]?.ams_matches?.[slot];
-        if (match && match.effective_id !== id) continue;
+      const observed = live[d.id]?.ams_matches || {};
+      for (const slot of new Set([...Object.keys(d.loads || {}), ...Object.keys(observed)])) {
+        const match = observed[slot];
+        const id = match ? match.effective_id : d.loads[slot];
+        if (!id) continue;
         const name = slot === "rear" ? "rear" : "AMS " + slot.slice(3);
         const source = match?.state === "confirmed" ? "matched" : "recorded";
         loads.set(id, [...(loads.get(id) || []), `${d.name} · ${name} (${source})`]);

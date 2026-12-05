@@ -21,7 +21,7 @@ mcp = FastMCP(
     instructions=(
         "For a print request, call get_print_context with the requested color or material. "
         "Use owned filament and recorded loads and preferences. Catalog settings are manufacturer guidance. "
-        "Printer slots in the library are manually assigned. For hardware observations use live_status or get_printer_status. A load changes the studio record only. "
+        "Use effective slots in get_print_context for loaded material. Unresolved AMS observations need confirmation. Rear slots are manually assigned. A load changes the studio record only. "
         "For custom swatches, use a closed STL in mm with a flat outer face for lettering. "
         "An optional matching .swatch.json supplies front/back marking rectangles. Call preview_swatch_markings "
         "with the shape and filament to check fit before exporting. "
@@ -205,6 +205,48 @@ def find_print_preferences(query: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=READ)
+def list_process_presets() -> dict[str, Any]:
+    """List installed Bambu Studio process presets by printer model and supported build plates."""
+    return request("process-presets")
+
+
+@mcp.tool(annotations=EDIT)
+def match_ams_slot(printer_id: Id, version: Id, slot: Literal["ams1", "ams2", "ams3", "ams4"],
+                   observation: str, filament_id: Id | None) -> dict[str, Any]:
+    """Confirm an observed bay against an owned spool. Read device_version and observation from get_printer_status. Pass null to clear a reported empty bay."""
+    return request(f"devices/{printer_id}/ams-match", "POST", dict(version=version, slot=slot,
+                   observation=observation, filament_id=filament_id))
+
+
+@mcp.tool(annotations=CREATE)
+def prepare_palette_swatch(palette_id: Id, version: Id, layout: Literal["chip", "pieces"],
+                           print_profile_id: Id | None = None, standard_machine: Literal["P1S","P2S"] | None = None,
+                           open_in_slicer: bool = False) -> dict[str, Any]:
+    """Prepare a joined proportional palette chip or separate pieces on one 3MF plate. Optionally apply a saved print profile and open the project in the host slicer."""
+    data = dict(palette_id=palette_id, version=version, layout=layout, print_profile_id=print_profile_id, standard_machine=standard_machine)
+    if open_in_slicer:
+        return request("slicer", "POST", {**data, "kind":"palette"})
+    return download("exports/palette", "POST", data)
+
+
+@mcp.tool(annotations=CREATE)
+def prepare_model_project(stl_path: str, filament_id: Id, print_profile_id: Id,
+                          open_in_slicer: bool = False) -> dict[str, Any]:
+    """Apply a saved Bambu print profile and owned filament to a local STL. Download the unsliced 3MF or open it in the host slicer."""
+    from .print_profiles import MAX_MODEL
+    path = Path(stl_path).expanduser()
+    if path.suffix.lower() != ".stl" or not path.is_file() or path.stat().st_size > MAX_MODEL:
+        raise ValueError("Choose an STL file up to 16 MiB.")
+    with path.open("rb") as f:
+        mesh = f.read(MAX_MODEL + 1)
+    if len(mesh) > MAX_MODEL:
+        raise ValueError("Choose an STL file up to 16 MiB.")
+    data = dict(name=path.stem, stl_base64=base64.b64encode(mesh).decode("ascii"), filament_id=filament_id,
+                print_profile_id=print_profile_id, kind="model")
+    return request("slicer", "POST", data) if open_in_slicer else download("exports/model", "POST", data)
+
+
+@mcp.tool(annotations=READ)
 def get_swatch_style() -> dict[str, Any]:
     """Read the studio’s saved shape, marking fields, lettering face, relief and material, and sticker recess settings."""
     return records("swatch-style")
@@ -252,7 +294,8 @@ def get_print_context(
         if device.get("accessory") == "ams-2-pro":
             available += ["ams1", "ams2", "ams3", "ams4"]
         for slot in available:
-            item = device["loads"].get(slot)
+            observation = live.get(str(device["id"]), {}).get("ams_matches", {}).get(slot)
+            item = observation["effective_id"] if observation else device["loads"].get(slot)
             spool = by_id.get(item)
             slots[slot] = (
                 {k: spool[k] for k in ("id", "name", "color", "material", "brand")}
@@ -265,6 +308,7 @@ def get_print_context(
                         "printer_id": device["id"],
                         "printer": device["name"],
                         "slot": slot,
+                        "source": observation["state"] if observation else "recorded",
                     }
                 )
         if selected:
@@ -340,7 +384,7 @@ def get_print_context(
         "printers": printers,
         "preferences": prefs,
         "manufacturer_settings": settings,
-        "load_status_source": "Manually recorded in Lab Studio",
+        "load_status_source": "Fresh AMS observations override recorded loads. Rear and unreported slots use manual assignments.",
         "studio_mode": "demo" if request("health")["demo"] else "personal",
     }
 
@@ -570,6 +614,7 @@ def get_slicer() -> dict[str, Any]:
 def open_swatch_in_slicer(
     version: Id,
     filament_id: Id | None = None,
+    print_profile_id: Id | None = None,
     shapes: list[Shape] | None = None,
     fields: list[Mark] | None = None,
     sticker: bool | None = None,
@@ -578,7 +623,7 @@ def open_swatch_in_slicer(
     mark_relief: Literal["raised","recessed"] | None = None,
 ) -> dict[str, Any]:
     """Open a swatch or selected comparison plate in the installed host slicer. Use current swatch style version. This opens the slicer UI without starting a printer."""
-    data = {"version": version, "filament_id": filament_id or 0}
+    data = {"version": version, "filament_id": filament_id or 0, "print_profile_id":print_profile_id}
     if mark_face is not None:
         data["mark_face"] = mark_face
     if mark_relief is not None:
@@ -633,6 +678,7 @@ def open_stand_in_slicer(
 def export_swatches(
     kind: Literal["swatch", "stand", "library", "comparison"],
     version: Id,
+    print_profile_id: Id | None = None,
     filament_id: Id | None = None,
     shapes: list[Shape] | None = None,
     pending_only: bool = False,
@@ -649,6 +695,7 @@ def export_swatches(
         "filament_id": filament_id or 0,
         "house_version": version,
         "pending_only": pending_only,
+        "print_profile_id":print_profile_id,
     }
     if shape is not None:
         if kind not in ("swatch", "stand"):

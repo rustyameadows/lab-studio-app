@@ -396,3 +396,50 @@ test("stand maker previews, exports and saves fitted stands on a narrow screen",
     await measure.filter({hasText: "24 of 24 swatches · 3 stacks of 8"}).waitFor();
   })
 );
+
+test("palette recipes, saved print profiles and AMS matches work in an isolated studio", () =>
+  withDemo(async (page, url) => {
+    const errors = [];
+    page.on("pageerror", err => errors.push(err.message));
+    await page.goto(url + "/#preferences");
+    await page.getByRole("button", {name:"New print profile"}).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Profile name").fill("Matte display");
+    const preset = dialog.getByLabel(/Bambu Studio process/);
+    const catalog = await (await page.request.get(url+"/api/v1/process-presets")).json();
+    const installed = catalog.machines.P2S.includes("0.20mm Standard @BBL P2S");
+    if (installed) {
+      await preset.selectOption("0.20mm Standard @BBL P2S");
+      await dialog.getByLabel(/Layer height/).fill("0.16");
+      await dialog.getByLabel("Supports",{exact:true}).selectOption("tree");
+      await dialog.getByRole("button",{name:"Save print profile"}).click();
+      await page.getByRole("button",{name:/Matte display/}).click();
+      await dialog.getByRole("button",{name:/Prepare model/}).click();
+      await dialog.getByLabel("STL model").setInputFiles(path.resolve(__dirname,"../../examples/switchback/Switchback.stl"));
+      const [project] = await Promise.all([page.waitForEvent("download"),dialog.getByRole("button",{name:"Download 3MF"}).click()]);
+      assert.match(project.suggestedFilename(), /Switchback-P2S.3mf$/);
+    }
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
+    await page.goto(url+"/#palettes");
+    await page.getByRole("button",{name:/Poolside/}).click();
+    await dialog.getByText("5/8",{exact:true}).waitFor();
+    if (installed) await dialog.getByLabel("Print profile").selectOption({label:"Matte display · P2S"});
+    await dialog.getByLabel("Swatch layout").selectOption("pieces");
+    const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button",{name:"Make palette swatch"}).click()]);
+    assert.match(file.suggestedFilename(), /palette-\d+-pieces.*\.3mf$/);
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
+    await page.goto(url+"/#devices");
+    await page.getByRole("button",{name:/P2S/}).click();
+    await dialog.getByRole("button",{name:"Match AMS slots"}).click();
+    const first = dialog.locator('[data-slot="ams1"]');
+    await first.getByRole("button",{name:"Confirm match"}).click();
+    await dialog.getByRole("button",{name:"Match AMS slots"}).click();
+    assert.equal(await first.getByRole("button",{name:"Confirm match"}).isDisabled(), true);
+    await dialog.locator('[data-slot="ams2"]').getByRole("button",{name:"Clear assignment"}).click();
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
+    await page.goto(url+"/#palettes");
+    await page.getByRole("button",{name:/Poolside/}).click();
+    await dialog.getByText("P2S · AMS 1 (matched)",{exact:true}).waitFor();
+    assert.deepEqual(errors,[]);
+  })
+);

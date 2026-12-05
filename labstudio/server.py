@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .catalog import CATALOG
 from .printer_links import PrinterLinks
+from .print_profiles import MAX_MODEL
 from .store import KINDS, Conflict, Missing, Store
 
 STATIC = Path(__file__).with_name("static")
@@ -97,9 +98,11 @@ class Handler(BaseHTTPRequestHandler):
         if (len(parts) == 3 and parts[0] == "devices" and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1])):
             item = int(parts[1])
             links = self.server.printers
+            if parts[2] == "ams-match" and method == "POST":
+                return self.reply(200, links.confirm(item, self.body()))
             if parts[2] == "connection":
                 if method == "GET":
-                    return self.reply(200, links.get(item))
+                    return self.reply(200, links.status(item))
                 if method == "POST":
                     return self.reply(200, links.pair(item, self.body()))
                 if method == "DELETE":
@@ -110,6 +113,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(204)
             if parts[2] == "job-control" and method == "POST":
                 return self.reply(200, links.control(item, self.body()))
+        if parts == ["process-presets"] and method == "GET":
+            from .print_profiles import preset_choices
+            return self.reply(200, preset_choices())
         if parts == ["slicer"]:
             from .slicer import installed_slicer, open_swatch
 
@@ -120,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 return self.reply(200, {"name": installed_slicer()[1]})
             if method == "POST":
-                return self.reply(200, open_swatch(store, self.body()))
+                return self.reply(200, open_swatch(store, self.body(4*((MAX_MODEL+2)//3)+4096)))
         if parts == ["custom-swatches"]:
             if method == "GET":
                 return self.reply(200, store.custom_swatches())
@@ -160,7 +166,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts and parts[0] == "exports" and method == "POST" and len(parts) == 2:
             from .swatches import export
 
-            payload, mime, name = export(parts[1], self.body(), store)
+            limit = 4*((MAX_MODEL+2)//3)+4096 if parts[1] == "model" else MAX_BODY
+            payload, mime, name = export(parts[1], self.body(limit), store)
             return self.reply(200, payload, mime, name)
         if not parts or parts[0] not in KINDS:
             raise Missing()

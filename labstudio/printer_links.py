@@ -52,7 +52,7 @@ class PrinterLinks:
             )
             if row.get("accessory"):
                 report["ams_slots"] = {
-                    "0:0": {"material": "PLA", "color": "#78bedd"},
+                    "0:0": {"material": "PLA", "color": "#ACEAF4"},
                     "0:1": None,
                     "0:2": {"material": "PLA", "color": "#f5cb54"},
                     "0:3": None,
@@ -83,11 +83,34 @@ class PrinterLinks:
                 session.start()
             return self.sessions[item].snapshot()
 
+    def status(self, item, row=None, filaments=None):
+        from .ams_matching import matches
+        row = row or self.device(item)
+        status = self.get(item, row)
+        if row.get("accessory") != "ams-2-pro" or status["connection"] not in ("live", "demo"):
+            return status
+        rows = self.store.list("filaments") if filaments is None else filaments
+        return {**status, "device_version": row["version"], "recorded_loads": row["loads"], "ams_matches":
+                matches(row, status, rows, self.store.ams_confirmations(item))}
+
     def all(self):
-        return {
-            str(row["id"]): self.get(row["id"], row)
-            for row in self.store.list("devices")
-        }
+        rows = self.store.list("filaments")
+        return {str(d["id"]): self.status(d["id"], d, rows) for d in self.store.list("devices")}
+
+    def confirm(self, item, data):
+        slot = data.get("slot")
+        if slot not in ("ams1", "ams2", "ams3", "ams4") or type(data.get("version")) is not int:
+            raise ValueError("Choose an AMS slot and its current printer revision.")
+        if "filament_id" not in data:
+            raise ValueError("Choose a filament or explicitly clear an empty slot.")
+        observation = self.status(item).get("ams_matches", {}).get(slot)
+        if not observation or not observation["observation"] or observation["observation"] != data.get("observation"):
+            raise Conflict("The AMS report changed or went offline. Review its latest contents.")
+        spool = data["filament_id"]
+        if (observation["state"] == "empty") != (spool is None):
+            raise ValueError("An occupied bay needs a filament. An empty bay can only be cleared.")
+        self.store.confirm_ams(item, slot, spool, observation["observation"], data["version"])
+        return self.device(item)
 
     def pair(self, item, data):
         if self.demo:

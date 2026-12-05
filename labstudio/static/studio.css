@@ -2029,3 +2029,12 @@ device-portrait canvas { display: block; width: 100%; height: 100%; }
 .palette-recipe li { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(6em,.8fr); gap: 12px; align-items: center; padding: 8px 0; }
 .palette-recipe li small { display: block; }
 .palette-recipe [data-load] { text-align: right; }
+.ams-review-row { margin: 14px 0; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; align-items: center; }
+.ams-review-row h4, .ams-review-row p { grid-column: 1/-1; margin: 0; }
+.ams-review-row select { width: 100%; }
+.ams-review-row .error:empty { display:none; }
+@media(max-width:600px){ .ams-review-row {grid-template-columns:1fr;} }
+.ams-review-row select { min-height: 34px; color: inherit; background: white; border: 1px solid; }
+.ams-review-row button:only-of-type { justify-self:start; }
+.ams-color { display:inline-block; width:12px; height:12px; margin-right:6px; border:1px solid #777; vertical-align:middle; }
+.palette-profile:has(select) { margin-top:12px; }

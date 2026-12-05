@@ -501,19 +501,20 @@ function records(kind) {
   const device = kind === "devices",
     rows = state[kind];
   const main = q("#main");
-  main.innerHTML = header(views[kind], `<button id="new-record" class="primary">${device ? "Add printer" : "Add preference"}</button>`);
+  main.innerHTML = header(views[kind], `${device ? "" : '<button id="new-profile" class="secondary">New print profile</button>'}<button id="new-record" class="primary">${device ? "Add printer" : "Add preference"}</button>`);
   if (!rows.length) {
     main.insertAdjacentHTML("beforeend", `<p class="queue-empty">${device ? "No printers yet." : "No print preferences yet."}</p>`);
   } else if (device) {
     deviceList(main, rows, state.filaments);
   } else {
     main.insertAdjacentHTML("beforeend", '<div class="records">' + rows.map(r => {
-      const context = [r.category, r.material, r.printer];
+      const context = r.print_profile ? [r.print_profile.machine, r.print_profile.preset, r.print_profile.plate] : [r.category, r.material, r.printer];
       return `<button class="record" data-id="${r.id}">
         <span class="record-name">${esc(r.name)}</span><span class="record-context">${esc(context.filter(Boolean).join(" · "))}</span>
         ${r.notes ? `<span class="record-note">${esc(r.notes)}</span>` : ""}</button>`;
     }).join("") + "</div>");
   }
+  if (!device) q("#new-profile").onclick = () => openEditor(kind, {print_profile:{}});
   q("#new-record").onclick = () => openEditor(kind);
   for (const button of document.querySelectorAll(".record"))
     button.onclick = () => openLatest(button, kind, row => {

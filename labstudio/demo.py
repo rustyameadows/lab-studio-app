@@ -52,7 +52,11 @@ def seed(store):
         ("Flexible feet", "Material", "TPU", "P1S", "Print one foot and check the fit before making the set."),
         ("First sample", "Other", "", "P2S", "Keep the first swatch beside the approved color sample."),
     ):
-        store.save("preferences", dict(name=name, category=category, material=material, printer=printer, notes=notes))
+        values = dict(name=name, category=category, material=material, printer=printer, notes=notes)
+        if name == "Presentation faces":
+            values["print_profile"] = dict(machine="P2S", preset="0.20mm Standard @BBL P2S",
+                                           plate="Textured PEI Plate", layer_height=0.16, supports="off")
+        store.save("preferences", values)
     for name, focus, notes, members in (
         ("Poolside", "Color", "A cool field with a narrow yellow edge.", [("Ice Blue", "Field", 5), ("Mint Green", "Inset", 2), ("Lemon Yellow", "Edge", 1)]),
         ("Bench feet", "Material", "A rigid bracket and a separately printed grip.", [("Black", "Bracket", 4), ("Blue", "Grip", 1)]),

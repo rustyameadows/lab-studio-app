@@ -16,18 +16,21 @@ const commandName = { pause: "Pause print", resume: "Resume print" };
 export function observedLoads(recorded, status) {
   const colors = { ...recorded };
   if (["demo", "live"].includes(status?.connection)) {
+    if (status.report?.first_ams_present === false) for (const key of ["ams1","ams2","ams3","ams4"]) delete colors[key];
     for (const [key, tray] of Object.entries(status.report?.ams_slots || {})) {
       const [unit, index] = key.split(":").map(Number);
       if (unit !== 0 || index > 3) continue;
       const slot = "ams" + (index + 1);
       if (tray === null) delete colors[slot];
-      else colors[slot] = { ...colors[slot], color: tray.color || colors[slot]?.color || "#888888" };
+      else if (!["consistent","confirmed"].includes(status.ams_matches?.[slot]?.state) || !colors[slot]) {
+        colors[slot] = {color:tray.color || "#888888"};
+      }
     }
   }
   return colors;
 }
 
-export function bindPrinterStatus(root, row, onReport) {
+export function bindPrinterStatus(root, row, onReport, onMatch) {
   const endpoint = "devices/" + row.id;
   let timer,
     current,
@@ -101,6 +104,7 @@ export function bindPrinterStatus(root, row, onReport) {
         (trays ? '<div><dt>AMS report</dt><dd class="reported-trays">' + trays + "</dd></div>" : "") +
         "</dl>" +
         '<div class="printer-live-actions">' +
+        (Object.values(data.ams_matches || {}).some(m => m.observation) ? '<button class="secondary device-small" data-action="match">Match AMS slots</button>' : "") +
         (data.action
           ? '<button class="secondary device-small" data-action="control">' +
             commandName[data.action] +
@@ -118,6 +122,8 @@ export function bindPrinterStatus(root, row, onReport) {
         ) +
         "</p>";
     }
+    const match = q('[data-action="match"]', root);
+    if (match) match.onclick = () => onMatch(data);
     const connect = q('[data-action="connect"]', root);
     if (connect) connect.onclick = form;
     const action = q('[data-action="control"]', root);

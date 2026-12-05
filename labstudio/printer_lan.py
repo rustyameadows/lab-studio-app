@@ -1,6 +1,7 @@
 """Live Bambu LAN reports. Only pause/resume are exposed as physical commands."""
 
 import ipaddress
+import hashlib
 import json
 import math
 import re
@@ -142,6 +143,12 @@ def merge_report(previous, report):
                     key = str(group["id"]) + ":" + str(tray["id"])
                     # A tray object with only its ID denotes an empty position.
                     slot = dict(slots.get(key) or {}) if len(tray) > 1 else {}
+                    if "tag_uid" in tray:
+                        uid = str(tray["tag_uid"]).upper()
+                        if re.fullmatch(r"[0-9A-F]{8,32}", uid) and uid.strip("0"):
+                            slot["tag"] = hashlib.sha256(uid.encode()).hexdigest()[:16]
+                        else:
+                            slot.pop("tag", None)
                     if "tray_type" in tray:
                         slot["material"] = str(tray["tray_type"] or "")[:32]
                     if "tray_color" in tray:
@@ -155,20 +162,27 @@ def merge_report(previous, report):
         # Reports can carry occupancy bitmaps without any tray objects.
         exists = str(ams.get("tray_exist_bits", ""))
         groups_present = str(ams.get("ams_exist_bits", ""))
+        has_groups = re.fullmatch(r"[a-fA-F0-9]{1,8}", groups_present)
+        has_trays = re.fullmatch(r"[a-fA-F0-9]{1,16}", exists)
+        if has_groups:
+            result["first_ams_present"] = bool(int(groups_present, 16) & 1)
+        if has_trays and result.get("first_ams_present", True):
+            for tray in range(4):
+                slots.setdefault(f"0:{tray}", None)
         for key in list(slots):
             unit, tray = map(int, key.split(":"))
             if unit > 15:
                 continue
-            if re.fullmatch(r"[a-fA-F0-9]{1,8}", groups_present) and not int(
+            if has_groups and not int(
                 groups_present, 16
             ) & (1 << unit):
                 del slots[key]
-            elif re.fullmatch(r"[a-fA-F0-9]{1,16}", exists):
+            elif has_trays:
                 if not int(exists, 16) & (1 << (unit * 4 + tray)):
                     slots[key] = None
                 elif slots[key] is None:
                     slots[key] = {"material": ""}
-        if isinstance(groups, list) or slots:
+        if isinstance(groups, list) or slots or has_groups or has_trays:
             result["ams_slots"] = slots
     return result
 

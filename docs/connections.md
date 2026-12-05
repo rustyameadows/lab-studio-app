@@ -107,3 +107,11 @@ Upload one or more STL files under **Swatch bench → Swatch style → Import ST
 Exports return a temporary file path on the machine running the MCP bridge. Copy it to your project to keep it. Configured printer GLB exports use Node.js 22.12 or newer and the same scene and color code as the Devices view. Slicer handoff opens a swatch or comparison plate on the studio host. Demo studios support downloads.
 
 For detailed catalog research, `find_catalog_materials` accepts a maker, material line, shade, product code or diameter and supports pagination. A `family_reference` groups manufacturer chart colors and diameters when exact pairings are unconfirmed.
+
+### Preparing a print
+
+Use `list_process_presets` for installed P1S and P2S process names. A preference can carry a `print_profile` with `machine`, `preset`, `plate`, optional `layer_height` in millimeters, and `supports` set to `preset`, `off`, `normal` or `tree`. Use its preference ID as `print_profile_id` in `prepare_model_project` (a local STL up to 16 MiB), `prepare_palette_swatch`, or a single swatch download or slicer open. Bambu Studio on the host builds the unsliced project using the installed machine, process and generic material presets. Preparing a project never starts a printer job.
+
+`prepare_palette_swatch` takes a saved palette ID, its revision and either `chip` or `pieces`. Choose a saved profile or `standard_machine` for a Bambu project with configured filament channels. Omitting both exports portable geometry with per-part material assignments.
+
+`get_printer_status` includes `ams_matches` for bays reported by a live or simulated AMS 2 Pro. Each entry lists its recorded library ID, effective ID, candidates and observation token. An empty or unresolved bay has no effective ID. To confirm a spool, call `match_ams_slot` with the printer ID, device revision, slot, observation and chosen filament ID. Send null to clear an observed empty bay. Matching writes a studio record. Missing reports and rear reels retain their manually recorded source in print planning.

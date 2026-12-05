@@ -1,3 +1,4 @@
+import { profileFields, fillPresets, prepareModel } from "./print-profiles.js";
 import { fileImage, photoCanvas } from "./photos.js";
 import { api, esc, icon, idLabel, modal, notice, q } from "./ui.js";
 
@@ -148,7 +149,8 @@ function filamentForm(row, state) {
   );
 }
 export function editRecord(kind, row = {}, state, updated, dismiss) {
-  const title = titles[kind];
+  const profile = kind === "preferences" && row.print_profile;
+  const title = profile ? "print profile" : titles[kind];
   let content;
   if (kind === "filaments") content = filamentForm(row, state);
   else if (kind === "devices")
@@ -184,7 +186,11 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
         "H2D",
         ...state.devices.map((r) => r.model),
       ]);
-  else
+  else if (profile) {
+    content = '<div class="form-grid">' + field("name","Profile name",row.name,{required:true,wide:true})
+      + profileFields(profile) + field("material","Material (optional)",row.material)
+      + field("notes","Notes",row.notes,{type:"textarea",wide:true,limit:2000}) + "</div>";
+  } else
     content =
       '<div class="form-grid">' +
       field("name", "Preference name", row.name, {
@@ -233,6 +239,8 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
       (row.id
         ? '<button class="danger" type="button" id="remove">Delete</button>'
         : "") +
+      (kind === "preferences" && row.id && !profile ? '<button type="button" class="secondary" id="add-slicer-settings">Add slicer settings</button>' : "") +
+      (profile && row.id ? '<button type="button" class="secondary" id="prepare-model">Prepare model…</button>' : "") +
       (kind === "filaments" && row.id
         ? '<button class="plain" type="button" id="to-bench">Design swatch</button>'
         : "") +
@@ -242,6 +250,20 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
   );
   const form = q("#record-form"),
     dialog = q("#dialog");
+  if (profile) fillPresets(form, profile).catch(e => {q("#form-error",form).textContent=e.message;});
+  const addSettings = q("#add-slicer-settings",form);
+  if (addSettings) addSettings.onclick = () => {
+    const draft = {...row,...Object.fromEntries(new FormData(form)),print_profile:{}};
+    const device = state.devices.find(d => d.name === draft.printer || d.model === draft.printer);
+    if (device && ["P1S","P2S"].includes(device.model)) draft.print_profile.machine=device.model;
+    editRecord(kind,draft,state,updated,dismiss);
+  };
+  const prepare = q("#prepare-model", form);
+  if (prepare) {
+    prepare.disabled = !profile.preset;
+    prepare.onclick = () => prepareModel(row, state.filaments, () => editRecord(kind,row,state,updated,dismiss));
+    form.addEventListener("input", () => {prepare.disabled=true; prepare.title="Save profile changes to prepare a model.";});
+  }
   const photo =
     kind === "filaments" ? setupPhoto(form, row, state) : () => undefined;
   if (kind === "filaments") {
@@ -357,6 +379,12 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
     }
     if (kind === "devices" && row.loads) {
       data.loads = Object.fromEntries(Object.entries(row.loads).filter(([slot]) => slot === "rear" || data.accessory));
+    }
+    if (profile) {
+      const {machine, preset, plate, layer_height, supports} = data;
+      data.print_profile = {machine, preset, plate, layer_height:layer_height ? Number(layer_height) : null, supports};
+      data.category = "Slicer";
+      data.printer = machine;
     }
     if (row.id) data.version = row.version;
     const save = q(".save", form);

@@ -65,7 +65,17 @@ class Printer(Editable):
     )
 
 
+class PrintProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine: Literal["P1S", "P2S"]
+    preset: str = Field(description="Installed Bambu Studio process name from list_process_presets.")
+    plate: str = "Textured PEI Plate"
+    layer_height: float | None = Field(None, ge=0.05, le=0.32)
+    supports: Literal["preset", "off", "normal", "tree"] = "preset"
+
+
 class Preference(Editable):
+    print_profile: PrintProfile | None = None
     kind: Literal["preferences"]
     category: Literal["Slicer", "Supports", "Material", "Other"] = "Other"
     material: str = ""
