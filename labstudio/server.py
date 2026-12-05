@@ -160,6 +160,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["previews", "kit"] and method == "POST":
             from .swatches import kit_preview
             return self.reply(200, kit_preview(self.body(), store), "application/octet-stream")
+        if parts == ["previews", "palette"] and method == "POST":
+            from .palette_print import palette_preview
+            return self.reply(200, palette_preview(self.body()), "model/stl")
         if parts == ["previews", "comparison"] and method == "POST":
             from .comparison import plate_preview
             return self.reply(200, plate_preview(self.body(), store), "model/stl")

@@ -40,7 +40,7 @@ Open **Poolside** to change the color proportions, or **Bench feet** for a rigid
 
 ## Prepare a print
 
-- **Palettes** opens a recipe with the owned filaments, their proportions and known load locations. **Make palette swatch** exports a 3MF with proportional bands, joined into a single 2.4 mm chip or spaced into separate pieces on the same plate. Material palettes default to separate pieces. Choose an installed P1S or P2S standard process, a saved print profile, or portable geometry for manual slicer setup.
+- **Palettes** shows a 3D swatch for each recipe. Open one to rotate it, see which filaments are loaded and compare a joined 2.4 mm chip with separate pieces on one plate. The editor previews changes to colors and proportions as you work. **Download 3MF** exports the selected layout. Material palettes default to separate pieces. Choose an installed P1S or P2S standard process, a saved print profile, or portable geometry for manual slicer setup.
 - In **Print preferences → New print profile**, choose a printer model, installed Bambu Studio process, plate, layer height and supports. Existing notes can gain **Add slicer settings**. A saved profile's **Prepare model…** applies those settings to a local STL. The same profiles appear in Palettes and Swatch bench. Profiled projects currently use a 0.4 mm nozzle and compatible generic 1.75 mm filament presets installed on the Linux host.
 - In **Devices → printer overview → Match AMS slots**, compare the feeder report against owned materials and colors. Confirm a library spool or clear an empty bay's old assignment. A fresh conflicting report removes the recorded spool from agent load recommendations. The rear reel stays manually assigned.
 

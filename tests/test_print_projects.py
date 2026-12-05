@@ -1,4 +1,5 @@
 import io
+import struct
 import tempfile
 import unittest
 import zipfile
@@ -8,6 +9,7 @@ from xml.etree import ElementTree as ET
 
 from labstudio.ams_matching import matches
 from labstudio.demo import seed
+from labstudio.palette_print import palette_preview
 from labstudio.print_profiles import validate_profile
 from labstudio.printer_links import PrinterLinks
 from labstudio.store import Conflict, Store
@@ -45,6 +47,40 @@ class PrintProjectsTest(unittest.TestCase):
                 self.assertAlmostEqual(positions[1]-positions[0], 42*5/8 + 4)
             with self.assertRaises(Conflict):
                 export("palette", {**data, "version":0}, self.store)
+
+    def test_palette_preview_vertices_match_the_exported_plate(self):
+        palette = self.store.list("palettes")[0]
+        # This recipe also forces the final separate piece onto the next row.
+        used = {member["spool_id"] for member in palette["members"]}
+        extra = next(f for f in self.store.list("filaments") if f["id"] not in used)
+        palette["members"].append({"spool_id": extra["id"]})
+        shares = [99, 99, 1, 58]
+        for member, parts in zip(palette["members"], shares):
+            member["parts"] = parts
+        self.store.save("palettes", palette, palette["id"])
+        palette = self.store.list("palettes")[0]
+        for layout in ("chip", "pieces"):
+            preview = palette_preview(dict(parts=shares, layout=layout))
+            blob, _, _ = export("palette", dict(palette_id=palette["id"], version=palette["version"], layout=layout), self.store)
+            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                model = ET.fromstring(archive.read("3D/3dmodel.model"))
+            objects = model.findall(".//{*}object[{*}mesh]")
+            items = model.findall("./{*}build/{*}item")
+            offsets = [list(map(float, item.get("transform").split()[9:])) for item in items]
+            if layout == "chip":
+                offsets *= len(objects)
+            origin = [min(offset[k] for offset in offsets) for k in range(3)]
+            for i, (obj, offset) in enumerate(zip(objects, offsets)):
+                expected = {tuple(round(float(v.get(axis)) + offset[k] - origin[k], 4)
+                                  for k, axis in enumerate("xyz")) for v in obj.findall(".//{*}vertex")}
+                actual = set()
+                for *values, material in struct.iter_unpack("<12fH", preview[84:]):
+                    if material != i + 1:
+                        continue
+                    for k in (3, 6, 9):
+                        x, z, neg_y = values[k:k+3]
+                        actual.add(tuple(round(v, 4) for v in (x, -neg_y, z)))
+                self.assertEqual(actual, expected)
 
     def test_matching_requires_current_evidence_and_keeps_other_slots(self):
         device = self.device

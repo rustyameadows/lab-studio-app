@@ -425,7 +425,7 @@ test("palette recipes, saved print profiles and AMS matches work in an isolated 
     await dialog.getByText("5/8",{exact:true}).waitFor();
     if (installed) await dialog.getByLabel("Print profile").selectOption({label:"Matte display · P2S"});
     await dialog.getByLabel("Swatch layout").selectOption("pieces");
-    const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button",{name:"Make palette swatch"}).click()]);
+    const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button",{name:"Download 3MF"}).click()]);
     assert.match(file.suggestedFilename(), /palette-\d+-pieces.*\.3mf$/);
     await dialog.getByRole("button",{name:"Close",exact:true}).click();
     await page.goto(url+"/#devices");
@@ -441,5 +441,52 @@ test("palette recipes, saved print profiles and AMS matches work in an isolated 
     await page.getByRole("button",{name:/Poolside/}).click();
     await dialog.getByText("P2S · AMS 1 (matched)",{exact:true}).waitFor();
     assert.deepEqual(errors,[]);
+  })
+);
+
+test("palette swatches render on cards, rotate, change layout and respond to draft edits", () =>
+  withDemo(async (page, url) => {
+    const downloads = [];
+    page.on("download", d => downloads.push(d));
+    await page.goto(url + "/#palettes");
+    const card = page.getByRole("button", {name:/Poolside/});
+    const dialog = page.getByRole("dialog");
+    // Count opaque, colored pixels so the ground shadow cannot pass as a model.
+    async function painted(locator) {
+      const canvas = await locator.elementHandle();
+      await page.waitForFunction(el => {
+        const p = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
+        let colored = 0;
+        for (let i = 0; i < p.length; i += 16) {
+          if (p[i+3] > 240 && Math.max(p[i],p[i+1],p[i+2])-Math.min(p[i],p[i+1],p[i+2]) > 20) colored++;
+        }
+        return colored > 200;
+      }, canvas);
+      return locator.evaluate(el => el.toDataURL());
+    }
+    await painted(card.locator("canvas"));
+    await card.click();
+    const canvas = dialog.locator("canvas");
+    const original = await painted(canvas);
+    await canvas.focus();
+    await canvas.press("ArrowRight");
+    await page.waitForFunction(image => document.querySelector("dialog canvas").toDataURL() !== image, original);
+    const rotated = await painted(canvas);
+    await dialog.getByLabel("Swatch layout").selectOption("pieces");
+    assert.notEqual(await painted(canvas), rotated);
+    await dialog.getByLabel("Swatch layout").selectOption("chip");
+    assert.equal(await painted(canvas), rotated);
+    await dialog.getByRole("button", {name:"Edit palette"}).click();
+    const draft = await painted(canvas);
+    await dialog.getByLabel("Parts").first().fill("2");
+    assert.notEqual(await painted(canvas), draft);
+    await dialog.getByLabel("Palette type").selectOption("Material");
+    await dialog.getByLabel(/Separate palette swatch pieces/).waitFor();
+    await painted(canvas);
+    assert.equal(await dialog.evaluate(el => el.scrollWidth > el.clientWidth), false);
+    await dialog.getByRole("button", {name:"Close",exact:true}).click();
+    await card.click();
+    await dialog.getByText("5/8",{exact:true}).waitFor();
+    assert.deepEqual(downloads, []);
   })
 );

@@ -797,25 +797,11 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
   max-width: 540px;
   min-width: 0;
 }
-.color-strip {
-  display: flex;
-  height: 80px;
-  width: 100%;
-  border: 1px solid;
-  overflow: hidden;
-}
-.color-strip i {
-  height: 100%;
-}
 .palette-card { align-self: start; border: none; }
 .palette-info { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 12px 0 4px; }
 .palette-info b { font-size: 21px; letter-spacing: -.035em; }
 .palette-info small, .palette-colors { font-weight: 400; }
 .palette-colors { font-size: 14px; overflow-wrap: anywhere; }
-#palette-strip .color-strip {
-  height: 45px;
-  margin: 16px 0;
-}
 .palette-line {
   display: grid;
   grid-template-columns: minmax(110px, 1.4fr) minmax(68px, 0.75fr) 52px auto;
@@ -2024,9 +2010,17 @@ device-portrait canvas { display: block; width: 100%; height: 100%; }
   .stand-controls { grid-template-columns: 1fr 1fr; }
 }
 
-.palette-preview > .color-strip { height: 64px; }
+palette-swatch { display: grid; place-items: center; min-width: 0; height: clamp(190px, 31vh, 292px); }
+palette-swatch canvas { display: block; width: 100%; height: 100%; min-height: 0; cursor: grab; touch-action: none; }
+palette-swatch canvas:active { cursor: grabbing; }
+.palette-card palette-swatch { height: clamp(145px, 17vw, 222px); pointer-events: none; }
+#palette-form palette-swatch { height: clamp(138px, 22vh, 195px); }
+.palette-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 4px 16px; }
+.palette-profile:empty { display: none; }
+.palette-recipe .recipe-color { width: 14px; height: 14px; box-shadow: inset 0 0 0 1px #0002; }
+.palette-preview + .dialog-foot { flex-wrap: wrap; gap: 8px; }
 .palette-recipe { padding: 0; margin: 0; list-style: none; }
-.palette-recipe li { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(6em,.8fr); gap: 12px; align-items: center; padding: 8px 0; }
+.palette-recipe li { display: grid; grid-template-columns: auto minmax(0,1fr) auto minmax(6em,.8fr); gap: 12px; align-items: center; padding: 8px 0; }
 .palette-recipe li small { display: block; }
 .palette-recipe [data-load] { text-align: right; }
 .ams-review-row { margin: 14px 0; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; align-items: center; }
@@ -2037,4 +2031,3 @@ device-portrait canvas { display: block; width: 100%; height: 100%; }
 .ams-review-row select { min-height: 34px; color: inherit; background: white; border: 1px solid; }
 .ams-review-row button:only-of-type { justify-self:start; }
 .ams-color { display:inline-block; width:12px; height:12px; margin-right:6px; border:1px solid #777; vertical-align:middle; }
-.palette-profile:has(select) { margin-top:12px; }

@@ -1,3 +1,4 @@
+import "./palette-swatch.js";
 import { profileChoice, profileRequest } from "./print-profiles.js";
 import { download } from "./download.js";
 import {
@@ -11,22 +12,8 @@ import {
   q,
 } from "./ui.js";
 
-function strip(members) {
-  return (
-    '<div class="color-strip" aria-hidden="true">' +
-    members
-      .map(
-        (m) =>
-          '<i style="background:' +
-          esc(m.color) +
-          ";flex:" +
-          Number(m.parts) +
-          '"></i>',
-      )
-      .join("") +
-    "</div>"
-  );
-}
+const defaultLayout = focus => focus === "Material" ? "pieces" : "chip";
+
 export function showPalettes(state, addSpool, openLatest, reload) {
   const rows = state.palettes,
     available = state.filaments.length >= 2;
@@ -37,30 +24,39 @@ export function showPalettes(state, addSpool, openLatest, reload) {
     ) +
     (rows.length
       ? '<div class="palette-list">' + rows.map(r =>
-          `<button class="palette-card" data-id="${r.id}">${strip(r.members)}
+          `<button class="palette-card" data-id="${r.id}"><palette-swatch aria-hidden="true"></palette-swatch>
             <span class="palette-info"><b>${esc(r.name)}</b><small>${esc(r.focus)}</small></span>
             <span class="palette-colors">${esc(r.members.map(m => r.focus === "Material" ? [m.material, m.name].join(" · ") : m.name).join(" / "))}</span>
           </button>`).join("") + "</div>"
       : `<p class="queue-empty">${available ? "No palettes yet." : "Add two filaments to create a palette."}</p>`);
   q("#new-palette").onclick = () =>
     available ? editPalette(state, null, reload) : addSpool();
-  for (const button of document.querySelectorAll(".palette-card"))
+  document.querySelectorAll(".palette-card").forEach((button, index) => {
+    const palette = rows[index];
+    q("palette-swatch", button).show(palette.members, defaultLayout(palette.focus));
     button.onclick = () => openLatest(button, "palettes", row => inspectPalette(state, row, reload));
+  });
 }
 function inspectPalette(state, row, reload) {
   const total = row.members.reduce((sum, m) => sum + m.parts, 0);
   modal(row.name, `<div class="dialog-body palette-preview">
-    ${strip(row.members)}
-    <ul class="palette-recipe">${row.members.map(m => `<li><div><b>${esc(m.name)}</b><small>${esc([m.material, m.role].filter(Boolean).join(" · "))}</small></div>
+    <palette-swatch></palette-swatch>
+    <div class="palette-settings"><label class="field"><span>Swatch layout</span><select aria-label="Swatch layout" id="palette-layout"><option value="chip">Joined chip</option>
+    <option value="pieces" ${row.focus === "Material" ? "selected" : ""}>Separate pieces</option></select></label>
+    <div class="palette-profile">${profileChoice(state.preferences)}</div></div>
+    <ul class="palette-recipe">${row.members.map(m => `<li><i class="recipe-color" style="background:${esc(m.color)}" aria-hidden="true"></i><div><b>${esc(m.name)}</b><small>${esc([m.material, m.role].filter(Boolean).join(" · "))}</small></div>
       <span>${m.parts}/${total}</span><small data-load="${m.spool_id}"></small></li>`).join("")}</ul>
     ${row.notes ? `<p>${esc(row.notes)}</p>` : ""}
-    <label class="field"><span>Swatch layout</span><select aria-label="Swatch layout" id="palette-layout"><option value="chip">Joined chip</option>
-    <option value="pieces" ${row.focus === "Material" ? "selected" : ""}>Separate pieces on one plate</option></select></label>
-    <div class="palette-profile">${profileChoice(state.preferences)}</div><p class="error" role="alert"></p></div>
+    <p class="error" role="alert"></p></div>
     <div class="dialog-foot"><button class="secondary" id="edit-palette">Edit palette</button><div class="bench-actions">
     <button class="secondary" id="palette-slicer" hidden>Open in slicer</button>
-    <button class="primary" id="make-palette">Make palette swatch</button></div></div>`);
+    <button class="primary" id="make-palette">Download 3MF</button></div></div>`);
   const root = q(".palette-preview"), error = q(".error", root);
+  const layout = q("#palette-layout", root);
+  const preview = q("palette-swatch", root);
+  const showLayout = () => preview.show(row.members, layout.value);
+  layout.onchange = showLayout;
+  showLayout();
   const profileBox = q(".palette-profile", root);
   const outputButton = q("#make-palette");
   outputButton.disabled = true;
@@ -69,7 +65,7 @@ function inspectPalette(state, row, reload) {
     const preferred = available.find(m => state.devices.some(d => d.model === m)) || available[0] || "";
     profileBox.innerHTML = profileChoice(state.preferences, preferred, available);
   }).catch(() => {}).finally(() => {outputButton.disabled = false;});
-  const request = () => ({palette_id:row.id, version:row.version, layout:q("#palette-layout",root).value, ...profileRequest(root,state.preferences)});
+  const request = () => ({palette_id:row.id, version:row.version, layout:layout.value, ...profileRequest(root,state.preferences)});
   q("#edit-palette").onclick = () => editPalette(state, row, reload);
   q("#make-palette").onclick = e => download(e.currentTarget, "palette", request(), "palette.3mf", error);
   const open = q("#palette-slicer");
@@ -119,7 +115,7 @@ function editPalette(state, row, reload) {
         )
         .join("") +
       "</select></label></div>" +
-      '<div id="palette-strip"></div><div class="field-label">Spools and proportions</div>' +
+      '<palette-swatch></palette-swatch><div class="field-label">Spools and proportions</div>' +
       '<div id="members"></div><button id="add-member" type="button" class="secondary">' +
       "Add spool</button>" +
       '<label class="field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000" >' +
@@ -134,14 +130,13 @@ function editPalette(state, row, reload) {
   const form = q("#palette-form"),
     error = q("#palette-error");
   function preview() {
-    q("#palette-strip").innerHTML = strip(
-      members.map((m) => ({
-        ...m,
-        color: lookup(m.spool_id)?.color || "#888888",
-        parts: m.parts || 1,
-      })),
-    );
+    const recipe = members.map(m => ({
+      parts: m.parts,
+      color: lookup(m.spool_id).color,
+    }));
+    q("palette-swatch", form).show(recipe, defaultLayout(form.elements.focus.value));
   }
+  form.elements.focus.onchange = preview;
   function draw() {
     q("#members").innerHTML = members
       .map(

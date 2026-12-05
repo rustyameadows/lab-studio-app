@@ -182,7 +182,8 @@ function webglRenderer() {
     previousArt = null;
   const kitColors = gl.getUniformLocation(program, "kitColors[0]");
   return (ctx, data, rgb, matrix, unit, w, h, mat, palette) => {
-    if (gl.isContextLost()) return false;
+    // Larger palettes use the software depth buffer, which supports every band.
+    if (gl.isContextLost() || palette?.length > 8) return false;
     // Downsample small previews so close windings do not form moiré bands.
     const samples = w <= 640 && h <= 640 ? 2 : 1;
     if (canvas.width !== w * samples || canvas.height !== h * samples) {

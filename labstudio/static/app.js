@@ -119,6 +119,8 @@ async function refresh() {
     const previous = state[kind];
     const rows = result[i];
     if (
+      // Palette members include the current names and colors of their filaments.
+      (kind === "palettes" && changed) ||
       rows.length !== previous.length ||
       rows.some(
         (row, j) =>
