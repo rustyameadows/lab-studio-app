@@ -4,8 +4,9 @@ import io
 import zipfile
 from xml.etree import ElementTree as ET
 
-from .store import SWATCH_STYLES, Conflict, Missing
-from .swatches import CONFIGS, binary_stl, label_text, options, swatch_faces
+from .markings import inscription, label_text, marking_fields
+from .store import SWATCH_STYLES, Conflict
+from .swatches import CONFIGS, binary_stl, filament_row, options, swatch_faces
 
 
 def plate_parts(data, store):
@@ -16,14 +17,10 @@ def plate_parts(data, store):
     house = store.swatch_style()
     if data.get("version") != house["version"]:
         raise Conflict("The swatch style changed. Reopen Print comparison to use the latest settings.")
-    _, marked, sticker = options({**house, **{k: data[k] for k in ("label", "sticker") if k in data}})
-    item = data.get("filament_id")
-    if type(item) is not int or item < 0:
-        raise ValueError("Choose a filament.")
-    row = next((r for r in store.list("filaments") if r["id"] == item), None)
-    if item and not row:
-        raise Missing()
-    label = label_text(row) if row else "SAMPLE"
+    _, _, sticker = options({**house, "sticker": data.get("sticker", house["sticker"])})
+    fields = marking_fields(data if "fields" in data or "label" in data else house)
+    row = filament_row(store, data.get("filament_id"))
+    label = label_text(row)
     # Center the group within a compact 180 mm bed, clear of the front edge.
     pieces = []
     ordered = [s for s in SWATCH_STYLES if s in chosen]
@@ -35,7 +32,7 @@ def plate_parts(data, store):
         x = (180 - sum(CONFIGS[s][0] for s in line) - gap * (len(line) - 1)) / 2
         for style in line:
             width, depth = CONFIGS[style]
-            pieces.append((style, x, y + (height - depth) / 2, swatch_faces(style, label if marked else "", sticker)))
+            pieces.append((style, x, y + (height - depth) / 2, swatch_faces(style, inscription(style, row, fields, sticker), sticker)))
             x += width + gap
         y += height + gap
     return pieces, row, label

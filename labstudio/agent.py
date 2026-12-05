@@ -179,7 +179,7 @@ def find_print_preferences(query: str = "") -> list[dict]:
 
 @mcp.tool(annotations=READ)
 def get_swatch_style() -> dict:
-    """Read the studio's saved swatch shape, raised filament ID and sticker recess settings."""
+    """Read the studio's saved swatch shape, raised marking fields and sticker recess settings."""
     return records("swatch-style")
 
 

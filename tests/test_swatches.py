@@ -1,17 +1,18 @@
 import csv
 import io
+import sqlite3
 import struct
 import tempfile
-from math import pi
-from pathlib import Path
 import unittest
 import zipfile
 from collections import Counter
+from math import pi
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from labstudio.store import Conflict, Store
+from labstudio.markings import BOXES, FIELDS, inscription, preview
 from labstudio.slicer import open_swatch
-
+from labstudio.store import Conflict, Store
 from labstudio.swatches import export, stand, stl, swatch_stl
 
 
@@ -100,6 +101,59 @@ class GeometryTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     open_swatch(store, {"filament_id": one["id"], "version": initial["version"]})
                 launch.assert_called_once()
+
+    def test_named_markings_fit_the_original_faces(self):
+        row = {"id": 1, "brand": "Polymaker", "material": "TPU", "material_id": "poly-polyflex-tpu95", "name": "Blue"}
+        for style in BOXES:
+            for pocket in (True, False):
+                with self.subTest(style=style, pocket=pocket):
+                    mark = inscription(style, row, list(FIELDS), pocket)
+                    self.assertGreaterEqual(mark.pixel, .48)
+                    self.assertIn("F-0001", " ".join(mark.lines))
+                    x0, y0, x1, y1 = BOXES[style][int(pocket)]
+                    mesh = swatch_stl(style, mark, pocket)
+                    self.assert_solid(mesh)
+                    for face in decode(mesh):
+                        for x, y, z in face:
+                            if z > 2.401:
+                                self.assertTrue(x0-.001 <= x <= x1+.001 and y0-.001 <= y <= y1+.001)
+        self.assertEqual(inscription("tile", row, ["brand", "material", "color"], False).lines,
+                         ("POLYMAKER", "POLYFLEX TPU95", "BLUE"))
+        self.assertEqual(inscription("tile", row, ["brand", "color"], False).lines, ("POLYMAKER", "BLUE"))
+        self.assertTrue(inscription("viewfinder", row, list(FIELDS), True).shortened)
+        self.assertEqual(inscription("tile", row, ["id"], True), "F-0001")
+        self.assertEqual(inscription("tile", row, [], True), "")
+        self.assertEqual(preview(inscription("tile", {"id": 1, "material": "PLA+"}, ["brand", "material"], False)),
+                         {"lines": ("PLA+",), "missing": ("brand",), "shortened": False})
+
+    def test_legacy_marking_migration_and_named_exports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "old.db"
+            db = sqlite3.connect(path)
+            with db:
+                db.execute("CREATE TABLE swatch_style(id INTEGER PRIMARY KEY, style TEXT, label INTEGER, sticker INTEGER, version INTEGER)")
+                db.execute("INSERT INTO swatch_style VALUES(1, 'tile', 0, 1, 7)")
+            db.close()
+            store = Store(path)
+            draft = store.swatch_style()
+            self.assertEqual((draft["fields"], draft["sticker"], draft["version"]), ([], True, 7))
+            style = store.save_swatch_style({**draft, "fields": ["color", "brand"]})
+            self.assertEqual(Store(path).swatch_style()["fields"], ["brand", "color"])
+            self.assertTrue(style["label"])
+            for name in ("Blue", "Pink"):
+                store.save("filaments", {"name": name, "brand": "Polymaker", "material": "TPU"})
+            archive, _, _ = export("library", {}, store)
+            with archive, zipfile.ZipFile(archive) as z:
+                for row in store.list("filaments"):
+                    mesh, _, filename = export("swatch", {"filament_id": row["id"]}, store)
+                    self.assertEqual(mesh, z.read(filename))
+                    self.assertEqual(mesh, swatch_stl("tile", inscription("tile", row, ["brand", "color"], True), True))
+            for fields in (["brand", "brand"], ["anything"], "id", [None]):
+                with self.assertRaises(ValueError):
+                    store.save_swatch_style({**style, "fields": fields})
+            with self.assertRaises(Conflict):
+                store.save_swatch_style(draft)
+            self.assertEqual(store.swatch_style(), style)
 
     def test_batch_maps_files_to_spools(self):
         store = Mock()

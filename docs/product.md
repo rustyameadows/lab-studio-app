@@ -9,7 +9,7 @@ A personal studio should be able to answer “What green PETG do I actually own,
 3. Find owned spools by material or by words such as “olive”, “matte” or a shelf name. A screen color is a memory aid. The physical swatch is the reference.
 4. Build a palette of two or more owned spools. Save a color pairing, a material pairing or both. Name the roles, relative parts and what you like about the combination.
 5. Save a printing preference in the user's own words, such as a slicer preset for PETG or a support interface preference. Give it a scope and revise it as experience accumulates.
-6. Save a studio-wide Medallion, Viewfinder, Tile or Capsule with an optional raised filament ID and sticker pocket. Work through the print queue using that swatch style, then mark each physical sample printed.
+6. Save a studio-wide Medallion, Viewfinder, Tile or Capsule with any combination of raised brand, material line, color name and filament ID, plus an optional sticker pocket. Work through the print queue using that swatch style, then mark each physical sample printed.
 7. Ask a connected agent the same questions about inventory, devices and preferences. Studio records are user observations. External research needs its own sources.
 
 ## Product boundaries for the first cut

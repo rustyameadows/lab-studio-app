@@ -66,8 +66,12 @@ export function showBench(state, addFilament, refresh) {
   function showPreview(row) {
     const house = state.house, shape = shapes[house.style];
     const label = row ? idLabel(row.id) : "SAMPLE";
+    const catalog = row && materialFor(row.material_id);
+    const available = { brand: row?.brand || catalog?.maker, material: catalog?.name || row?.material,
+      color: row?.name, id: label };
+    const raised = house.fields.some(f => !row || available[f]);
     preview.innerHTML = `<div class="bench-preview-head"><h2>${shape.name}</h2>
-      <small>${shape.footprint} · ${house.label ? "3" : "2.4"} mm thick</small></div>
+      <small>${shape.footprint} · ${raised ? "3" : "2.4"} mm thick</small></div>
       <div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
       <div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
       ${row ? `<small>${esc(material(row))} · ${label}</small>` : ""}</div>
@@ -75,7 +79,7 @@ export function showBench(state, addFilament, refresh) {
       ${row ? `<button class="primary" id="mark-swatch">${row.swatched ? "Move to print queue" : "Mark printed"}</button>` : ""}</div></div>`;
     mountGallery(q(".bench-model", preview), "swatches", row ? [row] : []);
     bindSlicer(q("#slicer"), row);
-    q("#one").onclick = event => download(event.currentTarget, "swatch", { house_version: house.version, text: label },
+    q("#one").onclick = event => download(event.currentTarget, "swatch", { house_version: house.version, filament_id: row?.id || 0 },
       label + "-" + house.style + ".stl");
     if (row) q("#mark-swatch").onclick = async event => {
       const button = event.currentTarget;

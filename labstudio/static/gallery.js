@@ -42,14 +42,13 @@ function geometry(mode, id, row, profile, draft) {
   if (mode === "spools") {
     return cachedReelMesh(profile, row.diameter_mm, row.grams);
   }
-  const label = id ? idLabel(id) : "SAMPLE";
   const options = draft || { house_version: houseStyle?.version };
-  const meshKey = JSON.stringify([label, options]);
+  const meshKey = JSON.stringify([id, row.version, options]);
   if (!swatches.has(meshKey)) {
     if (swatches.size >= 32) swatches.delete(swatches.keys().next().value);
     swatches.set(
       meshKey,
-      api("exports/swatch", "POST", { ...options, text: label })
+      api("exports/swatch", "POST", { ...options, filament_id: id || 0 })
         .then((r) => r.arrayBuffer())
         .then(swatchMesh)
         .catch((error) => {

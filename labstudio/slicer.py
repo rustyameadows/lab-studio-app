@@ -7,8 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .store import Missing
-from .swatches import export, label_text
+from .swatches import export
 
 
 def installed_slicer():
@@ -50,13 +49,8 @@ def open_swatch(store, data):
 
 def single_swatch(store, data):
     item = data.get("filament_id")
-    if type(item) is not int or item < 0:
-        raise ValueError("Choose a library swatch.")
-    if item and not any(r["id"] == item for r in store.list("filaments")):
-        raise Missing()
-    label = label_text({"id": item}) if item else "SAMPLE"
     house = store.swatch_style()
     if house["version"] != data.get("version"):
         raise ValueError("The swatch style changed. Refresh the bench before opening the slicer.")
-    mesh, _, _ = export("swatch", {**house, "text": label}, store)
-    return mesh, f"{label}-{house['style']}.stl"
+    mesh, _, filename = export("swatch", {**house, "filament_id": item}, store)
+    return mesh, filename

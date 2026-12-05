@@ -9,17 +9,63 @@ export const shapes = {
   capsule: { name: "Capsule", footprint: "62 × 28 mm" },
 };
 
-const markings = [
-  { name: "None", label: false, sticker: false },
-  { name: "Raised filament ID", label: true, sticker: false },
-  { name: "Sticker recess · 24 × 10 mm", label: false, sticker: true },
-  { name: "Raised ID + sticker recess", label: true, sticker: true },
-];
+const markingNames = { brand: "Brand", material: "Material line", color: "Color name", id: "Filament ID" };
+
+function summaryText(fields, sticker) {
+  return [...fields.map(f => markingNames[f]), ...(sticker ? ["Sticker recess"] : [])].join(" + ") || "None";
+}
 
 function markingRow(style) {
-  return `<div class="swatch-setting"><label for="swatch-marking">Marking</label><select id="swatch-marking" name="marking">${markings.map((m, index) =>
-    `<option value="${index}" ${m.label === style.label && m.sticker === style.sticker ? "selected" : ""}>${m.name}</option>`
-  ).join("")}</select></div>`;
+  const fields = style.fields || (style.label ? ["id"] : []);
+  return `<details class="swatch-markings"><summary><b>Marking</b><span>${esc(summaryText(fields, style.sticker))}</span></summary>
+    <fieldset><legend class="sr-only">Raised text</legend>
+    ${Object.entries(markingNames).map(([key, name]) => `<label><input type="checkbox" name="mark" value="${key}" ${fields.includes(key) ? "checked" : ""}>${name}</label>`).join("")}
+    </fieldset><label class="recess-option"><input type="checkbox" name="sticker" ${style.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
+    </details><div class="marking-proof" aria-live="polite"></div>`;
+}
+
+function currentMarking(form) {
+  const fields = [...form.querySelectorAll("[name=mark]:checked")].map(input => input.value);
+  const sticker = form.elements.sticker.checked;
+  q(".swatch-markings summary span", form).textContent = summaryText(fields, sticker);
+  return { fields, label: fields.length > 0, sticker };
+}
+
+// The host returns the very same fitted lines it sends to the mesh generator.
+function markingProof(form) {
+  const box = q(".marking-proof", form);
+  let lastKey, result, revision = 0;
+  return async (filamentId, styles, marks) => {
+    const request = ++revision;
+    box.replaceChildren();
+    if (!styles.length || !marks.fields.some(f => f !== "id")) return;
+    const data = { filament_id: filamentId, ...marks };
+    const key = JSON.stringify(data);
+    if (key !== lastKey) {
+      lastKey = key;
+      result = api("previews/markings", "POST", data).then(r => r.json());
+    }
+    try {
+      const layouts = await result;
+      if (request !== revision || !box.isConnected) return;
+      const groups = new Map();
+      for (const style of styles) {
+        const layout = layouts[style], k = JSON.stringify(layout);
+        if (!groups.has(k)) groups.set(k, { layout, names: [] });
+        groups.get(k).names.push(shapes[style].name);
+      }
+      box.innerHTML = [...groups.values()].map(({layout, names}) => {
+        const notes = [];
+        if (layout.shortened) notes.push("Shortened to fit");
+        if (layout.missing.length) notes.push("Missing " + layout.missing.map(f => markingNames[f].toLowerCase()).join(", "));
+        return `<div><small>${groups.size === 1 ? "Printed marking" : names.join(" / ")}</small>
+          <samp>${layout.lines.map(esc).join("<br>") || "No raised text"}</samp>
+          ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}</div>`;
+      }).join("");
+    } catch (error) {
+      if (request === revision) { lastKey = null; box.textContent = error.message; }
+    }
+  };
 }
 
 function rgb(color) {
@@ -37,7 +83,7 @@ function kitSamples(rows, front) {
       [...byColor.keys()].sort((a, b) => distance(a) - distance(b))[0];
     const row = index === 0 && front ? front : byColor.get(nearest);
     byColor.delete(nearest);
-    return { color: row?.color || color, text: row ? idLabel(row.id) : "SAMPLE" };
+    return { color: row?.color || color, id: row?.id || 0 };
   });
 }
 
@@ -68,14 +114,15 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     stage: q(".shape-stage", option), style: q("input", option).value, poses: {},
   }));
   const cache = new Map();
+  const proof = markingProof(form);
   function values() {
-    const { label, sticker } = markings[fields.marking.value];
-    return { style: fields.style.value, label, sticker, version };
+    return { style: fields.style.value, ...currentMarking(form), version };
   }
   function render() {
     const kit = fields.stand.checked;
     const mode = kit ? "kit" : "single";
-    const { label, sticker } = values();
+    const marks = currentMarking(form);
+    proof(row?.id || 0, [fields.style.value], marks);
     for (const card of cards) {
       const { stage, style } = card;
       const oldCanvas = q("canvas", stage);
@@ -85,14 +132,17 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
       const name = shapes[style].name + (kit ? " stand with six swatches" : " preview");
       // A fresh canvas prevents a late result from painting the previous mode.
       stage.innerHTML = canvasFor(row?.id || 0, row?.color || "#adadad", name);
-      const options = { style, label, sticker };
+      const options = { style, ...marks };
       const view = { pose: card.poses[mode] || (kit ? [-0.78, 0.54, 0] : [-0.36, -0.81, -0.08]), swatch: options };
       if (kit) {
         view.palette = palette;
         const key = JSON.stringify(options);
         view.loadMesh = () => {
-          if (!cache.has(key)) cache.set(key, previewMesh("kit", { ...options, texts: samples.map(s => s.text) })
-            .catch(error => { cache.delete(key); throw error; }));
+          if (!cache.has(key)) {
+            if (cache.size >= 8) cache.delete(cache.keys().next().value);
+            cache.set(key, previewMesh("kit", { ...options, filament_ids: samples.map(s => s.id) })
+              .catch(error => { cache.delete(key); throw error; }));
+          }
           return cache.get(key);
         };
       }
@@ -111,7 +161,8 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     if (option && !event.target.closest("label")) q("input", option).click();
   };
   form.onchange = event => {
-    if (event.target === fields.stand || event.target === fields.marking) render();
+    if (event.target.name === "style") proof(row?.id || 0, [fields.style.value], currentMarking(form));
+    else render();
   };
   q("#cancel-house").onclick = () => q("#dialog").close();
   q("#style-compare").onclick = () => {
@@ -153,13 +204,14 @@ export function printComparison(state, download, style = state.house, back) {
   const form = q("#comparison-form"), stage = q(".plate-preview", form);
   const file = q("#download-plate"), slicer = q("#open-plate");
   let unmount;
+  const proof = markingProof(form);
   function chosen() {
-    const { label, sticker } = markings[form.elements.marking.value];
-    return { filament_id: Number(form.elements.filament.value), version: style.version, label, sticker,
+    return { filament_id: Number(form.elements.filament.value), version: style.version, ...currentMarking(form),
       shapes: [...form.querySelectorAll("[name=shape]:checked")].map(input => input.value) };
   }
   function render() {
     const data = chosen();
+    proof(data.filament_id, data.shapes, { fields: data.fields, sticker: data.sticker });
     const pose = paintedPose(q("canvas", stage)) || [-0.08, -0.34, 0];
     unmount?.();
     file.dataset.empty = String(!data.shapes.length);

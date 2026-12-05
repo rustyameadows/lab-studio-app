@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 from math import atan2, ceil, cos, pi, sin, sqrt, tau
 
+from .markings import Inscription, inscription, label_text, marking_fields, preview
 from .store import SWATCH_STYLES, Conflict, Missing
 
 # Three-column glyphs, each digit a three-bit scanline read from top to bottom.
@@ -56,6 +57,8 @@ FONT = dict(
         ),
     )
 )
+FONT.update({".": "00002", "+": "02720", "&": "25253", "/": "11244",
+             "(": "24442", ")": "21112", "?": "25102"})
 CONFIGS = {"index": (64, 36), "tag": (56, 26), "medallion": (44, 44),
            "viewfinder": (48, 60), "tile": (42, 42), "capsule": (62, 28)}
 BASE, RELIEF = 2.4, 0.6
@@ -63,8 +66,21 @@ SLOT_WIDTH, SLOTS = 3.8, 6
 STAND_WIDTH, RAIL, FLOOR = 66, 3, 3
 
 
-def label_text(item):
-    return f"F-{item['id']:04}"
+def filament_row(store, item):
+    if type(item) is not int or item < 0:
+        raise ValueError("Choose a library filament.")
+    if item:
+        row = next((r for r in store.list("filaments") if r["id"] == item), None)
+        if not row:
+            raise Missing()
+        return row
+
+
+def marking_previews(data, store):
+    fields = marking_fields(data)
+    _, _, sticker = options(data)
+    row = filament_row(store, data.get("filament_id", 0))
+    return {style: preview(inscription(style, row, fields, sticker)) for style in SWATCH_STYLES}
 
 
 def card(style, label, sticker):
@@ -252,17 +268,30 @@ def swatch_faces(style, label, sticker):
         baseline, pocket_y = (7, 21) if style == "tile" else (5, 13)
     if sticker:
         patches.append((mark_center - 12, pocket_y, mark_center + 12, pocket_y + 10, BASE - RELIEF))
-    if label:
-        # Keep stable spool IDs centered and readable within a 26 mm marking area.
-        pixel = min(0.68, 26 / (4 * len(label) - 1))
+    if isinstance(label, Inscription):
+        lines, pixel, left, bottom = label.lines, label.pixel, label.left, label.bottom
+        row_step, ink_height = pixel * 1.125, pixel
+    else:
+        # Keep the existing ID and literal-text layout byte-compatible.
+        lines = [label] if label else []
+        pixel = min(0.68, 26 / (4 * len(label) - 1)) if label else 0
         left = mark_center - (4 * len(label) - 1) * pixel / 2
-        for i, char in enumerate(label):
+        bottom, row_step, ink_height = baseline, 0.85, 0.68
+    for line_index, text in enumerate(reversed(lines)):
+        for i, char in enumerate(text):
+            x = left + i * 4 * pixel
             for line, mask in enumerate(FONT[char]):
-                y = baseline + (4 - line) * 0.85
+                y = bottom + line_index * pixel * 7 + (4 - line) * row_step
                 for run in re.finditer("1+", f"{int(mask):03b}"):
-                    x = left + i * 4 * pixel
                     patches.append((x + run.start() * pixel, y, x + run.end() * pixel,
-                                    y + 0.68, BASE + RELIEF))
+                                    y + ink_height, BASE + RELIEF))
+                # Join continuous strokes across scanlines. Leave diagonal-only
+                # neighbors separate so no two raised solids meet along an edge.
+                if isinstance(label, Inscription) and line:
+                    shared = int(mask) & int(FONT[char][line-1])
+                    for run in re.finditer("1+", f"{shared:03b}"):
+                        patches.append((x + run.start() * pixel, y + ink_height,
+                                        x + run.end() * pixel, y + row_step, BASE + RELIEF))
     if style in ("tile", "capsule"):
         return rounded_faces(patches, radius, hole=style == "capsule")
     return medallion_faces(patches) if style == "medallion" else triangles(patches)
@@ -309,19 +338,31 @@ def options(data):
     return style, label, sticker
 
 
-def kit_preview(data):
+def kit_preview(data, store=None):
     style, label, sticker = options(data)
     texts = data.get("texts")
-    if (style not in SWATCH_STYLES or not isinstance(texts, list) or len(texts) != SLOTS
+    if style not in SWATCH_STYLES:
+        raise ValueError("Choose a swatch shape.")
+    if "filament_ids" in data:
+        ids = data["filament_ids"]
+        if not isinstance(ids, list) or len(ids) != SLOTS or any(type(i) is not int or i < 0 for i in ids):
+            raise ValueError("Choose six library swatches.")
+        rows = {r["id"]: r for r in store.list("filaments")}
+        if any(i and i not in rows for i in ids):
+            raise Missing()
+        fields = marking_fields(data)
+        texts = [inscription(style, rows.get(i), fields, sticker) for i in ids]
+        label = bool(fields)
+    elif (not isinstance(texts, list) or len(texts) != SLOTS
             or not all(isinstance(s, str) and re.fullmatch(r"[A-Z0-9 -]{0,10}", s) for s in texts)):
         raise ValueError("Choose a swatch shape and six sample labels.")
     # This preview uses camera Y-up. Facet attributes index its color palette.
     base = ([(x, z, -y) for x, y, z in face] for face in triangles(stand()))
     parts = [binary_stl(base, 1)]
     inset = (STAND_WIDTH - CONFIGS[style][0]) / 2
-    half = (BASE + (RELIEF if label else 0)) / 2
     for i, text in enumerate(texts):
         slot = RAIL + SLOT_WIDTH / 2 + i * (RAIL + SLOT_WIDTH)
+        half = (BASE + (RELIEF if label and text else 0)) / 2
         faces = swatch_faces(style, text if label else "", sticker)
         placed = ([(inset + x, FLOOR + y, z - half - slot) for x, y, z in face] for face in faces)
         parts.append(binary_stl(placed, i + 2))
@@ -339,9 +380,15 @@ def export(action, data, store):
         house = store.swatch_style()
         if "house_version" in data and data["house_version"] != house["version"]:
             raise Conflict("The swatch style changed. Refresh the studio to use the latest style.")
+        if "label" in data and "fields" not in data:
+            data = {**data, "fields": marking_fields(data)}
         data = {**house, **data}
     style, show_label, sticker = options(data)
     if action == "swatch":
+        if "filament_id" in data:
+            row = filament_row(store, data["filament_id"])
+            mark = inscription(style, row, marking_fields(data), sticker)
+            return swatch_stl(style, mark, sticker), "model/stl", f"{label_text(row)}-{style}.stl"
         label = data.get("text", "SAMPLE")
         if not isinstance(label, str) or not re.fullmatch(r"[A-Z0-9 -]{0,10}", label):
             raise ValueError(
@@ -355,6 +402,7 @@ def export(action, data, store):
         )
     if action != "library":
         raise Missing()
+    fields = marking_fields(data)
     rows = store.list("filaments")
     if type(data.get("pending_only", False)) is not bool:
         raise ValueError("Choose a valid print queue filter.")
@@ -385,7 +433,7 @@ def export(action, data, store):
                 label = label_text(row)
                 filename = f"{label}-{style}.stl"
                 archive.writestr(
-                    filename, swatch_stl(style, label if show_label else "", sticker)
+                    filename, swatch_stl(style, inscription(style, row, fields, sticker), sticker)
                 )
                 values = [
                     row[key]
