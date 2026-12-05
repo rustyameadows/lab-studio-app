@@ -36,7 +36,7 @@ class SurfaceModel extends HTMLElement {
         throw error;
       }
     };
-    this.stop = mountModels(this, "swatches", [], {pose, loadMesh});
+    this.stop = mountModels(this, "swatches", [], {pose, loadMesh, orbitCard: this.closest(".surface-card")});
   }
   disconnectedCallback() { this.stop?.(); this.key = null; }
 }

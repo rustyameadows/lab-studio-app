@@ -1,5 +1,6 @@
 import { api, esc, icon, idLabel } from "./ui.js";
 import { copyModel, drawModel, swatchMesh } from "./models.js";
+import { bindCardOrbit } from "./card-orbit.js";
 
 import { materialFor, profileFor } from "./catalog-data.js";
 import { cachedReelMesh } from "./reels.js";
@@ -268,6 +269,16 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
       item.pitch = Math.max(-1.45, Math.min(1.45, item.pitch + y));
       repaint(canvas);
     };
+    const reset = () => {
+      [item.yaw, item.pitch] = startAngle;
+      repaint(canvas);
+    };
+    if (opening?.orbitCard) {
+      bindCardOrbit(opening.orbitCard, canvas, {
+        move: (dx, dy) => turn(dx * 0.013, dy * 0.012), reset,
+      }, handlers.signal);
+      continue;
+    }
     const card = canvas.closest(".catalog-card-button, .gallery-model-button, .shape-stage");
     const control = card || canvas;
     let dragged = false;
@@ -293,10 +304,6 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
       card.onclick = (e) => {
         if (dragged && e.detail) e.stopPropagation();
       };
-    const reset = () => {
-      [item.yaw, item.pitch] = startAngle;
-      repaint(canvas);
-    };
     if (!card) canvas.ondblclick = reset;
     control.onkeydown = (e) => {
       showingSnapshot = false;

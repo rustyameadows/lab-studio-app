@@ -92,6 +92,91 @@ test("a raised-text filament follows the swatch style into the bench and compari
   })
 );
 
+test("library swatches and printer portraits rotate in their cards and still open on click", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1084, height: 1095});
+    for (const name of ["Fine Bump", "P1S", "P2S"]) {
+      const device = name !== "Fine Bump";
+      const hash = device ? "#devices" : "#surfaces";
+      await page.goto(url + "/" + hash);
+      const card = page.getByRole(device ? "button" : "link", {name: new RegExp(name)});
+      const canvas = card.locator("canvas");
+      await canvas.scrollIntoViewIfNeeded();
+      await page.waitForFunction(el => el.width !== 300 || el.height !== 150, await canvas.elementHandle());
+      const pixels = () => canvas.evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return el.toDataURL();
+      });
+      const initial = await pixels();
+      const box = await canvas.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 78, y + 24, {steps: 6});
+      await page.mouse.up();
+      assert.equal(new URL(page.url()).hash, hash);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.ok(initial !== await pixels(), name + " rotated on drag");
+      await card.press("Home");
+      assert.ok(initial === await pixels(), name + " reset to its opening pose");
+      await card.press("ArrowRight");
+      assert.ok(initial !== await pixels(), name + " rotated with the keyboard");
+      await canvas.click();
+      if (device) {
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("heading", {name: "Specifications"}).waitFor();
+        await dialog.getByRole("button", {name: "Close"}).click();
+        await card.press("Enter");
+        await dialog.getByRole("heading", {name: "Specifications"}).waitFor();
+        await dialog.getByRole("button", {name: "Close"}).click();
+      } else {
+        await page.getByRole("heading", {name: "Print recipe"}).waitFor();
+      }
+    }
+  })
+);
+
+test("touch visitors can scroll past a swatch, turn it horizontally and tap it open", () =>
+  withDemo(async (desktop, url) => {
+    const page = await desktop.context().browser().newPage({
+      hasTouch: true, isMobile: true, viewport: {width: 390, height: 600},
+    });
+    const input = await page.context().newCDPSession(page);
+    await page.goto(url + "/#surfaces");
+    const swatch = page.getByRole("link", {name: /Fine Bump/}).locator("canvas");
+    async function swipe(dx, dy) {
+      await swatch.scrollIntoViewIfNeeded();
+      const box = await swatch.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      const send = (type, points) => input.send("Input.dispatchTouchEvent", {type, touchPoints: points});
+      await send("touchStart", [{x, y}]);
+      for (let i = 1; i <= 8; i++) {
+        await send("touchMove", [{x: x + dx * i / 8, y: y + dy * i / 8}]);
+      }
+      await send("touchEnd", []);
+    }
+    const pose = () => swatch.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return (await import("/gallery.js")).paintedPose(el);
+    });
+    await swatch.scrollIntoViewIfNeeded();
+    await page.waitForFunction(el => el.width !== 300 || el.height !== 150, await swatch.elementHandle());
+    const original = await pose();
+    assert.ok(original);
+    const scroll = await page.evaluate(() => window.scrollY);
+    const scrolled = page.evaluate(() => new Promise(resolve => addEventListener("scrollend", () => resolve(), {once:true})));
+    await swipe(0, -70);
+    await scrolled;
+    await page.waitForFunction(start => window.scrollY > start, scroll);
+    assert.deepEqual(await pose(), original);
+    await swipe(62, 4);
+    assert.notDeepEqual(await pose(), original);
+    assert.equal(new URL(page.url()).hash, "#surfaces");
+    await swatch.tap();
+    await page.getByRole("heading", {name: "Fine Bump", exact: true, level: 1}).waitFor();
+  })
+);
+
 test("printer overview keeps load editing separate and unloaded slots text-only", () =>
   withDemo(async (page, url) => {
     await page.goto(url + "/#devices");
