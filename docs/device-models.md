@@ -8,7 +8,9 @@ For each slot, hide the whole mesh when empty. When loaded, assign the owned fil
 
 The devices API returns an `accessory` value (empty string or `ams-2-pro`) and a `loads` object mapping occupied slot names to numeric filament library IDs. An omitted slot in a submitted map is empty. Omit the whole map to preserve assignments. Updates require the current device revision. Changing the feeder to standalone unloads its four bays. Device assignments are manually recorded studio data.
 
-In the printer inspector, **Download model** exports the visible setup, including unsaved color selections. Its GLB contains just the installed hardware and occupied reels, with an independent material for each distinct filament shade.
+The overview shows the studio’s manually recorded status and last-used date. Both are optional and can be set in **Edit printer**. The API returns them as `status` and `last_used` (YYYY-MM-DD); an empty string clears either field. Changing filament assignments does not update the date. Model specifications describe the factory configuration.
+
+Choose **Set filaments** to change a rear reel or AMS bay. Save or cancel to return to the overview. **Download model** exports the visible setup, including unsaved color selections. Its GLB contains just the installed hardware and occupied reels, with an independent material for each distinct filament shade.
 
 ## Visual references
 

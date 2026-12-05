@@ -67,10 +67,59 @@ export function deviceList(main, rows, filaments) {
   );
 }
 
-export function inspectPrinter(row, filaments, edit, updated) {
-  const slots = slotNames(row),
-    model = printerModel(row.model);
-  const initial = row.loads || {};
+function facts(items) {
+  return (
+    '<dl class="printer-facts">' +
+    items
+      .map(
+        ([label, value]) =>
+          "<div><dt>" + esc(label) + "</dt><dd>" + esc(value) + "</dd></div>",
+      )
+      .join("") +
+    "</dl>"
+  );
+}
+
+function printerOverview(row, model, filaments) {
+  const lastUsed = row.last_used
+    ? new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeZone: "UTC",
+      }).format(new Date(row.last_used + "T00:00:00Z"))
+    : "Not recorded";
+  const bayCount = bays.filter((slot) => row.loads?.[slot]).length;
+  const rear = filaments.find((f) => f.id === row.loads?.rear);
+  const activity = [
+    ["Recorded status", row.status || "Not recorded"],
+    ["Last used", lastUsed],
+  ];
+  if (row.location) activity.push(["Location", row.location]);
+  if (hasFeeder(row)) activity.push(["Feeder", "AMS 2 Pro"]);
+  const loaded = [];
+  if (bayCount)
+    loaded.push(bayCount + (bayCount === 1 ? " AMS bay" : " AMS bays"));
+  if (rear) loaded.push(bayCount ? "rear spool" : rear.name + " · Rear spool");
+  activity.push(["Filament", loaded.join(" + ") || "None loaded"]);
+  const specs = model
+    ? "<section><h3>Specifications</h3>" +
+      facts([
+        ["Build volume", "256 × 256 × 256 mm"],
+        ["Stock nozzle", "0.4 mm · " + model.stockNozzle],
+        ["Filament diameter", "1.75 mm"],
+        ["Max nozzle / bed", "300 °C / " + model.maxBed + " °C"],
+      ]) +
+      "</section>"
+    : "";
+  return (
+    "<section><h3>Studio activity</h3>" +
+    facts(activity) +
+    '<button type="button" class="secondary device-small" id="set-filaments">Set filaments</button></section>' +
+    specs +
+    (row.notes ? '<p class="device-note">' + esc(row.notes) + "</p>" : "")
+  );
+}
+
+function loadEditor(row, filaments) {
   const options = filaments
     .map((spool) => {
       const line = materialFor(spool.material_id)?.name || spool.material;
@@ -95,44 +144,58 @@ export function inspectPrinter(row, filaments, edit, updated) {
       "</select></span></label>"
     );
   }
-  const context = [
-    row.name.toLowerCase() !== row.model.toLowerCase() ? row.model : "",
-    row.location,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return (
+    '<form id="device-load-form"><h3>Set filaments</h3>' +
+    (hasFeeder(row)
+      ? "<fieldset><legend>AMS 2 Pro</legend>" +
+        bays.map((slot, i) => slotField(slot, "Bay " + (i + 1))).join("") +
+        "</fieldset>"
+      : "") +
+    slotField("rear", "Rear spool") +
+    '<p class="error" role="alert"></p><div class="device-load-actions">' +
+    '<button type="button" class="secondary device-small" id="cancel-loads">Cancel</button>' +
+    '<button class="primary device-small save" disabled>Save loads</button></div></form>'
+  );
+}
+
+export function inspectPrinter(row, filaments, edit, updated) {
+  const model = printerModel(row.model);
+  const context =
+    row.name.toLowerCase() === row.model.toLowerCase()
+      ? ""
+      : '<p class="device-context">' + esc(row.model) + "</p>";
   modal(
     row.name,
-    '<form id="device-load-form"><div class="device-inspector">' +
+    '<div class="device-inspector">' +
       (model
-        ? '<div class="device-stage"><device-portrait></device-portrait><div class="device-model-actions"><button type="button" class="angle-button">View rear</button><button type="button" class="export-device">Download model</button></div></div>'
+        ? '<div class="device-stage"><device-portrait></device-portrait><div class="device-model-actions">' +
+          '<button type="button" class="angle-button">View rear</button><button type="button" class="export-device">Download model</button></div></div>'
         : "") +
       '<div class="device-config">' +
-      (context ? '<p class="device-context">' + esc(context) + "</p>" : "") +
-      (hasFeeder(row)
-        ? "<fieldset><legend>AMS 2 Pro</legend>" +
-          bays.map((slot, i) => slotField(slot, "Bay " + (i + 1))).join("") +
-          "</fieldset>"
-        : "") +
-      slotField("rear", "Rear spool") +
-      (row.notes ? '<p class="device-note">' + esc(row.notes) + "</p>" : "") +
-      '<p class="error" id="form-error" role="alert"></p></div></div>' +
-      '<div class="dialog-foot"><button type="button" class="secondary" id="edit-device">Edit printer</button>' +
-      '<button class="primary save" disabled>Save loads</button></div></form>',
+      context +
+      '<div class="device-panel"></div></div></div>',
+    '<button type="button" class="secondary device-small" id="edit-device">Edit printer</button>',
   );
-  const form = q("#device-load-form"),
-    portrait = q("device-portrait", form);
-  let rear = false;
-  const angle = q(".angle-button", form);
-  if (angle)
+  const dialog = q("#dialog"),
+    panel = q(".device-panel", dialog),
+    portrait = q("device-portrait", dialog);
+  const editButton = q("#edit-device", dialog);
+  editButton.onclick = () => edit(row);
+  if (portrait) {
+    portrait.configure(
+      row.model,
+      row.accessory,
+      resolvedLoads(row.loads || {}, filaments),
+      true,
+    );
+    const angle = q(".angle-button", dialog);
+    let rear = false;
     angle.onclick = () => {
       rear = !rear;
       portrait.faceRear(rear);
       angle.textContent = rear ? "View front" : "View rear";
     };
-  const download = q(".export-device", form);
-  if (download)
-    download.onclick = () => {
+    q(".export-device", dialog).onclick = () => {
       if (!portrait.pieces) {
         notice("The model is still loading.");
         return;
@@ -145,49 +208,70 @@ export function inspectPrinter(row, filaments, edit, updated) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     };
-  for (const slot of slots) form.elements[slot].value = initial[slot] || "";
-  function loads() {
-    return Object.fromEntries(
-      slots
-        .filter((s) => form.elements[s].value)
-        .map((s) => [s, Number(form.elements[s].value)]),
-    );
   }
-  function paint() {
-    const chosen = loads();
-    const colors = resolvedLoads(chosen, filaments);
-    for (const slot of slots) {
-      const chip = form.elements[slot].previousElementSibling;
-      chip.style.backgroundColor = colors[slot]?.color || "transparent";
-      chip.hidden = !colors[slot];
-    }
-    q(".save", form).disabled = slots.every(
-      (slot) => chosen[slot] === initial[slot],
-    );
+
+  function preview(colors) {
     if (portrait) {
-      if (!portrait.spec)
-        portrait.configure(row.model, row.accessory, colors, true);
-      else {
-        portrait.loads = colors;
-        portrait.schedule();
-      }
+      portrait.loads = colors;
+      portrait.schedule();
     }
   }
-  form.onchange = paint;
-  q("#edit-device").onclick = () => edit({ ...row, loads: loads() });
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    const save = q(".save", form);
-    save.disabled = true;
-    try {
-      await api("devices/" + row.id, "PUT", { ...row, loads: loads() });
-      q("#dialog").close();
-      await updated();
-      notice("Saved filament loads.");
-    } catch (err) {
-      q("#form-error", form).textContent = err.message;
-      paint();
+  function overview(restoreFocus) {
+    editButton.hidden = false;
+    panel.innerHTML = printerOverview(row, model, filaments);
+    const setButton = q("#set-filaments", panel);
+    setButton.onclick = setFilaments;
+    if (restoreFocus) setButton.focus({ preventScroll: true });
+  }
+  function setFilaments() {
+    editButton.hidden = true;
+    panel.innerHTML = loadEditor(row, filaments);
+    const form = q("form", panel),
+      save = q(".save", form);
+    const slots = slotNames(row),
+      initial = row.loads || {};
+    for (const slot of slots) form.elements[slot].value = initial[slot] || "";
+    function loads() {
+      return Object.fromEntries(
+        slots
+          .filter((s) => form.elements[s].value)
+          .map((s) => [s, Number(form.elements[s].value)]),
+      );
     }
-  };
-  paint();
+    function paint() {
+      const chosen = loads(),
+        colors = resolvedLoads(chosen, filaments);
+      for (const slot of slots) {
+        const chip = form.elements[slot].previousElementSibling;
+        chip.style.backgroundColor = colors[slot]?.color || "";
+        chip.hidden = !colors[slot];
+      }
+      save.disabled = slots.every((slot) => chosen[slot] === initial[slot]);
+      preview(colors);
+    }
+    form.onchange = paint;
+    q("#cancel-loads", form).onclick = () => {
+      preview(resolvedLoads(initial, filaments));
+      overview(true);
+    };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
+      const change = { ...row, loads: loads() };
+      for (const control of form.elements) control.disabled = true;
+      try {
+        row = await (await api("devices/" + row.id, "PUT", change)).json();
+        updated(row, resolvedLoads(row.loads, filaments));
+        if (form.isConnected && dialog.open) overview(true);
+        notice("Saved filament loads.");
+      } catch (err) {
+        q(".error", form).textContent = err.message;
+        for (const control of form.elements) control.disabled = false;
+        paint();
+      }
+    };
+    paint();
+    form.elements[slots[0]].focus({ preventScroll: true });
+  }
+  overview(false);
 }

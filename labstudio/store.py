@@ -293,6 +293,8 @@ class Store:
                 by_id = {r["id"]: r for r in result}
                 for row in result:
                     row.setdefault("accessory", "")
+                    row.setdefault("status", "")
+                    row.setdefault("last_used", "")
                     row["loads"] = {}
                 for device, slot, filament in db.execute("SELECT device_id, slot, filament_id FROM device_loads"):
                     by_id[device]["loads"][slot] = filament
@@ -415,6 +417,17 @@ class Store:
                 if accessory not in ("", "ams-2-pro"):
                     raise ValueError("Choose a supported feeder.")
                 row["accessory"] = accessory
+                status = data.get("status", previous.get("status", ""))
+                if status not in ("", "Ready", "Printing", "Paused", "Maintenance", "Offline"):
+                    raise ValueError("Choose a recorded printer status.")
+                last_used = data.get("last_used", previous.get("last_used", ""))
+                if last_used != "":
+                    try:
+                        if date.fromisoformat(last_used).isoformat() != last_used:
+                            raise ValueError()
+                    except (TypeError, ValueError):
+                        raise ValueError("Choose a valid last-used date.") from None
+                row.update(status=status, last_used=last_used)
             body = json.dumps(row, ensure_ascii=False)
             if item is None:
                 cursor = db.execute(

@@ -162,6 +162,11 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
       '<label class="field"><span>Feeder</span><select name="accessory"><option value="">Standalone</option>' +
       '<option value="ams-2-pro"' + (row.accessory === "ams-2-pro" ? " selected" : "") + '>AMS 2 Pro</option></select></label>' +
       field("location", "Location", row.location) +
+      '<label class="field"><span>Recorded status</span><select name="status"><option value="">Not recorded</option>' +
+      ["Ready", "Printing", "Paused", "Maintenance", "Offline"].map(s =>
+        '<option' + (s === row.status ? ' selected' : '') + '>' + s + '</option>'
+      ).join("") + '</select></label>' +
+      field("last_used", "Last used", row.last_used, {type: "date"}) +
       field("notes", "Notes", row.notes, {
         type: "textarea",
         wide: true,

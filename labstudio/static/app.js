@@ -492,10 +492,10 @@ function records(kind) {
   for (const button of document.querySelectorAll(".record"))
     button.onclick = () => openLatest(button, kind, row => {
       if (!device) return openEditor(kind, row);
-      inspectPrinter(row, state.filaments, draft => openEditor(kind, draft), async () => {
-        await refresh();
-        render();
-        q('.device-card[data-id="' + row.id + '"]')?.focus({preventScroll: true});
+      inspectPrinter(row, state.filaments, draft => openEditor(kind, draft), (saved, colors) => {
+        state.devices = state.devices.map(device => device.id === saved.id ? saved : device);
+        const portrait = button.querySelector("device-portrait");
+        if (portrait) { portrait.loads = colors; portrait.schedule(); }
       });
     });
 }

@@ -31,6 +31,18 @@ class DeviceLoadsTest(unittest.TestCase):
         self.store.save("devices", dict(old_client, version=3, loads={}), self.d["id"])
         self.store.remove("filaments", self.f, 1)
 
+    def test_activity_is_explicit_and_survives_load_changes(self):
+        self.assertEqual((self.d["status"], self.d["last_used"]), ("", ""))
+        edited = self.store.save("devices", dict(self.d, status="Paused", last_used="2026-03-14"), self.d["id"])
+        legacy = {k: v for k, v in edited.items() if k not in ("status", "last_used")}
+        saved = self.store.save("devices", dict(legacy, loads={}), self.d["id"])
+        self.assertEqual((saved["status"], saved["last_used"]), ("Paused", "2026-03-14"))
+        for changes in ({"status": "busy-ish"}, {"last_used": "2026-02-31"}, {"last_used": None}):
+            with self.assertRaises(ValueError):
+                self.store.save("devices", dict(saved, **changes), saved["id"])
+        cleared = self.store.save("devices", dict(saved, status="", last_used=""), saved["id"])
+        self.assertEqual((cleared["status"], cleared["last_used"]), ("", ""))
+
     def test_invalid_stale_or_deleted_references(self):
         for loads in ({"ams5": self.f}, {"rear": self.d["id"]}, {"ams2": 8888}, []):
             with self.assertRaises(ValueError):

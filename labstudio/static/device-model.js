@@ -2,16 +2,12 @@
 // Drawing on demand to a depth buffer also works in the Linux software WebView.
 const assets = new Map();
 export const printerModels = {
-  p1s: { height: 0.458, asset: "p1s" },
-  p2s: { height: 0.478, asset: "p2s" },
+  p1s: { height: 0.458, asset: "p1s", stockNozzle: "Stainless steel", maxBed: 100 },
+  p2s: { height: 0.478, asset: "p2s", stockNozzle: "Hardened steel", maxBed: 110 },
 };
 export function printerModel(name) {
-  return printerModels[
-    String(name || "")
-      .trim()
-      .toLowerCase()
-      .replace(/^bambu lab\s+/, "")
-  ];
+  const key = String(name || "").trim().toLowerCase().replace(/^bambu lab\s+/, "");
+  return Object.hasOwn(printerModels, key) ? printerModels[key] : undefined;
 }
 
 function srgb(v) {

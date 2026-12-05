@@ -33,12 +33,13 @@ def seed(store):
             "color": line["colors"][name], "diameter_mm": option["diameter_mm"],
             "swatched": i in (1, 4, 6, 9), "location": ("Wall shelf", "Dry box", "Sample drawers")[i % 3],
         })["id"]
-    for model, location, accessory, loaded in (
-        ("P1S", "Fabrication bench", "", {"rear": "Blue"}),
-        ("P2S", "Color bench", "ams-2-pro", {"ams1": "Ice Blue", "ams2": "Mint Green",
+    for model, location, status, last_used, accessory, loaded in (
+        ("P1S", "Fabrication bench", "Ready", "2026-10-18", "", {"rear": "Blue"}),
+        ("P2S", "Color bench", "Paused", "2026-10-14", "ams-2-pro", {"ams1": "Ice Blue", "ams2": "Mint Green",
                                              "ams3": "Lemon Yellow", "ams4": "Scarlet Red", "rear": "Black"}),
     ):
         store.save("devices", dict(name=model, model=model, location=location, accessory=accessory,
+                                   status=status, last_used=last_used,
                                    loads={slot: spools[color] for slot, color in loaded.items()}))
     for name, category, material, printer, notes in (
         ("Presentation faces", "Slicer", "PLA", "P2S", "Orient the visible face up on presentation models."),

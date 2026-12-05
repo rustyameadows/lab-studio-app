@@ -1908,7 +1908,7 @@ device-portrait canvas { display: block; width: 100%; height: 100%; }
 .device-list.compact device-portrait { width: 100px; height: 115px; flex: none; }
 .device-list.compact .device-caption { text-align: left; }
 .device-list.compact .record-name { font-size: 20px; }
-#dialog:has(#device-load-form) { width: min(840px, 94vw); }
+#dialog:has(.device-inspector) { width: min(840px, 94vw); }
 .device-inspector { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: center; padding: 22px; gap: 24px; }
 .device-inspector:not(:has(device-portrait)) { grid-template-columns: 1fr; }
 .device-stage { display: grid; justify-items: center; }
@@ -1918,6 +1918,18 @@ device-portrait canvas { display: block; width: 100%; height: 100%; }
 .device-model-actions { display: flex; gap: 8px; justify-content: center; }
 .device-model-actions button { font-size: 12px; padding: 4px 8px; margin: 4px 0 0; border: 0; background: transparent; text-decoration: underline; text-underline-offset: 3px; }
 .device-config { min-width: 0; }
+#dialog:has(.device-inspector) .dialog-head { gap: 10px; }
+#dialog:has(.device-inspector) .dialog-head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.device-small { min-height: 32px; padding: 5px 10px; font-size: 13px; }
+.device-panel h3 { font-size: 17px; margin-bottom: 9px; }
+.device-panel section + section { margin-top: 22px; }
+.printer-facts { display: grid; gap: 5px; margin: 0; font-size: 13px; line-height: 1.4; }
+.printer-facts div { display: grid; grid-template-columns: minmax(95px, .9fr) minmax(0, 1.3fr); gap: 8px; }
+.printer-facts dt { color: #555; }
+.printer-facts dd { margin: 0; overflow-wrap: anywhere; }
+#set-filaments, .device-load-actions { margin-top: 12px; }
+.device-load-actions { display: flex; gap: 7px; }
+#device-load-form legend { font-size: 13px; margin-bottom: 3px; }
 .device-context, .device-note { font-size: 13px; line-height: 1.4; margin: 0 0 16px; overflow-wrap: anywhere; }
 .device-config fieldset { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
 .device-config legend { font-size: 17px; margin-bottom: 8px; }
