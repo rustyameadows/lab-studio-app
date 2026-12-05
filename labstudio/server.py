@@ -18,7 +18,7 @@ MAX_BODY = 1_300_000
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, status, body=b"", content_type="application/json", filename=None):
+    def reply(self, status, body=b"", content_type="application/json", filename=None, headers=()):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, allow_nan=False).encode()
         self.send_response(status)
@@ -43,6 +43,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(
                 "Content-Disposition", f'attachment; filename="{filename}"'
             )
+        for key, value in headers:
+            self.send_header(key, value)
         self.end_headers()
         if stream:
             with body:
@@ -130,6 +132,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, store.swatch_style())
             if method == "PUT":
                 return self.reply(200, store.save_swatch_style(self.body()))
+        if parts == ["stand-style"]:
+            if method == "GET":
+                return self.reply(200, store.stand_style())
+            if method == "PUT":
+                return self.reply(200, store.save_stand_style(self.body()))
+        if parts == ["previews", "stand"] and method == "POST":
+            from .stands import stand_model
+            mesh, size, _ = stand_model(self.body(), store, preview=True)
+            return self.reply(200, mesh, "model/stl", headers=[("X-Stand-Size", ",".join(f"{v:.2f}" for v in size))])
         if parts == ["previews", "swatch"] and method == "POST":
             from .swatches import export
             payload, mime, _ = export("swatch", self.body(), store, preview=True)

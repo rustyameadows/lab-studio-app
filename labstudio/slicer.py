@@ -24,7 +24,9 @@ def open_swatch(store, data):
     executable, name = installed_slicer()
     if not executable:
         raise ValueError("Download the file and open it in your slicer.")
-    if "shapes" in data:
+    if data.get("kind") == "stand":
+        mesh, _, filename = export("stand", data, store)
+    elif "shapes" in data:
         mesh, _, filename = export("comparison", data, store)
     else:
         mesh, filename = single_swatch(store, data)

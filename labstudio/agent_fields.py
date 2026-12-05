@@ -12,6 +12,15 @@ Id = Annotated[int, Field(gt=0, lt=10**18, strict=True)]
 TextFilament = Literal["same", "slicer"] | Id
 
 
+class StandOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    layout: Literal["strip", "radial", "stacked"] = "strip"
+    count: int = Field(8, ge=1, le=48, description="Slots, or swatches per stack.")
+    stacks: int = Field(1, ge=1, le=4)
+    spacing_mm: float = Field(4, ge=2, le=15, description="Gap between upright slots.")
+    clearance_mm: float = Field(0.6, ge=0.2, le=2, description="Total additional fit clearance.")
+
+
 class Editable(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = ""

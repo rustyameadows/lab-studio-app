@@ -22,7 +22,7 @@ def kernel():
         import numpy as np
     except ImportError as exc:
         raise ValueError(
-            "Install requirements-swatches.txt on the studio host to generate these markings."
+            "Install requirements-swatches.txt on the studio host to generate swatch geometry."
         ) from exc
     return m, np
 

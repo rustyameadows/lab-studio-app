@@ -358,6 +358,11 @@ class AgentTest(unittest.TestCase):
                 version=style["version"],
                 filament_id=pink["id"],
             )
+            stand = await call("get_stand_style")
+            stand = await call("set_stand_style", version=stand["version"],
+                               stand={"layout": "stacked", "count": 6, "stacks": 3})
+            self.assertEqual(stand["count"] * stand["stacks"], 18)
+            await fails("open_stand_in_slicer", "403", version=style["version"])
             catalog_file = Path((await call("export_filament_catalog"))["path"])
             try:
                 self.assertTrue(json.loads(catalog_file.read_bytes())["materials"])

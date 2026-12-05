@@ -238,6 +238,9 @@ class Store:
             db.execute("""CREATE INDEX IF NOT EXISTS prints_by_filament
                 ON filament_prints(filament_id, printed_on DESC, id DESC)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS stand_style (
+                id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL, version INTEGER NOT NULL)""")
+            db.execute("INSERT OR IGNORE INTO stand_style VALUES(1, '{}', 1)")
             db.execute("""CREATE TABLE IF NOT EXISTS custom_swatches (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL NOT NULL, depth REAL NOT NULL,
                 thickness REAL NOT NULL, mesh BLOB NOT NULL)""")
@@ -304,6 +307,28 @@ class Store:
             if row is None:
                 raise ValueError("This custom swatch is unavailable in this studio.")
             return self._custom_row(row)
+
+    def stand_style(self):
+        from dataclasses import asdict
+        from .stands import StandSettings
+        with closing(self.connect()) as db:
+            body, version = db.execute("SELECT body,version FROM stand_style WHERE id=1").fetchone()
+        return {**asdict(StandSettings.parse(json.loads(body))), "version": version}
+
+    def save_stand_style(self, data):
+        from dataclasses import asdict
+        from .stands import StandSettings
+        data = dict(data)
+        version = data.pop("version", None)
+        if type(version) is not int:
+            raise ValueError("The stand settings revision is required.")
+        settings = asdict(StandSettings.parse(data))
+        with closing(self.connect()) as db, db:
+            changed = db.execute("UPDATE stand_style SET body=?,version=version+1 WHERE id=1 AND version=?",
+                                 (json.dumps(settings), version))
+            if not changed.rowcount:
+                raise Conflict("Stand settings changed. Reopen the maker to see the latest version.")
+        return {**settings, "version": version + 1}
 
     def swatch_style(self):
         with closing(self.connect()) as db:

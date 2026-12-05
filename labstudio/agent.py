@@ -12,7 +12,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 
-from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, TextFilament
+from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, StandOptions, TextFilament
 from .custom_swatches import MAX_FILE
 from .agent_io import current, download, records, request, response
 
@@ -598,6 +598,31 @@ def open_swatch_in_slicer(
     return request("slicer", "POST", data)
 
 
+@mcp.tool(annotations=READ)
+def get_stand_style() -> dict[str, Any]:
+    """Read the saved swatch holder layout, capacity, fit and revision."""
+    return request("stand-style")
+
+
+@mcp.tool(annotations=EDIT)
+def set_stand_style(version: Id, stand: StandOptions) -> dict[str, Any]:
+    """Save a strip, radial rack, or one to four stacks for this studio."""
+    return request("stand-style", "PUT", {"version":version, **stand.model_dump()})
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+def open_stand_in_slicer(
+    version: Id, stand: StandOptions | None = None, shape: Shape | None = None
+) -> dict[str, Any]:
+    """Open the saved or draft stand in the host slicer. Pass the current swatch style version."""
+    data = {"kind": "stand", "house_version": version}
+    if stand is not None:
+        data["stand"] = stand.model_dump()
+    if shape is not None:
+        data["style"] = shape
+    return request("slicer", "POST", data)
+
+
 @mcp.tool(annotations=CREATE)
 def export_swatches(
     kind: Literal["swatch", "stand", "library", "comparison"],
@@ -611,17 +636,22 @@ def export_swatches(
     mark_face: Literal["front","back"] | None = None,
     mark_relief: Literal["raised","recessed"] | None = None,
     shape: Shape | None = None,
+    stand: StandOptions | None = None,
 ) -> dict[str, Any]:
-    """Save a swatch, stand, library ZIP or comparison plate. The front faces up in the slicer; back inlays touch the build plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text or flush Text inlay part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. For a single swatch, pass shape to export a built-in or registered custom style without changing the default."""
+    """Save a swatch, stand, library ZIP or comparison plate. The front faces up in the slicer; back inlays touch the build plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text or flush Text inlay part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. Pass shape for a single swatch or a fitted stand. For kind=stand, omit stand to use the studio layout or pass stand options for a one-off STL."""
     data = {
         "filament_id": filament_id or 0,
         "house_version": version,
         "pending_only": pending_only,
     }
     if shape is not None:
-        if kind != "swatch":
-            raise ValueError("A shape override applies to a single swatch.")
+        if kind not in ("swatch", "stand"):
+            raise ValueError("A shape override applies to a single swatch or its stand.")
         data["style"] = shape
+    if stand is not None:
+        if kind != "stand":
+            raise ValueError("Stand options apply to stand exports.")
+        data["stand"] = stand.model_dump()
     if fields is not None:
         data["fields"] = fields
     if mark_face is not None:

@@ -1,0 +1,250 @@
+"""Printable swatch holders. All geometry is in millimeters, with the floor at Z=0."""
+
+import functools
+import math
+from dataclasses import dataclass
+
+from .custom_swatches import is_custom
+from .marking_mesh import kernel
+from .markings import marking_fields
+from .store import Conflict, SWATCH_STYLES
+from .swatches import BASE, CONFIGS, RELIEF, binary_stl, join_stls, swatch_stl
+
+FLOOR = 2.4
+WALL = 2.4
+
+
+@dataclass(frozen=True)
+class StandSettings:
+    layout: str = "strip"
+    count: int = 8
+    stacks: int = 1
+    spacing_mm: float = 4
+    clearance_mm: float = 0.6
+
+    @classmethod
+    def parse(cls, values):
+        if (
+            not isinstance(values, dict)
+            or values.keys() - cls.__dataclass_fields__.keys()
+        ):
+            raise ValueError("Choose valid stand settings.")
+        s = cls(**values)
+        if s.layout not in ("strip", "radial", "stacked"):
+            raise ValueError("Choose a strip, radial or stacked stand.")
+        for name, value, lo, hi in (
+            ("Swatches", s.count, 1, 48),
+            ("Stacks", s.stacks, 1, 4),
+        ):
+            if type(value) is not int or not lo <= value <= hi:
+                raise ValueError(f"{name} must be a whole number from {lo} to {hi}.")
+        for name, value, lo, hi in (
+            ("Spacing", s.spacing_mm, 2, 15),
+            ("Clearance", s.clearance_mm, 0.2, 2),
+        ):
+            if type(value) not in (int, float) or not lo <= value <= hi:
+                raise ValueError(f"{name} must be between {lo} and {hi} mm.")
+        return s
+
+
+@dataclass(frozen=True)
+class Seat:
+    x: float
+    y: float
+    z: float
+    angle: float = 0
+
+
+def box(width, depth, radius=0):
+    m, _ = kernel()
+    core = m.CrossSection.square((width - 2 * radius, depth - 2 * radius), center=True)
+    return core.offset(radius, circular_segments=32) if radius else core
+
+
+def union(shapes):
+    m, _ = kernel()
+    return m.CrossSection.batch_boolean(shapes, m.OpType.Add)
+
+
+def strip(width, slot, grip, s):
+    pitch = slot + s.spacing_mm
+    length = s.count * pitch - s.spacing_mm + 2 * WALL
+    floor = box(width + s.clearance_mm + 2 * WALL, length, 1.5)
+    seats = [Seat(0, (i - (s.count - 1) / 2) * pitch, FLOOR) for i in range(s.count)]
+    pocket = box(width + s.clearance_mm, slot)
+    openings = union([pocket.translate((seat.x, seat.y)) for seat in seats])
+    return floor, floor - openings, grip, seats
+
+
+def radial(width, slot, grip, s):
+    m, _ = kernel()
+    pocket_length = width + s.clearance_mm
+    # At the inner edge, adjacent pockets still have the requested spacing.
+    inner = max(8, (slot + s.spacing_mm) / (2 * math.tan(math.pi / max(3, s.count))))
+    center = inner + pocket_length / 2 + WALL
+    shell = box(pocket_length + 2 * WALL, slot + 2 * WALL, 1.5).translate((center, 0))
+    pocket = box(pocket_length, slot).translate((center, 0))
+    angles = [360 * i / s.count for i in range(s.count)]
+    shells = union([shell.rotate(a) for a in angles])
+    openings = union([pocket.rotate(a) for a in angles])
+    # One continuous band ties the radial feet together; wedges remain open.
+    ring_radius = center - pocket_length / 4
+    ring = m.CrossSection.circle(ring_radius + 3, 128) - m.CrossSection.circle(
+        ring_radius - 3, 128
+    )
+    seats = [
+        Seat(
+            center * math.cos(math.radians(a)),
+            center * math.sin(math.radians(a)),
+            FLOOR,
+            a,
+        )
+        for a in angles
+    ]
+    return shells + ring, shells - openings, grip, seats
+
+
+def stacked(mesh, width, depth, thickness, s):
+    m, np = kernel()
+    # A convex pocket follows a round coin, or the perimeter of an irregular
+    # chip, without internal posts that could catch an opening during removal.
+    verts = np.frombuffer(mesh, dtype=facet_type(), offset=84)["vertices"]
+    outline = m.CrossSection.hull_points(
+        verts.reshape(-1, 3)[:, :2].astype(float)
+    ).translate((-width / 2, -depth / 2))
+    pocket = outline.simplify(0.01).offset(s.clearance_mm / 2, circular_segments=48)
+    outer = pocket.offset(WALL, circular_segments=48)
+    step_x = width + s.clearance_mm + 2 * WALL + 3
+    step_y = depth + s.clearance_mm + 2 * WALL + 3
+    floors, walls, seats = [], [], []
+    for i in range(s.stacks):
+        col, row = i % 2, i // 2
+        x, y = col * step_x, row * step_y
+        floors.append(outer.translate((x, y)))
+        if col:
+            floors.append(box(step_x, 5).translate((x - step_x / 2, y)))
+        if row:
+            floors.append(box(5, step_y).translate((x, y - step_y / 2)))
+        # Finger openings face outwards on each row.
+        access = box(width * 0.54, step_y).translate(
+            (0, step_y / 2 if row else -step_y / 2)
+        )
+        walls.append((outer - pocket - access).translate((x, y)))
+        seats.extend(Seat(x, y, FLOOR + j * thickness) for j in range(s.count))
+    return union(floors), union(walls), max(2.4, s.count * thickness - 1), seats
+
+
+@functools.lru_cache(maxsize=1)
+def facet_type():
+    _, np = kernel()
+    return np.dtype(
+        [("normal", "<f4", (3,)), ("vertices", "<f4", (3, 3)), ("color", "<u2")]
+    )
+
+
+def placed_sample(blob, seat, width, depth, thickness, flat):
+    _, np = kernel()
+    facets = np.frombuffer(blob, dtype=facet_type(), offset=84).copy()
+    a = math.radians(seat.angle)
+    c, s = math.cos(a), math.sin(a)
+    yaw = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    upright = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+    basis = yaw if flat else yaw @ upright
+    origin = (width / 2, depth / 2, 0) if flat else (width / 2, 0, thickness / 2)
+    # The kit renderer uses Y-up; the downloadable stand always uses Z-up.
+    camera = upright.T
+    basis = camera @ basis
+    facets["vertices"] = (facets["vertices"] - origin) @ basis.T + camera @ [
+        seat.x,
+        seat.y,
+        seat.z,
+    ]
+    facets["normal"] = facets["normal"] @ basis.T
+    return blob[:84] + facets.tobytes()
+
+
+def stand_model(data, store, preview=False):
+    from .swatch_design import make_design
+
+    house = store.swatch_style()
+    if data.get("house_version", house["version"]) != house["version"]:
+        raise Conflict(
+            "The swatch style changed. Reopen the stand maker to use the latest shape."
+        )
+    settings = data.get("stand")
+    if settings is None:
+        settings = store.stand_style()
+        settings.pop("version")
+    s = StandSettings.parse(settings)
+    style = data.get("style", house["style"])
+    custom = store.custom_swatch(style) if is_custom(style) else None
+    if not custom and style not in SWATCH_STYLES:
+        raise ValueError("Choose a current swatch shape for the stand.")
+    data = {**house, **data}
+    fields = marking_fields(data)
+    width, depth, base = (
+        (custom["width"], custom["depth"], custom["thickness"])
+        if custom
+        else (*CONFIGS[style], BASE)
+    )
+    thickness = base + (RELIEF if fields and data["mark_relief"] == "raised" else 0)
+    slot = thickness + s.clearance_mm
+    grip = min(depth * 0.45, max(4, min(12, depth * 0.20)))
+    if s.layout == "stacked":
+        mesh = custom["mesh"] if custom else swatch_stl(style, "", False)
+        floor, walls, height, seats = stacked(mesh, width, depth, thickness, s)
+    else:
+        builder = radial if s.layout == "radial" else strip
+        floor, walls, height, seats = builder(width, slot, grip, s)
+    solid = floor.simplify(0.005).extrude(FLOOR) + walls.simplify(0.005).extrude(
+        height
+    ).translate((0, 0, FLOOR))
+    x, y, z, xx, yy, zz = solid.bounding_box()
+    size = (xx - x, yy - y, zz - z)
+    mesh = solid.simplify(0.001).to_mesh64()
+    verts = mesh.vert_properties[:, :3].tolist()
+    faces = ((verts[a], verts[b], verts[c]) for a, b, c in mesh.tri_verts.tolist())
+    name = (
+        f"{s.layout}-{s.stacks}x{s.count}"
+        if s.layout == "stacked"
+        else f"{s.layout}-{s.count}"
+    )
+    if not preview:
+        return binary_stl(faces), size, f"{name}-stand.stl"
+    parts = [binary_stl(faces, 1, lambda x, y, z: (x, z, -y))]
+    ids = data.get("filament_ids", [])
+    if (
+        not isinstance(ids, list)
+        or len(ids) > 6
+        or any(type(i) is not int or i < 0 for i in ids)
+    ):
+        raise ValueError("Preview up to six library colors.")
+    if ids:
+        rows = {r["id"]: r for r in store.list("filaments")}
+        if any(i and i not in rows for i in ids):
+            raise ValueError("A preview filament is no longer available.")
+        # Display a few samples per holder so the pockets and finger openings stay visible.
+        if s.layout == "stacked":
+            visible = [
+                seats[k * s.count + j]
+                for k in range(s.stacks)
+                for j in range(min(s.count, 4))
+            ]
+        else:
+            visible = seats[: min(s.count, 6, max(1, (s.count + 1) // 2))]
+        samples = {}
+        for j, seat in enumerate(visible):
+            i = j % len(ids)
+            if i not in samples:
+                design = make_design(
+                    style, custom, rows.get(ids[i]), fields, data["sticker"], data
+                )
+                samples[i] = design.preview(
+                    2 + i, 8 if data["text_filament"] != "same" else 0
+                )
+            parts.append(
+                placed_sample(
+                    samples[i], seat, width, depth, thickness, s.layout == "stacked"
+                )
+            )
+    return join_stls(parts), size, f"{name}-stand.stl"
