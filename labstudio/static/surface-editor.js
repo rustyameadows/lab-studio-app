@@ -27,11 +27,11 @@ const parameters = [
     step: 1,
   },
   {
-    key: "band_layers",
-    label: "Layers per band",
+    key: "crossing_layers",
+    label: "Crossing lines",
     unit: "layers",
-    min: 4,
-    max: 80,
+    min: 2,
+    max: 78,
     step: 1,
   },
   {
@@ -100,7 +100,8 @@ export function editProfile(profile, refresh, filaments) {
   const edit = Boolean(profile.id);
   const initial = {
     edge_layers: 8,
-    band_layers: 47,
+    crossing_layers:
+      (profile.band_layers ?? 47) - 2 * (profile.edge_layers ?? 8),
     band_width: 60,
     ...profile,
     height: profile.height || 0.6,
@@ -213,7 +214,7 @@ export function editProfile(profile, refresh, filaments) {
     const layered = fields.kind.value === "layered_check";
     const woven = fields.kind.value === "weave";
     if (edit) q("[data-save-copy]", form).hidden = !layered;
-    for (const key of ["angle", "height", "band_layers", "edge_layers"]) {
+    for (const key of ["angle", "height", "crossing_layers", "edge_layers"]) {
       const hidden = key.endsWith("_layers") ? !layered : layered;
       q(`[data-parameter="${key}"]`, form).hidden = hidden;
       fields[key].disabled = smooth || hidden;
@@ -255,16 +256,18 @@ export function editProfile(profile, refresh, filaments) {
     );
   }
   function update() {
-    if (
-      fields.kind.value === "layered_check" &&
-      fields.band_layers.validity.valid
-    ) {
-      const max = Math.floor((fields.band_layers.valueAsNumber - 2) / 2);
-      const range = q('[data-range="edge_layers"]', form);
-      fields.edge_layers.max = range.max = max;
-      if (fields.edge_layers.valueAsNumber > max)
-        fields.edge_layers.value = max;
-      syncRange(range, fields.edge_layers.value);
+    if (fields.kind.value === "layered_check") {
+      const crossing = fields.crossing_layers.valueAsNumber;
+      const edges = fields.edge_layers.valueAsNumber;
+      for (const [key, max] of [
+        ["edge_layers", Math.floor((80 - crossing) / 2)],
+        ["crossing_layers", 80 - 2 * edges],
+      ]) {
+        if (!Number.isFinite(max) || max < Number(fields[key].min)) continue;
+        const range = q(`[data-range="${key}"]`, form);
+        fields[key].max = range.max = max;
+        syncRange(range, fields[key].value);
+      }
     }
     const smooth = fields.kind.value === "smooth";
     const geometry = {
@@ -285,6 +288,8 @@ export function editProfile(profile, refresh, filaments) {
       const colors = weaveColors({ kind: geometry.kind, bindings }, filaments);
       geometry.colors = colors.map(rgb);
       if (geometry.kind === "layered_check") {
+        geometry.band_layers =
+          geometry.crossing_layers + 2 * geometry.edge_layers;
         geometry.height = 0;
         geometry.layer = Number(fields.check_layer.value);
         const proof = q(".check-proof", form);
@@ -323,7 +328,10 @@ export function editProfile(profile, refresh, filaments) {
     const fraction =
       (range.valueAsNumber - Number(range.min)) /
       (Number(range.max) - Number(range.min));
-    range.style.setProperty("--fill", fraction * 100 + "%");
+    range.style.setProperty(
+      "--fill",
+      (Number.isFinite(fraction) ? fraction * 100 : 100) + "%",
+    );
   }
   form.addEventListener("input", (event) => {
     const input = event.target;
@@ -409,14 +417,16 @@ export function editProfile(profile, refresh, filaments) {
     if (data.kind === "layered_check") {
       data.line_paint = painter.paint;
       data.edge_layers = fields.edge_layers.valueAsNumber;
-      data.band_layers = fields.band_layers.valueAsNumber;
+      data.band_layers =
+        fields.crossing_layers.valueAsNumber + 2 * data.edge_layers;
       data.layer = Number(fields.check_layer.value);
       data.bindings = readBindings();
       data.height = 0;
       data.angle = 0;
     }
     if (data.kind === "smooth") data.height = 0;
-    if (copy && data.name.trim() === profile.name) data.name = profile.name.slice(0,67) + " copy";
+    if (copy && data.name.trim() === profile.name)
+      data.name = profile.name.slice(0, 67) + " copy";
     save.disabled = true;
     try {
       const res = await api(

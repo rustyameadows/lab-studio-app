@@ -766,8 +766,9 @@ test("Layered Check edits the continuous borders and exports a flush multicolor 
     const before=await proof.screenshot();
     await form.locator("[name=edge_layers]").fill("5");
     assert.ok(!before.equals(await proof.screenshot()));
-    await form.locator("[name=band_layers]").fill("7");
-    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"2");
+    assert.equal(await form.locator("[name=crossing_layers]").inputValue(),"31");
+    await form.locator("[name=crossing_layers]").fill("7");
+    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"5");
     await form.locator("[name=check_layer]").selectOption("0.16");
     await form.getByRole("button",{name:"Save profile"}).click();
     const controls=page.locator(".surface-controls");
@@ -779,5 +780,60 @@ test("Layered Check edits the continuous borders and exports a flush multicolor 
     const dl=page.waitForEvent("download");
     await page.getByRole("button",{name:"Download 3MF"}).click();
     assert.match((await dl).suggestedFilename(),/\.3mf$/);
+  })
+);
+
+test("painted lines survive filament changes, undo, resize and saving a copy", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280,height:850});
+    await page.goto(url+"/#surfaces");
+    await page.getByRole("link",{name:/Layered Check/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const form=page.locator("#surface-editor"), paint=form.locator(".line-painter");
+    const select=async (key,name)=>{
+      const field=form.locator('[name="'+key+'"]');
+      await field.selectOption(await field.getByRole("option",{name:new RegExp("^"+name)}).getAttribute("value"));
+    };
+    await select("ground","Jade White");
+    await select("warp","Pumpkin Orange");
+    await select("weft","Ice Blue");
+    await form.locator("[name=crossing_layers]").fill("25");
+    await form.locator("[name=edge_layers]").fill("5");
+    await form.locator("[name=pitch]").fill("6");
+    await form.locator("[name=check_layer]").selectOption("0.16");
+    await form.getByRole("button",{name:"Paint lines"}).click();
+    const board=paint.locator(".paint-board");
+    await paint.getByRole("button",{name:"Jade White"}).click();
+    await board.press("ArrowUp"); await board.press("ArrowUp"); await board.press("Space");
+    await paint.getByRole("button",{name:"Undo",exact:true}).click();
+    assert.match(await paint.locator("output").innerText(),/Line 3 .*Right · Pumpkin Orange/);
+    await paint.getByRole("button",{name:"Redo",exact:true}).click();
+    assert.match(await paint.locator("output").innerText(),/Right · Jade White/);
+    await paint.locator("[data-zone]").selectOption("upper");
+    await paint.getByRole("button",{name:"Pumpkin Orange"}).click();
+    const b=await board.boundingBox();
+    await page.mouse.move(b.x+b.width*.75,b.y+b.height*.9);
+    await page.mouse.down();await page.mouse.move(b.x+b.width*.75,b.y+b.height*.7,{steps:5});await page.mouse.up();
+    await paint.getByRole("button",{name:"Done",exact:true}).click();
+    await select("ground","Pumpkin Orange"); await select("warp","Jade White");
+    const target=page.waitForResponse(r=>r.url().endsWith("/surfaces/profiles")&&r.request().method()==="POST");
+    await form.getByRole("button",{name:"Save as copy"}).click();
+    const p=await (await target).json();
+    assert.equal(p.kind,"layered_check");
+    assert.deepEqual(p.line_paint,{"crossing:3":["weft","ground"],"upper:1":["warp","warp"],"upper:2":["warp","warp"]});
+    assert.equal(p.pitch,6);
+    assert.equal((await (await page.request.get(url+"/api/v1/surfaces/profiles/8")).json()).line_paint,undefined);
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    await form.getByRole("button",{name:"Paint lines"}).click();
+    await board.press("ArrowUp");await board.press("ArrowUp");
+    assert.match(await paint.locator("output").innerText(),/Right · Pumpkin Orange/);
+    await paint.getByRole("button",{name:"Done",exact:true}).click();
+    await form.getByRole("button",{name:"Cancel",exact:true}).click();
+    await page.locator('[name="project_profile"]').selectOption("P2S");
+    const dl=page.waitForEvent("download");await page.getByRole("button",{name:"Download 3MF"}).click();
+    const result=await dl; assert.equal(await result.failure(),null);
+    // Portable and Bambu project downloads must contain real multipart geometry.
+    const fs = require("node:fs/promises");
+    assert.ok((await fs.stat(await result.path())).size > 10000);
   })
 );
