@@ -26,7 +26,7 @@ class DemoTest(unittest.TestCase):
                 self.assertEqual(len(store.list("palettes")), 3)
                 self.assertEqual(len(store.list("preferences")), 4)
                 devices = store.list("devices")
-                self.assertEqual(len(devices), 3)
+                self.assertEqual(len(devices), 2)
                 store.remove("devices", devices[0]["id"], devices[0]["version"])
 
             with patch("http.server.ThreadingHTTPServer.serve_forever", exercise):

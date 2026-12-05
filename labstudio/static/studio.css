@@ -1887,3 +1887,53 @@ body:has(#dialog[open]) .filament-origin, .filament-landing {
 @media (prefers-reduced-motion: no-preference) {
   .wheel-label { transition: opacity 140ms ease-out; }
 }
+
+/* Device portraits share a floor and a physical scale across the studio. */
+.device-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: clamp(20px, 3.4vw, 60px);
+  padding-block: clamp(20px, 4.2vh, 56px);
+}
+.device-card.record { padding: 0; align-content: end; gap: 0; }
+.device-card:only-child { width: min(100%, 620px); }
+device-portrait { display: block; position: relative; min-width: 0; }
+device-portrait canvas { display: block; width: 100%; height: 100%; }
+.device-card device-portrait { height: clamp(240px, 50vh, 530px); pointer-events: none; }
+.device-caption { display: grid; gap: 4px; padding: 5px 0 12px; text-align: center; }
+.device-caption .record-name { font-size: clamp(22px, 2.1vw, 32px); letter-spacing: -.045em; line-height: 1.05; }
+.device-caption .record-context { font-size: 14px; line-height: 1.4; }
+.device-list.compact { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px 28px; }
+.device-list.compact .device-card { display: flex; align-items: center; gap: 16px; }
+.device-list.compact device-portrait { width: 100px; height: 115px; flex: none; }
+.device-list.compact .device-caption { text-align: left; }
+.device-list.compact .record-name { font-size: 20px; }
+#dialog:has(#device-load-form) { width: min(840px, 94vw); }
+.device-inspector { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: center; padding: 22px; gap: 24px; }
+.device-inspector:not(:has(device-portrait)) { grid-template-columns: 1fr; }
+.device-stage { display: grid; justify-items: center; }
+.device-stage device-portrait { width: 100%; height: clamp(265px, 38vh, 390px); }
+.device-stage canvas { cursor: grab; touch-action: none; }
+.device-stage canvas:active { cursor: grabbing; }
+.device-model-actions { display: flex; gap: 8px; justify-content: center; }
+.device-model-actions button { font-size: 12px; padding: 4px 8px; margin: 4px 0 0; border: 0; background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.device-config { min-width: 0; }
+.device-context, .device-note { font-size: 13px; line-height: 1.4; margin: 0 0 16px; overflow-wrap: anywhere; }
+.device-config fieldset { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
+.device-config legend { font-size: 17px; margin-bottom: 8px; }
+.load-slot { display: grid; grid-template-columns: 66px minmax(0,1fr); align-items: center; gap: 6px; margin-block: 5px; font-size: 13px; }
+.load-value { position: relative; display: block; }
+.load-value select { width: 100%; min-width: 0; min-height: 38px; padding: 6px 21px 6px 30px; background: white; border: 1px solid #777; text-overflow: ellipsis; }
+.load-value i { position: absolute; z-index: 1; pointer-events: none; top: 50%; left: 9px; transform: translateY(-50%); width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px #0002; }
+.load-value i.empty { border: 1px dashed #777; box-shadow: none; }
+.device-note { margin: 15px 0 0; white-space: pre-wrap; }
+#device-load-form .save:disabled { opacity: .4; }
+@media (max-width: 660px) {
+  .device-list { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+  .device-card device-portrait { height: clamp(170px, 48vw, 270px); }
+  .device-inspector { grid-template-columns: 1fr; gap: 10px; padding: 16px; }
+  .device-stage device-portrait { height: clamp(160px, 27vh, 240px); }
+  .device-config fieldset { margin-bottom: 10px; }
+  .device-context { margin-bottom: 8px; }
+  .device-list.compact { grid-template-columns: 1fr; }
+}

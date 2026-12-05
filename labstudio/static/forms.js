@@ -159,7 +159,9 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
         required: true,
         list: "models",
       }) +
-      field("location", "Location", row.location, { wide: true }) +
+      '<label class="field"><span>Feeder</span><select name="accessory"><option value="">Standalone</option>' +
+      '<option value="ams-2-pro"' + (row.accessory === "ams-2-pro" ? " selected" : "") + '>AMS 2 Pro</option></select></label>' +
+      field("location", "Location", row.location) +
       field("notes", "Notes", row.notes, {
         type: "textarea",
         wide: true,
@@ -170,6 +172,7 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
         "A1",
         "A1 mini",
         "P1S",
+        "P2S",
         "P1P",
         "X1 Carbon",
         "X1E",
@@ -346,6 +349,9 @@ export function editRecord(kind, row = {}, state, updated, dismiss) {
       data.swatched = form.elements.swatched.checked;
       const image = photo();
       if (image !== undefined) data.photo = image;
+    }
+    if (kind === "devices" && row.loads) {
+      data.loads = Object.fromEntries(Object.entries(row.loads).filter(([slot]) => slot === "rear" || data.accessory));
     }
     if (row.id) data.version = row.version;
     const save = q(".save", form);

@@ -9,6 +9,7 @@ import {
   primary,
   q,
 } from "./ui.js";
+import { deviceList, inspectPrinter } from "./devices.js";
 import { editRecord } from "./forms.js";
 import { showFilament } from "./filament-detail.js";
 import { showBench } from "./bench.js";
@@ -473,19 +474,30 @@ async function openLatest(button, kind, open) {
 function records(kind) {
   const device = kind === "devices",
     rows = state[kind];
-  q("#main").innerHTML =
-    header(views[kind], `<button id="new-record" class="primary">${device ? "Add printer" : "Add preference"}</button>`) +
-    (rows.length
-      ? '<div class="records">' + rows.map(r => {
-          const context = device ? [r.model, r.location] : [r.category, r.material, r.printer];
-          return `<button class="record" data-id="${r.id}">
-            <span class="record-name">${esc(r.name)}</span><span class="record-context">${esc(context.filter(Boolean).join(" · "))}</span>
-            ${r.notes ? `<span class="record-note">${esc(r.notes)}</span>` : ""}</button>`;
-        }).join("") + "</div>"
-      : `<p class="queue-empty">${device ? "No printers yet." : "No print preferences yet."}</p>`);
+  const main = q("#main");
+  main.innerHTML = header(views[kind], `<button id="new-record" class="primary">${device ? "Add printer" : "Add preference"}</button>`);
+  if (!rows.length) {
+    main.insertAdjacentHTML("beforeend", `<p class="queue-empty">${device ? "No printers yet." : "No print preferences yet."}</p>`);
+  } else if (device) {
+    deviceList(main, rows, state.filaments);
+  } else {
+    main.insertAdjacentHTML("beforeend", '<div class="records">' + rows.map(r => {
+      const context = [r.category, r.material, r.printer];
+      return `<button class="record" data-id="${r.id}">
+        <span class="record-name">${esc(r.name)}</span><span class="record-context">${esc(context.filter(Boolean).join(" · "))}</span>
+        ${r.notes ? `<span class="record-note">${esc(r.notes)}</span>` : ""}</button>`;
+    }).join("") + "</div>");
+  }
   q("#new-record").onclick = () => openEditor(kind);
   for (const button of document.querySelectorAll(".record"))
-    button.onclick = () => openLatest(button, kind, row => openEditor(kind, row));
+    button.onclick = () => openLatest(button, kind, row => {
+      if (!device) return openEditor(kind, row);
+      inspectPrinter(row, state.filaments, draft => openEditor(kind, draft), async () => {
+        await refresh();
+        render();
+        q('.device-card[data-id="' + row.id + '"]')?.focus({preventScroll: true});
+      });
+    });
 }
 window.addEventListener("hashchange", () => {
   if (ready) {

@@ -33,17 +33,18 @@ def seed(store):
             "color": line["colors"][name], "diameter_mm": option["diameter_mm"],
             "swatched": i in (1, 4, 6, 9), "location": ("Wall shelf", "Dry box", "Sample drawers")[i % 3],
         })["id"]
-    for name, model, location, notes in (
-        ("Color bench", "A1", "Front table", "Color studies and small editions."),
-        ("Enclosed printer", "P1S", "Fabrication bench", "Functional parts and jigs."),
-        ("Sample station", "A1 mini", "Material library", "Swatches and fit tests."),
+    for model, location, accessory, loaded in (
+        ("P1S", "Fabrication bench", "", {"rear": "Blue"}),
+        ("P2S", "Color bench", "ams-2-pro", {"ams1": "Ice Blue", "ams2": "Mint Green",
+                                             "ams3": "Lemon Yellow", "ams4": "Scarlet Red", "rear": "Black"}),
     ):
-        store.save("devices", dict(name=name, model=model, location=location, notes=notes))
+        store.save("devices", dict(name=model, model=model, location=location, accessory=accessory,
+                                   loads={slot: spools[color] for slot, color in loaded.items()}))
     for name, category, material, printer, notes in (
-        ("Presentation faces", "Slicer", "PLA", "Color bench", "Orient the visible face up on presentation models."),
+        ("Presentation faces", "Slicer", "PLA", "P2S", "Orient the visible face up on presentation models."),
         ("Support access", "Supports", "", "", "Leave room to remove supports by hand."),
-        ("Flexible feet", "Material", "TPU", "Enclosed printer", "Print one foot and check the fit before making the set."),
-        ("First sample", "Other", "", "Sample station", "Keep the first swatch beside the approved color sample."),
+        ("Flexible feet", "Material", "TPU", "P1S", "Print one foot and check the fit before making the set."),
+        ("First sample", "Other", "", "P2S", "Keep the first swatch beside the approved color sample."),
     ):
         store.save("preferences", dict(name=name, category=category, material=material, printer=printer, notes=notes))
     for name, focus, notes, members in (

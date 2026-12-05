@@ -22,13 +22,13 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
 
 ## Try the demo
 
-Run `./lab-studio demo` and open [the tester](http://127.0.0.1:8766/#palettes). Each launch creates a fresh temporary database with twelve catalog filaments, three palettes, three printers, four print preferences and four print-history entries. Demo edits last for the running session. Restart the demo to restore the examples.
+Run `./lab-studio demo` and open [the tester](http://127.0.0.1:8766/#palettes). Each launch creates a fresh temporary database with twelve catalog filaments, three palettes, two printers, four print preferences and four print-history entries. Demo edits last for the running session. Restart the demo to restore the examples.
 
 Open **Poolside** to change the color proportions, or **Bench feet** for a rigid part paired with a flexible grip. In **Swatch bench**, choose **Swatch style**, select raised text and open **Print comparison** to export one plate. The tester serves downloads locally and keeps host slicer launches disabled.
 
 ## A first session
 
-1. Open **Devices** and register a Bambu Lab printer by nickname, model and location. Device entries are maintained by hand.
+1. Open **Devices** and register a Bambu Lab printer by nickname, model and location. Open a printer to assign library filament to the rear reel or the four AMS 2 Pro bays. The P1S and P2S portraits rotate and show those colors immediately. **Download model** saves the visible setup as a portable GLB. [Device models and API](docs/device-models.md)
 2. In **Filament library**, add a spool with its color name and material. Brand, product URL and code help identify it. Open **Inventory details** if you want to record its location or remaining grams. Attach a label photo or use the camera. The app reads a barcode with the browser’s BarcodeDetector or, when installed on the Linux host, GStreamer’s offline zbar plugin. An exact catalog code suggests matching variants. A matching code or URL can also reuse an owned spool’s details. You can enter an unfamiliar label by hand.
    Switch between **Spools**, **Spool shelf**, **Spool color wheel**, **Swatches**, **Colors** and **List**. The wheel arranges filament hues clockwise. Neutrals run from dark to light below the wheel on tall canvases. On wide canvases they stack beside it, filling the left strip first and then the right. Hover or focus a reel to spread its neighbors and see its label. Select a filament to inspect its model, swatch and label photo in a pop-up over the library. Choose **Edit filament** to switch that same pop-up to the editor. Use **Log a print** to save a project name, print date and optional photo of the finished result.
 3. In **Palettes**, pair two or more spools by color, material or both. Give them roles, relative parts and notes. Each palette stays linked to the spools on your shelf.
