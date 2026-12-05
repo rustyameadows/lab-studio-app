@@ -20,6 +20,12 @@ To keep the studio available when the desktop window is closed, start the host i
 
 Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in another terminal to attach the desktop window. The host listens on loopback. A Mac on the same network can use an SSH tunnel today. The native Mac client is the next platform milestone. [Mac and MCP setup](docs/connections.md)
 
+## Try the demo
+
+Run `./lab-studio demo` and open [the tester](http://127.0.0.1:8766/#palettes). Each launch creates a fresh temporary database with twelve catalog filaments, three palettes, three printers, four print preferences and four print-history entries. Demo edits last for the running session. Restart the demo to restore the examples.
+
+Open **Poolside** to change the color proportions, or **Bench feet** for a rigid part paired with a flexible grip. In **Swatch bench**, choose **Swatch style**, select raised text and open **Print comparison** to export one plate. The tester serves downloads locally and keeps host slicer launches disabled.
+
 ## A first session
 
 1. Open **Devices** and register a Bambu Lab printer by nickname, model and location. Device entries are maintained by hand.
@@ -27,7 +33,7 @@ Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in anot
    Switch between **Spools**, **Spool shelf**, **Spool color wheel**, **Swatches**, **Colors** and **List**. The wheel arranges filament hues clockwise. Neutrals run from dark to light below the wheel on tall canvases. On wide canvases they stack beside it, filling the left strip first and then the right. Hover or focus a reel to spread its neighbors and see its label. Select a filament to inspect its model, swatch and label photo in a pop-up over the library. Choose **Edit filament** to switch that same pop-up to the editor. Use **Log a print** to save a project name, print date and optional photo of the finished result.
 3. In **Palettes**, pair two or more spools by color, material or both. Give them roles, relative parts and notes. Each palette stays linked to the spools on your shelf.
 4. Use **Print preferences** to keep slicer or support notes for a particular material, printer or the whole studio.
-5. In **Swatch bench**, open **Swatch style** to save a Medallion, Viewfinder, Tile or Capsule for the whole studio. Drag a preview to see the shape and markings in the selected filament color. Turn on **Show stand** to compare sets of six, using library colors first and sample colors for the remaining slots. Under **Marking**, select any combination of brand, catalog material line, color name and filament ID. The sticker recess is independent. The printed marking preview shows the exact lines and flags abbreviations when the available face is too small. **Print comparison** arranges your chosen shapes in one filament on a single 3MF plate. Download it or open it in the slicer and select the matching loaded spool. Select a material in **To print** to preview it, download its STL or open it in an installed slicer on the Linux host. After printing, choose **Mark printed**. Under **Batch files & stand**, export the outstanding swatches or the entire library with a CSV index.
+5. In **Swatch bench**, open **Swatch style** to save a Medallion, Viewfinder, Tile or Capsule for the whole studio. Drag a preview to see the shape and markings in the selected filament color. Turn on **Show stand** to compare sets of six, using library colors first and sample colors for the remaining slots. Under **Raised text**, select any combination of brand, catalog material line, color name and filament ID. The sticker recess is independent. The printed marking preview shows the exact lines and flags abbreviations when the available face is too small. **Print comparison** arranges your chosen shapes in one filament on a single 3MF plate. Download it or open it in the slicer and select the matching loaded spool. Select a material in **To print** to preview it, download its STL or open it in an installed slicer on the Linux host. After printing, choose **Mark printed**. Below the preview, export the outstanding swatches or the entire library with a CSV index.
 6. Install the optional MCP bridge to let an agent query the same inventory, palettes, preferences and printers. [Agent connection example](docs/connections.md)
 
 ## Filament catalog
