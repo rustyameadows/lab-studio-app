@@ -1,22 +1,18 @@
-import { canvasFor, configureSwatchPreviews, mountGallery, mountModels, paintedPose } from "./gallery.js";
+import { canvasFor, configureSwatchPreviews, mountGallery } from "./gallery.js";
 import { materialFor } from "./catalog-data.js";
-import { api, esc, header, icon, idLabel, modal, notice, q } from "./ui.js";
+import { api, esc, header, icon, idLabel, notice, q } from "./ui.js";
 
-const shapes = {
-  medallion: { name: "Medallion", footprint: "Ø 44 mm" },
-  viewfinder: { name: "Viewfinder", footprint: "48 × 60 mm" },
-  tile: { name: "Tile", footprint: "42 × 42 mm" },
-  capsule: { name: "Capsule", footprint: "62 × 28 mm" },
-};
+import { editStyle, printComparison, shapes } from "./swatch-dialogs.js";
 
 function material(row) {
   return [row.brand, materialFor(row.material_id)?.name || row.material].filter(Boolean).join(" · ");
 }
 
-async function download(button, kind, options, filename) {
+async function download(button, kind, options, filename, errorBox) {
   if (button.dataset.downloading) return;
   button.dataset.downloading = "true";
   button.disabled = true;
+  if (errorBox) errorBox.textContent = "";
   try {
     const blob = await (await api("exports/" + kind, "POST", options)).blob();
     const link = document.createElement("a");
@@ -27,73 +23,12 @@ async function download(button, kind, options, filename) {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   } catch (error) {
-    notice(error.message);
+    if (errorBox) errorBox.textContent = error.message;
+    else notice(error.message);
   } finally {
     delete button.dataset.downloading;
     button.disabled = button.dataset.empty === "true";
   }
-}
-
-function editStyle(house, row, saved, refresh) {
-  modal("Swatch style", `<form id="house-form"><div class="dialog-body">
-    <fieldset class="house-shapes"><legend>Shape</legend><div>
-    ${Object.entries(shapes).map(([key, shape]) => `<div class="shape-option">
-      <div class="shape-stage">${canvasFor(row?.id || 0, row?.color || "#adadad", shape.name + " preview")}</div>
-      <label><input type="radio" name="style" value="${key}" ${house.style === key ? "checked" : ""}>
-        <b>${shape.name}</b><small>${shape.footprint}</small></label></div>`).join("")}
-    </div></fieldset>
-    <label class="toggle"><input type="checkbox" name="label" ${house.label ? "checked" : ""}>Raised filament ID</label>
-    <label class="toggle"><input type="checkbox" name="sticker" ${house.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
-    <p class="hint">Applies to every swatch you generate in this studio.</p>
-    <p class="error" role="alert"></p></div>
-    <div class="dialog-foot"><button class="secondary" type="button" id="cancel-house">Cancel</button><button class="primary" type="submit">Save swatch style</button></div></form>`);
-  const form = q("#house-form");
-  const cleanups = new Map();
-  function previewShapes() {
-    for (const option of form.querySelectorAll(".shape-option")) {
-      const radio = q("input", option);
-      const stage = q(".shape-stage", option);
-      const pose = paintedPose(q("canvas", stage)) || [-0.36, -0.81, -0.08];
-      cleanups.get(option)?.();
-      if (!q("canvas", stage))
-        stage.innerHTML = canvasFor(row?.id || 0, row?.color || "#adadad", shapes[radio.value].name + " preview");
-      cleanups.set(option, mountModels(stage, "swatches", row ? [row] : [], {
-        pose, swatch: { style: radio.value, label: form.elements.label.checked, sticker: form.elements.sticker.checked },
-      }));
-    }
-  }
-  form.onclick = event => {
-    const option = event.target.closest(".shape-option");
-    if (option && !event.target.closest("label")) q("input", option).click();
-  };
-  form.onchange = event => {
-    if (event.target.type === "checkbox") previewShapes();
-  };
-  q("#dialog").addEventListener("close", () => {
-    for (const close of cleanups.values()) close();
-  }, { once: true });
-  previewShapes();
-  q("#cancel-house").onclick = () => q("#dialog").close();
-  form.onsubmit = async event => {
-    event.preventDefault();
-    const button = form.querySelector("[type=submit]");
-    if (button.disabled) return;
-    button.disabled = true;
-    try {
-      const fields = form.elements;
-      const next = await (await api("swatch-style", "PUT", {
-        version: house.version, style: fields.style.value, label: fields.label.checked,
-        sticker: fields.sticker.checked,
-      })).json();
-      if (form.isConnected) q("#dialog").close();
-      saved(next);
-    } catch (error) {
-      q(".error", form).textContent = error.message;
-      await refresh().catch(() => {});
-    } finally {
-      button.disabled = false;
-    }
-  };
 }
 
 export function showBench(state, addFilament, refresh) {
@@ -101,7 +36,7 @@ export function showBench(state, addFilament, refresh) {
   const prior = state.filaments.find(row => row.id === state.selected);
   let printed = prior ? prior.swatched : state.filaments.length > 0 && state.filaments.every(row => row.swatched);
   main.innerHTML = header("Swatch bench",
-    `<button class="secondary" id="house-settings">${icon("sliders", 16)}Swatch style</button>`) +
+    `<div class="bench-actions"><button class="secondary" id="compare-shapes">Print comparison</button><button class="secondary" id="house-settings">${icon("sliders", 16)}Swatch style</button></div>`) +
     `<div class="bench-layout"><section id="swatch-preview" aria-label="Swatch preview"></section>
     <section class="swatch-queue" aria-label="Library swatches"><div class="queue-heading"><h2>Library swatches</h2>
     <div class="view-switch" role="group" aria-label="Swatch status"></div></div>
@@ -207,7 +142,8 @@ export function showBench(state, addFilament, refresh) {
     state.selected = Number(button.dataset.id);
     showPreview(state.filaments.find(row => row.id === state.selected));
   };
-  q("#house-settings").onclick = () => editStyle(state.house, state.filaments.find(s => s.id === state.selected), next => {
+  q("#compare-shapes").onclick = () => printComparison(state, download);
+  q("#house-settings").onclick = () => editStyle(state, download, next => {
     state.house = next;
     configureSwatchPreviews(next);
     if (preview.isConnected) renderQueue();

@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 from math import atan2, ceil, cos, pi, sin, sqrt, tau
 
-from .store import Conflict, Missing
+from .store import SWATCH_STYLES, Conflict, Missing
 
 # Three-column glyphs, each digit a three-bit scanline read from top to bottom.
 FONT = dict(
@@ -60,6 +60,7 @@ CONFIGS = {"index": (64, 36), "tag": (56, 26), "medallion": (44, 44),
            "viewfinder": (48, 60), "tile": (42, 42), "capsule": (62, 28)}
 BASE, RELIEF = 2.4, 0.6
 SLOT_WIDTH, SLOTS = 3.8, 6
+STAND_WIDTH, RAIL, FLOOR = 66, 3, 3
 
 
 def label_text(item):
@@ -99,12 +100,12 @@ def card(style, label, sticker):
 
 
 def stand():
-    pitch = SLOT_WIDTH + 3
-    depth = 3 + SLOTS * pitch
-    patches = [(0, 0, 66, depth, 3)]
+    pitch = SLOT_WIDTH + RAIL
+    depth = RAIL + SLOTS * pitch
+    patches = [(0, 0, STAND_WIDTH, depth, FLOOR)]
     for i in range(SLOTS + 1):
         y = i * pitch
-        patches.append((0, y, 66, y + 3, 13))
+        patches.append((0, y, STAND_WIDTH, y + RAIL, 13))
     return patches
 
 
@@ -233,9 +234,9 @@ def rounded_faces(patches, radius, hole=False):
         yield tuple((left + right - x, y, z) for x, y, z in reversed(face))
 
 
-def swatch_stl(style, label, sticker):
+def swatch_faces(style, label, sticker):
     if style in ("index", "tag"):
-        return stl(card(style, label, sticker))
+        return triangles(card(style, label, sticker))
     width, height = CONFIGS[style]
     mark_center = width / 2 + (3 if style == "capsule" else 0)
     if style == "medallion":
@@ -263,15 +264,19 @@ def swatch_stl(style, label, sticker):
                     patches.append((x + run.start() * pixel, y, x + run.end() * pixel,
                                     y + 0.68, BASE + RELIEF))
     if style in ("tile", "capsule"):
-        return binary_stl(rounded_faces(patches, radius, hole=style == "capsule"))
-    return binary_stl(medallion_faces(patches) if style == "medallion" else triangles(patches))
+        return rounded_faces(patches, radius, hole=style == "capsule")
+    return medallion_faces(patches) if style == "medallion" else triangles(patches)
+
+
+def swatch_stl(style, label, sticker):
+    return binary_stl(swatch_faces(style, label, sticker))
 
 
 def stl(patches):
     return binary_stl(triangles(patches))
 
 
-def binary_stl(faces):
+def binary_stl(faces, part=0):
     data = io.BytesIO()
     data.write(b"Lab Studio | millimeters".ljust(80, b" ") + bytes(4))
     count = 0
@@ -284,7 +289,7 @@ def binary_stl(faces):
             u[0] * v[1] - u[1] * v[0],
         )
         length = sqrt(sum(x * x for x in n))
-        data.write(struct.pack("<12fH", *(x / length for x in n), *a, *b, *c, 0))
+        data.write(struct.pack("<12fH", *(x / length for x in n), *a, *b, *c, part))
         count += 1
     data.seek(80)
     data.write(struct.pack("<I", count))
@@ -304,7 +309,30 @@ def options(data):
     return style, label, sticker
 
 
+def kit_preview(data):
+    style, label, sticker = options(data)
+    texts = data.get("texts")
+    if (style not in SWATCH_STYLES or not isinstance(texts, list) or len(texts) != SLOTS
+            or not all(isinstance(s, str) and re.fullmatch(r"[A-Z0-9 -]{0,10}", s) for s in texts)):
+        raise ValueError("Choose a swatch shape and six sample labels.")
+    # This preview uses camera Y-up. Facet attributes index its color palette.
+    base = ([(x, z, -y) for x, y, z in face] for face in triangles(stand()))
+    parts = [binary_stl(base, 1)]
+    inset = (STAND_WIDTH - CONFIGS[style][0]) / 2
+    half = (BASE + (RELIEF if label else 0)) / 2
+    for i, text in enumerate(texts):
+        slot = RAIL + SLOT_WIDTH / 2 + i * (RAIL + SLOT_WIDTH)
+        faces = swatch_faces(style, text if label else "", sticker)
+        placed = ([(inset + x, FLOOR + y, z - half - slot) for x, y, z in face] for face in faces)
+        parts.append(binary_stl(placed, i + 2))
+    count = sum((len(part) - 84) // 50 for part in parts)
+    return parts[0][:80] + struct.pack("<I", count) + b"".join(part[84:] for part in parts)
+
+
 def export(action, data, store):
+    if action == "comparison":
+        from .comparison import comparison_file
+        return comparison_file(data, store)
     if action == "stand":
         return stl(stand()), "model/stl", "lab-studio-six-slot-stand.stl"
     if "style" not in data:

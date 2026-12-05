@@ -38,6 +38,7 @@ FIELDS = {
     "preferences": ("name", "category", "material", "printer", "notes"),
 }
 CATEGORIES = ("Slicer", "Supports", "Material", "Other")
+SWATCH_STYLES = ("medallion", "viewfinder", "tile", "capsule")
 
 
 class Missing(Exception):
@@ -241,7 +242,7 @@ class Store:
 
     def save_swatch_style(self, data):
         style, label, sticker, version = (data.get(k) for k in ("style", "label", "sticker", "version"))
-        if style not in ("medallion", "viewfinder", "tile", "capsule") or type(label) is not bool or type(sticker) is not bool:
+        if style not in SWATCH_STYLES or type(label) is not bool or type(sticker) is not bool:
             raise ValueError("Choose a swatch shape and valid marking options.")
         if type(version) is not int:
             raise ValueError("The swatch style revision is required.")

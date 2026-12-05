@@ -100,6 +100,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, store.swatch_style())
             if method == "PUT":
                 return self.reply(200, store.save_swatch_style(self.body()))
+        if parts == ["previews", "kit"] and method == "POST":
+            from .swatches import kit_preview
+            return self.reply(200, kit_preview(self.body()), "application/octet-stream")
+        if parts == ["previews", "comparison"] and method == "POST":
+            from .comparison import plate_preview
+            return self.reply(200, plate_preview(self.body(), store), "model/stl")
         if parts and parts[0] == "exports" and method == "POST" and len(parts) == 2:
             from .swatches import export
 

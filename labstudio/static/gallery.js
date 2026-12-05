@@ -143,7 +143,7 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
           target.dataset.color,
           item.yaw,
           item.pitch,
-          item.surface, undefined, 1, item.roll,
+          item.surface, undefined, 1, item.roll, opening?.palette,
         );
         item.pose = [item.yaw, item.pitch, item.roll];
         paintedModels.set(target, item);
@@ -167,13 +167,8 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
           return;
         }
         try {
-          item.data ??= await geometry(
-            mode,
-            item.row.id,
-            item.row,
-            item.profile,
-            opening?.swatch,
-          );
+          item.data ??= await (opening?.loadMesh ? opening.loadMesh() :
+            geometry(mode, item.row.id, item.row, item.profile, opening?.swatch));
           if (!handlers.signal.aborted) repaint(canvas);
         } catch {
           if (!handlers.signal.aborted && canvas.isConnected)

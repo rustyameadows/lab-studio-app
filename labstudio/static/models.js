@@ -1,6 +1,6 @@
 import { faceTexture } from "./surfaces.js";
 
-export function swatchMesh(buffer) {
+export function swatchMesh(buffer, kit = false) {
   const view = new DataView(buffer),
     count = view.getUint32(80, true);
   const data = new Float32Array(count * 21);
@@ -18,12 +18,14 @@ export function swatchMesh(buffer) {
         data[dest + axis] = value;
       }
       data.set(normal, dest + 3);
-      data[dest + 6] = 3;
+      data[dest + 6] = kit ? 7 + view.getUint16(offset + 48, true) : 3;
       dest += 7;
     }
   }
   const center = high.map((v, axis) => (v + low[axis]) / 2);
-  const radius = Math.max(high[0] - low[0], high[1] - low[1]) / 2;
+  const extent = high.map((v, axis) => v - low[axis]);
+  // Reserve room for the depth of the filled stand as it rotates.
+  const radius = (kit ? Math.hypot(...extent) * 0.88 : Math.max(extent[0], extent[1])) / 2;
   for (let i = 0; i < data.length; i += 7) {
     for (let axis = 0; axis < 3; axis++) data[i + axis] = (data[i + axis] - center[axis]) / radius;
   }
@@ -47,6 +49,7 @@ precision highp float;
 varying vec3 N,P;
 varying float material;
 uniform vec3 filament, flange, binding;
+uniform vec3 kitColors[7];
 uniform mat3 rotation;
 uniform sampler2D faceArt;
 uniform float strand,roughness,isPaper,barrel,shellPass,printedFace,frosted;
@@ -59,7 +62,7 @@ void main(){
   bool shell=material<.5 || face;
   if((shellPass==1. && shell) || (shellPass==2. && !shell))discard;
   bool fiber=abs(material-6.)<.25 || (isPaper>.5 && (face || abs(material-4.)<.25));
-  bool strap=material>6.5;
+  bool strap=abs(material-7.)<.25;
   vec3 base=flange;
   float r=.35,occlusion=1.;
   if(face){
@@ -86,6 +89,12 @@ void main(){
     }
   }
   if(strap){base=mix(filament,binding,.75);r=.22;}
+  if(material>7.5){
+    for(int i=0;i<7;i++){
+      if(abs(material-8.-float(i))<.25)base=kitColors[i];
+    }
+    r=.55;
+  }
   vec3 key=normalize(vec3(-.43,.78,.69)),fill=normalize(vec3(.78,.19,.48));
   float direct=max(dot(n,key),0.), bounce=max(dot(n,fill),0.);
   float hemi=.18+.12*(.5+.5*n.y);
@@ -168,7 +177,8 @@ function webglRenderer() {
   );
   let previous = null,
     previousArt = null;
-  return (ctx, data, rgb, matrix, unit, w, h, mat) => {
+  const kitColors = gl.getUniformLocation(program, "kitColors[0]");
+  return (ctx, data, rgb, matrix, unit, w, h, mat, palette) => {
     if (gl.isContextLost()) return false;
     // Downsample small previews so close windings do not form moiré bands.
     const samples = w <= 640 && h <= 640 ? 2 : 1;
@@ -206,6 +216,7 @@ function webglRenderer() {
     gl.uniform1f(uniform.isPaper, mat?.paper ? 1 : 0);
     gl.uniform1f(uniform.barrel, mat?.barrel || 0.45);
     gl.uniform3fv(color, rgb);
+    if (palette) gl.uniform3fv(kitColors, palette.flat());
     gl.uniformMatrix3fv(rotation, false, matrix);
     gl.uniform2f(scale, (2 * unit) / w, (2 * unit) / h);
     const clear =
@@ -242,7 +253,8 @@ function webglRenderer() {
 }
 
 // Canvas fallback uses the same triangles, camera and directional lighting.
-function software(ctx, data, rgb, m, s, w, h, mat) {
+function software(ctx, data, rgb, m, s, w, h, mat, palette) {
+  if (palette) return softwareKit(ctx, data, palette, m, s, w, h);
   const faces = [];
   const rotate = (x, y, z) => [
     m[0] * x + m[3] * y + m[6] * z,
@@ -331,6 +343,54 @@ function software(ctx, data, rgb, m, s, w, h, mat) {
   ctx.restore();
 }
 
+// Long rack rails cross six separate swatches. Test depth per pixel so a
+// rail's far end cannot paint over nearer swatches on software-only hosts.
+let kitLayer;
+function softwareKit(ctx, data, palette, m, scale, width, height) {
+  const samples = width * height < 180000 ? 2 : 1;
+  const w = width * samples, h = height * samples, s = scale * samples;
+  kitLayer ??= document.createElement("canvas");
+  kitLayer.width = w;
+  kitLayer.height = h;
+  const layer = kitLayer.getContext("2d");
+  const image = layer.createImageData(w, h);
+  const depth = new Float32Array(w * h).fill(-Infinity);
+  function rotate(i) {
+    const x = data[i], y = data[i + 1], z = data[i + 2];
+    return [m[0]*x + m[3]*y + m[6]*z, m[1]*x + m[4]*y + m[7]*z, m[2]*x + m[5]*y + m[8]*z];
+  }
+  function project(i) {
+    const [x,y,z] = rotate(i);
+    return [w / 2 + s*x, h / 2 - s*y, z];
+  }
+  for (let i = 0; i < data.length; i += 21) {
+    const [nx,ny,nz] = rotate(i + 3);
+    if (nz <= 0) continue;
+    const [ax,ay,az] = project(i), [bx,by,bz] = project(i + 7), [cx,cy,cz] = project(i + 14);
+    const abx = bx-ax, aby = by-ay, acx = cx-ax, acy = cy-ay;
+    const area = abx*acy - aby*acx;
+    if (Math.abs(area) < 1e-7) continue;
+    const left = Math.max(0, Math.floor(Math.min(ax,bx,cx))), right = Math.min(w-1, Math.ceil(Math.max(ax,bx,cx)));
+    const top = Math.max(0, Math.floor(Math.min(ay,by,cy))), bottom = Math.min(h-1, Math.ceil(Math.max(ay,by,cy)));
+    const light = .4 + .7 * Math.max(0, -.38*nx + .55*ny + .74*nz);
+    const rgb = palette[data[i+6]-8].map(c => Math.round(c*light*255));
+    for (let y = top; y <= bottom; y++) {
+      for (let x = left; x <= right; x++) {
+        const dx = x + .5 - ax, dy = y + .5 - ay;
+        const u = (dx*acy - dy*acx)/area, v = (dy*abx - dx*aby)/area;
+        if (u < -1e-7 || v < -1e-7 || u+v > 1.0000001) continue;
+        const z = az + u*(bz-az) + v*(cz-az), pixel = y*w+x;
+        if (z <= depth[pixel]) continue;
+        depth[pixel] = z;
+        image.data.set(rgb, pixel*4);
+        image.data[pixel*4+3] = 255;
+      }
+    }
+  }
+  layer.putImageData(image, 0, 0);
+  ctx.drawImage(kitLayer, 0, 0, width, height);
+}
+
 export const modelScale = (width, height) =>
   Math.min(width * 0.39, height * 0.405);
 
@@ -354,6 +414,7 @@ export function drawModel(
   bounds = canvas.getBoundingClientRect(),
   radius = 1,
   roll = 0,
+  palette,
 ) {
   if (!bounds.width || !bounds.height) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2),
@@ -409,6 +470,6 @@ export function drawModel(
   ctx.fillRect(-1, -1, 2, 2);
   ctx.restore();
   if (accelerated === undefined) accelerated = webglRenderer();
-  if (!accelerated?.(ctx, data, rgb, matrix, scale, w, h, mat))
-    software(ctx, data, rgb, matrix, scale, w, h, mat);
+  if (!accelerated?.(ctx, data, rgb, matrix, scale, w, h, mat, palette))
+    software(ctx, data, rgb, matrix, scale, w, h, mat, palette);
 }
