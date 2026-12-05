@@ -287,7 +287,7 @@ export function mountSurfaceViewport(form) {
   layer.addEventListener(
     "pointerdown",
     (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || pointers.size >= 2) return;
       layer.focus({ preventScroll: true });
       layer.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });

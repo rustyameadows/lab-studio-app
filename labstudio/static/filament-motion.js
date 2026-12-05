@@ -138,7 +138,7 @@ export function filamentMotion(dialog, opening, initialMode, animate) {
     sheet.inert = true;
     fade = surface.animate(
       [{ opacity, transform }, { opacity: 0, transform: travel ? "none" : "scale(0.96)" }],
-      { duration: fadeTime, easing: "ease-out", fill: "both" },
+      { duration: fadeTime, easing, fill: "both" },
     );
     await Promise.allSettled([fade.finished, flight?.animation.finished]);
     if (!signal.aborted && dialog.open) dialog.close();
@@ -173,7 +173,7 @@ export function filamentMotion(dialog, opening, initialMode, animate) {
   }, { signal });
   dialog.addEventListener("cancel", (e) => {
     e.preventDefault();
-    dismiss();
+    dialog.close();
   }, { signal });
   dialog.addEventListener("pointerdown", (e) => {
     backdropPress = e.target === dialog && !!sheet.querySelector(".filament-detail");
@@ -183,7 +183,8 @@ export function filamentMotion(dialog, opening, initialMode, animate) {
     if (e.target.closest("#close") || (backdropPress && e.target === dialog)) {
       e.preventDefault();
       e.stopPropagation();
-      dismiss();
+      if (e.isTrusted && e.detail === 0) dialog.close();
+      else dismiss();
     }
     backdropPress = false;
   }, { capture: true, signal });
@@ -192,6 +193,7 @@ export function filamentMotion(dialog, opening, initialMode, animate) {
     if (!closing && e.key !== "Escape" && !e.target.closest("#close")) settle();
   }, { signal });
   window.addEventListener("resize", interrupt, { signal });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) interrupt(); }, { signal });
   reducedMotion.addEventListener("change", interrupt, { signal });
   return { enter, settle, dismiss };
 }

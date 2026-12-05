@@ -222,6 +222,7 @@ export function mountSpoolShelf(root, rows, open, describe, mode = "shelf") {
     open(
       item.row,
       {
+        trigger: item.button,
         pose: item.lastPose || [item.yaw, item.pitch, item.roll],
         source: item.painted ? item.canvas : null,
       },
@@ -339,21 +340,19 @@ export function mountSpoolShelf(root, rows, open, describe, mode = "shelf") {
     if (item) reveal(item, "hover");
     else if (interaction === "hover") reveal(null, "");
   });
-  listen(stage, "pointerup", (event) => {
-    if (
-      event.pointerType !== "touch" ||
-      drag?.id !== event.pointerId ||
-      dragged
-    )
-      return;
-    inspect(drag.item, true);
-  });
-  listen(stage, "lostpointercapture", (event) => {
+  function finishDrag(event) {
     if (drag?.id !== event.pointerId) return;
+    const { item } = drag;
     drag = null;
+    if (event.type === "pointerup" && event.pointerType === "touch" && !dragged) {
+      inspect(item, true);
+      return;
+    }
     if (interaction === "hover" && !stage.matches(":hover")) reveal(null, "");
     queuePaint();
-  });
+  }
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+    listen(stage, type, finishDrag);
   listen(stage, "pointerleave", () => {
     if (!drag && interaction === "hover") reveal(null, "");
   });

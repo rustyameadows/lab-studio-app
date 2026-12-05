@@ -24,6 +24,8 @@ export function showFilament(
   const editButton = `<button class="primary" id="edit-filament">${icon("edit", 16)}Edit filament</button>`;
   const dialog = q("#dialog");
   const root = q("#dialog-content");
+  // WebKit does not focus pointer-activated buttons before showing the modal.
+  if (!dialog.open) opening?.trigger?.focus({ preventScroll: true });
   const entrance = animate && !dialog.open && !reducedMotion.matches;
   motion ??= filamentMotion(dialog, opening, initialPreview, animate);
   dialog.classList.toggle("filament-enter", entrance);

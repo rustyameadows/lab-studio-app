@@ -89,8 +89,11 @@ export function returnPosePainter(preview, targetPose) {
   return (canvas, progress) => {
     const t = progress * progress * (3 - 2 * progress);
     const [yaw, pitch, roll] = start.map((angle, i) => angle + arc[i] * t);
+    // The flight scales the fixed bitmap on the compositor. Keep its backing
+    // store at the source size while repainting the model's turning pose.
+    const dpr = Math.min(devicePixelRatio || 1, 2);
     drawModel(canvas, mesh, preview.dataset.color, yaw, pitch, item.surface,
-      canvas.getBoundingClientRect(), 1, roll, item.palette);
+      { width: canvas.width / dpr, height: canvas.height / dpr }, 1, roll, item.palette);
   };
 }
 
@@ -412,12 +415,13 @@ export function gallery(root, rows, mode, open, poses) {
     if (card) {
       const source = card.querySelector("canvas");
       const item = paintedModels.get(source);
+      const trigger = event.target.closest("button[data-open]") || card.querySelector("button[data-open]");
       open(
         rows.find(
           (s) =>
             s.id === Number(card.querySelector("[data-open]").dataset.open),
         ),
-        item && { pose: [...item.pose], source },
+        { trigger, pose: item?.pose, source: item ? source : null },
         event.detail > 0,
       );
     }

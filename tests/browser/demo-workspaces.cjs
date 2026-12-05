@@ -1,11 +1,15 @@
-// Run with node --test tests/browser/demo-workspaces.cjs and Playwright installed.
+// Run with Playwright installed. Set LAB_STUDIO_BROWSER=webkit to test WebKit.
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
 const test = require("node:test");
-const { chromium } = require("playwright");
+const { chromium, webkit } = require("playwright");
+
+const launchBrowser = () => process.env.LAB_STUDIO_BROWSER === "webkit"
+  ? webkit.launch()
+  : chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
 
 async function withDemo(run) {
   const host = spawn("python3", ["-u", "-c", "from labstudio.demo import serve_demo\ntry: serve_demo(0)\nexcept KeyboardInterrupt: pass"], {
@@ -20,7 +24,7 @@ async function withDemo(run) {
       once(host, "exit").then(() => { throw new Error("Demo exited before startup"); }),
     ]);
     const url = message.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
+    browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await run(page, url);
   } finally {
@@ -186,7 +190,9 @@ test("a library filament can be loaded from any view or its overview", () =>
       const picker = page.locator("#view-picker");
       await picker.locator("summary").focus();
       await picker.locator("summary").press("ArrowDown");
-      await picker.locator('button[data-view="' + mode + '"]').click();
+      const choice = picker.locator('button[data-view="' + mode + '"]');
+      await choice.click();
+      assert.equal(await choice.getAttribute("aria-pressed"), "true", mode + " view should be selected");
       const target = page
         .locator('#spools [data-open="' + filament.id + '"], #spools .row-btn[data-id="' + filament.id + '"]')
         .first();
@@ -594,6 +600,53 @@ test("parts inventory groups kits, searches sizes and persists counted and uncou
   })
 );
 
+test("foreground sync preserves a loading record inspector and its draft", () =>
+  withDemo(async (page, url) => {
+    await page.addInitScript(() => {
+      const schedule = window.setInterval;
+      window.setInterval = (run, time, ...args) => {
+        if (time === 5000) window.pollStudio = run;
+        return schedule(run, time, ...args);
+      };
+    });
+    await page.goto(url + "/#parts");
+    const part = page.getByRole("button", { name: /Socket head cap screw.*24 on hand/ });
+    await part.waitFor();
+    const original = await part.elementHandle();
+    let releaseLookup;
+    let announceLookup;
+    const held = new Promise(resolve => { releaseLookup = resolve; });
+    const lookup = new Promise(resolve => { announceLookup = resolve; });
+    await page.route(url + "/api/v1/parts", async route => {
+      announceLookup();
+      await held;
+      await route.continue();
+    }, { times: 1 });
+    const incoming = page.getByRole("button", { name: /Concurrent brass nut/ });
+    const dialog = page.getByRole("dialog");
+    try {
+      await part.click();
+      await lookup;
+      const write = await page.request.post(url + "/api/v1/parts", {
+        data: { name: "Concurrent brass nut", category: "Nuts" },
+      });
+      assert.ok(write.ok());
+      await page.evaluate(() => window.pollStudio());
+      assert.ok(await original.evaluate(el => el.isConnected));
+      assert.equal(await incoming.count(), 0);
+    } finally {
+      releaseLookup();
+    }
+    const field = dialog.getByLabel("Part name");
+    await field.fill("Unsaved name");
+    await page.evaluate(() => window.pollStudio());
+    assert.equal(await field.inputValue(), "Unsaved name");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await incoming.waitFor();
+    assert.ok(await part.evaluate(el => document.activeElement === el));
+  })
+);
+
 test("Surface library preserves deep links and edits live geometry before saving a revision", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width: 1240, height: 840});
@@ -609,6 +662,41 @@ test("Surface library preserves deep links and edits live geometry before saving
     const form=page.locator("#surface-editor");
     const viewport=form.locator(".cad-object");
     const canvas = await viewport.locator("canvas").elementHandle();
+    await viewport.press("ArrowRight");
+    assert.equal(await page.getByLabel("Camera view").inputValue(), "orbit");
+    const bounds = await viewport.boundingBox();
+    const centerX = bounds.x + bounds.width / 2, centerY = bounds.y + bounds.height / 2;
+    await page.mouse.move(centerX, centerY);
+    await page.mouse.down();
+    assert.ok(await viewport.evaluate(el => el.classList.contains("dragging")));
+    await page.mouse.move(bounds.x - 12, centerY, { steps: 3 });
+    await page.mouse.up();
+    await page.waitForFunction(() => !document.querySelector(".cad-object.dragging"));
+    await viewport.press("+");
+    assert.equal(await form.getByRole("button", { name: "Fit to view" }).innerText(), "125%");
+    await form.getByRole("button", { name: "Fit to view" }).click();
+
+    // Exercise the two-finger zoom state with a third, untracked finger.
+    const pinch = await viewport.evaluate(el => {
+      const dispatch = (type, id, x) => el.dispatchEvent(new PointerEvent(type, {
+        pointerId: id, pointerType: "touch", button: 0, clientX: x, clientY: 50,
+      }));
+      const capture = el.setPointerCapture;
+      el.setPointerCapture = () => {};
+      try {
+        dispatch("pointerdown", 21, 40);
+        dispatch("pointerdown", 22, 80);
+        dispatch("pointerdown", 23, 100);
+        dispatch("pointermove", 22, 100);
+        for (const id of [21, 22, 23]) dispatch("pointercancel", id, 0);
+        return el.parentElement.querySelector("[data-fit]").textContent;
+      } finally {
+        el.setPointerCapture = capture;
+      }
+    });
+    assert.equal(pinch, "150%");
+    assert.ok(await viewport.evaluate(el => !el.classList.contains("dragging")));
+    await form.getByRole("button", { name: "Fit to view" }).click();
     await page.getByLabel("Camera view").selectOption("top");
     const before=await viewport.screenshot();
     const relief=page.getByRole("slider",{name:"Relief slider"});

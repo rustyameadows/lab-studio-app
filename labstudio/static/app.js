@@ -61,6 +61,7 @@ let view,
   refreshNumber = 0;
 let libraryReturn;
 let syncPosition;
+let openingRecord;
 let refreshBench;
 const openEditor = (kind, row, dismiss) =>
   editRecord(kind, row, state, async () => {
@@ -282,6 +283,11 @@ function bindLibraryViewPicker() {
     buttons[next].focus();
   };
   for (const button of buttons) {
+    button.onmousedown = (event) => {
+      // A pointer click in WebKit can blur the focused option without focusing
+      // the clicked button. Keep the picker open until click restores focus.
+      if (event.button === 0) event.preventDefault();
+    };
     button.onclick = () => {
       trigger.focus();
       picker.open = false;
@@ -489,7 +495,7 @@ async function renderSpools(poses) {
         rows.find(
           (r) => r.id === Number(row.querySelector("button").dataset.id),
         ),
-        undefined,
+        { trigger: row.querySelector("button") },
         event.detail > 0,
       );
   };
@@ -508,19 +514,27 @@ function restoreLibraryPosition(root) {
   });
 }
 async function openLatest(button, kind, open) {
+  const request = { button };
+  openingRecord = request;
   try {
     // Another client may have edited this record while its list was open.
     const rows = await (await api(kind)).json();
-    if (!button.isConnected || q("#dialog").open) return;
+    if (openingRecord !== request || !button.isConnected || q("#dialog").open) return;
     const row = rows.find(r => r.id === Number(button.dataset.id));
-    if (row) open(row);
-    else {
+    if (row) {
+      button.focus({ preventScroll: true });
+      open(row);
+    } else {
       await refresh();
-      if (button.isConnected) render();
-      notice("This item was removed in another window.");
+      if (openingRecord === request && button.isConnected) {
+        render();
+        notice("This item was removed in another window.");
+      }
     }
   } catch (error) {
-    notice(error.message);
+    if (openingRecord === request) notice(error.message);
+  } finally {
+    if (openingRecord === request) openingRecord = null;
   }
 }
 function records(kind) {
@@ -565,7 +579,7 @@ window.addEventListener("hashchange", () => {
   }
 });
 let needsRefreshRender = false;
-let pointerDown = false;
+const pressedPointers = new Set();
 let polling = false;
 const viewCollections = {
   library: ["filaments", "swatch-style"],
@@ -577,7 +591,8 @@ const viewCollections = {
   preferences: ["preferences"],
 };
 function canRefresh() {
-  return !document.hidden && document.hasFocus() && !pointerDown && !q("#dialog").open &&
+  return !document.hidden && document.hasFocus() && !pressedPointers.size &&
+    !openingRecord?.button.isConnected && !q("#dialog").open &&
     !q(".filament-load-menu, #view-picker[open], .shelf-reel.is-active") &&
     !document.activeElement?.matches("input, select, textarea, [contenteditable=true]");
 }
@@ -624,23 +639,21 @@ async function pollWorkspace() {
 }
 document.addEventListener(
   "pointerdown",
-  () => {
-    pointerDown = true;
-  },
+  (event) => pressedPointers.add(event.pointerId),
   true,
 );
 for (const event of ["pointerup", "pointercancel"]) {
   document.addEventListener(
     event,
-    () => {
-      pointerDown = false;
-      if (needsRefreshRender) requestAnimationFrame(applyRefresh);
+    (event) => {
+      pressedPointers.delete(event.pointerId);
+      if (!pressedPointers.size && needsRefreshRender) requestAnimationFrame(applyRefresh);
     },
     true,
   );
 }
 window.addEventListener("blur", () => {
-  pointerDown = false;
+  pressedPointers.clear();
 });
 document.addEventListener("focusout", () => {
   if (needsRefreshRender) requestAnimationFrame(applyRefresh);
@@ -653,12 +666,10 @@ start();
 
 // Desktop windows can live in the panel across several host releases.
 async function checkBuild() {
-  if (document.hidden || q("#dialog").open || pointerDown ||
-      document.activeElement?.matches("input,select,textarea,[contenteditable=true]")) return;
+  if (!canRefresh()) return;
   try {
     const {build} = await (await api("ui-build")).json();
-    if (build !== q('meta[name="studio-build"]').content && !q("#dialog").open &&
-        !pointerDown && !document.activeElement?.matches("input,select,textarea,[contenteditable=true]")) location.reload();
+    if (build !== q('meta[name="studio-build"]').content && canRefresh()) location.reload();
   } catch { /* A restarting host will be ready on the next check. */ }
 }
 window.addEventListener("focus", checkBuild);
