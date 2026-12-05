@@ -177,6 +177,38 @@ def validated(data):
                 "Each edge needs at least one layer. Leave two or more layers for the striped crossing."
             )
         weave.update(band_layers=layers, edge_layers=edges)
+        paint = data.get("line_paint", {})
+        if not isinstance(paint, dict) or len(paint) > 320:
+            raise ValueError(
+                "Use numbered lines in the crossing, plain row or either edge."
+            )
+        from .layered_check import ROLES
+
+        for key, pair in paint.items():
+            zone, _, line = str(key).partition(":")
+            if (
+                zone not in ("plain", "crossing", "lower", "upper")
+                or not line.isascii()
+                or not line.isdigit()
+                or len(line) > 2
+                or not 1 <= int(line) <= 80
+                or str(int(line)) != line
+            ):
+                raise ValueError(
+                    "Painted lines use a section and a line number from 1 to 80."
+                )
+            if (
+                not isinstance(pair, list)
+                or len(pair) != 2
+                or any(role not in ROLES for role in pair)
+            ):
+                raise ValueError(
+                    "Assign a ground, warp or weft filament role to each half of a line."
+                )
+            if zone in ("lower", "upper") and pair[0] != pair[1]:
+                raise ValueError("Use one filament across a continuous edge.")
+        if paint:
+            weave["line_paint"] = paint
     if kind in ("weave", "layered_check"):
         assignments = data.get("bindings", {})
         if not isinstance(assignments, dict) or any(
@@ -336,7 +368,7 @@ def plan(store, data):
         spool = snapshot(key)
         for recipe, height in variants:
             tile = {
-                "generator": 1,
+                "generator": 2 if recipe["kind"] == "layered_check" else 1,
                 "profile": recipe,
                 "filament": spool,
                 "height": height,

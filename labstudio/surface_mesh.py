@@ -294,6 +294,13 @@ def plate(tiles):
             name = f"{tile['shape'].title()} · {name}"
         multicolor = any(y["id"] != f["id"] for y in tile.get("yarns", {}).values())
         pieces = material_parts(tile) if multicolor else [(name, f, tile_solid(tile))]
+        if tile["profile"]["kind"] == "layered_check" and multicolor:
+            pieces = [
+                part
+                for part in pieces
+                if not part[2].is_empty()
+                or part[2].status() != kernel()[0].Error.NoError
+            ]
         oid = next_id + len(pieces) if multicolor else next_id
         obj = ET.SubElement(config, "object", id=str(oid))
         metadata(obj, "name", name)

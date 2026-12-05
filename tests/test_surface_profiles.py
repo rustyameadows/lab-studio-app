@@ -302,16 +302,15 @@ class SurfaceProfiles(unittest.TestCase):
                         expect = (
                             column
                             if not 16 <= n < 63
-                            else int(
-                                1
-                                if column and 24 <= n < 55 and n % 2 == 0
-                                else 2
-                            )
+                            else int(1 if column and 24 <= n < 55 and n % 2 == 0 else 2)
                         )
                         self.assertEqual(hits, [expect], (n, column))
         # Even the largest band keeps the crossing visible on the short coupon.
         runs = checks.intervals(16, 0.28, 80, 2)
-        self.assertEqual({r[2] for r in runs}, {"plain", "mixed_orange", "all_blue"})
+        self.assertEqual(
+            {r[2] for r in runs},
+            {("ground", "warp"), ("weft", "warp"), ("weft", "weft")},
+        )
         with self.assertRaises(ValueError):
             lib.plan(
                 self.store,

@@ -72,34 +72,47 @@ def column_mask(shape, pitch):
     )
 
 
-def intervals(height, layer, band_layers, edge_layers):
-    """Coalesce adjacent courses that have the same material assignment."""
+ROLES = ("ground", "warp", "weft")
+
+
+def course(zone, line):
+    """Left/core and right/column roles, numbered upward within each part of the repeat."""
+    if zone == "plain":
+        return ("ground", "warp")
+    if zone == "crossing" and line % 2:
+        return ("weft", "warp")
+    return ("weft", "weft")
+
+
+def intervals(height, layer, band_layers, edge_layers, paint=None, *, center=True):
     runs = []
     count = math.ceil(round(height / layer, 8))
-    # Center a partial repeat on small samples when a full repeat cannot fit.
     phase = max(0, band_layers - count // 2)
-    if band_layers <= count < 2 * band_layers:
-        # Show one entire bordered crossing, with plain rows evenly cropped at either end.
+    if center and band_layers <= count < 2 * band_layers:
         phase = band_layers - (count - band_layers) // 2
-    for course in range(count):
-        band, line = divmod(course + phase, band_layers)
-        # Plain row: white/orange. Blue row: blue/blue then blue/orange.
-        inside = edge_layers <= line < band_layers - edge_layers
+    paint = paint or {}
+    for index in range(count):
+        band, line = divmod(index + phase, band_layers)
         if band % 2 == 0:
-            mode = "plain"
-        elif (
-            inside
-            and edge_layers <= course < count - edge_layers
-            and (line - edge_layers) % 2 == 0
-        ):
-            mode = "mixed_orange"
+            zone, local = "plain", line + 1
+        elif line < edge_layers:
+            zone, local = "lower", line + 1
+        elif line >= band_layers - edge_layers:
+            zone, local = "upper", line - (band_layers - edge_layers) + 1
+        elif index < edge_layers or index >= count - edge_layers:
+            # Maintain a continuous edge if the sample clips a band.
+            zone = "lower" if index < edge_layers else "upper"
+            local = (
+                index + 1 if index < edge_layers else index - (count - edge_layers) + 1
+            )
         else:
-            mode = "all_blue"
-        end = min(height, (course + 1) * layer)
-        if runs and runs[-1][2] == mode:
-            runs[-1] = (runs[-1][0], end, mode)
+            zone, local = "crossing", line - edge_layers + 1
+        pair = tuple(paint.get(f"{zone}:{local}", course(zone, local)))
+        end = min(height, (index + 1) * layer)
+        if runs and runs[-1][2] == pair:
+            runs[-1] = (runs[-1][0], end, pair)
         else:
-            runs.append((course * layer, end, mode))
+            runs.append((index * layer, end, pair))
     return runs
 
 
@@ -114,25 +127,36 @@ def material_parts(tile):
     # Use the unmarked body for the inner boundary so the mark stays on the exterior.
     inner = body(shape).scale(((w - 2.4) / w, (d - 2.4) / d, 1))
     column_tool = column_mask(shape, spec["pitch"]) - inner
-    runs = intervals(h, spec["layer"], spec["band_layers"], spec["edge_layers"])
+    runs = intervals(
+        h,
+        spec["layer"],
+        spec["band_layers"],
+        spec["edge_layers"],
+        spec.get("line_paint"),
+        center=tile.get("generator", 2) >= 2,
+    )
+    slabs = {}
+    for lo, hi, pair in runs:
+        block = m.Manifold.cube((w + 2, d + 2, hi - lo)).translate(
+            (-w / 2 - 1, -d / 2 - 1, lo)
+        )
+        slabs.setdefault(pair, []).append(block)
 
-    def layers(modes):
-        blocks = [
-            m.Manifold.cube((w + 2, d + 2, hi - lo)).translate(
-                (-w / 2 - 1, -d / 2 - 1, lo)
+    pieces = {role: [] for role in ROLES}
+    remaining = whole
+    for index, ((left, right), blocks) in enumerate(slabs.items()):
+        if index + 1 == len(slabs):
+            region = remaining
+        else:
+            region, remaining = remaining.split(
+                m.Manifold.batch_boolean(blocks, m.OpType.Add)
             )
-            for lo, hi, mode in runs
-            if mode in modes
-        ]
-        return m.Manifold.batch_boolean(blocks, m.OpType.Add)
-
-    # Split the common envelope so adjacent colors share their interface.
-    band, plain = whole.split(layers({"all_blue", "mixed_orange"}))
-    orange_plain, ground = plain.split(column_tool)
-    orange_mixed, blue = band.split(column_tool ^ layers({"mixed_orange"}))
-    orange = orange_plain + orange_mixed
+        if left != right:
+            column, region = region.split(column_tool)
+            pieces[right].append(column)
+        pieces[left].append(region)
+    materials = (tile["filament"], tile["yarns"]["warp"], tile["yarns"]["weft"])
     return [
-        ("Ground", tile["filament"], ground),
-        ("Column", tile["yarns"]["warp"], orange),
-        ("Band", tile["yarns"]["weft"], blue),
+        (label, material, m.Manifold.batch_boolean(pieces[role], m.OpType.Add))
+        for label, role, material in zip(("Ground", "Column", "Band"), ROLES, materials)
     ]
