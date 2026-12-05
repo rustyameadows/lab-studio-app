@@ -97,13 +97,26 @@ def desktop(url):
 def main():
     parser = argparse.ArgumentParser(description="Run the local Lab Studio workspace.")
     parser.add_argument(
-        "mode", nargs="?", choices=["desktop", "serve", "browser"], default="desktop"
+        "mode", nargs="?", choices=["desktop", "serve", "browser", "demo"], default="desktop"
     )
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int)
     parser.add_argument("--database", help="Path to a separate studio database")
     args = parser.parse_args()
+    if args.port is None:
+        args.port = 8766 if args.mode == "demo" else 8765
     if not 1 <= args.port <= 65535:
         parser.error("Choose a port from 1 to 65535.")
+    if args.mode == "demo":
+        if args.database or args.port == 8765:
+            parser.error("Demo uses its own temporary database and a separate port (default 8766).")
+        from .demo import serve_demo
+        try:
+            serve_demo(args.port)
+        except OSError as exc:
+            parser.exit(1, f"Could not start the demo: {exc}\n")
+        except KeyboardInterrupt:
+            pass
+        return
     url = f"http://127.0.0.1:{args.port}"
     try:
         server = make_server(args.database or default_database(), args.port)
@@ -112,7 +125,8 @@ def main():
             parser.exit(1, f"Could not start Lab Studio: {exc}\n")
         try:
             with urlopen(url + "/api/v1/health", timeout=1) as reply:
-                if json.load(reply).get("service") != "lab-studio":
+                health = json.load(reply)
+                if health.get("service") != "lab-studio" or health.get("demo"):
                     raise ValueError
         except (OSError, ValueError):
             parser.exit(1, f"Choose another --port. {url} is in use.\n")

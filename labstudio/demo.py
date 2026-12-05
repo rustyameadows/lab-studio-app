@@ -1,0 +1,69 @@
+"""A disposable, self-contained studio for trying the real application."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .catalog import MATERIALS
+from .server import make_server
+
+
+def seed(store):
+    # Resolve colors and carriers from the same catalog used by the material picker.
+    samples = [
+        ("ele-pla-matte", "Ice Blue", "elegoo-card"),
+        ("b-matte", "Lemon Yellow", "bambu-refill"),
+        ("poly-polyflex-tpu95", "Blue", "polymaker-card-750g"),
+        ("ele-rapid-petg", "Black", "elegoo-card"),
+        ("b-basic", "Pumpkin Orange", "bambu-abs"),
+        ("ele-pla-matte", "Mint Green", "elegoo-card"),
+        ("b-matte", "Scarlet Red", "bambu-refill"),
+        ("ele-pla-matte", "Lavender Purple", "elegoo-card"),
+        ("b-basic", "Jade White", "bambu-abs"),
+        ("prusa-prusament-petg", "Urban Grey", "prusa-opt"),
+        ("b-matte", "Dark Green", "bambu-refill"),
+        ("ele-pla-matte", "Sakura Pink", "elegoo-card"),
+    ]
+    spools = {}
+    for i, (key, name, profile) in enumerate(samples):
+        line = MATERIALS[key]
+        option = next(o for o in line["options"] if o["profile_id"] == profile and name in o["colors"])
+        spools[name] = store.save("filaments", {
+            "name": name, "material_id": key, "profile_id": profile,
+            "material": line["material"], "finish": line["finish"], "brand": line["maker"],
+            "color": line["colors"][name], "diameter_mm": option["diameter_mm"],
+            "swatched": i in (1, 4, 6, 9), "location": ("Wall shelf", "Dry box", "Sample drawers")[i % 3],
+        })["id"]
+    for name, model, location, notes in (
+        ("Color bench", "A1", "Front table", "Color studies and small editions."),
+        ("Enclosed printer", "P1S", "Fabrication bench", "Functional parts and jigs."),
+        ("Sample station", "A1 mini", "Material library", "Swatches and fit tests."),
+    ):
+        store.save("devices", dict(name=name, model=model, location=location, notes=notes))
+    for name, category, material, printer, notes in (
+        ("Presentation faces", "Slicer", "PLA", "Color bench", "Orient the visible face up on presentation models."),
+        ("Support access", "Supports", "", "", "Leave room to remove supports by hand."),
+        ("Flexible feet", "Material", "TPU", "Enclosed printer", "Print one foot and check the fit before making the set."),
+        ("First sample", "Other", "", "Sample station", "Keep the first swatch beside the approved color sample."),
+    ):
+        store.save("preferences", dict(name=name, category=category, material=material, printer=printer, notes=notes))
+    for name, focus, notes, members in (
+        ("Poolside", "Color", "A cool field with a narrow yellow edge.", [("Ice Blue", "Field", 5), ("Mint Green", "Inset", 2), ("Lemon Yellow", "Edge", 1)]),
+        ("Bench feet", "Material", "A rigid bracket and a separately printed grip.", [("Black", "Bracket", 4), ("Blue", "Grip", 1)]),
+        ("Signal flags", "Color & material", "Small desk markers with a high-contrast base.", [("Pumpkin Orange", "Flag", 3), ("Jade White", "Lettering", 1), ("Urban Grey", "Base", 2)]),
+    ):
+        store.save("palettes", dict(name=name, focus=focus, notes=notes, members=[
+            dict(spool_id=spools[color], role=role, parts=parts) for color, role, parts in members]))
+    for color, name, day in (
+        ("Ice Blue", "Desk tray", "2026-10-12"), ("Ice Blue", "Viewfinder sample", "2026-10-14"),
+        ("Black", "Bracket prototype", "2026-10-16"), ("Blue", "Press-fit foot", "2026-10-18"),
+    ):
+        store.log_print(spools[color], dict(name=name, printed_on=day))
+
+
+def serve_demo(port):
+    # Never accept a database path here or fall back to an existing listener.
+    with TemporaryDirectory(prefix="lab-studio-demo-") as directory:
+        with make_server(Path(directory) / "demo.sqlite3", port, demo=True) as server:
+            seed(server.store)
+            print(f"Lab Studio demo at http://127.0.0.1:{server.server_port} (restart to reset)", flush=True)
+            server.serve_forever()

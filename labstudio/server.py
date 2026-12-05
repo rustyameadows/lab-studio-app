@@ -73,15 +73,16 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/v1/spool-catalog", "/api/v1/filament-catalog"):
                 return self.reply(200, CATALOG)
             if path == "/api/v1/health":
-                return self.reply(200, {"service": "lab-studio", "api": 1})
+                return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo})
             if path == "/" or re.fullmatch(
                 r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico)", path
             ):
                 asset = STATIC / ("index.html" if path == "/" else path[1:])
                 if asset.is_file():
-                    return self.reply(
-                        200, asset.read_bytes(), mimetypes.guess_type(asset.name)[0]
-                    )
+                    content = asset.read_bytes()
+                    if self.server.demo and asset.name == "index.html":
+                        content = content.replace(b"<!--studio-mode-->", b" Demo")
+                    return self.reply(200, content, mimetypes.guess_type(asset.name)[0])
         if path == "/api/v1/scan-label" and method == "POST":
             from .barcodes import scan_label
 
@@ -91,6 +92,10 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["slicer"]:
             from .slicer import installed_slicer, open_swatch
 
+            if self.server.demo:
+                if method == "GET":
+                    return self.reply(200, {"name": None})
+                return self.reply(403, {"error": "Download the demo file to open it in a slicer."})
             if method == "GET":
                 return self.reply(200, {"name": installed_slicer()[1]})
             if method == "POST":
@@ -174,9 +179,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(database, port):
+def make_server(database, port, *, demo=False):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     try:
+        server.demo = demo
         server.store = Store(database)
     except Exception:
         server.server_close()
