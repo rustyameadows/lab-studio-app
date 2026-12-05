@@ -36,8 +36,18 @@ class SwatchDesign:
         return bool(self.mark) and self.relief == "raised"
 
     def faces(self, part="whole"):
-        # Printable geometry always places the marking upward. Turning a back
-        # design about Y keeps both its lettering and its asymmetric holes correct.
+        """Print coordinates: front up, with the lowest point on the build plate."""
+        faces = self._faces_from_lettered_side(part)
+        if self.face == "front" or not self.mark:
+            return faces
+
+        # The lettering kernel works face-up so glyphs are readable from that
+        # side. Restore the authored orientation for every part of the assembly.
+        width, _, thickness = self.size
+        top = thickness + (RELIEF if self.raised else 0)
+        return (tuple((width - x, y, top - z) for x, y, z in f) for f in faces)
+
+    def _faces_from_lettered_side(self, part):
         if not self.custom and (
             not self.mark or (self.face, self.relief) == ("front", "raised")
         ):
@@ -58,35 +68,33 @@ class SwatchDesign:
             return mesh_faces(mesh)
         return marked_faces(mesh, self.mark, self.face, self.relief, part)
 
-    def preview(
-        self, body=0, text=0, design_front=True, transform=None, shade_recess=False
-    ):
+    def preview(self, body=0, text=0, transform=None, shade_recess=False):
         width, _, thickness = self.size
-        flip = design_front and self.face == "back" and self.mark
-
-        def position(x, y, z):
-            if flip:
-                x, z = width - x, thickness + (RELIEF if self.raised else 0) - z
-            return transform(x, y, z) if transform else (x, y, z)
-
+        back = self.face == "back"
+        face_z = 0 if back else thickness
         if text and self.mark and self.relief == "recessed":
             # The body already has the pocket. Only the flush caps of the
-            # inlay are visible, on either side of the design-to-print flip.
+            # inlay are visible from the selected side.
             caps = (
                 f
                 for f in self.faces("text")
-                if all(abs(z - thickness) < 1e-5 for _, _, z in f)
+                if all(abs(z - face_z) < 1e-5 for _, _, z in f)
             )
             return join_stls(
                 [
-                    binary_stl(self.faces("body"), body, position),
-                    binary_stl(caps, text, position),
+                    binary_stl(self.faces("body"), body, transform),
+                    binary_stl(caps, text, transform),
                 ]
             )
 
         color = body
         if text and self.raised:
-            color = lambda f: text if any(v[2] > thickness + 1e-5 for v in f) else body
+
+            def color(f):
+                if back:
+                    return text if any(z < RELIEF - 1e-5 for _, _, z in f) else body
+                return text if any(z > thickness + 1e-5 for _, _, z in f) else body
+
         if shade_recess and isinstance(self.mark, Inscription) and self.mark:
             # Facet colors here affect only the preview. A little ambient shade
             # keeps the floor of a narrow engraving legible in a single filament.
@@ -94,14 +102,18 @@ class SwatchDesign:
             right = mark.left + (max(map(len, mark.lines)) * 4 - 1) * mark.pixel
             top = mark.bottom + ((len(mark.lines) - 1) * 7 + 5.5) * mark.pixel
 
+            floor_z = RELIEF if back else thickness - RELIEF
+
             def color(f):
-                if all(abs(z - (thickness - RELIEF)) < 1e-5 for _, _, z in f):
+                if all(abs(z - floor_z) < 1e-5 for _, _, z in f):
                     x, y = (sum(p[i] for p in f) / 3 for i in (0, 1))
+                    if back:
+                        x = width - x
                     if mark.left <= x <= right and mark.bottom <= y <= top:
                         return 2
                 return body
 
-        return binary_stl(self.faces(), color, position)
+        return binary_stl(self.faces(), color, transform)
 
 
 def make_design(style, custom, row, fields, sticker, data, literal=None):

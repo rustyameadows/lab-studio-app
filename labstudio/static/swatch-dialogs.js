@@ -42,7 +42,7 @@ function markingRow(style, filaments) {
   return `<div class="swatch-markings"><fieldset><legend>Lettering</legend><div class="mark-options">
     ${Object.entries(markingNames).map(([key, name]) => `<label><input type="checkbox" name="mark" value="${key}" ${fields.includes(key) ? "checked" : ""}>${name}</label>`).join("")}
     </div></fieldset><div class="mark-placement">
-      <label><span id="face-label">Face</span> <select name="mark_face" aria-labelledby="face-label"><option value="front">Front</option><option value="back" ${style.mark_face === "back" ? "selected" : ""}>Back</option></select></label>
+      <label><span id="face-label">Face</span> <select name="mark_face" aria-labelledby="face-label"><option value="front">Front · top</option><option value="back" ${style.mark_face === "back" ? "selected" : ""}>Back · build plate</option></select></label>
       <label><span id="relief-label">Relief</span> <select name="mark_relief" aria-labelledby="relief-label"><option value="raised">Raised</option><option value="recessed" ${style.mark_relief === "recessed" ? "selected" : ""}>Recessed</option></select></label>
     </div><label class="swatch-setting text-filament" ${fields.length ? "" : "hidden"}>Text filament
       <select name="text_filament"><option value="same">Same as swatch</option>

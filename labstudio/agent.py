@@ -612,7 +612,7 @@ def export_swatches(
     mark_relief: Literal["raised","recessed"] | None = None,
     shape: Shape | None = None,
 ) -> dict[str, Any]:
-    """Save a swatch, stand, library ZIP or comparison plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text or flush Text inlay part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. For a single swatch, pass shape to export a built-in or registered custom style without changing the default."""
+    """Save a swatch, stand, library ZIP or comparison plate. The front faces up in the slicer; back inlays touch the build plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text or flush Text inlay part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. For a single swatch, pass shape to export a built-in or registered custom style without changing the default."""
     data = {
         "filament_id": filament_id or 0,
         "house_version": version,

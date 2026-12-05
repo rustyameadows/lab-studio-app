@@ -79,7 +79,6 @@ def plate_preview(data, store):
                 1 if accent or (design.relief == "recessed" and design.mark != "") else 0,
                 2 if accent else 0,
                 shade_recess=design.relief == "recessed" and not accent,
-                design_front=False,
                 transform=lambda x, y, z, dx=dx, dy=dy: (x + dx, y + dy, z),
             )
             for design, dx, dy in parts

@@ -400,7 +400,7 @@ class AgentTest(unittest.TestCase):
                 try:
                     self.assertEqual(exported.suffix, ".stl")
                     from labstudio.custom_swatches import mesh_faces
-                    self.assertIn(1.4, {round(v[2],1) for f in mesh_faces(exported.read_bytes()) for v in f})
+                    self.assertEqual({0, 0.6, 2.0}, {round(v[2],1) for f in mesh_faces(exported.read_bytes()) for v in f})
                 finally:
                     exported.unlink()
             if shutil.which("node"):

@@ -63,7 +63,9 @@ class MarkedFacesTest(unittest.TestCase):
                         levels = {round(z, 3) for f in faces for _, _, z in f}
                         self.assertEqual(
                             levels,
-                            {0, 1.8, 2.4} if relief == "recessed" else {0, 2.4, 3},
+                            {0, 0.6 if face == "back" else 1.8, 2.4}
+                            if relief == "recessed"
+                            else {0, 0.6 if face == "back" else 2.4, 3},
                         )
                         if face == "back" and relief == "recessed":
                             preview_stl = export(
@@ -84,13 +86,7 @@ class MarkedFacesTest(unittest.TestCase):
                             self.assertIn(
                                 0.6, {round(p[2], 3) for f in preview for p in f}
                             )
-                            self.assertEqual(
-                                sum(all(p[2] == 0 for p in f) for f in faces),
-                                sum(
-                                    all(abs(p[2] - 2.4) < 1e-5 for p in f)
-                                    for f in preview
-                                ),
-                            )
+                            self.assertEqual(faces, preview)
         blank = export(
             "swatch", {**self.data, "style": self.model["id"], "fields": []}, self.store
         )[0]
@@ -142,10 +138,16 @@ class MarkedFacesTest(unittest.TestCase):
                         self.assertGreater(solid.volume(), 0)
                         solids.append(solid)
                     body, inlay = solids
-                    self.assertAlmostEqual(inlay.bounding_box()[2], 1.8, places=5)
-                    self.assertAlmostEqual(inlay.bounding_box()[5], 2.4, places=5)
+                    self.assertAlmostEqual(
+                        inlay.bounding_box()[2], 0 if face == "back" else 1.8, places=5
+                    )
+                    self.assertAlmostEqual(
+                        inlay.bounding_box()[5],
+                        0.6 if face == "back" else 2.4,
+                        places=5,
+                    )
                     self.assertAlmostEqual((body ^ inlay).volume(), 0, places=5)
-                    original = oriented_solid(blank, face == "back")
+                    original = oriented_solid(blank, False)
                     filled = body + inlay
                     self.assertLess(
                         abs((original - filled).volume())
@@ -163,6 +165,53 @@ class MarkedFacesTest(unittest.TestCase):
                         {round(z, 3) for f in caps for z in (f[5], f[8], f[11])},
                         {0 if face == "back" else 2.4},
                     )
+
+    def test_slicer_handoff_and_comparison_keep_back_inlay_on_bed(self):
+        from labstudio.comparison import comparison_file, plate_preview
+        from labstudio.slicer import single_swatch
+
+        style = self.store.save_swatch_style(
+            {
+                **self.store.swatch_style(),
+                "style": self.model["id"],
+                "mark_face": "back",
+                "mark_relief": "recessed",
+                "text_filament": "slicer",
+                "fields": ["id"],
+            }
+        )
+        request = {"version": style["version"], "filament_id": self.row["id"]}
+        plate = {**request, "shapes": ["tile", self.model["id"]]}
+        handoff, filename = single_swatch(self.store, request)
+        self.assertTrue(filename.endswith(".3mf"))
+        for blob, expected_parts in (
+            (handoff, 1),
+            (comparison_file(plate, self.store)[0], 2),
+        ):
+            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                model = ET.fromstring(archive.read("3D/3dmodel.model"))
+            inlays = [
+                obj
+                for obj in model.findall(".//{*}object")
+                if obj.get("name") == "Text inlay"
+            ]
+            self.assertEqual(len(inlays), expected_parts)
+            for obj in inlays:
+                z = {round(float(v.get("z")), 3) for v in obj.findall(".//{*}vertex")}
+                self.assertEqual(z, {0, 0.6})
+            for item in model.findall(".//{*}build/{*}item"):
+                placement = list(map(float, item.get("transform").split()))
+                self.assertEqual(placement[:9], [1, 0, 0, 0, 1, 0, 0, 0, 1])
+                self.assertEqual(placement[-1], 0)
+        marked_caps = [
+            f
+            for f in struct.iter_unpack("<12fH", plate_preview(plate, self.store)[84:])
+            if f[-1] == 2
+        ]
+        self.assertTrue(marked_caps)
+        self.assertEqual(
+            {round(z, 3) for f in marked_caps for z in (f[5], f[8], f[11])}, {0}
+        )
 
     def test_front_viewfinder_engraving_clears_the_sticker_pocket(self):
         from labstudio.marking_mesh import oriented_solid, rectangle
