@@ -65,8 +65,12 @@ def initialize_sync(db):
         END""")
 
 
+def studio_identity(db):
+    return db.execute("SELECT studio_id FROM sync_studio WHERE id=1").fetchone()[0]
+
+
 def studio_info(db):
-    studio_id = db.execute("SELECT studio_id FROM sync_studio WHERE id=1").fetchone()[0]
+    studio_id = studio_identity(db)
     first, last = db.execute("SELECT MIN(sequence), MAX(sequence) FROM sync_changes").fetchone()
     return studio_id, first or 1, last or 0
 
@@ -107,7 +111,7 @@ def changes(store, expected_studio, after):
 
 
 def mutate(store, kinds, data):
-    from .store import Conflict
+    from .store import Conflict, valid_revision
     from .surface_library import save as save_surface
 
     operation_id = data.get("operation_id")
@@ -131,7 +135,7 @@ def mutate(store, kinds, data):
         if record_id is not None or version is not None:
             raise ValueError("A new record cannot have an ID or a base revision.")
     elif (type(record_id) is not int or not 0 < record_id < 10**18 or
-          type(version) is not int or not 0 < version < 2**63):
+          not valid_revision(version) or version == 0):
         raise ValueError("A record ID and base revision are required.")
     if method == "DELETE":
         if body is not None:
@@ -139,14 +143,16 @@ def mutate(store, kinds, data):
     elif not isinstance(body, dict):
         raise ValueError("A record body is required.")
     revision_key = "revision" if surface else "version"
-    if method == "PUT" and revision_key in body and body[revision_key] != version:
+    if method == "PUT" and revision_key in body and (
+        not valid_revision(body[revision_key]) or body[revision_key] != version
+    ):
         raise ValueError("The record revision does not match the sync base revision.")
 
     fingerprint = hashlib.sha256(json.dumps(
         [method, collection, record_id, version, body], sort_keys=True, allow_nan=False,
     ).encode()).hexdigest()
     with store.transaction(begin="BEGIN IMMEDIATE") as db:
-        studio_id, _, _ = studio_info(db)
+        studio_id = studio_identity(db)
         if data.get("studio_id") != studio_id:
             raise Conflict("This sync operation belongs to a different studio.")
         receipt = db.execute("SELECT fingerprint, record FROM sync_receipts WHERE operation_id=?",

@@ -6,7 +6,7 @@ import math
 from contextlib import closing
 from datetime import datetime, timezone
 
-from .store import Conflict, Missing, decode_photo
+from .store import Conflict, Missing, decode_photo, valid_revision
 
 TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl")
 STARTERS = (
@@ -164,6 +164,8 @@ def read(store, item, revision=None):
 
 def save(store, data, item=None, *, connection=None):
     body = validated(data)
+    if item is not None and not valid_revision(data.get("revision")):
+        raise ValueError("The surface profile revision is required.")
     with store.transaction(connection, begin="BEGIN IMMEDIATE") as db:
         if item is None:
             item = db.execute(

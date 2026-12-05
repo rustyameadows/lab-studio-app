@@ -10,12 +10,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
-from .backup import DatabaseLease, backup_database
+from .backup import BackupError, DatabaseLease, backup_database
 from .catalog import CATALOG
 from .printer_links import PrinterLinks
 from .print_profiles import MAX_MODEL
 from .store import KINDS, Conflict, Missing, Store
-from .sync import changes, mutate, snapshot
+from .sync import changes, mutate, snapshot, studio_identity
 
 STATIC = Path(__file__).with_name("static")
 def ui_build():
@@ -31,6 +31,8 @@ MAX_BODY = 1_300_000
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30
+
     def reply(self, status, body=b"", content_type="application/json", filename=None, headers=()):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, allow_nan=False).encode()
@@ -85,6 +87,16 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path, params, method = url.path, parse_qs(url.query), self.command
         store = self.server.store
+        if method != "GET" and path.startswith("/api/v1/"):
+            expected = self.headers.get_all("X-Lab-Studio-ID")
+            if expected is not None:
+                with store.transaction() as db:
+                    current = studio_identity(db)
+                if expected != [current]:
+                    return self.reply(409, {
+                        "error": "This address now opens a different studio. Reconnect before sending edits.",
+                        "code": "studio_changed",
+                    })
         if method == "GET":
             if path in ("/api/v1/spool-catalog", "/api/v1/filament-catalog"):
                 return self.reply(200, CATALOG)
@@ -256,14 +268,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         try:
-            self.route()
+            # A daemon worker can outlive the listening socket during shutdown.
+            # Retain a shared lease until its last database or pairing operation.
+            try:
+                lease = DatabaseLease(self.server.store.path)
+            except BackupError as error:
+                return self.reply(503, {"error": str(error)})
+            with lease:
+                if self.server.closing:
+                    return self.reply(503, {"error": "Lab Studio is shutting down."})
+                self.route()
         except (ValueError, UnicodeError) as exc:
             self.reply(400, {"error": str(exc)})
         except Missing:
             self.reply(404, {"error": "Studio item not found."})
         except Conflict as exc:
             self.reply(409, {"error": str(exc)})
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         except Exception:
             logging.exception("Studio request failed")
@@ -276,7 +297,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class StudioServer(ThreadingHTTPServer):
+    closing = False
+
     def server_close(self):
+        self.closing = True
         try:
             if hasattr(self, "printers"):
                 self.printers.close()

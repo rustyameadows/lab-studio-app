@@ -5,11 +5,12 @@ import os
 import secrets
 import tempfile
 import threading
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .printer_lan import LiveSession, credentials
-from .store import Conflict, Missing
+from .store import Conflict, Missing, valid_revision
 
 
 class PrinterLinks:
@@ -18,6 +19,7 @@ class PrinterLinks:
         self.folder = Path(str(store.path) + ".printer-links")
         self.lock = threading.RLock()
         self.sessions, self.pairing, self.samples = {}, {}, {}
+        self.closed = False
 
     def device(self, item):
         for row in self.store.list("devices"):
@@ -70,6 +72,8 @@ class PrinterLinks:
 
     def get(self, item, row=None):
         with self.lock:
+            if self.closed:
+                raise Conflict("The studio’s printer monitor is shutting down.")
             row = row or self.device(item)
             if self.demo:
                 return self.sample(row)
@@ -78,9 +82,15 @@ class PrinterLinks:
                     cfg = credentials(json.loads(self.file(item).read_text()))
                 except FileNotFoundError:
                     return {"connection": "unpaired"}
+                except (OSError, ValueError):
+                    return {"connection": "offline", "message": "Saved printer credentials could not be read. Re-pair this printer."}
                 session = self.factory(cfg)
+                try:
+                    session.start()
+                except RuntimeError:
+                    session.close()
+                    return {"connection": "offline", "message": "The printer monitor could not start. Try again shortly."}
                 self.sessions[item] = session
-                session.start()
             return self.sessions[item].snapshot()
 
     def status(self, item, row=None, filaments=None):
@@ -99,31 +109,43 @@ class PrinterLinks:
 
     def confirm(self, item, data):
         slot = data.get("slot")
-        if slot not in ("ams1", "ams2", "ams3", "ams4") or type(data.get("version")) is not int:
+        if slot not in ("ams1", "ams2", "ams3", "ams4") or not valid_revision(data.get("version")):
             raise ValueError("Choose an AMS slot and its current printer revision.")
         if "filament_id" not in data:
             raise ValueError("Choose a filament or explicitly clear an empty slot.")
-        observation = self.status(item).get("ams_matches", {}).get(slot)
-        if not observation or not observation["observation"] or observation["observation"] != data.get("observation"):
-            raise Conflict("The AMS report changed or went offline. Review its latest contents.")
-        spool = data["filament_id"]
-        if (observation["state"] == "empty") != (spool is None):
-            raise ValueError("An occupied bay needs a filament. An empty bay can only be cleared.")
-        self.store.confirm_ams(item, slot, spool, observation["observation"], data["version"])
-        return self.device(item)
+        with self.lock:
+            if not self.demo and item not in self.sessions:
+                self.get(item)
+            session = self.sessions.get(item)
+            # Keep live evidence stable through the version-checked database update.
+            with session.lock if session else nullcontext():
+                observation = self.status(item).get("ams_matches", {}).get(slot)
+                if not observation or not observation["observation"] or observation["observation"] != data.get("observation"):
+                    raise Conflict("The AMS report changed or went offline. Review its latest contents.")
+                spool = data["filament_id"]
+                if (observation["state"] == "empty") != (spool is None):
+                    raise ValueError("An occupied bay needs a filament. An empty bay can only be cleared.")
+                self.store.confirm_ams(item, slot, spool, observation["observation"], data["version"])
+                return self.device(item)
 
     def pair(self, item, data):
         if self.demo:
             raise ValueError("The demo uses simulated printers.")
         cfg = credentials(data)
-        candidate = self.factory(cfg)
-        with self.lock:
-            self.device(item)
-            if item in self.pairing:
-                raise Conflict("Pairing is already in progress for this printer.")
-            self.pairing[item] = candidate
-            candidate.start()
+        candidate = None
         try:
+            with self.lock:
+                if self.closed:
+                    raise Conflict("The studio’s printer monitor is shutting down.")
+                self.device(item)
+                if item in self.pairing:
+                    raise Conflict("Pairing is already in progress for this printer.")
+                candidate = self.factory(cfg)
+                self.pairing[item] = candidate
+                try:
+                    candidate.start()
+                except RuntimeError as error:
+                    raise ValueError("The printer monitor could not start. Try again shortly.") from error
             candidate.first.wait(15)
             with self.lock:
                 self.device(item)
@@ -153,11 +175,12 @@ class PrinterLinks:
                     old.close()
                 return status
         finally:
-            with self.lock:
-                if self.pairing.get(item) is candidate:
-                    self.pairing.pop(item)
-                if self.sessions.get(item) is not candidate:
-                    candidate.close()
+            if candidate is not None:
+                with self.lock:
+                    if self.pairing.get(item) is candidate:
+                        self.pairing.pop(item)
+                    if self.sessions.get(item) is not candidate:
+                        candidate.close()
 
     def forget(self, item):
         with self.lock:
@@ -167,9 +190,12 @@ class PrinterLinks:
                 session = mapping.pop(item, None)
                 if session:
                     session.close()
+            self.samples.pop(item, None)
 
     def control(self, item, data):
         with self.lock:
+            if self.closed:
+                raise Conflict("The studio’s printer monitor is shutting down.")
             row = self.device(item)
             action, token = data.get("action"), data.get("token")
             if self.demo:
@@ -188,7 +214,9 @@ class PrinterLinks:
 
     def close(self):
         with self.lock:
+            self.closed = True
             for session in (*self.sessions.values(), *self.pairing.values()):
                 session.close()
             self.sessions.clear()
             self.pairing.clear()
+            self.samples.clear()

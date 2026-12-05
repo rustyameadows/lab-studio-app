@@ -11,6 +11,7 @@ import ssl
 import sys
 import threading
 import time
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +25,8 @@ MAX_AGE = 90
 
 
 def credentials(data):
+    if not isinstance(data, dict):
+        raise ValueError("Enter the printer’s LAN connection settings.")
     try:
         address = ipaddress.IPv4Address(data.get("address", ""))
         if not any(address in net for net in LOCAL_RANGES):
@@ -209,11 +212,12 @@ class LiveSession:
     def close(self):
         self.stop.set()
         with self.lock:
-            if self.client:
-                self.client.disconnect()
             self.link = "offline"
             self.pending = None
             self.first.set()
+            if self.client:
+                with suppress(OSError):
+                    self.client.disconnect()
 
     def run(self):
         delay = 3
@@ -273,10 +277,14 @@ class LiveSession:
                     if client.loop(timeout=0.5):
                         break
                     with self.lock:
-                        if self.link != "live" and time.monotonic() - start > 12:
+                        now = time.monotonic()
+                        if self.link != "live" and now - start > 12:
                             problem = "Connected but no status report arrived. Check the serial number and LAN settings."
                             break
                         if self.link == "live":
+                            if self.last is not None and now - self.last > MAX_AGE:
+                                problem = "The printer stopped sending reports. Reconnecting."
+                                break
                             delay = 3
             except ssl.SSLCertVerificationError:
                 problem = "Printer identity could not be verified. Check the IP, serial number and host clock."
@@ -295,7 +303,8 @@ class LiveSession:
                     self.link, self.message = "offline", problem
                     self.first.set()
                 if client:
-                    client.disconnect()
+                    with suppress(OSError):
+                        client.disconnect()
             if not retry or self.stop.wait(delay):
                 return
             delay = min(60, delay * 2)
@@ -304,11 +313,12 @@ class LiveSession:
         with self.lock:
             if self.stop.is_set():
                 return
-            if (
+            rejected = (
                 self.pending
                 and str(report.get("sequence_id")) == self.pending["id"]
                 and str(report.get("result", "")).lower() in ("fail", "failed")
-            ):
+            )
+            if rejected:
                 self.pending = None
                 self.message = "The printer rejected the command. Check its authorization mode and printer screen."
             if report.get("command") not in (None, "push_status"):
@@ -330,20 +340,18 @@ class LiveSession:
             ):
                 return
             identity = (updated.get("state"), updated.get("job"))
+            previous = self.data.get("state"), self.data.get("job")
             if (
                 not self.token
                 or (self.last and time.monotonic() - self.last > MAX_AGE)
-                or identity
-                != (
-                    self.data.get("state"),
-                    self.data.get("job"),
-                )
+                or identity != previous
             ):
-                self.token, self.pending, self.message = (
-                    secrets.token_urlsafe(16),
-                    None,
-                    "",
-                )
+                message = self.message if rejected else ""
+                if self.pending:
+                    expected = ("PAUSE", "PAUSED") if self.pending["action"] == "pause" else ("RUNNING",)
+                    if identity[1] != previous[1] or identity[0] not in expected:
+                        message = "The print changed before the requested action was confirmed. Check the printer."
+                self.token, self.pending, self.message = secrets.token_urlsafe(16), None, message
             self.baseline_needed = False
             self.data = updated
             self.seen = datetime.now(timezone.utc).isoformat(timespec="seconds")

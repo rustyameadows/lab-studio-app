@@ -9,9 +9,10 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from labstudio.printer_lan import (
+    MAX_AGE,
     LiveSession,
     credentials,
     merge_report,
@@ -90,6 +91,22 @@ class PrinterStateTest(unittest.TestCase):
         self.assertEqual(session.snapshot()["report"], {"nozzle_c": 25})
         session.client.publish.assert_not_called()
 
+    def test_new_job_during_a_command_requires_a_fresh_token(self):
+        session = LiveSession({"controls": True, "serial": "TESTSERIAL"})
+        session.client = Mock()
+        session.client.publish.return_value.rc = 0
+        session.receive({"gcode_state": "RUNNING", "subtask_name": "First job"})
+        token = session.snapshot()["token"]
+        session.control("pause", token)
+        session.receive({"gcode_state": "RUNNING", "subtask_name": "Second job"})
+        status = session.snapshot()
+        self.assertIsNone(status["pending"])
+        self.assertIn("before the requested action was confirmed", status["message"])
+        self.assertNotEqual(status["token"], token)
+        with self.assertRaises(Conflict):
+            session.control("pause", token)
+        session.client.publish.assert_called_once()
+
     def test_credentials_and_demo_isolation(self):
         with self.assertRaises(ValueError):
             credentials({"address": "invalid"})
@@ -115,6 +132,104 @@ class PrinterStateTest(unittest.TestCase):
             with self.assertRaises(Conflict):
                 manager.control(item, {"action": "pause", "token": status["token"]})
             self.assertFalse(manager.folder.exists())
+
+    def test_reconnect_when_live_transport_stops_reporting(self):
+        client = Mock()
+        session = LiveSession({"controls": True, "serial": "TESTSERIAL"}, factory=Mock(return_value=client))
+        with patch.object(session.stop, "wait", return_value=True) as pause_before_reconnect:
+            def loop(timeout):
+                if client.loop.call_count > 1:
+                    raise AssertionError("A silent printer session was not disconnected.")
+                session.receive({"gcode_state": "RUNNING"})
+                session.last -= MAX_AGE + 1
+                return 0
+
+            client.loop.side_effect = loop
+            session.run()
+        status = session.snapshot()
+        self.assertEqual(status["connection"], "offline")
+        self.assertIn("stopped sending reports", status["message"])
+        self.assertIsNone(status["action"])
+        client.disconnect.assert_called_once()
+        pause_before_reconnect.assert_called_once()
+
+    def test_damaged_credentials_only_affect_their_own_printer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "test.sqlite3")
+            damaged = store.save("devices", {"name": "Color", "model": "P2S"})["id"]
+            healthy = store.save("devices", {"name": "Simple", "model": "P1S"})["id"]
+            manager = PrinterLinks(store, factory=Mock(side_effect=AssertionError("Unexpected live transport")))
+            manager.folder.mkdir()
+            for payload in ("{not JSON}", "[]", "{}"):
+                with self.subTest(payload=payload):
+                    manager.file(damaged).write_text(payload, encoding="utf-8")
+                    rows = manager.all()
+                    self.assertEqual(rows[str(healthy)], {"connection": "unpaired"})
+                    self.assertEqual(rows[str(damaged)]["connection"], "offline")
+                    self.assertIn("Re-pair", rows[str(damaged)]["message"])
+
+    def test_failed_pair_and_monitor_start_are_retriable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "test.sqlite3")
+            item = store.save("devices", {"name": "Color", "model": "P2S"})["id"]
+            config = {"address": "192.168.1.50", "serial": "TESTSERIAL", "access_code": "Fixture1"}
+            failed = Mock()
+            failed.start.side_effect = RuntimeError("Cannot start thread")
+            ready = Mock()
+            ready.first = threading.Event()
+            ready.first.set()
+            ready.snapshot.return_value = {"connection": "live", "report": {"state": "IDLE"}}
+            manager = PrinterLinks(store, factory=Mock(side_effect=[failed, ready, failed, ready]))
+            with self.assertRaisesRegex(ValueError, "could not start"):
+                manager.pair(item, config)
+            self.assertNotIn(item, manager.pairing)
+            self.assertEqual(manager.pair(item, config)["connection"], "live")
+            manager.close()
+
+            manager = PrinterLinks(store, factory=manager.factory)
+            self.assertEqual(manager.get(item)["connection"], "offline")
+            self.assertNotIn(item, manager.sessions)
+            self.assertEqual(manager.get(item)["connection"], "live")
+            manager.close()
+            with self.assertRaisesRegex(Conflict, "shutting down"):
+                manager.get(item)
+
+    def test_ams_confirmation_holds_the_session_report_stable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "test.sqlite3")
+            spool = store.save("filaments", {"name": "Pink", "material": "PLA", "color": "#FFBBCC"})
+            device = store.save("devices", {"name": "Color", "model": "P2S", "accessory": "ams-2-pro"})
+            item = device["id"]
+            session = LiveSession({"controls": False, "serial": "TESTSERIAL"})
+            manager = PrinterLinks(store)
+            manager.sessions[item] = session
+            session.receive({"ams": {"ams": [{"id": "0", "tray": [{"id": "0", "tray_type": "PLA", "tray_color": "FFBBCC"}]}]}})
+            status = manager.status(item)
+            observed = status["ams_matches"]["ams1"]["observation"]
+            attempt, completed = threading.Event(), threading.Event()
+            original = store.confirm_ams
+
+            def incoming():
+                attempt.set()
+                session.receive({"ams": {"ams": [{"id": "0", "tray": [{"id": "0"}]}]}})
+                completed.set()
+
+            worker = threading.Thread(target=incoming)
+
+            def commit(*args):
+                worker.start()
+                self.assertTrue(attempt.wait(1))
+                self.assertFalse(completed.wait(0.05))
+                return original(*args)
+
+            with patch.object(store, "confirm_ams", side_effect=commit):
+                result = manager.confirm(item, {"slot": "ams1", "version": status["device_version"],
+                                                "observation": observed, "filament_id": spool["id"]})
+            worker.join(1)
+            self.assertTrue(completed.is_set())
+            self.assertEqual(result["loads"]["ams1"], spool["id"])
+            self.assertEqual(manager.status(item)["ams_matches"]["ams1"]["state"], "empty")
+            manager.close()
 
 
 class TestBroker:

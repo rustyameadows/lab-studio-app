@@ -53,6 +53,10 @@ class Conflict(Exception):
     pass
 
 
+def valid_revision(value):
+    return type(value) is int and 0 <= value < 2**63
+
+
 def default_database():
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     return base / "lab-studio-app" / "studio.sqlite3"
@@ -357,7 +361,7 @@ class Store:
         from .stands import StandSettings
         data = dict(data)
         version = data.pop("version", None)
-        if type(version) is not int:
+        if not valid_revision(version):
             raise ValueError("The stand settings revision is required.")
         settings = asdict(StandSettings.parse(data))
         with closing(self.connect()) as db, db:
@@ -387,7 +391,7 @@ class Store:
             raise ValueError("Choose a swatch shape.")
         if type(sticker) is not bool:
             raise ValueError("Choose a swatch shape and valid marking options.")
-        if type(version) is not int:
+        if not valid_revision(version):
             raise ValueError("The swatch style revision is required.")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -602,7 +606,7 @@ class Store:
                 item, version = cursor.lastrowid, 1
             else:
                 version = data.get("version")
-                if type(version) is not int:
+                if not valid_revision(version):
                     raise ValueError("The record revision is required.")
                 cursor = db.execute(
                     """UPDATE records SET body=?,updated=?,version=version+1,
@@ -635,6 +639,8 @@ class Store:
                 "SELECT slot,filament_id,observation FROM ams_confirmations WHERE device_id=?", (device,))}
 
     def confirm_ams(self, device, slot, spool, stamp, version):
+        if not valid_revision(version):
+            raise ValueError("The printer revision is required.")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("""UPDATE records SET version=version+1, updated=?
@@ -706,6 +712,8 @@ class Store:
         )
 
     def remove(self, kind, item, version, *, connection=None):
+        if not valid_revision(version):
+            raise ValueError("The record revision is required.")
         with self.transaction(connection, begin="BEGIN IMMEDIATE") as db:
             if kind == "filaments":
                 db.execute("UPDATE swatch_style SET version=version+1 WHERE text_filament_id=?", (item,))

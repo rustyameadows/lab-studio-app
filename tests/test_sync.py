@@ -105,6 +105,28 @@ class SyncTest(unittest.TestCase):
             mutate(self.store, KINDS, {**delete, "operation_id": str(uuid4())})
         self.assertEqual(snapshot(self.store, KINDS)["cursor"], 3)
 
+    def test_concurrent_different_edits_accept_exactly_one_base_revision(self):
+        part = self.store.save("parts", {"name": "M3 nut", "quantity": 2})
+        initial = snapshot(self.store, KINDS)
+        edits = [self.operation("PUT", "parts", record_id=part["id"], base_version=part["version"],
+                                body={"name": part["name"], "quantity": quantity}) for quantity in (0, 3)]
+
+        def write(edit):
+            try:
+                return mutate(self.store, KINDS, edit)
+            except Conflict:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            applied = [reply for reply in workers.map(write, edits) if reply is not None]
+        self.assertEqual(len(applied), 1)
+        self.assertEqual(self.store.list("parts"), [applied[0]["record"]])
+        self.assertEqual(changes(self.store, initial["studio_id"], initial["cursor"])["changes"], [
+            {"collection": "parts", "id": str(part["id"]), "action": "upsert"}
+        ])
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM sync_receipts").fetchone()[0], 1)
+
     def test_invalid_related_record_rolls_back_write_notification_and_receipt(self):
         op = self.operation("POST", "palettes", body={
             "name": "Broken", "focus": "Color", "members": [{"spool_id": 1}, {"spool_id": 2}],
@@ -160,10 +182,10 @@ class SyncTest(unittest.TestCase):
             thread.start()
             base = f"http://127.0.0.1:{server.server_port}/api/v1"
 
-            def request(path, method="GET", data=None):
+            def request(path, method="GET", data=None, headers=None):
                 body = None if data is None else json.dumps(data).encode()
                 req = Request(base + path, method=method, data=body,
-                              headers={"Content-Type": "application/json"})
+                              headers={"Content-Type": "application/json", **(headers or {})})
                 with urlopen(req, timeout=3) as response:
                     return json.load(response)
 
@@ -180,6 +202,30 @@ class SyncTest(unittest.TestCase):
                     request("/sync/mutations", "POST", {**create, "collection": "job-control"})
                 self.assertEqual(rejected.exception.code, 400)
                 rejected.exception.close()
+                revision = 2**80
+                for path, method, data, headers, code in (
+                    ("/parts/1", "PUT", {"name": "Washer", "version": revision}, {}, 400),
+                    (f"/parts/1?version={revision}", "DELETE", None, {}, 400),
+                    ("/sync/snapshot", "GET", None, {"Host": "foreign.example"}, 403),
+                    ("/sync/mutations", "POST", create, {"Origin": "https://foreign.example"}, 403),
+                ):
+                    with self.subTest(path=path, headers=headers):
+                        with self.assertRaises(HTTPError) as rejected:
+                            request(path, method, data, headers)
+                        self.assertEqual(rejected.exception.code, code)
+                        rejected.exception.close()
+                self.assertEqual([row["name"] for row in request("/parts")], ["Washer", "Screw"])
+                before = request("/sync/snapshot")
+                with self.assertRaises(HTTPError) as switched:
+                    request("/parts/1", "PUT", {"name": "Overwrite", "version": 1},
+                            {"X-Lab-Studio-ID": str(uuid4())})
+                with switched.exception as response:
+                    self.assertEqual(response.code, 409)
+                    self.assertEqual(json.load(response)["code"], "studio_changed")
+                self.assertEqual(request("/sync/snapshot"), before)
+                row = request("/parts/1", "PUT", {"name": "Washer", "quantity": 0, "version": 1},
+                              {"X-Lab-Studio-ID": initial["studio_id"]})
+                self.assertEqual((row["version"], row["quantity"]), (2, 0))
             finally:
                 server.shutdown()
                 thread.join()

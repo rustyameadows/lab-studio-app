@@ -1,14 +1,20 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 import unittest
+from unittest.mock import patch
+from urllib.request import urlopen
 from uuid import uuid4
 
 from labstudio.backup import BackupError, DatabaseLease, backup_database, restore_database
-from labstudio.store import Store
-from labstudio.sync import studio_info
+from labstudio.server import make_server
+from labstudio.store import Conflict, KINDS, Store
+from labstudio.sync import mutate, studio_info
 
 
 class BackupTests(unittest.TestCase):
@@ -69,6 +75,9 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(restored.list("filaments")[0]["name"], "Rose")
         self.assertEqual(restored.photo(self.spool["id"]), self.photo)
         self.assertEqual(restored.print_photo(self.spool["id"], self.printed["id"]), self.photo)
+        with self.assertRaises(Conflict):
+            mutate(restored, KINDS, {"studio_id": before[0], "operation_id": str(uuid4()),
+                                     "method": "POST", "collection": "parts", "body": {"name": "Old queued edit"}})
         restored.save("parts", {"name": "Screw"})
         self.assertEqual(self.state(self.restored)[1], 1)
 
@@ -126,6 +135,80 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "broken record references"):
             restore_database(self.archive, self.restored)
         self.assertFalse(self.restored.exists())
+
+    def test_rejects_invalid_record_payload_and_wrong_record_relationships(self):
+        backup_database(self.database, self.archive)
+        existing = Store(self.restored)
+        existing.save("parts", {"name": "Keep me"})
+        original = self.state(self.restored)
+        with closing(sqlite3.connect(self.archive)) as db, db:
+            body = db.execute("SELECT body FROM records WHERE id=?", (self.spool["id"],)).fetchone()[0]
+            db.execute("UPDATE records SET body='[]' WHERE id=?", (self.spool["id"],))
+        with self.assertRaisesRegex(BackupError, "damaged record or setting"):
+            restore_database(self.archive, self.restored, allow_replace=True)
+        with closing(sqlite3.connect(self.archive)) as db, db:
+            db.execute("UPDATE records SET body=? WHERE id=?", (body, self.spool["id"]))
+            db.execute("INSERT INTO device_loads VALUES (?, 'rear', ?)", (self.spool["id"], self.spool["id"]))
+        with self.assertRaisesRegex(BackupError, "broken record references"):
+            restore_database(self.archive, self.restored, allow_replace=True)
+        self.assertEqual(self.state(self.restored), original)
+        self.assertEqual(existing.list("parts")[0]["name"], "Keep me")
+
+    def test_http_request_holds_restore_lease_after_listener_shuts_down(self):
+        backup_database(self.database, self.archive)
+        server = make_server(self.restored, 0)
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        began, release = Event(), Event()
+        original = server.store.list
+
+        def pause(*args, **kwargs):
+            began.set()
+            if not release.wait(5):
+                raise TimeoutError("The test did not release the HTTP fixture.")
+            return original(*args, **kwargs)
+
+        def request():
+            with urlopen(f"http://127.0.0.1:{server.server_port}/api/v1/parts", timeout=6) as response:
+                return json.load(response)
+
+        try:
+            with patch.object(server.store, "list", side_effect=pause), ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(request)
+                try:
+                    self.assertTrue(began.wait(2))
+                    server.shutdown()
+                    server.server_close()
+                    with self.assertRaisesRegex(BackupError, "Quit Lab Studio"):
+                        restore_database(self.archive, self.restored, allow_replace=True)
+                finally:
+                    release.set()
+                self.assertEqual(pending.result(timeout=2), [])
+            self.assertEqual(restore_database(self.archive, self.restored, allow_replace=True), self.restored)
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+
+    def test_http_export_is_a_standalone_owner_database(self):
+        credential = self.database.with_name(self.database.name + ".printer-links")
+        credential.mkdir()
+        (credential / "fixture.json").write_text("pairing fixture", encoding="utf-8")
+        with make_server(self.database, 0) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                with urlopen(f"http://127.0.0.1:{server.server_port}/api/v1/backup", timeout=3) as response:
+                    self.assertEqual(response.headers.get_content_type(), "application/vnd.sqlite3")
+                    self.assertEqual(response.headers.get_filename(), "lab-studio-backup.sqlite3")
+                    self.archive.write_bytes(response.read())
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
+        self.assertEqual(self.state(self.archive), self.state(self.database))
+        self.assertNotIn(b"pairing fixture", self.archive.read_bytes())
+        restored = restore_database(self.archive, self.restored)
+        self.assertEqual(Store(restored).photo(self.spool["id"]), self.photo)
 
 
 if __name__ == "__main__":
