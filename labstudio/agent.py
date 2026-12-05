@@ -788,14 +788,14 @@ def export_printer_model(printer_id: Id) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READ)
-def find_surface_profiles(query: str = "") -> list[dict]:
+def find_surface_profiles(query: str = "") -> list[dict[str, Any]]:
     """Find saved FDM surface recipes and their latest revisions. Physical settings use millimeters and degrees."""
     rows = request("surfaces/profiles")
     return [r for r in rows if query.casefold() in " ".join(str(r[k]) for k in ("name","kind","description","notes")).casefold()]
 
 
 @mcp.tool(annotations=READ)
-def get_surface_profile(profile_id: Id, revision: Id | None = None) -> dict:
+def get_surface_profile(profile_id: Id, revision: Id | None = None) -> dict[str, Any]:
     """Read a pinned revision or the latest one, including recommended nozzle, layer and backing thickness."""
     return request(f"surfaces/profiles/{profile_id}", **({"revision":revision} if revision else {}))
 
@@ -805,7 +805,7 @@ def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ri
                          height: float, pitch: float, angle: float = 0, seed: int = 17,
                          description: str = "", notes: str = "", nozzle: float = .4,
                          layer: float = .16, wall: float = 1.2,
-                         profile_id: Id | None = None, revision: Id | None = None) -> dict:
+                         profile_id: Id | None = None, revision: Id | None = None) -> dict[str, Any]:
     """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is repeat spacing in mm."""
     data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,
                 description=description,notes=notes,nozzle=nozzle,layer=layer,wall=wall,revision=revision)
@@ -816,7 +816,7 @@ def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ri
 def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
                           mode: Literal["single","relief","filaments"]="single",
                           standard_machine: Literal["P1S","P2S"] | None = None,
-                          print_profile_id: Id | None = None, print_profile_version: Id | None = None) -> dict:
+                          print_profile_id: Id | None = None, print_profile_version: Id | None = None) -> dict[str, Any]:
     """Prepare a labeled 3MF in mm. Use one owned filament for a tile or three relief levels, or choose up to three distinct filaments for a material comparison. No print is started."""
     data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode)
     if standard_machine:
@@ -832,7 +832,7 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
 
 @mcp.tool(annotations=CREATE)
 def prepare_surface_sampler(profiles: list[dict[str, int]], filament_id: Id,
-                            standard_machine: Literal["P1S","P2S"] | None = None) -> dict:
+                            standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
     """Compare one to six distinct finishes in one owned filament. Each profile needs id and revision. Returns a 3MF plate and the tile identities."""
     data = dict(mode="profiles",profiles=profiles,filaments=[filament_id],standard_machine=standard_machine)
     tiles = request("surfaces/plan","POST",data)
@@ -841,13 +841,13 @@ def prepare_surface_sampler(profiles: list[dict[str, int]], filament_id: Id,
 
 
 @mcp.tool(annotations=READ)
-def get_surface_samples(profile_id: Id) -> list[dict]:
+def get_surface_samples(profile_id: Id) -> list[dict[str, Any]]:
     """Read prepared tile codes, historical settings and filament snapshots, and actual printed observations."""
     return request(f"surfaces/profiles/{profile_id}/samples")
 
 
 @mcp.tool(annotations=CREATE)
-def record_surface_result(tile_code: str, notes: str = "", favorite: bool = False, photo_path: str | None = None) -> dict:
+def record_surface_result(tile_code: str, notes: str = "", favorite: bool = False, photo_path: str | None = None) -> dict[str, Any]:
     """Attach an actual print observation or JPEG photo to the code engraved on a prepared tile."""
     data = dict(notes=notes, favorite=favorite)
     if photo_path:
@@ -869,7 +869,7 @@ def get_surface_result_photo(result_id: Id) -> Image:
 @mcp.tool(annotations=CREATE)
 def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
                           face: Literal["top","bottom","front","back","left","right"],
-                          width: float, height: float, offset_u: float = 0, offset_v: float = 0) -> dict:
+                          width: float, height: float, offset_u: float = 0, offset_v: float = 0) -> dict[str, Any]:
     """Produce a new STL with a physical relief fused to an exterior axis-aligned planar face. Use a closed STL in mm up to 2 MiB. Width, height (2–80 mm), right and up offsets are measured looking at the face, relative to its bounding-box center. Front looks toward +Y, top looks toward -Z with +Y up. The patch must be fully backed. Preserves the original part coordinates."""
     with Path(stl_path).expanduser().open("rb") as source:
         mesh = source.read(MAX_FILE+1)
