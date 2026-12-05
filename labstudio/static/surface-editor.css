@@ -406,3 +406,26 @@
 .check-proof figcaption { display:grid; gap:5px; font-size:13px; }
 .check-proof figcaption span { font-weight:400; }
 .check-repeat { flex:none; width:122px; max-width:28%; height:auto; aspect-ratio:1.45; image-rendering:pixelated; border:1px solid #0002; }
+#surface-editor .cad-inspector[hidden], .check-proof button[hidden] {display:none}
+.check-proof [data-paint] {margin-left:auto;white-space:nowrap}
+.line-painter .paint-heading,.paint-history,.paint-scale {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.paint-heading h3 {font-size:20px;margin:0}
+.line-painter button {background:white;color:#111;border:1px solid #aaa;font:inherit;padding:6px 9px;cursor:pointer}
+.line-painter button:disabled {color:#777;border-color:#ddd;cursor:default}
+.paint-brushes {padding:0;margin:0;border:0;display:flex;flex-wrap:wrap;gap:5px}
+.paint-brushes legend {margin-bottom:6px;font-weight:600}
+.paint-brushes button {display:inline-flex;gap:5px;align-items:center;min-width:0;max-width:100%}
+.paint-brushes span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.paint-brushes i {width:12px;height:12px;border:1px solid #0003;flex:none}
+.paint-brushes [aria-pressed=true] {border-color:black;box-shadow:inset 0 0 0 1px black}
+.paint-section {display:grid;gap:5px;font-weight:600}
+.paint-section select {min-height:32px;padding:3px 5px;font:inherit;background:white;color:#111}
+.paint-scale,.paint-readout,#line-keys {font-size:12px}
+.line-painter {display:flex;flex-direction:column;gap:12px}
+.paint-board {touch-action:none;cursor:crosshair;outline-offset:2px}
+.paint-board canvas {display:block;width:100%}
+.paint-scale {margin-bottom:-6px;color:#444}
+.paint-history {justify-content:flex-start;flex-wrap:wrap}
+#line-keys {margin:0;color:#444}
+.paint-readout {font-variant-numeric:tabular-nums}
+@media(max-width:720px) {.check-proof {gap:8px;padding:6px 10px}.check-proof figcaption{font-size:11px}.check-repeat{width:68px;max-height:52px}.check-proof [data-paint]{padding:6px 8px;font-size:12px}}

@@ -26,13 +26,16 @@ export function paintedPair(recipe, zone, line) {
 }
 
 function pairAt(recipe, course, index, count) {
-  const n = recipe.band_layers, e = recipe.edge_layers;
+  const n = recipe.band_layers,
+    e = recipe.edge_layers;
   const line = course % n;
-  if (Math.floor(course / n) % 2 === 0) return paintedPair(recipe, "plain", line + 1);
+  if (Math.floor(course / n) % 2 === 0)
+    return paintedPair(recipe, "plain", line + 1);
   if (line < e) return paintedPair(recipe, "lower", line + 1);
   if (line >= n - e) return paintedPair(recipe, "upper", line - (n - e) + 1);
   if (index < e) return paintedPair(recipe, "lower", index + 1);
-  if (index >= count - e) return paintedPair(recipe, "upper", index - (count - e) + 1);
+  if (index >= count - e)
+    return paintedPair(recipe, "upper", index - (count - e) + 1);
   return paintedPair(recipe, "crossing", line - e + 1);
 }
 
@@ -106,11 +109,15 @@ export function buildLayeredCheck(recipe, shape) {
   const height = recipe.layer,
     count = Math.ceil(Number((h / height).toFixed(8)));
   const n = recipe.band_layers;
-  const phase = n <= count && count < 2 * n
-    ? n - Math.floor((count - n) / 2)
-    : Math.max(0, n - Math.floor(count / 2));
-  const courses = Array.from({length: count}, (_, index) =>
-    pairAt(recipe, index + phase, index, count).map(role => lineRoles.indexOf(role)));
+  const phase =
+    n <= count && count < 2 * n
+      ? n - Math.floor((count - n) / 2)
+      : Math.max(0, n - Math.floor(count / 2));
+  const courses = Array.from({ length: count }, (_, index) =>
+    pairAt(recipe, index + phase, index, count).map((role) =>
+      lineRoles.indexOf(role),
+    ),
+  );
   const roleAt = (column, index) => courses[index][column];
   const vertices = [],
     groups = [[], [], []];

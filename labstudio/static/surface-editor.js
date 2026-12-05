@@ -2,6 +2,7 @@ import { api, esc, modal, q } from "./ui.js";
 import { mountSurfaceViewport } from "./surface-viewport.js";
 
 import { roles, weaveColors } from "./surface-weave.js";
+import { mountLinePainter, painterPanel } from "./line-painter.js";
 import { drawRepeat } from "./layered-check.js";
 import { rgb } from "./gallery.js";
 import { selectedShape, shapes } from "./surface-shapes.js";
@@ -92,7 +93,7 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
     <div class="cad-trace"><canvas tabindex="0" role="slider" aria-label="Measure center section" aria-valuemin="0" aria-valuemax="42" aria-valuenow="21"></canvas>
       <span aria-hidden="true">1.8 mm<br>0</span></div></figure>
   <figure class="check-proof" hidden><canvas class="check-repeat" role="img" aria-label="One full print repeat"></canvas>
-  <figcaption><strong>Print layers</strong><span></span></figcaption></figure>
+  <figcaption><strong>Print layers</strong><span></span></figcaption><button type="button" class="secondary" data-paint>Paint lines</button></figure>
 </section>`;
 
 export function editProfile(profile, refresh, filaments) {
@@ -165,7 +166,7 @@ export function editProfile(profile, refresh, filaments) {
         <label class="cad-field">Description<textarea name="description" maxlength="800" rows="2">${esc(profile.description)}</textarea></label>
         <label class="cad-field">Notes<textarea name="notes" maxlength="1600" rows="2">${esc(profile.notes)}</textarea></label>
       </details>
-    </section></div>
+    </section>${painterPanel}</div>
     <div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button>
       <p class="error" role="alert"></p><button class="primary" type="submit">Save profile</button></div></form>`,
   );
@@ -173,12 +174,31 @@ export function editProfile(profile, refresh, filaments) {
     dialog = q("#dialog"),
     fields = form.elements;
   const scene = mountSurfaceViewport(form);
+  const paintPanel = q(".line-painter", form),
+    inspector = q(".cad-inspector", form);
+  const painter = mountLinePainter(
+    paintPanel,
+    profile.line_paint || {},
+    update,
+  );
+  function openPaint(open) {
+    paintPanel.hidden = !open;
+    inspector.hidden = open;
+    q("[data-paint]", form).hidden = open;
+    update();
+    (open ? q("[data-zone]", paintPanel) : q("[data-paint]", form)).focus({
+      preventScroll: true,
+    });
+  }
+  q("[data-paint]", form).onclick = () => openPaint(true);
+  q("[data-done]", paintPanel).onclick = () => openPaint(false);
   let closed = false;
   dialog.addEventListener(
     "close",
     () => {
       closed = true;
       scene.dispose();
+      painter.dispose();
     },
     { once: true },
   );
@@ -267,12 +287,17 @@ export function editProfile(profile, refresh, filaments) {
         geometry.height = 0;
         geometry.layer = Number(fields.check_layer.value);
         const proof = q(".check-proof", form);
-        geometry.line_paint = profile.line_paint || {};
+        geometry.line_paint = painter.paint;
+        const names = roles.map(
+          ([key], i) =>
+            filaments.find((f) => f.id === bindings[key])?.name ||
+            ["White", "Orange", "Blue"][i],
+        );
+        painter.update(geometry, colors, names);
         drawRepeat(q(".check-repeat", proof), geometry, colors);
         const inside = geometry.band_layers - 2 * geometry.edge_layers;
         q("figcaption span", proof).textContent =
           `${inside} crossing lines · ${geometry.edge_layers} layers per edge · ${geometry.layer.toFixed(2)} mm per line`;
-
       }
       q(".cad-yarns", form)
         .querySelectorAll("i")
@@ -380,6 +405,7 @@ export function editProfile(profile, refresh, filaments) {
       data.bindings = readBindings();
     }
     if (data.kind === "layered_check") {
+      data.line_paint = painter.paint;
       data.edge_layers = fields.edge_layers.valueAsNumber;
       data.band_layers = fields.band_layers.valueAsNumber;
       data.layer = Number(fields.check_layer.value);
