@@ -28,6 +28,7 @@ import {
   setView,
   stopGallery,
 } from "./gallery.js";
+import { showObjectDesign, leaveObjectDesign } from "./object-design.js";
 import { showParts } from "./parts.js";
 import { showPalettes } from "./palettes.js";
 
@@ -38,6 +39,7 @@ const views = {
   library: "Filament library",
   surfaces: "Surface library",
   parts: "Parts library",
+  design: "Design",
   palettes: "Palettes",
   bench: "Swatch bench",
   queue: "Print queue",
@@ -166,6 +168,7 @@ async function start() {
   }
 }
 function render() {
+  leaveObjectDesign();
   leaveDesigner();
   closeLoadMenu();
   needsRefreshRender = false;
@@ -209,6 +212,7 @@ function render() {
     }
     showSurfaces(state, Number(surfacePage[1]) || null, surfacePage[2]);
   }
+  else if (view === "design") showObjectDesign(state);
   else if (queuePage) showPrintQueue(state.devices, Number(queuePage[1]) || null);
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (spoolPage) showSpoolMaker(state);

@@ -1,4 +1,5 @@
 const paths = {
+  design: '<path d="m12 2 8.5 5v10L12 22l-8.5-5V7zM3.5 7l8.5 5 8.5-5M12 12v10"/>',
   surfaces: '<path d="m3 9 9-5 9 5-9 5zM3 14l9 5 9-5M7 7l9 5m-5-7 9 5"/>',
   parts: '<path d="m7 4 10 0 5 8-5 8H7l-5-8z"/><circle cx="12" cy="12" r="3.4"/>',
   palettes:

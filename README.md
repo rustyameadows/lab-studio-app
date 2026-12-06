@@ -4,6 +4,8 @@ A Linux desktop workspace for a personal creative studio. Catalog the filament y
 
 [Surface profiles](docs/surface-profiles.md) let you compare physical finishes on a labeled test plate, apply a saved texture to a flat STL face, and keep photos and notes from actual prints.
 
+**Design** opens an orbitable object canvas. Choose a chess piece, start with a primitive, or import a closed STL. Divide it into height bands and radial sectors, assign library filaments, and wrap individual regions with a saved finish or print pattern. Save the editable recipe or export one assembled 3MF. [Object design](docs/object-design.md)
+
 ## Run on Linux
 
 From the checkout, run:

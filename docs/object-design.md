@@ -1,0 +1,20 @@
+# Object design
+
+Open **Design → Object library** to choose a form. **Games / Chess** contains all six original classic chess pieces. The basic forms are a cylinder, cube and sphere. **Import STL** adds a closed, outward-facing mesh in millimeters, up to 8 MiB. Imports keep their orientation, center their XY bounds on the design axis and rest on the build plate.
+
+Drag the object to orbit, scroll to zoom and choose **Fit view** to reset the camera. Click the model or a numbered chip to select a region. Change width and height independently. On chess pieces, the waist control reshapes the middle of the piece and tapers back to the original foot and crown.
+
+**Height bands** divide the form from bed to top. Drag the small boundary handles alongside the model, use their arrow keys or enter an exact height in the inspector. Every cut snaps to the chosen print layer. **Radial sectors** meet on the vertical center axis. Rotate the starting angle to place a seam. Three bands and six sectors produce eighteen independently assignable regions.
+
+Choose a filament for a region or use **Repeat colors** to cycle a studio palette or an ordered selection of spools. The sequence runs around each band and then moves upwards. A surface adds real relief to the region’s sidewall. It tapers at mating faces. **Surface filaments** uses the raised profile’s saved color boundaries or the weave’s yarn assignments. A print pattern can wrap the same relief with its own ink sequence. Layered Check profiles and the Pattern Designer collection are available as print patterns. Each design stores its pattern rows and ink assignments, and references a specific revision of each relief profile.
+
+**Save design** keeps an editable recipe in this studio. **Export 3MF** writes a single assembly of registered volumes with per-part material assignments. Choosing a P1S or P2S profile also sets the first and subsequent layer heights. Multicolor sectors can require filament changes on every layer. Three horizontal color bands can use just two changes.
+
+The disposable demo includes **Fluted pawn**, **Eighteen-sector rook** and **Herringbone knight** in the object library.
+
+## Agent access
+
+1. Call `get_object_library` to discover a form or read a saved design. Use `import_design_object` for an agent-generated STL.
+2. Obtain filament IDs from the studio and a profile or pattern revision from its library.
+3. Call `save_object_design` with dimensions in millimeters, ascending cut heights, a sector count and one assignment per region. Each region accepts a filament ID, a relief profile reference such as `5@1`, and an optional pattern reference. Set `surface_inks` to use the profile’s filament assignments. To update an existing design, include its current revision and pattern snapshots.
+4. Call `export_object_design` with the design ID and an optional machine to prepare the 3MF.

@@ -39,7 +39,7 @@ function solid(filaments) {
     phase: 0,
   };
 }
-function scoreForColor(hex) {
+export function scoreForColor(hex) {
   // Compare hue separately from chroma so pastel oranges still match orange.
   const components = (color) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
@@ -99,7 +99,7 @@ function twill(filaments) {
   );
   return { ...solid(filaments), name: "Stepped twill", palette: chosen, rows };
 }
-function fromCheck(p, filaments) {
+export function fromCheck(p, filaments) {
   const design = solid(filaments),
     roles = rolesFor(p);
   const ground =

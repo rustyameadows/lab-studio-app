@@ -73,6 +73,32 @@ def seed_pattern(store):
                          rows=rows, shape="spindle", repeats=5, stretch=2))
 
 
+def seed_object_designs(store):
+    """Three editable studies for disposable studios, using their own filament IDs."""
+    from .object_design import library, save
+    from .pattern_collection import get_study
+    from .surface_library import profiles
+    if library(store)["designs"]:
+        return
+    spools = {f["name"]: f["id"] for f in store.list("filaments")}
+    needed = ("Ice Blue","Mint Green","Lemon Yellow","Sakura Pink","Lavender Purple","Jade White","Dark Green")
+    if any(c not in spools for c in needed):
+        return
+    ribs = next(p for p in profiles(store) if p["kind"]=="ribs")
+    rib_ref = f"{ribs['id']}@{ribs['revision']}"
+    def region(name, surface="", pattern=""):
+        return dict(filament=spools[name],surface=surface,pattern=pattern)
+    save(store, dict(name="Fluted pawn", form="pawn", cuts=[11.2,29], regions=[
+        region("Dark Green"),region("Jade White",rib_ref),region("Mint Green")]))
+    sequence = ("Ice Blue","Mint Green","Lemon Yellow")
+    save(store, dict(name="Eighteen-sector rook", form="rook", sectors=18, rotation=10,
+        regions=[region(sequence[i%3]) for i in range(18)]))
+    study = dict(get_study("herringbone"),palette=[spools["Sakura Pink"],spools["Lavender Purple"]])
+    save(store, dict(name="Herringbone knight", form="knight", cuts=[8.4],
+        regions=[region("Sakura Pink",pattern="study-herringbone"),region("Jade White")],
+        pattern_specs={"study-herringbone":study}))
+
+
 def seed(store):
     sample = Path(__file__).resolve().parents[1] / "examples/switchback/Switchback.stl"
     store.register_custom_swatch({"name": sample.stem, "stl_base64": base64.b64encode(sample.read_bytes()).decode(),
@@ -133,6 +159,7 @@ def seed(store):
     seed_parts(store)
     seed_surfaces(store)
     seed_pattern(store)
+    seed_object_designs(store)
 
 
 def serve_demo(port):

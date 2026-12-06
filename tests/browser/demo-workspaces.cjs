@@ -1052,3 +1052,33 @@ test("a queued demo plate starts with a cleared bed and leaves an auditable hist
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   })
 );
+
+test("Design keeps layer-snapped bands, sector assignments and a pattern on a saved chess form", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1240,height:840});
+    await page.goto(url+"/#design");
+    await page.getByRole("button",{name:"Object library"}).click();
+    await page.getByRole("button",{name:"Fluted pawn",exact:true}).click();
+    const ready=()=>page.waitForFunction(()=>document.querySelector("#design-status")?.textContent==="");
+    await ready();
+    const handle=page.getByRole("button",{name:/Adjust boundary 1/});
+    await handle.press("ArrowUp");await ready();
+    assert.equal(await page.locator("#band-to").inputValue(),"11.4");
+    await page.locator("#form-sectors").fill("6");
+    await page.locator("#form-sectors").press("Enter");await ready();
+    assert.equal(await page.locator(".region-chip").count(),18);
+    await page.locator('[data-region="1"]').click();
+    await page.locator("#region-pattern").selectOption({label:"Herringbone"});await ready();
+    assert.equal(await page.locator("[data-ink]").count(),2);
+    await page.getByRole("button",{name:"Save design",exact:true}).click();
+    await page.getByLabel("Name",{exact:true}).fill("Patterned pawn");
+    await page.getByRole("button",{name:"Save a copy"}).click();
+    await page.getByRole("dialog").waitFor({state:"hidden"});
+    const catalog=await (await page.request.get(url+"/api/v1/design")).json();
+    const saved=catalog.designs.find(d=>d.name==="Patterned pawn");
+    const doc=await (await page.request.get(url+"/api/v1/design/documents/"+saved.id)).json();
+    assert.equal(doc.regions.length,18);assert.equal(doc.cuts[0],11.4);
+    assert.equal(doc.regions[1].pattern,"study-herringbone");
+    assert.ok(doc.pattern_specs["study-herringbone"].palette.length===2);
+  })
+);

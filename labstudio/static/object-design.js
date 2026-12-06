@@ -1,0 +1,618 @@
+import { api, esc, icon, q, modal, notice } from "./ui.js";
+import { saveResponse } from "./download.js";
+import { swatchProfile, profileRequest } from "./print-profiles.js";
+import { fromCheck, scoreForColor } from "./pattern-designer.js";
+import { bindStudy } from "./pattern-gallery.js";
+import { designCanvas } from "./design-canvas.js";
+
+const key = "lab-object-design-v1";
+let leave;
+export function leaveObjectDesign() {
+  leave?.();
+  leave = null;
+}
+const json = async (path, method, data) =>
+  (await api(path, method, data)).json();
+const option = (value, label, selected) =>
+  `<option value="${esc(value)}" ${String(value) === String(selected) ? "selected" : ""}>${esc(label)}</option>`;
+const blank = () => ({ filament: 0, surface: "", pattern: "" });
+const snap = (n, layer) => +(Math.round(n / layer) * layer).toFixed(4);
+const ref = (p) => p.id + "@" + p.revision;
+const num = (id, label, value, min, max, step = 1) =>
+  `<label>${label}<input id="${id}" type="number" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+const rgb = (color) =>
+  [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+function nearest(filaments, hexes) {
+  const pool = [...filaments];
+  return hexes.map((hex) => {
+    if (!pool.length) return 0;
+    const target = rgb(hex);
+    const dist = (f) =>
+      rgb(f.color).reduce((n, c, i) => n + (c - target[i]) ** 2, 0);
+    pool.sort((a, b) => dist(a) - dist(b));
+    return pool.shift().id;
+  });
+}
+function newObject(obj, filaments, demo = false) {
+  const cuts = demo
+    ? [snap(obj.height * 0.25, 0.2), snap(obj.height * 0.65, 0.2)]
+    : [];
+  const colors = demo
+    ? nearest(
+        filaments.filter((f) => f.material?.startsWith("PLA")).length >= 3
+          ? filaments.filter((f) => f.material?.startsWith("PLA"))
+          : filaments,
+        ["#314d38", "#e6ebdf", "#af97bd"],
+      )
+    : [];
+  return {
+    name: demo ? "Pawn study" : obj.name,
+    form: obj.key,
+    height: obj.height,
+    width: obj.width,
+    sectors: 1,
+    rotation: 0,
+    waist: 100,
+    layer: 0.2,
+    cuts,
+    regions: Array.from({ length: cuts.length + 1 }, (_, i) => ({
+      ...blank(),
+      filament: colors[i] || 0,
+    })),
+    pattern_specs: {},
+  };
+}
+export async function showObjectDesign(state) {
+  const main = q("#main");
+  let alive = true,
+    canvas,
+    seq = 0,
+    timer,
+    controller;
+  leave = () => {
+    alive = false;
+    seq++;
+    clearTimeout(timer);
+    controller?.abort();
+    canvas?.dispose();
+  };
+  main.innerHTML =
+    '<header class="page-head"><h1>Design</h1></header><p role="status">Opening object library…</p>';
+  try {
+    const [catalog, profiles, patterns, studies] = await Promise.all(
+      [
+        "design",
+        "surfaces/profiles",
+        "surfaces/patterns",
+        "surfaces/patterns/collection",
+      ].map((p) => json(p)),
+    );
+    if (!alive) return;
+    const objects = catalog.objects,
+      documents = catalog.designs,
+      filaments = state.filaments;
+    const library = new Map(filaments.map((f) => [f.id, f]));
+    const checks = filaments.length
+      ? profiles
+          .filter((p) => p.kind === "layered_check")
+          .map((p) => ({
+            key: "study-check-" + p.id + "-" + p.revision,
+            spec: fromCheck(p, filaments),
+          }))
+      : [];
+    const finishes = profiles.filter(
+      (p) => p.kind !== "layered_check" && p.kind !== "smooth",
+    );
+    let doc;
+    try {
+      doc = JSON.parse(sessionStorage.getItem(key));
+    } catch {}
+    if (!doc || !objects.some((o) => o.key === doc.form))
+      doc = newObject(objects[0], filaments, true);
+    let active = 0,
+      dirty = sessionStorage.getItem(key + "-dirty") === "true";
+    const undo = [],
+      redo = [];
+    main.innerHTML = `<header class="page-head design-head"><h1>Design</h1><div class="design-actions">
+      <button id="object-library" class="secondary">Object library</button>
+      <button id="design-save" class="secondary">Save design</button>
+      <button id="design-export" class="primary">Export 3MF</button></div></header>
+      <div class="design-workspace"><section class="design-stage" aria-label="Object viewport">
+        <div class="design-stage-head"><div><span id="design-collection"></span><h2 id="design-title"></h2></div>
+        <div class="design-history"><button id="design-undo" aria-label="Undo">↶</button><button id="design-redo" aria-label="Redo">↷</button></div></div>
+        <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."></div>
+        <div class="design-stage-foot"><span id="design-measures"></span><button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)} Fit view</button></div>
+        <output id="design-status" role="status"></output></section><aside id="design-inspector" aria-label="Object properties"></aside></div>`;
+    const pane = q("#design-inspector"),
+      status = q("#design-status");
+    canvas = designCanvas(
+      q("#design-model"),
+      (i) => {
+        active = Math.min(i, doc.regions.length - 1);
+        inspector();
+      },
+      (i, z) => change(() => (doc.cuts[i] = z)),
+    );
+    function persist() {
+      try {
+        sessionStorage.setItem(key, JSON.stringify(doc));
+        sessionStorage.setItem(key + "-dirty", String(dirty));
+      } catch {}
+    }
+    function preview() {
+      const current = ++seq;
+      clearTimeout(timer);
+      controller?.abort();
+      status.textContent = "Updating model…";
+      timer = setTimeout(async () => {
+        const request = new AbortController();
+        controller = request;
+        try {
+          const res = await fetch("/api/v1/design/preview", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(doc),
+            signal: request.signal,
+          });
+          if (!res.ok) throw Error((await res.json()).error);
+          const bytes = await res.arrayBuffer();
+          if (alive && seq === current) {
+            canvas.update(bytes, doc, library);
+            status.textContent = "";
+          }
+        } catch (e) {
+          if (alive && seq === current && e.name !== "AbortError")
+            status.textContent = e.message;
+        }
+      }, 80);
+    }
+    function refresh(rebuild = true) {
+      const obj = objects.find((o) => o.key === doc.form);
+      q("#design-collection").textContent = obj.group.replace(" / ", "  /  ");
+      q("#design-title").textContent = doc.name;
+      q("#design-measures").textContent =
+        `${doc.width} × ${doc.height} mm　·　${doc.regions.length} ${doc.regions.length === 1 ? "region" : "regions"}`;
+      q("#design-undo").disabled = !undo.length;
+      q("#design-redo").disabled = !redo.length;
+      active = Math.max(0, Math.min(active, doc.regions.length - 1));
+      inspector();
+      persist();
+      if (rebuild) preview();
+      else canvas.tint(doc, library);
+    }
+    function change(fn, geometry = true) {
+      const before = JSON.stringify(doc);
+      fn();
+      if (before === JSON.stringify(doc)) return;
+      undo.push(before);
+      if (undo.length > 35) undo.shift();
+      redo.length = 0;
+      dirty = true;
+      refresh(geometry);
+    }
+    function historyStep(from, to) {
+      if (!from.length) return;
+      to.push(JSON.stringify(doc));
+      doc = JSON.parse(from.pop());
+      dirty = true;
+      refresh();
+    }
+    function replaceDoc(next) {
+      undo.length = redo.length = 0;
+      dirty = false;
+      active = 0;
+      doc = next;
+      canvas.reset();
+      q("#dialog").close();
+      refresh();
+    }
+    function reshape(bands, sectors) {
+      if (bands * sectors > 96 || bands * doc.layer > doc.height) {
+        notice("Use up to 96 regions, at least one layer high each.");
+        inspector();
+        return;
+      }
+      change(() => {
+        const old = doc.regions,
+          prev = doc.sectors,
+          nb = doc.cuts.length + 1;
+        if (nb !== bands)
+          doc.cuts = Array.from({ length: bands - 1 }, (_, i) =>
+            snap(((i + 1) * doc.height) / bands, doc.layer),
+          );
+        doc.regions = Array.from({ length: bands * sectors }, (_, i) => {
+          const level = Math.floor(i / sectors),
+            slice = i % sectors;
+          return {
+            ...old[
+              Math.floor((level * nb) / bands) * prev +
+                Math.floor((slice * prev) / sectors)
+            ],
+          };
+        });
+        doc.sectors = sectors;
+      });
+    }
+    const colorOf = (r) => library.get(r.filament)?.color || "#C4C0B8";
+    function inspector() {
+      const r = doc.regions[active],
+        band = Math.floor(active / doc.sectors),
+        obj = objects.find((o) => o.key === doc.form);
+      const surf = profiles.find((p) => ref(p) === r.surface);
+      const selectedPattern =
+        doc.pattern_specs[r.pattern] ||
+        patterns.find((p) => ref(p) === r.pattern);
+      const swatches = doc.regions
+        .map((item, i) => {
+          const colors = doc.pattern_specs[item.pattern]?.palette.map(
+            (k) => library.get(k)?.color || "#bbb",
+          );
+          const fill = colors?.length ? colors[0] : colorOf(item);
+          return `<button class="region-chip" style="--chip:${esc(fill)}" data-region="${i}" aria-pressed="${active === i}" aria-label="Region ${i + 1}"><i></i>${i + 1}</button>`;
+        })
+        .join("");
+      const savedOptions = patterns
+        .map((p) => option(ref(p), p.name, r.pattern))
+        .join("");
+      const oldOption =
+        r.pattern &&
+        !checks.some((p) => p.key === r.pattern) &&
+        !studies.some((p) => "study-" + p.slug === r.pattern) &&
+        !patterns.some((p) => ref(p) === r.pattern)
+          ? option(
+              r.pattern,
+              selectedPattern?.name || "Saved pattern",
+              r.pattern,
+            )
+          : "";
+      pane.innerHTML = `<section><h3>Form <span>${esc(obj.name)}</span></h3><div class="design-pair">
+        ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, 5, 150, 0.01)}
+        ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div></section>
+        <section><h3>Regions<button id="design-repeat" class="text-action">Repeat colors</button></h3><div class="design-pair">
+        ${num("form-bands", "Height bands", doc.cuts.length + 1, 1, 48)}${num("form-sectors", "Radial sectors", doc.sectors, 1, 48)}</div>
+        ${doc.sectors > 1 ? num("form-angle", "Sector rotation · °", doc.rotation, -180, 180, 1) : ""}
+        <div class="region-list" aria-label="Select region">${swatches}</div></section>
+        <section><h3>Region ${String(active + 1).padStart(2, "0")}<span>${doc.sectors > 1 ? "Sector " + ((active % doc.sectors) + 1) : ["Base", "Middle", "Crown"][band] && doc.cuts.length === 2 ? ["Base", "Middle", "Crown"][band] : ""}</span></h3>
+        ${doc.cuts.length ? `<div class="design-pair design-boundaries">${band > 0 ? num("band-from", "From · mm", doc.cuts[band - 1], doc.layer, doc.height - doc.layer, doc.layer) : "<label>From · mm<output>0</output></label>"}${band < doc.cuts.length ? num("band-to", "To · mm", doc.cuts[band], doc.layer, doc.height - doc.layer, doc.layer) : `<label>To · mm<output>${doc.height}</output></label>`}</div>` : ""}
+        <label>Filament<div class="design-color-input"><i style="--chip:${esc(colorOf(r))}"></i><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></div></label>
+        <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !surf ? option(r.surface, "Saved finish", r.surface) : ""}</select></label>
+        <label>Print pattern<select id="region-pattern">${option("", "Solid filament", r.surface_inks ? "finish" : r.pattern)}${Object.keys(surf?.bindings || {}).length ? option("finish", "Surface filaments", r.surface_inks ? "finish" : r.pattern) : ""}${oldOption}${checks.length ? `<optgroup label="Layered surfaces">${checks.map((p) => option(p.key, p.spec.name, r.pattern)).join("")}</optgroup>` : ""}${savedOptions ? `<optgroup label="Saved patterns">${savedOptions}</optgroup>` : ""}<optgroup label="Pattern collection">${studies
+          .filter((p) => p.inks.length <= filaments.length)
+          .map((p) => option("study-" + p.slug, p.name, r.pattern))
+          .join("")}</optgroup></select></label>
+        ${selectedPattern ? `<div class="design-inks">${selectedPattern.palette.map((k, i) => `<label>Ink ${i + 1}<select data-ink="${i}">${filaments.map((f) => option(f.id, f.name, k)).join("")}</select></label>`).join("")}</div>` : ""}
+        </section>`;
+      function input(id, apply) {
+        const e = q("#" + id, pane);
+        if (!e) return;
+        e.onchange = () => {
+          if (!e.checkValidity() || !Number.isFinite(e.valueAsNumber)) {
+            e.reportValidity();
+            return;
+          }
+          apply(e.valueAsNumber);
+        };
+      }
+      input("form-waist", (v) => change(() => (doc.waist = v)));
+      input("form-width", (v) => change(() => (doc.width = v)));
+      input("form-height", (v) => {
+        const cuts = doc.cuts.map((z) => snap((z * v) / doc.height, doc.layer));
+        if (!validCuts(cuts, v, doc.layer)) {
+          notice("The bands need at least one layer each.");
+          inspector();
+          return;
+        }
+        change(() => {
+          doc.cuts = cuts;
+          doc.height = v;
+        });
+      });
+      input("form-bands", (v) => reshape(v, doc.sectors));
+      input("form-sectors", (v) => reshape(doc.cuts.length + 1, v));
+      input("form-angle", (v) => change(() => (doc.rotation = v)));
+      function setCut(index, value) {
+        const cuts = doc.cuts.slice();
+        cuts[index] = snap(value, doc.layer);
+        if (!validCuts(cuts, doc.height, doc.layer)) {
+          notice("Keep boundaries a layer apart and in order.");
+          inspector();
+          return;
+        }
+        change(() => (doc.cuts = cuts));
+      }
+      input("band-from", (v) => setCut(band - 1, v));
+      input("band-to", (v) => setCut(band, v));
+      input("design-layer", (v) => {
+        const cuts = doc.cuts.map((z) => snap(z, v));
+        if (!validCuts(cuts, doc.height, v)) {
+          notice("This layer height merges adjacent bands.");
+          inspector();
+          return;
+        }
+        change(() => {
+          doc.layer = v;
+          doc.cuts = cuts;
+        });
+      });
+      pane.querySelectorAll("[data-region]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            active = +b.dataset.region;
+            inspector();
+          }),
+      );
+      q("#region-filament").onchange = (e) =>
+        change(() => (r.filament = +e.target.value), !!r.surface_inks);
+      q("#region-surface").onchange = (e) =>
+        change(() => {
+          r.surface = e.target.value;
+          const finish = finishes.find((p) => ref(p) === r.surface);
+          r.surface_inks =
+            !r.pattern && !!Object.keys(finish?.bindings || {}).length;
+          if (r.surface_inks && library.has(finish.bindings.ground))
+            r.filament = finish.bindings.ground;
+        });
+      q("#region-pattern").onchange = (e) =>
+        change(() => {
+          r.surface_inks = e.target.value === "finish";
+          r.pattern = r.surface_inks ? "" : e.target.value;
+          if (r.pattern && !doc.pattern_specs[r.pattern]) {
+            const study = studies.find((p) => "study-" + p.slug === r.pattern);
+            if (study) {
+              const bound = bindStudy(study, filaments, scoreForColor);
+              if (bound.palette.some((k) => !k))
+                bound.palette = nearest(
+                  filaments,
+                  study.inks.map((i) => i.color),
+                );
+              doc.pattern_specs[r.pattern] = bound;
+            } else {
+              const source =
+                checks.find((p) => p.key === r.pattern)?.spec ||
+                patterns.find((p) => ref(p) === r.pattern);
+              doc.pattern_specs[r.pattern] = structuredClone(source);
+            }
+          }
+        });
+      pane.querySelectorAll("[data-ink]").forEach(
+        (el) =>
+          (el.onchange = () => {
+            const index = +el.dataset.ink,
+              id = +el.value;
+            change(() => {
+              if (
+                doc.regions.some(
+                  (other, i) => i !== active && other.pattern === r.pattern,
+                )
+              ) {
+                const local = "study-local-" + crypto.randomUUID();
+                doc.pattern_specs[local] = structuredClone(selectedPattern);
+                r.pattern = local;
+              }
+              const p = doc.pattern_specs[r.pattern],
+                prev = p.palette[index],
+                other = p.palette.indexOf(id);
+              if (other >= 0) p.palette[other] = prev;
+              p.palette[index] = id;
+            });
+          }),
+      );
+      q("#design-repeat").onclick = repeatColors;
+    }
+    function validCuts(cuts, h, layer) {
+      const values = [0, ...cuts, h];
+      return values.slice(1).every((z, i) => z - values[i] >= layer - 0.00001);
+    }
+    function repeatColors() {
+      let ids = [
+        ...new Set(doc.regions.map((r) => r.filament).filter(Boolean)),
+      ];
+      const draw = () => {
+        modal(
+          "Repeat colors",
+          `<div class="dialog-body design-repeat">
+          ${state.palettes.length ? `<label class="field"><span>Studio palette</span><select id="repeat-palette">${option("", "Choose a palette", "")}${state.palettes.map((p) => option(p.id, p.name, "")).join("")}</select></label>` : ""}
+          <div class="repeat-choices">${filaments.map((f) => `<button data-color="${f.id}" aria-pressed="${ids.includes(f.id)}"><i style="--chip:${esc(f.color)}"></i>${esc(f.name)}<small>${ids.includes(f.id) ? ids.indexOf(f.id) + 1 : ""}</small></button>`).join("")}</div>
+          ${filaments.length ? "" : "<p>Add a filament to your library to assign a print color.</p>"}</div>
+          <div class="dialog-foot"><button class="secondary" data-close>Cancel</button><button class="primary" id="apply-repeat" ${ids.length ? "" : "disabled"}>Apply to ${doc.regions.length} regions</button></div>`,
+        );
+        q("[data-close]").onclick = () => q("#dialog").close();
+        q("#dialog")
+          .querySelectorAll("[data-color]")
+          .forEach(
+            (b) =>
+              (b.onclick = () => {
+                const id = +b.dataset.color;
+                ids = ids.includes(id)
+                  ? ids.filter((k) => k !== id)
+                  : [...ids, id];
+                draw();
+              }),
+          );
+        const select = q("#repeat-palette");
+        if (select)
+          select.onchange = () => {
+            const p = state.palettes.find((p) => p.id === +select.value);
+            if (p) {
+              ids = p.members
+                .map((m) => m.spool_id)
+                .filter((k) => library.has(k));
+              draw();
+            }
+          };
+        q("#apply-repeat").onclick = () => {
+          const rebuild = doc.regions.some((r) => r.pattern || r.surface_inks);
+          change(
+            () =>
+              doc.regions.forEach((r, i) => {
+                r.filament = ids[i % ids.length];
+                r.pattern = "";
+                r.surface_inks = false;
+              }),
+            rebuild,
+          );
+          q("#dialog").close();
+        };
+      };
+      draw();
+    }
+    function objectLibrary() {
+      const groups = [...new Set(objects.map((o) => o.group))];
+      modal(
+        "Object library",
+        `<div class="dialog-body object-browser">${documents.length ? `<h3>Saved designs</h3><div class="design-saved">${documents.map((d) => `<button class="secondary" data-document="${d.id}">${esc(d.name)}</button>`).join("")}</div>` : ""}
+        ${groups
+          .map(
+            (group) =>
+              `<h3>${esc(group)}</h3><div class="object-grid">${objects
+                .filter((o) => o.group === group)
+                .map(
+                  (o) =>
+                    `<button data-object="${esc(o.key)}">${o.group !== "Imported" ? `<img src="/design-${o.key}.png" alt="">` : ""}<b>${esc(o.name)}</b><small>${o.height} mm</small></button>`,
+                )
+                .join("")}</div>`,
+          )
+          .join("")}</div>
+        <div class="dialog-foot"><label class="file-btn">Import STL<input id="object-import" type="file" accept=".stl" hidden></label></div>`,
+      );
+      const switchTo = async (next) => {
+        if (dirty) {
+          modal(
+            "Switch object?",
+            '<div class="dialog-body"><p>Your current design has unsaved changes.</p></div><div class="dialog-foot"><button class="secondary" id="switch-cancel">Keep editing</button><button class="primary" id="switch-confirm">Discard and switch</button></div>',
+          );
+          q("#switch-cancel").onclick = () => q("#dialog").close();
+          q("#switch-confirm").onclick = () => replaceDoc(next);
+        } else replaceDoc(next);
+      };
+      q("#dialog")
+        .querySelectorAll("[data-object]")
+        .forEach(
+          (b) =>
+            (b.onclick = () =>
+              switchTo(
+                newObject(
+                  objects.find((o) => o.key === b.dataset.object),
+                  filaments,
+                ),
+              )),
+        );
+      q("#dialog")
+        .querySelectorAll("[data-document]")
+        .forEach(
+          (b) =>
+            (b.onclick = async () => {
+              try {
+                await switchTo(
+                  await json("design/documents/" + b.dataset.document),
+                );
+              } catch (e) {
+                notice(e.message);
+              }
+            }),
+        );
+      q("#object-import").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 8 * 1024 * 1024) {
+          notice("Choose an STL up to 8 MiB.");
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            const obj = await json("design/objects", "POST", {
+              name: file.name.replace(/\.stl$/i, "").slice(0, 80),
+              stl_base64: reader.result.split(",")[1],
+            });
+            if (!objects.some((o) => o.key === obj.key)) objects.push(obj);
+            await switchTo(newObject(obj, filaments));
+          } catch (err) {
+            notice(err.message);
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+    }
+    q("#object-library").onclick = objectLibrary;
+    q("#design-undo").onclick = () => historyStep(undo, redo);
+    q("#design-redo").onclick = () => historyStep(redo, undo);
+    q("#design-fit").onclick = canvas.reset;
+    q("#design-save").onclick = () => {
+      modal(
+        "Save design",
+        `<form id="object-save-form"><div class="dialog-body"><label class="field">Name<input name="name" maxlength="80" required value="${esc(doc.name)}"></label></div><div class="dialog-foot"><button type="button" class="secondary" data-close>Cancel</button><div class="design-actions">${doc.id ? '<button class="secondary" value="copy">Save a copy</button>' : ""}<button class="primary">Save design</button></div></div></form>`,
+      );
+      q("[data-close]").onclick = () => q("#dialog").close();
+      q("#object-save-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const data = { ...doc, name: e.target.elements.name.value.trim() },
+          id = e.submitter?.value === "copy" ? 0 : doc.id;
+        e.submitter.disabled = true;
+        try {
+          doc = await json(
+            "design/documents" + (id ? "/" + id : ""),
+            id ? "PUT" : "POST",
+            data,
+          );
+          const ix = documents.findIndex((d) => d.id === doc.id);
+          if (ix < 0) documents.unshift(doc);
+          else documents[ix] = doc;
+          undo.length = redo.length = 0;
+          dirty = false;
+          refresh(false);
+          q("#dialog").close();
+          notice("Design saved.");
+        } catch (err) {
+          notice(err.message);
+        } finally {
+          e.submitter.disabled = false;
+        }
+      };
+    };
+    q("#design-export").onclick = () => {
+      modal(
+        "Export design",
+        `<div class="dialog-body"><h3>${esc(doc.name)}</h3><p>${doc.regions.length} regions · ${doc.layer} mm layers</p><div id="design-profile"></div><p class="error" role="alert"></p></div>
+        <div class="dialog-foot"><button data-close class="secondary">Cancel</button><div class="design-actions"><button id="design-open" class="secondary" hidden>Open in slicer</button><button id="design-download" class="primary" disabled>Download 3MF</button></div></div>`,
+      );
+      const panel = q("#dialog-content"),
+        download = q("#design-download"),
+        open = q("#design-open");
+      q("[data-close]").onclick = () => q("#dialog").close();
+      swatchProfile(q("#design-profile"), state, true, null).finally(
+        () => (download.disabled = false),
+      );
+      json("slicer")
+        .then((r) => (open.hidden = !r.name))
+        .catch(() => {});
+      async function exportFile(opening) {
+        open.disabled = download.disabled = true;
+        const button = opening ? open : download,
+          caption = button.textContent;
+        button.textContent = "Preparing…";
+        try {
+          const res = await api(
+            "design/" + (opening ? "open" : "export"),
+            "POST",
+            { ...doc, ...profileRequest(panel, state.preferences) },
+          );
+          if (!opening) await saveResponse(res, doc.name + ".3mf");
+          if (alive) q("#dialog").close();
+        } catch (err) {
+          const box = q(".error", panel);
+          if (box) box.textContent = err.message;
+        } finally {
+          open.disabled = download.disabled = false;
+          button.textContent = caption;
+        }
+      }
+      download.onclick = () => exportFile(false);
+      open.onclick = () => exportFile(true);
+    };
+    refresh();
+  } catch (err) {
+    if (alive)
+      main.innerHTML = `<header class="page-head"><h1>Design</h1></header><p class="error" role="alert">${esc(err.message)}</p>`;
+  }
+}
