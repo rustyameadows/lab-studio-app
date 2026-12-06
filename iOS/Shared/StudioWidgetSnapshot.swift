@@ -268,6 +268,12 @@ nonisolated enum StudioShortcutRoute: String, Sendable {
         self.init(rawValue: destination.lowercased())
     }
 
+    init?(quickActionType: String) {
+        let prefix = "labstudio."
+        guard quickActionType.hasPrefix(prefix) else { return nil }
+        self.init(rawValue: String(quickActionType.dropFirst(prefix.count)))
+    }
+
     @MainActor
     func request() {
         UserDefaults.standard.set(rawValue, forKey: Self.pendingKey)

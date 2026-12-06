@@ -159,15 +159,21 @@ private struct PhoneModelPreparation: View {
     let profile: StudioRecord
     @State private var filamentID = 0
     @State private var importing = false
+    @State private var model: URL?
     @State private var busy = false
     @State private var issue: String?
     @State private var share: URL?
+    @State private var launchSource: UUID?
+    @State private var openedIn: String?
 
     private var filaments: [StudioRecord] {
         studio.records("filaments").filter { row in
             let diameter = row.fields["diameter_mm"]?.number
             return row.recordID != nil && (diameter == nil || diameter == 1.75)
         }
+    }
+    private var canPrepare: Bool {
+        studio.online && !studio.opening && !busy && filaments.contains { $0.recordID == filamentID }
     }
 
     var body: some View {
@@ -179,37 +185,70 @@ private struct PhoneModelPreparation: View {
                     ForEach(filaments) { Text($0.title).tag($0.recordID ?? 0) }
                 }
                 if filaments.isEmpty { Text("Add a compatible 1.75 mm filament first.").foregroundStyle(.secondary) }
-                Button("Choose STL from Files", systemImage: "doc.badge.plus") { importing = true }
-                    .disabled(filamentID == 0 || busy || !studio.online)
+                Button(model?.lastPathComponent ?? "Choose STL from Files", systemImage: "doc.badge.plus") { importing = true }
+                    .disabled(busy)
+                if let model {
+                    Button("Share 3MF", systemImage: "square.and.arrow.up") { prepare(model) }
+                        .disabled(!canPrepare)
+                    if studio.hostSlicerName != nil {
+                        Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") {
+                            launchSource = studio.connectionID
+                        }
+                        .disabled(!canPrepare)
+                    }
+                }
                 if busy { ProgressView("Preparing 3MF") }
                 if let issue { PhoneProblem(message: issue) }
+                if let openedIn { Text("Sent to \(openedIn) on the Studio host.").foregroundStyle(.secondary) }
             }
             .navigationTitle("Prepare model")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .modifier(PhoneShare(url: $share))
+            .confirmationDialog("Open on Studio host?", isPresented: Binding(
+                get: { launchSource != nil }, set: { if !$0 { launchSource = nil } }
+            ), titleVisibility: .visible, presenting: launchSource) { source in
+                Button("Open in slicer") {
+                    if let model { prepare(model, onHost: source) }
+                }
+            } message: { _ in
+                Text("This opens the prepared project in the slicer on your Studio host.")
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "stl") ?? .data]) { selection in
                 switch selection {
-                case .success(let url): prepare(url)
+                case .success(let url):
+                    model = url
+                    openedIn = nil
+                    issue = nil
                 case .failure(let error): issue = error.localizedDescription
                 }
             }
         }
     }
 
-    private func prepare(_ url: URL) {
-        guard let profileID = profile.recordID, let revision = profile.version, filamentID != 0 else { return }
+    private func prepare(_ url: URL, onHost hostSource: UUID? = nil) {
+        let source = hostSource ?? studio.connectionID
+        guard canPrepare, source == studio.connectionID, let origin = studio.api?.origin,
+              let profileID = profile.recordID, let revision = profile.version else { return }
         let selected = filamentID
         busy = true
         issue = nil
+        openedIn = nil
         Task {
             defer { busy = false }
             do {
                 let data = try await Self.readModel(url)
+                guard source == studio.connectionID, origin == studio.api?.origin, !studio.opening else {
+                    throw StudioConnectionIssue.changedStudio
+                }
                 let fields: StudioFields = ["stl_base64": .string(data.base64EncodedString()), "print_profile_id": .int(profileID),
                                             "print_profile_version": .int(revision), "filament_id": .int(selected),
                                             "name": .string(url.deletingPathExtension().lastPathComponent)]
-                share = try await studio.download("exports/model", body: fields, fallback: "prepared-model.3mf")
+                if hostSource != nil {
+                    openedIn = try await studio.openInHostSlicer(.model, fields: fields, connectionID: source)
+                } else {
+                    share = try await studio.download("exports/model", body: fields, fallback: "prepared-model.3mf")
+                }
             } catch { issue = error.localizedDescription }
         }
     }

@@ -60,11 +60,27 @@ nonisolated final class LabStudioUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "13 spools"))
             .firstMatch.waitForExistence(timeout: 10), "Expected the saved filament in the demo library.")
 
-        // These are the registered URLs used by the widget extension.
+        // Open the widget's Library URL from inside a pushed Library screen.
+        let catalog = app.staticTexts["Filament catalog"].firstMatch
+        if !catalog.isHittable { app.scrollViews.firstMatch.swipeDown() }
+        XCTAssertTrue(catalog.waitForExistence(timeout: 5))
+        catalog.tap()
+        XCTAssertTrue(app.navigationBars["Catalog"].firstMatch.waitForExistence(timeout: 10))
+        app.open(try XCTUnwrap(URL(string: "labstudio://library")))
+        XCTAssertTrue(app.staticTexts["Filament library"].firstMatch.waitForExistence(timeout: 10))
+
         app.open(try XCTUnwrap(URL(string: "labstudio://bench")))
         XCTAssertTrue(app.navigationBars["Swatch Bench"].firstMatch.waitForExistence(timeout: 10))
         app.open(try XCTUnwrap(URL(string: "labstudio://devices")))
         XCTAssertTrue(app.navigationBars["Devices"].firstMatch.waitForExistence(timeout: 10))
+
+        let printer = app.staticTexts["P1S"].firstMatch
+        XCTAssertTrue(printer.waitForExistence(timeout: 5))
+        printer.tap()
+        XCTAssertTrue(app.navigationBars["P1S"].firstMatch.waitForExistence(timeout: 10))
+        app.open(try XCTUnwrap(URL(string: "labstudio://devices")))
+        XCTAssertTrue(app.navigationBars["Devices"].firstMatch.waitForExistence(timeout: 10))
+
         app.open(try XCTUnwrap(URL(string: "labstudio://library")))
         XCTAssertTrue(app.staticTexts["Filament library"].firstMatch.waitForExistence(timeout: 10))
     }

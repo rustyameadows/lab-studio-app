@@ -6,10 +6,12 @@ The iPhone app uses SwiftUI for the workspace and MetalKit for interactive model
 | --- | --- |
 | Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, and printer loads |
 | Palettes | Color proportions and filament roles, recorded and matched printer slots, joined or separate Metal previews, and 3MF plate export |
-| Bench | Print queue, editable swatch lettering with exact text preview, batch STL imports with marking guides, stands, comparison plates, and batch exports |
+| Bench | Print queue, editable swatch lettering, draft stand previews and comparison plates, batch STL imports with marking guides, and print exports |
 | Studio | Parts inventory with size and kit search, surface recipes and printed samples, printer monitoring and AMS confirmation, print profiles, and backups |
 
 The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
+
+Use the iPhone Share Sheet to save or send an export. A connected Studio can also offer **Open in slicer on Studio host**. That action opens the prepared project on the host’s desktop using its installed slicer.
 
 ## Start an isolated studio for testing
 
@@ -40,7 +42,7 @@ Enter the Studio's address if it already has trusted HTTPS. If Studio runs on lo
 
 Port `18765` is the Mac tunnel in this example. Use `8765` when running the gateway directly alongside the Linux Studio on its default port. Omitting `--listen` binds only to loopback. The gateway prints a pairing code. Select **Pairing code** on the iPhone's connection screen and paste it there privately. To open this screen from an existing workspace, use **Studio → Connections**. The iPhone stores the credential in its device Keychain and pins the gateway's TLS certificate. Use the same private address, port, and state folder on restart to keep the pairing valid. Run the gateway on the private LAN.
 
-The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Print history updates within an open filament detail when another client adds or removes an entry. Recently viewed label, print, and sample photos can be opened from cached records while offline. Print and printer actions that need the host show their connection requirement.
+The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Open filament and finish details update when another client records print results. Recently viewed label photos, print histories, and surface samples are available offline, including their downloaded photos. Print and printer actions that need the host show their connection requirement.
 
 ### Upgrade an older Studio host
 
@@ -59,7 +61,7 @@ In another terminal, check that `http://127.0.0.1:18779/api/v1/sync/changes` res
 
 Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio** scheme. The target supports iOS 17 and later. Select an iPhone simulator or a connected iPhone. For a connected phone, use your Apple development team for **LabStudio** and **StudioWidgets**, choose compatible bundle identifiers, and run the app. Allow Local Network access if iOS asks when connecting to a Studio on your Wi-Fi.
 
-The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts can open the library, bench, and devices.
+The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts and long-press actions on the Home Screen icon open the library, bench, and devices.
 
 The Devices screen can follow an active print in a Live Activity. Widgets and Live Activities use the printer's report timestamp to show when its status becomes stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
 

@@ -257,9 +257,10 @@ nonisolated struct StudioAPI: Sendable {
     }
 
     func transfer(_ resource: String, method: String = "GET", query: [URLQueryItem] = [],
-                  body: Data? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
+                  body: Data? = nil, timeout: TimeInterval? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
         let url = endpoint(resource, query: query)
         var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
         request.httpMethod = method
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
@@ -284,8 +285,8 @@ nonisolated struct StudioAPI: Sendable {
     }
 
     func write<T: Decodable>(_ resource: String, method: String, body: some Encodable,
-                             as type: T.Type = T.self) async throws -> T {
-        let reply = try await transfer(resource, method: method, body: JSONEncoder().encode(body))
+                             timeout: TimeInterval? = nil, as type: T.Type = T.self) async throws -> T {
+        let reply = try await transfer(resource, method: method, body: JSONEncoder().encode(body), timeout: timeout)
         return try JSONDecoder().decode(T.self, from: reply.data)
     }
 

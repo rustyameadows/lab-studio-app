@@ -11,6 +11,8 @@ struct PhoneBench: View {
     @State private var profile = PhonePrintProfileSelection()
     @State private var showImporter = false
     @State private var file: URL?
+    @State private var launchSource: UUID?
+    @State private var openedIn: String?
     @State private var busy = false
     @State private var issue: String?
 
@@ -105,6 +107,13 @@ struct PhoneBench: View {
                       allowsMultipleSelection: true) { result in
             run { try await importSwatches(result.get()) }
         }
+        .confirmationDialog("Open on Studio host?", isPresented: Binding(
+            get: { launchSource != nil }, set: { if !$0 { launchSource = nil } }
+        ), titleVisibility: .visible, presenting: launchSource) { source in
+            Button("Open in slicer") { run { try await exportSwatch(onHost: source) } }
+        } message: { _ in
+            Text("This opens the swatch in the slicer on your Studio host.")
+        }
         .alert("Swatch Bench", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) { issue = nil }
         } message: { Text(issue ?? "") }
@@ -119,20 +128,26 @@ struct PhoneBench: View {
                 HStack { exportButtons }
                 VStack(alignment: .leading, spacing: 10) { exportButtons }
             }
+            if studio.hostSlicerName != nil {
+                Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") { launchSource = studio.connectionID }
+                    .buttonStyle(.bordered)
+                    .disabled(profile.needsReview(using: profiles))
+            }
+            if let openedIn { Text("Sent to \(openedIn) on the Studio host.").foregroundStyle(.secondary) }
         }
         .disabled(!studio.online || busy)
     }
 
     @ViewBuilder private var exportButtons: some View {
         Button("Share swatch", systemImage: "square.and.arrow.up") {
-            run { try await export("swatch", fallback: "swatch.stl") }
+            run { try await exportSwatch() }
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
         .disabled(profile.needsReview(using: profiles))
         Menu {
-            Button("Share print queue") { run { try await export("library", waitingOnly: true, fallback: "print-queue.zip") } }
-            Button("Share full library") { run { try await export("library", fallback: "lab-studio-swatches.zip") } }
+            Button("Share print queue") { run { try await exportLibrary(waitingOnly: true) } }
+            Button("Share full library") { run { try await exportLibrary(waitingOnly: false) } }
         } label: {
             Label("Batch exports", systemImage: "tray.full")
         }
@@ -193,6 +208,7 @@ struct PhoneBench: View {
     private func run(_ action: @escaping () async throws -> Void) {
         guard !busy else { return }
         busy = true
+        openedIn = nil
         Task {
             defer { busy = false }
             do { try await action() }
@@ -218,16 +234,24 @@ struct PhoneBench: View {
         issue = result.message
     }
 
-    private func export(_ action: String, waitingOnly: Bool = false, fallback: String) async throws {
+    private func exportLibrary(waitingOnly: Bool) async throws {
         var fields = recipe
-        let selectedProfile = action == "swatch" ? profile.choice : nil
-        if action == "swatch" {
-            try profile.writeFields(into: &fields, using: profiles)
-        }
         if waitingOnly { fields["pending_only"] = .bool(true) }
+        file = try await studio.download("exports/library", body: fields,
+                                         fallback: waitingOnly ? "print-queue.zip" : "lab-studio-swatches.zip")
+    }
+
+    private func exportSwatch(onHost source: UUID? = nil) async throws {
+        var fields = recipe
+        let selectedProfile = profile.choice
+        try profile.writeFields(into: &fields, using: profiles)
         do {
-            file = try await studio.download("exports/" + action, body: fields,
-                                             fallback: selectedProfile == nil ? fallback : "swatch.3mf")
+            if let source {
+                openedIn = try await studio.openInHostSlicer(.swatch, fields: fields, connectionID: source)
+            } else {
+                file = try await studio.download("exports/swatch", body: fields,
+                                                 fallback: selectedProfile == nil ? "swatch.stl" : "swatch.3mf")
+            }
         } catch {
             if profile.invalidate(after: error, submitted: selectedProfile) {
                 await studio.refresh(force: true)
@@ -353,6 +377,8 @@ private struct PhoneSwatchStyle: View {
     @State private var markings: Set<String> = []
     @State private var textFilament = "same"
     @State private var sticker = false
+    @State private var showStand = false
+    @State private var comparisonDraft: StudioSwatchDraft?
     @State private var version: Int?
     @State private var saving = false
     @State private var issue: String?
@@ -361,13 +387,13 @@ private struct PhoneSwatchStyle: View {
     private let names = [("brand", "Brand"), ("material", "Material"), ("color", "Color name"), ("id", "Filament ID")]
     private var previewColors: [String] {
         let base = filament?.text("color", fallback: "#aba49a") ?? "#aba49a"
-        if textFilament == "slicer" { return [base, "#eeeeee"] }
-        let accent = studio.records("filaments").first { $0.id == textFilament }?.text("color")
         return accent.map { [base, $0] } ?? [base]
     }
+    private var accent: String? { StudioSwatchDraft.accentColor(fields: request, library: studio.records("filaments")) }
+    private var draft: StudioSwatchDraft? { version.map { StudioSwatchDraft(fields: request, version: $0) } }
     private var request: StudioFields {
         [
-            "style": .string(shape), "sticker": .bool(sticker),
+            "style": .string(shape), "sticker": .bool(sticker), "label": .bool(!markings.isEmpty),
             "mark_face": .string(face), "mark_relief": .string(relief),
             "fields": .array(names.filter { markings.contains($0.0) }.map { .string($0.0) }),
             "text_filament": Int(textFilament).map(StudioValue.int) ?? .string(textFilament),
@@ -379,10 +405,10 @@ private struct PhoneSwatchStyle: View {
         NavigationStack {
             Form {
                 Section {
-                    PhoneMeshStage(resource: "previews/swatch", bodyFields: request, subject: shape,
-                                   color: previewColors[0], colors: previewColors, camera: face == "back" ? .bottom : .orbit)
+                    previewStage
                         .frame(height: 210)
                         .listRowInsets(EdgeInsets())
+                    Toggle("Show stand", isOn: $showStand).disabled(draft == nil)
                 }
                 Section("Shape and lettering") {
                     Picker("Shape", selection: $shape) {
@@ -398,7 +424,7 @@ private struct PhoneSwatchStyle: View {
                         Text("Recessed").tag("recessed")
                     }
                     Picker("Lettering material", selection: $textFilament) {
-                        Text("Same filament").tag("same")
+                        Text(relief == "recessed" ? "Unfilled engraving" : "Same filament").tag("same")
                         Text("Choose in slicer").tag("slicer")
                         ForEach(studio.records("filaments").filter { $0.recordID != nil }) {
                             Text($0.title).tag($0.id)
@@ -431,6 +457,10 @@ private struct PhoneSwatchStyle: View {
                         } else { ProgressView("Checking lettering") }
                     }
                 }
+                Section {
+                    Button("Print comparison", systemImage: "square.grid.2x2") { comparisonDraft = draft }
+                        .disabled(saving || draft == nil || !studio.online)
+                }
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
             }
             .navigationTitle("Swatch Style")
@@ -443,6 +473,7 @@ private struct PhoneSwatchStyle: View {
             }
         }
         .onAppear {
+            guard version == nil else { return }
             let style = studio.swatchStyle
             if let initialShape, studio.records("custom-swatches").contains(where: { $0.id == initialShape }) {
                 shape = initialShape
@@ -455,6 +486,9 @@ private struct PhoneSwatchStyle: View {
             textFilament = style["text_filament"]?.string ?? style["text_filament"]?.int.map(String.init) ?? "same"
             sticker = style["sticker"]?.bool ?? false
             version = style["version"]?.int
+        }
+        .sheet(item: $comparisonDraft) { draft in
+            PhoneBenchBuilder(stand: false, filament: filament, comparisonDraft: draft)
         }
         .interactiveDismissDisabled(saving)
         .task(id: request) { [request] in
@@ -470,6 +504,18 @@ private struct PhoneSwatchStyle: View {
                 inscription = result[style]?.object ?? ["error": .string("The studio did not return a lettering preview.")]
             } catch where !Task.isCancelled { inscription = ["error": .string(error.localizedDescription)] }
             catch {}
+        }
+    }
+
+    @ViewBuilder private var previewStage: some View {
+        if showStand, let draft {
+            let samples = StudioSwatchDraft.standSamples(front: filament, library: studio.records("filaments"))
+            let colors = StudioSwatchDraft.standColors(samples: samples, accent: accent)
+            PhoneMeshStage(resource: "previews/stand", bodyFields: draft.standPreview(settings: studio.standStyle, samples: samples),
+                           subject: shape, color: colors[0], colors: colors)
+        } else {
+            PhoneMeshStage(resource: "previews/swatch", bodyFields: request, subject: shape,
+                           color: previewColors[0], colors: previewColors, camera: face == "back" ? .bottom : .orbit)
         }
     }
 
@@ -492,8 +538,9 @@ private struct PhoneBenchBuilder: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let stand: Bool
-    let filament: StudioRecord?
-    @State private var included = Set(shapes)
+    let comparisonDraft: StudioSwatchDraft?
+    @State private var included: Set<String>
+    @State private var comparisonFilamentID: Int
     @State private var layout = "strip"
     @State private var capacity = 12
     @State private var stacks = 1
@@ -504,8 +551,19 @@ private struct PhoneBenchBuilder: View {
     @State private var busy = false
     @State private var issue: String?
     @State private var file: URL?
+    @State private var launchSource: UUID?
+    @State private var openedIn: String?
 
     static let shapes = ["medallion", "viewfinder", "tile", "capsule"]
+
+    init(stand: Bool, filament: StudioRecord?, comparisonDraft: StudioSwatchDraft? = nil) {
+        self.stand = stand
+        self.comparisonDraft = comparisonDraft
+        let shape = comparisonDraft?.shape
+        _included = State(initialValue: Set(shape.map { Self.shapes.contains($0) ? Self.shapes : [$0] } ?? Self.shapes))
+        _comparisonFilamentID = State(initialValue: filament?.recordID ?? 0)
+    }
+
     private var models: [(key: String, name: String)] {
         Self.shapes.map { ($0, $0.capitalized) } + studio.records("custom-swatches").map { ($0.id, $0.title) }
     }
@@ -517,20 +575,25 @@ private struct PhoneBenchBuilder: View {
         if layout == "stacked" { fields["stacks"] = .int(stacks) }
         return fields
     }
+    private var selectedShapes: [String] { models.map(\.key).filter(included.contains) }
+    private var comparisonFilaments: [StudioRecord] { studio.records("filaments").filter { $0.recordID != nil } }
+    private var comparisonFilament: StudioRecord? { comparisonFilaments.first { $0.recordID == comparisonFilamentID } }
     private var fields: StudioFields {
         if stand {
             var payload: StudioFields = ["stand": .object(standFields)]
             payload["house_version"] = studio.swatchStyle["version"]
             return payload
         }
+        let filamentID = comparisonFilament?.recordID ?? 0
+        if let comparisonDraft { return comparisonDraft.comparison(shapes: selectedShapes, filamentID: filamentID) }
         var payload = studio.swatchStyle
-        payload["shapes"] = .array(models.map(\.key).filter(included.contains).map(StudioValue.string))
-        payload["filament_id"] = .int(filament?.recordID ?? 0)
+        payload["shapes"] = .array(selectedShapes.map(StudioValue.string))
+        payload["filament_id"] = .int(filamentID)
         return payload
     }
     private var samples: [StudioRecord] { Array(studio.records("filaments").filter { $0.recordID != nil }.prefix(4)) }
     private var preview: StudioFields? {
-        if !stand && included.isEmpty { return nil }
+        if !stand && selectedShapes.isEmpty { return nil }
         var payload = fields
         if stand {
             payload["fill"] = .string(fill)
@@ -539,15 +602,19 @@ private struct PhoneBenchBuilder: View {
         return payload
     }
     private var target: String { stand ? "stand" : "comparison" }
-    private var material: String { filament?.text("color", fallback: "#aba49a") ?? "#aba49a" }
+    private var colors: [String] {
+        if stand { return ["#56544e"] + samples.map { $0.text("color") } }
+        let base = comparisonFilament?.text("color", fallback: "#aba49a") ?? "#aba49a"
+        let accent = StudioSwatchDraft.accentColor(fields: fields, library: comparisonFilaments)
+        return accent.map { [base, $0] } ?? [base]
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     PhoneMeshStage(resource: "previews/" + target, bodyFields: preview, subject: target,
-                                   color: stand ? "#56544e" : material,
-                                   colors: stand ? ["#56544e"] + samples.map { $0.text("color") } : [])
+                                   color: colors[0], colors: colors)
                         .frame(height: 225)
                         .listRowInsets(EdgeInsets())
                 }
@@ -573,6 +640,10 @@ private struct PhoneBenchBuilder: View {
                     }
                 } else {
                     Section("Shapes on the plate") {
+                        Picker("Filament", selection: $comparisonFilamentID) {
+                            Text("Sample filament").tag(0)
+                            ForEach(comparisonFilaments) { Text($0.title).tag($0.recordID ?? 0) }
+                        }
                         ForEach(models, id: \.key) { model in
                             Toggle(model.name, isOn: Binding(get: { included.contains(model.key) }, set: { enabled in
                                 if enabled { included.insert(model.key) } else { included.remove(model.key) }
@@ -588,9 +659,16 @@ private struct PhoneBenchBuilder: View {
                         }
                     }
                     .disabled(preview == nil)
+                    if studio.hostSlicerName != nil {
+                        Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") {
+                            launchSource = studio.connectionID
+                        }
+                        .disabled(preview == nil)
+                    }
                     if stand {
                         Button("Save stand settings") { run { try await saveStand() } }.disabled(version == nil)
                     }
+                    if let openedIn { Text("Sent to \(openedIn) on the Studio host.").foregroundStyle(.secondary) }
                 }
                 .disabled(!studio.online || busy)
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
@@ -598,6 +676,18 @@ private struct PhoneBenchBuilder: View {
             .navigationTitle(stand ? "Stand Maker" : "Print Comparison")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .modifier(PhoneShare(url: $file))
+            .confirmationDialog("Open on Studio host?", isPresented: Binding(
+                get: { launchSource != nil }, set: { if !$0 { launchSource = nil } }
+            ), titleVisibility: .visible, presenting: launchSource) { source in
+                Button("Open in slicer") {
+                    run {
+                        let kind: StudioSlicerKind = stand ? .stand : .comparison
+                        openedIn = try await studio.openInHostSlicer(kind, fields: fields, connectionID: source)
+                    }
+                }
+            } message: { _ in
+                Text("This opens the prepared model in the slicer on your Studio host.")
+            }
         }
         .onAppear {
             if stand {
@@ -618,6 +708,7 @@ private struct PhoneBenchBuilder: View {
         guard !busy else { return }
         busy = true
         issue = nil
+        openedIn = nil
         Task {
             defer { busy = false }
             do { try await action() }

@@ -1,7 +1,10 @@
 import SwiftUI
+import UIKit
 
 @main
 struct LabStudioApp: App {
+    @UIApplicationDelegateAdaptor private var appDelegate: LabStudioQuickActionAppDelegate
+
     var body: some Scene {
         WindowGroup {
             PhoneHome()
@@ -11,8 +14,39 @@ struct LabStudioApp: App {
     }
 }
 
+private final class LabStudioQuickActionAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        if session.role == .windowApplication {
+            configuration.delegateClass = LabStudioQuickActionSceneDelegate.self
+        }
+        return configuration
+    }
+}
+
+private final class LabStudioQuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        _ = request(options.shortcutItem)
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {
+        request(shortcutItem)
+    }
+
+    private func request(_ shortcutItem: UIApplicationShortcutItem?) -> Bool {
+        guard let shortcutItem, let route = StudioShortcutRoute(quickActionType: shortcutItem.type) else { return false }
+        route.request()
+        return true
+    }
+}
+
 private enum PhoneTab: String, CaseIterable {
     case library, palettes, bench, studio
+}
+
+private nonisolated struct PhoneDevicesPresentation: Hashable, Sendable {
+    let id = UUID()
 }
 
 private struct PhoneHome: View {
@@ -22,7 +56,9 @@ private struct PhoneHome: View {
     @State private var tab = PhoneTab.library
     @State private var restored = false
     @State private var showConnections = false
-    @State private var showDevices = false
+    @State private var libraryStackRevision = 0
+    @State private var benchStackRevision = 0
+    @State private var studioPath: [PhoneDevicesPresentation] = []
 
     var body: some View {
         let publishableSnapshot = studio.online ? widgetSnapshot : nil
@@ -72,14 +108,16 @@ private struct PhoneHome: View {
     private var tabs: some View {
         TabView(selection: $tab) {
             NavigationStack { PhoneLibrary() }
+                .id(libraryStackRevision)
                 .tabItem { Label("Library", systemImage: "circle.hexagongrid") }.tag(PhoneTab.library)
             NavigationStack { PhonePalettes() }
                 .tabItem { Label("Palettes", systemImage: "swatchpalette") }.tag(PhoneTab.palettes)
             NavigationStack { PhoneBench() }
+                .id(benchStackRevision)
                 .tabItem { Label("Bench", systemImage: "square.stack.3d.up") }.tag(PhoneTab.bench)
-            NavigationStack {
+            NavigationStack(path: $studioPath) {
                 PhoneStudioHub(showConnections: { showConnections = true })
-                    .navigationDestination(isPresented: $showDevices) { PhoneDevices() }
+                    .navigationDestination(for: PhoneDevicesPresentation.self) { _ in PhoneDevices() }
             }
             .tabItem { Label("Studio", systemImage: "cube.transparent") }.tag(PhoneTab.studio)
             .badge(studio.pending.count)
@@ -110,12 +148,18 @@ private struct PhoneHome: View {
     }
 
     private func routeTo(_ destination: StudioShortcutRoute) {
+        showConnections = false
         switch destination {
-        case .library: tab = .library
-        case .bench: tab = .bench
+        case .library:
+            libraryStackRevision &+= 1
+            tab = .library
+        case .bench:
+            if studio.requestedBenchSpool == nil { benchStackRevision &+= 1 }
+            tab = .bench
         case .devices:
+            // A fresh destination also replaces any printer detail pushed above the old list.
+            studioPath = [PhoneDevicesPresentation()]
             tab = .studio
-            showDevices = true
         }
     }
 }

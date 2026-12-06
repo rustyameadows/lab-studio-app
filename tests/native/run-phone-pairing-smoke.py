@@ -11,6 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from time import sleep
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -82,6 +83,9 @@ def run(folder):
             if resource == "/api/v1/fixture/snapshot-release":
                 release_snapshot.set()
                 return self.reply(200, {})
+            if resource == "/api/v1/fixture/slow-export":
+                sleep(10.5)
+                return self.reply(200, b"completed export", "model/stl")
             return super().route()
 
     def upgrade_host():

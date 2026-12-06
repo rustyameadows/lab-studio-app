@@ -36,6 +36,7 @@
 		9F51EC045FE36ABCAD37F3F8 /* ams-2-pro.glb in Resources */ = {isa = PBXBuildFile; fileRef = 5F652515C40B7DDF1CF7DE5E /* ams-2-pro.glb */; };
 		A505257DD452E7C8EBF2518C /* PhoneInventory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C95BEECDA3034DD8B7A565 /* PhoneInventory.swift */; };
 		AA9113AD9E5CB9651B043040 /* StudioCatalogReels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B428B852AB9295AFF2828CA5 /* StudioCatalogReels.swift */; };
+		ADB0107AB896BE5673B2FA52 /* StudioSwatchDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A8B3CA5C92D95F9913F5E6D /* StudioSwatchDraft.swift */; };
 		B510D8DE8C399B57E7B1C97A /* PhoneStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = A682F407A6064635DF3E8715 /* PhoneStudio.swift */; };
 		BC5A06225DF60BF6C421DCE0 /* earcut.js in Resources */ = {isa = PBXBuildFile; fileRef = D72CC596D5EB1BB2D1FDB9E3 /* earcut.js */; };
 		C3A7268B714F88C6E620623C /* StudioWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = E09797BFB01A5548C5615B2B /* StudioWidgetSnapshot.swift */; };
@@ -99,6 +100,7 @@
 		6A42E5B544CEAF20F6F71F3D /* PhoneSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSurfaces.swift; sourceTree = "<group>"; };
 		75733CAE409CDF88F0929B59 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		75CD5089B3477925CEF2909C /* p1s.glb */ = {isa = PBXFileReference; path = p1s.glb; sourceTree = "<group>"; };
+		7A8B3CA5C92D95F9913F5E6D /* StudioSwatchDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioSwatchDraft.swift; sourceTree = "<group>"; };
 		89C31FCC51BB25100235591F /* StudioWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = StudioWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		937E8F363CB19B49B16941A9 /* StudioPrintLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioPrintLiveActivity.swift; sourceTree = "<group>"; };
 		9FCED8697DFBDFD103E19F09 /* StudioCatalogInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioCatalogInspection.swift; sourceTree = "<group>"; };
@@ -147,6 +149,7 @@
 				F8BA912859FCA98F8665EB61 /* StudioPartSearch.swift */,
 				0651B3A14EE77E490D953DB3 /* StudioProcessPresets.swift */,
 				1CE8F1549A7E427C1C9A7221 /* StudioSurfaceSection.swift */,
+				7A8B3CA5C92D95F9913F5E6D /* StudioSwatchDraft.swift */,
 				48F75CCCAA888A79202770F6 /* StudioSystemIntegration.swift */,
 			);
 			path = LabStudio;
@@ -397,6 +400,7 @@
 				7D575AA5423E0A323210C326 /* StudioPartSearch.swift in Sources */,
 				7E3396FD93546BD24E9BD960 /* StudioProcessPresets.swift in Sources */,
 				43872FEB52C424B9F2ABACF3 /* StudioSurfaceSection.swift in Sources */,
+				ADB0107AB896BE5673B2FA52 /* StudioSwatchDraft.swift in Sources */,
 				D1F760CB1B866966219E325E /* StudioSystemIntegration.swift in Sources */,
 				2897091A0E440ADE8FC9B00C /* StudioWidgetSnapshot.swift in Sources */,
 			);

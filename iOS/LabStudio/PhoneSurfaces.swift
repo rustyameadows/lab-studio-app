@@ -234,9 +234,16 @@ private struct PhoneSurfaceDetail: View {
     @Environment(PhoneStudio.self) private var studio
     let original: StudioRecord
     @State private var presented: Destination?
-    @State private var samples: [StudioFields] = []
     @State private var sampleIssue: String?
     @State private var sampleToken = 0
+
+    private struct SampleRequest: Equatable {
+        let profile: Int?
+        let connection: UUID
+        let online: Bool
+        let cursor: Int?
+        let attempt: Int
+    }
 
     private enum Destination: Identifiable {
         case edit, plate, stencil
@@ -255,6 +262,10 @@ private struct PhoneSurfaceDetail: View {
     private var profile: StudioRecord { studio.records("surface-profiles").first { $0.id == original.id } ?? original }
     private var validRevision: Bool { profile.recordID != nil && profile.version != nil && !profile.flag("pending") }
     private var chartFields: StudioFields { profile.fields }
+    private var sampleRequest: SampleRequest {
+        SampleRequest(profile: profile.recordID, connection: studio.connectionID, online: studio.online,
+                      cursor: studio.surfaceSampleCursor, attempt: sampleToken)
+    }
 
     var body: some View {
         ScrollView {
@@ -304,7 +315,7 @@ private struct PhoneSurfaceDetail: View {
                 }
             }
         }
-        .sheet(item: $presented, onDismiss: { sampleToken += 1 }) { action in
+        .sheet(item: $presented, onDismiss: { sampleToken &+= 1 }) { action in
             switch action {
             case .edit: PhoneSurfaceEditor(original: profile)
             case .plate: PhoneSurfacePlate(profile: profile)
@@ -312,30 +323,40 @@ private struct PhoneSurfaceDetail: View {
             case .observation(let code): PhoneSurfaceObservation(code: code)
             }
         }
-        .task(id: "\(profile.id)|\(studio.online)|\(sampleToken)") { await loadSamples() }
+        .task(id: sampleRequest) { [sampleRequest] in await loadSamples(sampleRequest) }
         .refreshable {
             await studio.refresh(force: true)
-            await loadSamples()
+            await loadSamples(sampleRequest)
         }
     }
 
-    private var history: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Prepared samples").font(.headline)
-            if let sampleIssue {
-                Text(sampleIssue).font(.footnote).foregroundStyle(.secondary)
-            } else if samples.isEmpty {
-                Text("Share a test plate to record printed samples here.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            ForEach(samples.compactMap { $0["code"]?.string }, id: \.self) { code in
-                if let sample = samples.first(where: { $0["code"]?.string == code }) {
-                    DisclosureGroup {
-                        sampleResults(sample, code: code)
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(sample["filament"]?.object?["name"]?.string ?? "Test tile")
-                            Text(code).font(.caption.monospaced()).foregroundStyle(.secondary)
+    @ViewBuilder private var history: some View {
+        if let id = profile.recordID {
+            let samples = studio.surfaceSamples(for: id)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Prepared samples").font(.headline)
+                if let sampleIssue {
+                    PhoneProblem(message: sampleIssue)
+                } else if samples?.isEmpty == true {
+                    Text("Share a test plate to record printed samples here.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else if samples == nil, studio.online {
+                    ProgressView("Loading prepared samples")
+                } else if samples == nil {
+                    Text("Open this finish while connected to keep its sample history available offline.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let samples {
+                    ForEach(samples.compactMap { $0["code"]?.string }, id: \.self) { code in
+                        if let sample = samples.first(where: { $0["code"]?.string == code }) {
+                            DisclosureGroup {
+                                sampleResults(sample, code: code)
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(sample["filament"]?.object?["name"]?.string ?? "Test tile")
+                                    Text(code).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                 }
@@ -372,14 +393,13 @@ private struct PhoneSurfaceDetail: View {
         }
     }
 
-    private func loadSamples() async {
-        guard let api = studio.api, studio.online, let id = profile.recordID else { return }
+    private func loadSamples(_ request: SampleRequest) async {
+        guard !Task.isCancelled, request == sampleRequest else { return }
+        sampleIssue = nil
+        guard request.online, let id = request.profile else { return }
         do {
-            let refreshed: [StudioFields] = try await api.read("surfaces/profiles/\(id)/samples")
-            guard !Task.isCancelled else { return }
-            samples = refreshed
-            sampleIssue = nil
-        } catch where !Task.isCancelled { sampleIssue = error.localizedDescription }
+            try await studio.refreshSurfaceSamples(for: id)
+        } catch where !Task.isCancelled && request == sampleRequest { sampleIssue = error.localizedDescription }
         catch {}
     }
 }

@@ -47,6 +47,7 @@ struct PhonePairingSmoke {
 
         let jpeg = try photoFixture()
         let photo = try await loadLabelPhoto(jpeg, from: app)
+        let sample = try await loadSurfaceSample(jpeg, from: app, address: address, cache: cache, vault: vault)
         try checkPhotoBudget(jpeg, under: cache)
 
         do {
@@ -75,6 +76,9 @@ struct PhonePairingSmoke {
         let otherStudio = PhonePhotoKey(studio: UUID().uuidString, resource: photo.resource, revision: photo.revision)
         let foreignPhoto = try await reopened.photo(for: otherStudio, connection: reopened.connectionID)
         precondition(foreignPhoto == nil)
+        precondition(reopened.surfaceSamples(for: sample.profile) == sample.history)
+        let offlineSamplePhoto = try await reopened.photo(for: sample.photo, connection: reopened.connectionID)
+        precondition(offlineSamplePhoto == jpeg)
 
         try checkpoint("RECONNECT")
         await reopened.refresh(force: true)
@@ -108,7 +112,53 @@ struct PhonePairingSmoke {
         precondition(restored.records("filaments").first { $0.recordID == id }?.fields["grams"]?.int == 375)
         try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
-        print("iPhone transport passed pairing, offline replay and photos, print history updates, conflict resolution, and legacy upgrade.")
+        try await checkLongExport(restored)
+        print("iPhone transport passed pairing, offline photos and samples, replay, print history, conflict recovery, legacy upgrade, and a slow export.")
+    }
+
+    @MainActor private static func loadSurfaceSample(_ jpeg: Data, from studio: PhoneStudio, address: String,
+                                                    cache: URL, vault: TestPairings) async throws
+        -> (profile: Int, history: [StudioFields], photo: PhonePhotoKey) {
+        let profile = try require(studio.records("surface-profiles").first)
+        let id = try require(profile.recordID)
+        let revision = try require(profile.version)
+        let filament = try require(studio.records("filaments").first?.recordID)
+        let peer = PhoneStudio(cacheDirectory: cache.appending(path: "Surface Peer"), pairingStore: vault.store)
+        await peer.restore(address)
+        let api = try require(peer.api)
+        var plate: StudioFields = ["id": .int(id), "revision": .int(revision),
+                                  "mode": .string("single"), "filaments": .array([.int(filament)])]
+        let plan: [StudioFields] = try await api.write("surfaces/plan", method: "POST", body: plate)
+        let code = try require(plan.first?["code"]?.string)
+        plate["expected_codes"] = .array([.string(code)])
+        _ = try await api.transfer("surfaces/plate", method: "POST", body: JSONEncoder().encode(plate))
+
+        await studio.refresh()
+        try await studio.refreshSurfaceSamples(for: id)
+        let prepared = try require(studio.surfaceSamples(for: id)?.first { $0["code"]?.string == code })
+        precondition(prepared["results"]?.array == [])
+        let cursor = try require(studio.surfaceSampleCursor)
+        let result: StudioRecord = try await api.write("surfaces/tiles/\(code)/results", method: "POST",
+            body: ["notes": StudioValue.string("Observed on another client"),
+                   "photo": .string("data:image/jpeg;base64," + jpeg.base64EncodedString())])
+        let photoID = try require(result.recordID)
+        await studio.refresh()
+        precondition((studio.surfaceSampleCursor ?? 0) > cursor)
+        try await studio.refreshSurfaceSamples(for: id)
+        let history = try require(studio.surfaceSamples(for: id))
+        let updated = try require(history.first { $0["code"]?.string == code })
+        precondition(updated["results"]?.array?.first?.object?["notes"]?.string == "Observed on another client")
+        let key = try require(studio.photoKey(for: "surfaces/results/\(photoID)/photo"))
+        let received = try await studio.photo(for: key, connection: studio.connectionID)
+        precondition(received == jpeg)
+        return (id, history, key)
+    }
+
+    @MainActor private static func checkLongExport(_ studio: PhoneStudio) async throws {
+        let file = try await studio.download("fixture/slow-export", fallback: "test.stl")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let bytes = try Data(contentsOf: file)
+        precondition(bytes == Data("completed export".utf8))
     }
 
     @MainActor private static func loadLabelPhoto(_ data: Data, from studio: PhoneStudio) async throws -> PhonePhotoKey {

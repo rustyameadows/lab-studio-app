@@ -79,6 +79,33 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>labstudio.library</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Open Filament Library</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>circle.grid.2x2</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>labstudio.bench</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Open Swatch Bench</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>square.stack.3d.up</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>labstudio.devices</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Open Devices</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>printer</string>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

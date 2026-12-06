@@ -102,10 +102,16 @@ private struct PhonePaletteDetails: View {
     @State private var issue: String?
     @State private var previewIssue: String?
     @State private var share: URL?
+    @State private var launchSource: UUID?
+    @State private var openedIn: String?
     private var record: StudioRecord { studio.records("palettes").first { $0.id == initial.id } ?? initial }
     private var members: [PhonePaletteMember] { PhonePaletteMember.read(record) }
     private var partColors: [String] { members.map(\.color) }
     private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
+    private var canPrepare: Bool {
+        studio.online && !studio.opening && !preparing && !record.flag("pending") &&
+            (machine != "profile" || (profile.choice != nil && !profile.needsReview(using: profiles)))
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -151,10 +157,25 @@ private struct PhonePaletteDetails: View {
                     PhonePrintProfilePicker(selection: $profile, profiles: profiles, emptyTitle: "Choose profile")
                         .disabled(preparing)
                 }
-                Button("Share 3MF", systemImage: "square.and.arrow.up", action: export)
+                Button("Share 3MF", systemImage: "square.and.arrow.up") { export() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!studio.online || preparing || (machine == "profile" && (profile.choice == nil || profile.needsReview(using: profiles))))
+                    .disabled(!canPrepare)
+                if studio.hostSlicerName != nil {
+                    Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") {
+                        launchSource = studio.connectionID
+                    }
+                    .disabled(!canPrepare)
+                    .confirmationDialog("Open on Studio host?", isPresented: Binding(
+                        get: { launchSource != nil }, set: { if !$0 { launchSource = nil } }
+                    ), titleVisibility: .visible, presenting: launchSource) { source in
+                        Button("Open in slicer") { export(onHost: source) }
+                    } message: { _ in
+                        Text("This opens the prepared palette in the slicer on your Studio host.")
+                    }
+                }
+                if preparing { ProgressView("Preparing 3MF") }
                 if let issue { PhoneProblem(message: issue) }
+                if let openedIn { Text("Sent to \(openedIn) on the Studio host.").foregroundStyle(.secondary) }
             }.padding(18)
         }
         .background(PhoneColor.paper.ignoresSafeArea())
@@ -197,8 +218,9 @@ private struct PhonePaletteDetails: View {
         catch {}
     }
 
-    private func export() {
-        guard !preparing, let id = record.recordID, let revision = record.version else { return }
+    private func export(onHost hostSource: UUID? = nil) {
+        let source = hostSource ?? studio.connectionID
+        guard canPrepare, source == studio.connectionID, let id = record.recordID, let revision = record.version else { return }
         let selectedProfile = machine == "profile" ? profile.choice : nil
         var values: StudioFields = ["palette_id": .int(id), "version": .int(revision), "layout": .string(layout)]
         if machine == "profile" {
@@ -214,10 +236,17 @@ private struct PhonePaletteDetails: View {
         }
         preparing = true
         issue = nil
+        openedIn = nil
         Task {
             defer { preparing = false }
-            do { share = try await studio.download("exports/palette", body: values, fallback: "palette.3mf") }
-            catch {
+            do {
+                guard source == studio.connectionID, !studio.opening else { throw StudioConnectionIssue.changedStudio }
+                if hostSource != nil {
+                    openedIn = try await studio.openInHostSlicer(.palette, fields: values, connectionID: source)
+                } else {
+                    share = try await studio.download("exports/palette", body: values, fallback: "palette.3mf")
+                }
+            } catch {
                 if profile.invalidate(after: error, submitted: selectedProfile) {
                     await studio.refresh(force: true)
                     issue = PhonePrintProfileSelection.reviewMessage

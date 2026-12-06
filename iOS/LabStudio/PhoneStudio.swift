@@ -2,6 +2,26 @@ import CryptoKit
 import Foundation
 import Observation
 
+nonisolated enum StudioSlicerKind: String {
+    case swatch, stand, comparison, model, palette
+
+    func hostFields(_ input: StudioFields) -> StudioFields {
+        var fields = input
+        fields.removeValue(forKey: "kind")
+        switch self {
+        case .swatch:
+            if let revision = fields.removeValue(forKey: "house_version") {
+                fields["version"] = revision
+            }
+        case .comparison:
+            break
+        case .stand, .model, .palette:
+            fields["kind"] = .string(rawValue)
+        }
+        return fields
+    }
+}
+
 @MainActor
 @Observable
 final class PhoneStudio {
@@ -13,6 +33,7 @@ final class PhoneStudio {
         let rejections: [UUID: Rejection]?
         let capturedAt: Date?
         let separatelyLoadedPrints: [Int: [StudioRecord]]?
+        let surfaceSamples: [Int: [StudioFields]]?
         let legacyPhotoScope: UUID?
     }
 
@@ -34,8 +55,11 @@ final class PhoneStudio {
     private var snapshot: StudioSnapshot?
     private var legacyPhotoScope = UUID()
     private var separatelyLoadedPrints: [Int: [StudioRecord]] = [:]
+    private var surfaceSampleHistory: [Int: [StudioFields]] = [:]
     @ObservationIgnored private var printHistoryReads: [Int: UUID] = [:]
+    @ObservationIgnored private var surfaceSampleReads: [Int: UUID] = [:]
     private var profiles: [String: StudioFields] = [:]
+    private var detectedHostSlicer: String?
     private var reading = false
     private var sending = false
     private var needsOriginalHost = false
@@ -74,6 +98,10 @@ final class PhoneStudio {
     var selectedAddress: String { endpoint?.origin.absoluteString ?? "" }
     var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
     var usesLegacyHost: Bool { hasStudio && studioID == nil }
+    var surfaceSampleCursor: Int? { usesLegacyHost ? nil : snapshot?.cursor }
+    var hostSlicerName: String? {
+        online && !opening && !demo && endpoint?.pairing != nil ? detectedHostSlicer : nil
+    }
     var rejectedEdits: [RejectedEdit] {
         pending.compactMap { change in rejections[change.id].map { RejectedEdit(change: change, message: $0.message) } }
     }
@@ -187,6 +215,24 @@ final class PhoneStudio {
         }
     }
 
+    func surfaceSamples(for profile: Int) -> [StudioFields]? { surfaceSampleHistory[profile] }
+
+    func refreshSurfaceSamples(for profile: Int) async throws {
+        guard online, !opening, let api else { return }
+        let source = generation
+        let request = UUID()
+        surfaceSampleReads[profile] = request
+        defer {
+            if surfaceSampleReads[profile] == request { surfaceSampleReads[profile] = nil }
+        }
+        let samples: [StudioFields] = try await api.read("surfaces/profiles/\(profile)/samples")
+        guard generation == source, surfaceSampleReads[profile] == request, online, !Task.isCancelled,
+              snapshot?.collections["surface-profiles"]?.contains(where: { $0.recordID == profile }) == true,
+              surfaceSampleHistory[profile] != samples else { return }
+        surfaceSampleHistory[profile] = samples
+        persist()
+    }
+
     func restore(_ address: String) async {
         guard !address.isEmpty else { return }
         if let candidate = try? StudioEndpoint(address), let saved = loadCopy(for: candidate) {
@@ -196,6 +242,7 @@ final class PhoneStudio {
             rejections = saved.rejections ?? [:]
             lastUpdated = saved.capturedAt
             separatelyLoadedPrints = saved.separatelyLoadedPrints ?? [:]
+            surfaceSampleHistory = saved.surfaceSamples ?? [:]
             legacyPhotoScope = saved.legacyPhotoScope ?? UUID()
             do {
                 let restored = try selectTransport(for: candidate)
@@ -239,6 +286,9 @@ final class PhoneStudio {
         let next = try await Self.readSnapshot(connection, identity: identity.studioID)
         try Task.checkCancellation()
         if let pairing = input.pairing { try pairingStore.write(input.origin, pairing) }
+        if identity.studioID == nil || identity.studioID != studioID {
+            surfaceSampleHistory = cached?.snapshot.studioID == identity.studioID ? cached?.surfaceSamples ?? [:] : [:]
+        }
         endpoint = selected
         snapshot = next
         separatelyLoadedPrints = [:]
@@ -255,8 +305,9 @@ final class PhoneStudio {
         needsOriginalHost = false
         lastUpdated = .now
         printerStatus = [:]
+        detectedHostSlicer = nil
         persist()
-        await refreshAuxiliary(connection, request: generation, includeCatalog: true)
+        await refreshAuxiliary(connection, request: generation, includeCatalog: true, checkSlicer: true)
         await sendPending()
         return selected.origin.absoluteString
     }
@@ -306,7 +357,9 @@ final class PhoneStudio {
             problem = nil
             lastUpdated = .now
             if updatedSnapshot { persist() }
-            if let api = self.api { await refreshAuxiliary(api, request: request, includeCatalog: reconnecting) }
+            if let api = self.api {
+                await refreshAuxiliary(api, request: request, includeCatalog: reconnecting, checkSlicer: force || reconnecting)
+            }
             guard generation == request else { return }
             reading = false
             await sendPending()
@@ -398,15 +451,43 @@ final class PhoneStudio {
     }
 
     func download(_ resource: String, body: StudioFields? = nil, fallback: String) async throws -> URL {
-        guard online, let api else { throw StudioAPIError.retry }
+        guard online, !opening, let api else { throw StudioAPIError.retry }
+        let source = connectionID
         let content = try body.map { try JSONEncoder().encode($0) }
-        let file = try await api.transfer(resource, method: body == nil ? "GET" : "POST", body: content)
+        let file = try await api.transfer(resource, method: body == nil ? "GET" : "POST", body: content, timeout: 110)
+        try Task.checkCancellation()
+        guard source == connectionID, !opening else { throw StudioAPIError.studioChanged }
         return try exportURL(file.data, suggested: file.response.suggestedFilename ?? fallback, fallback: fallback)
     }
 
+    func openInHostSlicer(_ kind: StudioSlicerKind, fields: StudioFields, connectionID source: UUID) async throws -> String {
+        guard source == connectionID, !opening, let api, api.origin == endpoint?.origin else {
+            throw StudioConnectionIssue.changedStudio
+        }
+        guard hostSlicerName != nil else {
+            throw StudioAPIError.http(0, "Opening a slicer requires a connected Studio host with a supported slicer.")
+        }
+        do {
+            let reply: StudioFields = try await api.write("slicer", method: "POST", body: kind.hostFields(fields), timeout: 110)
+            guard source == connectionID, !opening, let name = reply["name"]?.string, !name.isEmpty else {
+                throw StudioAPIError.response
+            }
+            return name
+        } catch let failure as StudioAPIError where (400..<500).contains(failure.status ?? 0) {
+            throw failure
+        } catch StudioAPIError.studioChanged {
+            throw StudioAPIError.studioChanged
+        } catch {
+            throw StudioAPIError.http(0, "Studio could not confirm the slicer opened. Check the Studio host before trying again.")
+        }
+    }
+
     func backup() async throws -> URL {
-        guard online, let api else { throw StudioAPIError.retry }
-        let file = try await api.transfer("backup")
+        guard online, !opening, let api else { throw StudioAPIError.retry }
+        let source = connectionID
+        let file = try await api.transfer("backup", timeout: 110)
+        try Task.checkCancellation()
+        guard source == connectionID, !opening else { throw StudioAPIError.studioChanged }
         let title = "lab-studio-backup.sqlite3"
         return try exportURL(file.data, suggested: title, fallback: title)
     }
@@ -420,15 +501,23 @@ final class PhoneStudio {
         return url
     }
 
-    private func refreshAuxiliary(_ api: StudioAPI, request: UUID, includeCatalog: Bool) async {
+    private func refreshAuxiliary(_ api: StudioAPI, request: UUID, includeCatalog: Bool, checkSlicer: Bool) async {
         async let statuses: [String: StudioFields]? = try? api.read("printer-status")
+        let paired = endpoint?.pairing != nil && !demo
+        async let slicer: StudioFields? = (checkSlicer && paired) ? try? api.read("slicer") : nil
         if includeCatalog {
             if let result: StudioFields = try? await api.read("filament-catalog"), generation == request, !Task.isCancelled {
                 applyCatalog(result)
             }
         }
         let reports = await statuses
-        if generation == request, !Task.isCancelled { printerStatus = reports ?? [:] }
+        let detected = await slicer
+        if generation == request, !Task.isCancelled {
+            printerStatus = reports ?? [:]
+            if checkSlicer {
+                detectedHostSlicer = detected?["name"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+            }
+        }
     }
 
     private func applyCatalog(_ catalog: StudioFields) {
@@ -531,6 +620,7 @@ final class PhoneStudio {
         let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending,
                                                        rejections: rejections, capturedAt: lastUpdated,
                                                        separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints,
+                                                       surfaceSamples: surfaceSampleHistory.isEmpty ? nil : surfaceSampleHistory,
                                                        legacyPhotoScope: snapshot.studioID.isEmpty ? legacyPhotoScope : nil))
         try bytes.write(to: cacheURL(for: endpoint), options: .atomic)
     }
