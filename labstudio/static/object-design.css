@@ -85,6 +85,8 @@
 }
 #design-model canvas {
   position: absolute;
+  z-index: 1;
+  pointer-events: none;
   inset: 0;
   display: block;
   width: 100%;
@@ -307,6 +309,7 @@
 }
 .design-guides {
   position: absolute;
+  z-index: 2;
   inset: 0;
   pointer-events: none;
 }
@@ -342,7 +345,11 @@
   font: 11px/1.3 sans-serif;
   opacity: 0;
 }
-.design-cut:hover::after,
+@media (hover: hover) and (pointer: fine) {
+  .design-cut:hover::after {
+    opacity: 1;
+  }
+}
 .design-cut:focus-visible::after,
 .design-cut.moving::after {
   opacity: 1;
@@ -354,4 +361,24 @@
     #555 52%,
     transparent 53%
   );
+}
+.design-cut-reference {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed #72726b77;
+  pointer-events: none;
+}
+.design-cut[data-inset]::after {
+  left: auto;
+  right: 100%;
+}
+@media (pointer: coarse) {
+  .design-cut {
+    width: 44px;
+    height: 44px;
+  }
+  .design-cut::after {
+    top: 13px;
+  }
 }

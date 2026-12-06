@@ -1082,3 +1082,67 @@ test("Design keeps layer-snapped bands, sector assignments and a pattern on a sa
     assert.ok(doc.pattern_specs["study-herringbone"].palette.length===2);
   })
 );
+
+test("a Design boundary tracks the surface during a drag and commits a single layer-snapped edit", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({ width: 1240, height: 840 });
+    await page.goto(url + "/#design");
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 &&
+      document.querySelector("#design-status").textContent === "");
+    await ready();
+    const handle = page.getByRole("button", { name: /Adjust boundary 1/ });
+    const height = page.locator("#band-to");
+    const guide = page.locator(".design-cut-reference");
+    const storedHeight = () => page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem("lab-object-design-v1")).cuts[0]);
+    const original = await storedHeight();
+    const box = await handle.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const drag = async () => {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - 42, { steps: 6 });
+      await guide.waitFor();
+      await page.waitForFunction(start => Number(document.querySelector("#band-to").value) > start, original);
+      return Number(await height.inputValue());
+    };
+
+    const target = await drag();
+    assert.equal(await storedHeight(), original);
+    assert.equal(await handle.getAttribute("data-label"), target + " mm");
+    assert.ok(Math.abs(target / 0.2 - Math.round(target / 0.2)) < 0.00001);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.equal(Number(await height.inputValue()), original);
+    assert.ok(await page.getByRole("button", { name: "Undo" }).isDisabled());
+
+    assert.equal(await drag(), target);
+    await page.mouse.up();
+    await ready();
+    assert.equal(await storedHeight(), target);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await ready();
+    assert.equal(await storedHeight(), original);
+    assert.ok(await page.getByRole("button", { name: "Undo" }).isDisabled());
+
+    await page.locator('[data-region="1"]').click();
+    await page.locator("#region-surface").selectOption({ label: "Ribbed Grip" });
+    await ready();
+    const exactPreview = page.waitForResponse(response =>
+      response.url().endsWith("/design/preview") && response.ok() &&
+      response.request().postDataJSON().cuts[0] !== original);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 30);
+    await exactPreview;
+    assert.equal(await storedHeight(), original);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await handle.focus();
+    await handle.press("ArrowUp");
+    await ready();
+    assert.equal(await storedHeight(), +(original + 0.2).toFixed(2));
+    assert.ok(await handle.evaluate(button => button === document.activeElement));
+  })
+);

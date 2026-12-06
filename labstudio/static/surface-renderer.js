@@ -7,7 +7,13 @@ uniform vec2 scale;
 uniform float height, base;
 uniform bool solid;
 varying float shade;
+#ifdef SECTION_GUIDE
+varying highp float surfaceZ;
+#endif
 void main() {
+#ifdef SECTION_GUIDE
+  surfaceZ = point.z;
+#endif
   bool top = gradient.z > 0.5;
   vec3 p = solid ? point : vec3(point.xy, (top ? base + point.z * height : point.z) - base * .5);
   vec3 normal = normalize(solid ? gradient : top ? vec3(gradient.xy * height, 1.) : gradient);
@@ -21,9 +27,32 @@ void main() {
 const fragmentShader = `precision mediump float;
 varying float shade;
 uniform vec3 tint;
-void main() { gl_FragColor = vec4(tint*shade,1.); }`;
+#ifdef SECTION_GUIDE
+varying highp float surfaceZ;
+uniform bool showCut;
+uniform highp vec2 cutRange;
+uniform vec3 sweptTint;
+uniform float pixelRatio;
+#endif
+void main() {
+  vec3 color = tint * shade;
+#ifdef SECTION_GUIDE
+  if (showCut) {
+    if (surfaceZ > min(cutRange.x, cutRange.y) && surfaceZ < max(cutRange.x, cutRange.y))
+      color = sweptTint * shade;
+    highp float slope = length(vec2(dFdx(surfaceZ), dFdy(surfaceZ))) * pixelRatio;
+    if (slope > .00001) {
+      float distancePx = abs(surfaceZ - cutRange.y) / slope;
+      float dash = step(mod((gl_FragCoord.x - .37*gl_FragCoord.y)/pixelRatio, 10.), 6.);
+      color = mix(color, vec3(1.), clamp(2.1-distancePx,0.,1.)*.9);
+      color = mix(color, vec3(.07), clamp(1.35-distancePx,0.,1.)*dash);
+    }
+  }
+#endif
+  gl_FragColor = vec4(color,1.);
+}`;
 
-function gpu(canvas) {
+function gpu(canvas, sections) {
   const gl = canvas.getContext("webgl", {
     alpha: true,
     antialias: true,
@@ -32,13 +61,20 @@ function gpu(canvas) {
   if (!gl) return null;
   try {
     if (!gl.getExtension("OES_element_index_uint")) return null;
+    if (sections && !gl.getExtension("OES_standard_derivatives"))
+      throw Error("Cut contours require screen-space derivatives.");
     const program = gl.createProgram();
     for (const [type, source] of [
       [gl.VERTEX_SHADER, vertexShader],
       [gl.FRAGMENT_SHADER, fragmentShader],
     ]) {
       const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
+      const prefix = !sections
+        ? ""
+        : (type === gl.FRAGMENT_SHADER
+            ? "#extension GL_OES_standard_derivatives : enable\n"
+            : "") + "#define SECTION_GUIDE\n";
+      gl.shaderSource(shader, prefix + source);
       gl.compileShader(shader);
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
         throw Error(gl.getShaderInfoLog(shader));
@@ -63,14 +99,24 @@ function gpu(canvas) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces);
     gl.enable(gl.DEPTH_TEST);
     const u = Object.fromEntries(
-      ["right", "up", "eye", "height", "base", "scale", "solid", "tint"].map((k) => [
-        k,
-        gl.getUniformLocation(program, k),
-      ]),
+      [
+        "right",
+        "up",
+        "eye",
+        "height",
+        "base",
+        "scale",
+        "solid",
+        "tint",
+        "cutRange",
+        "showCut",
+        "sweptTint",
+        "pixelRatio",
+      ].map((k) => [k, gl.getUniformLocation(program, k)]),
     );
     let previous;
     return {
-      draw(mesh, height, cam, colors) {
+      draw(mesh, height, cam, colors, cut) {
         if (previous !== mesh) {
           gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
           gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
@@ -88,21 +134,40 @@ function gpu(canvas) {
         gl.uniform1i(u.solid, mesh.solid ? 1 : 0);
         gl.uniform1f(u.height, height);
         gl.uniform1f(u.base, mesh.base ?? BASE);
+        if (sections) {
+          gl.uniform1i(u.showCut, cut ? 1 : 0);
+          if (cut) {
+            gl.uniform2f(u.cutRange, cut.from, cut.to);
+            gl.uniform1f(u.pixelRatio, canvas.width / cam.width);
+          }
+        }
         if (mesh.groups) {
           for (const { role, offset, count } of mesh.groups) {
             gl.uniform3fv(
               u.tint,
               colors[role].map((c) => 1.35 * c),
             );
+            if (cut)
+              gl.uniform3fv(
+                u.sweptTint,
+                (cut.tints[role] || colors[role]).map((c) => 1.35 * c),
+              );
             const bytes = mesh.indices.BYTES_PER_ELEMENT;
-            gl.drawElements(gl.TRIANGLES, count, bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, offset * bytes);
+            gl.drawElements(
+              gl.TRIANGLES,
+              count,
+              bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
+              offset * bytes,
+            );
           }
         } else {
           gl.uniform3f(u.tint, 1, 1, 1);
           gl.drawElements(
             gl.TRIANGLES,
             mesh.indices.length,
-            mesh.indices.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
+            mesh.indices.BYTES_PER_ELEMENT === 4
+              ? gl.UNSIGNED_INT
+              : gl.UNSIGNED_SHORT,
             0,
           );
         }
@@ -122,11 +187,59 @@ function gpu(canvas) {
 
 // Native WebKit can run with GPU compositing disabled. Rasterize the same indexed
 // geometry with a depth buffer and interpolated vertex light in that case.
-function software(canvas) {
+function software(canvas, sections) {
   const ctx = canvas.getContext("2d");
-  let image, depth, projected;
+  let image, depth, projected, cachedView, relief, slope, roles, light, overlay;
+  // The visible front surface is fixed during a handle drag. Cache its depth,
+  // light and face slope once so software WebKit only repaints pixels on move.
+  function drawSection(cut, cam, colors) {
+    if (!cut) {
+      ctx.putImageData(image, 0, 0);
+      return;
+    }
+    const pixels = overlay.data;
+    pixels.set(image.data);
+    const ratio = canvas.width / cam.width;
+    const low = Math.min(cut.from, cut.to),
+      high = Math.max(cut.from, cut.to);
+    for (let i = 0; i < depth.length; i++) {
+      if (depth[i] === -Infinity) continue;
+      const z = relief[i],
+        pos = i * 4,
+        tint = cut.tints[roles[i]];
+      if (tint && z > low && z < high) {
+        for (let k = 0; k < 3; k++) pixels[pos + k] = light[i] * tint[k] * 1.35;
+      }
+      const width = slope[i] * ratio;
+      if (width < 0.00001) continue;
+      const d = Math.abs(z - cut.to) / width;
+      if (d >= 2.1) continue;
+      const rim = Math.min(1, 2.1 - d) * 0.9;
+      const dash =
+        (((i % canvas.width) + 0.37 * Math.floor(i / canvas.width)) / ratio) %
+          10 <
+        6;
+      const ink = dash ? Math.max(0, Math.min(1, 1.35 - d)) : 0;
+      for (let k = 0; k < 3; k++) {
+        const base = pixels[pos + k] * (1 - rim) + 255 * rim;
+        pixels[pos + k] = base * (1 - ink) + 18 * ink;
+      }
+    }
+    ctx.putImageData(overlay, 0, 0);
+  }
   return {
-    draw(mesh, height, cam, colors) {
+    draw(mesh, height, cam, colors, cut) {
+      if (
+        sections &&
+        cachedView?.mesh === mesh &&
+        cachedView.cam === cam &&
+        cachedView.colors === colors &&
+        image.width === canvas.width &&
+        image.height === canvas.height
+      ) {
+        drawSection(cut, cam, colors);
+        return;
+      }
       const base = mesh.base ?? BASE;
       const w = canvas.width,
         h = canvas.height,
@@ -134,6 +247,13 @@ function software(canvas) {
       if (!image || image.width !== w || image.height !== h) {
         image = ctx.createImageData(w, h);
         depth = new Float32Array(w * h);
+        if (sections) {
+          relief = new Float32Array(w * h);
+          slope = new Float32Array(w * h);
+          light = new Float32Array(w * h);
+          roles = new Uint16Array(w * h);
+          overlay = ctx.createImageData(w, h);
+        }
       }
       if (projected?.length !== (v.length / 6) * 4)
         projected = new Float32Array((v.length / 6) * 4);
@@ -195,6 +315,15 @@ function software(canvas) {
           cy = p[c + 1] - y;
         const area = bx * cy - by * cx;
         if (area >= -0.00001) continue;
+        let faceSlope = 0;
+        if (sections) {
+          const za = v[indices[i] * 6 + 2],
+            dzb = v[indices[i + 1] * 6 + 2] - za,
+            dzc = v[indices[i + 2] * 6 + 2] - za;
+          faceSlope =
+            Math.hypot(dzb * cy - dzc * by, dzc * bx - dzb * cx) /
+            Math.abs(area);
+        }
         const x0 = Math.max(0, Math.ceil(Math.min(x, x + bx, x + cx) - 0.5)),
           x1 = Math.min(w - 1, Math.floor(Math.max(x, x + bx, x + cx) - 0.5));
         const y0 = Math.max(0, Math.ceil(Math.min(y, y + by, y + cy) - 0.5)),
@@ -214,6 +343,13 @@ function software(canvas) {
             depth[offset] = z;
             const shade =
               p[a + 3] + s * (p[b + 3] - p[a + 3]) + t * (p[c + 3] - p[a + 3]);
+            if (sections) {
+              relief[offset] =
+                ((h / 2 - py - 0.5) / scale) * up[2] + z * eye[2];
+              slope[offset] = faceSlope;
+              roles[offset] = group;
+              light[offset] = shade;
+            }
             pixels[offset * 4] = tint ? shade * tint[0] * 1.35 : shade;
             pixels[offset * 4 + 1] = tint ? shade * tint[1] * 1.35 : shade;
             pixels[offset * 4 + 2] = tint ? shade * tint[2] * 1.35 : shade;
@@ -221,17 +357,25 @@ function software(canvas) {
           }
         }
       }
-      ctx.putImageData(image, 0, 0);
+      if (sections) {
+        cachedView = { mesh, cam, colors };
+        drawSection(cut, cam, colors);
+      } else ctx.putImageData(image, 0, 0);
     },
     dispose() {},
   };
 }
 
-export function surfaceRenderer(container, onLoss, softwareOnly = false) {
+export function surfaceRenderer(
+  container,
+  onLoss,
+  softwareOnly = false,
+  sections = false,
+) {
   let canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
   container.append(canvas);
-  const accelerated = softwareOnly ? null : gpu(canvas);
+  const accelerated = softwareOnly ? null : gpu(canvas, sections);
   if (!accelerated) {
     // A canvas that obtained a GL context cannot switch to a 2D context.
     const fresh = canvas.cloneNode();
@@ -239,9 +383,9 @@ export function surfaceRenderer(container, onLoss, softwareOnly = false) {
     canvas = fresh;
   }
   canvas.addEventListener("webglcontextlost", onLoss);
-  const engine = accelerated || software(canvas);
+  const engine = accelerated || software(canvas, sections);
   return {
-    draw(mesh, height, cam, colors) {
+    draw(mesh, height, cam, colors, cut = null) {
       const ratio = Math.min(devicePixelRatio || 1, accelerated ? 2 : 1.35);
       const w = Math.round(cam.width * ratio),
         h = Math.round(cam.height * ratio);
@@ -249,7 +393,7 @@ export function surfaceRenderer(container, onLoss, softwareOnly = false) {
         canvas.width = w;
         canvas.height = h;
       }
-      engine.draw(mesh, height, cam, colors);
+      engine.draw(mesh, height, cam, colors, cut);
     },
     dispose() {
       canvas.removeEventListener("webglcontextlost", onLoss);

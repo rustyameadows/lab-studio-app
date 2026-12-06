@@ -1,7 +1,7 @@
 import { surfaceRenderer } from "./surface-renderer.js";
 import { pickRegion } from "./surface-pick.js";
 
-export function designCanvas(stage, onPick, onCut) {
+export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   let mesh,
     document,
     colors,
@@ -12,94 +12,274 @@ export function designCanvas(stage, onPick, onCut) {
   let az = -0.24,
     el = 0.19,
     zoom = 1;
-  let engine = surfaceRenderer(stage, fallback);
+  let engine = surfaceRenderer(stage, fallback, false, true);
+  const reference = window.document.createElement("div");
+  reference.className = "design-cut-reference";
+  reference.hidden = true;
+  stage.prepend(reference);
   const guides = window.document.createElement("div");
   guides.className = "design-guides";
   stage.append(guides);
-  let draggingCut = null,
-    cuts = [];
+  let draggingCut,
+    pendingCut,
+    hovered,
+    focused,
+    library,
+    committed,
+    renderedCuts;
+  let cuts = [],
+    cameraKey;
+  function activeCut() {
+    const index = hovered ?? focused;
+    return (
+      draggingCut ||
+      pendingCut ||
+      (index != null && index < cuts.length
+        ? { index, value: cuts[index] }
+        : null)
+    );
+  }
   function guidePositions() {
     if (!view || !document) return;
-    const dz = view.scale * view.up[2];
+    const active = activeCut();
+    reference.hidden = !active;
+    const yFor = (z) =>
+      view.height / 2 - (z - document.height / 2) * view.scale * view.up[2];
+    if (active) reference.style.top = yFor(active.value) + "px";
+    const left = Math.min(
+      view.width - 32,
+      view.width / 2 + document.width * view.scale * 0.54 + 12,
+    );
     for (const [i, button] of Array.from(guides.children).entries()) {
-      const z = draggingCut?.index === i ? draggingCut.value : cuts[i];
-      const y = view.height / 2 - (z - document.height / 2) * dz;
-      button.style.top = y + "px";
-      button.style.left =
-        Math.min(
-          view.width - 32,
-          view.width / 2 + document.width * view.scale * 0.54 + 12,
-        ) + "px";
+      const z = active?.index === i ? active.value : cuts[i];
+      button.style.top = yFor(z) + "px";
+      button.style.left = left + "px";
       button.dataset.label = z + " mm";
+      button.toggleAttribute("data-inset", left > view.width - 90);
+      button.setAttribute(
+        "aria-label",
+        "Adjust boundary " + (i + 1) + ", " + z + " mm",
+      );
     }
+  }
+  function stopTracking() {
+    if (!draggingCut) return;
+    const { index, timer, request } = draggingCut;
+    clearTimeout(timer);
+    request?.abort();
+    guides.children[index]?.classList.remove("moving");
+    draggingCut = null;
+  }
+  function cancelTracking() {
+    if (!draggingCut) return;
+    const index = draggingCut.index;
+    stopTracking();
+    mesh = committed.mesh;
+    renderedCuts = committed.cuts;
+    tint(document, library);
+    onTrack(index, cuts[index]);
+    draw();
+  }
+  function requestDetails(drag) {
+    if (
+      drag.request ||
+      drag.timer ||
+      !drag.detailed ||
+      renderedCuts[drag.index] === drag.value
+    )
+      return;
+    drag.timer = setTimeout(async () => {
+      drag.timer = null;
+      if (draggingCut !== drag || renderedCuts[drag.index] === drag.value)
+        return;
+      const target = drag.value,
+        request = new AbortController();
+      drag.request = request;
+      const levels = cuts.slice();
+      levels[drag.index] = target;
+      try {
+        const bytes = await readMesh(
+          { ...document, cuts: levels },
+          request.signal,
+        );
+        if (draggingCut !== drag) return;
+        // A reversal can outrun the exact relief rebuild. Only adopt a mesh
+        // that moves the physical seam closer to the current pointer.
+        if (
+          Math.abs(target - drag.value) <=
+          Math.abs(renderedCuts[drag.index] - drag.value)
+        ) {
+          mesh = decode(bytes);
+          renderedCuts = levels;
+          tint(document, library);
+        }
+      } catch {
+        // The lightweight guide still works; the committed build reports errors.
+      } finally {
+        drag.request = null;
+        if (draggingCut === drag && target !== drag.value) requestDetails(drag);
+      }
+    }, 90);
   }
   function setCuts(doc) {
     cuts = doc.cuts.slice();
-    guides.replaceChildren();
-    for (const [index, z] of cuts.entries()) {
-      const button = window.document.createElement("button");
-      button.className = "design-cut";
-      button.type = "button";
-      button.setAttribute(
-        "aria-label",
-        "Adjust boundary " + (index + 1) + ", " + z + " mm",
-      );
-      button.onpointerdown = (e) => {
-        if (e.button !== 0 || !view) return;
-        e.stopPropagation();
-        e.preventDefault();
-        button.setPointerCapture(e.pointerId);
-        draggingCut = { index, origin: e.clientY, value: z };
-        button.classList.add("moving");
-      };
-      function limit(value) {
-        const min = (cuts[index - 1] || 0) + doc.layer,
-          max = (cuts[index + 1] ?? doc.height) - doc.layer;
-        return +(
-          Math.max(
-            Math.ceil((min - 0.00001) / doc.layer),
-            Math.min(
-              Math.floor((max + 0.00001) / doc.layer),
-              Math.round(value / doc.layer),
-            ),
-          ) * doc.layer
-        ).toFixed(4);
-      }
-      button.onpointermove = (e) => {
-        if (draggingCut?.index !== index) return;
-        draggingCut.value = limit(
-          z + (draggingCut.origin - e.clientY) / (view.scale * view.up[2]),
-        );
-        guidePositions();
-      };
-      button.onpointerup = (e) => {
-        if (draggingCut?.index !== index) return;
-        e.stopPropagation();
-        const value = draggingCut.value;
-        draggingCut = null;
-        button.classList.remove("moving");
-        if (value !== z) onCut(index, value);
-        guidePositions();
-      };
-      button.onpointercancel = () => {
-        draggingCut = null;
-        button.classList.remove("moving");
-        guidePositions();
-      };
-      button.onkeydown = (e) => {
-        if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onCut(index, limit(z + (e.key === "ArrowUp" ? 1 : -1) * doc.layer));
-      };
-      guides.append(button);
+    if (guides.children.length !== cuts.length) {
+      stopTracking();
+      pendingCut = null;
+      focused = hovered = null;
+      guides.replaceChildren();
+      cuts.forEach((_, index) => addHandle(index));
     }
-    guidePositions();
+    if (pendingCut && cuts[pendingCut.index] === pendingCut.value)
+      pendingCut = null;
+    draw();
+  }
+  function addHandle(index) {
+    const button = window.document.createElement("button");
+    button.className = "design-cut";
+    button.type = "button";
+    button.onpointerenter = (e) => {
+      if (e.pointerType !== "touch") {
+        hovered = index;
+        draw();
+      }
+    };
+    button.onpointerleave = () => {
+      if (hovered === index) {
+        hovered = null;
+        draw();
+      }
+    };
+    button.onfocus = () => {
+      focused = index;
+      draw();
+    };
+    button.onblur = () => {
+      if (focused === index) {
+        focused = null;
+        draw();
+      }
+    };
+    function limit(value) {
+      const layer = document.layer,
+        min = (cuts[index - 1] || 0) + layer,
+        max = (cuts[index + 1] ?? document.height) - layer;
+      return +(
+        Math.max(
+          Math.ceil((min - 0.00001) / layer),
+          Math.min(
+            Math.floor((max + 0.00001) / layer),
+            Math.round(value / layer),
+          ),
+        ) * layer
+      ).toFixed(4);
+    }
+    button.onpointerdown = (e) => {
+      if (e.button !== 0 || !view || draggingCut || pointer) return;
+      e.stopPropagation();
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+      const start = index * document.sectors;
+      const regions = document.regions.slice(
+        start,
+        start + 2 * document.sectors,
+      );
+      draggingCut = {
+        index,
+        pointerId: e.pointerId,
+        origin: e.clientY,
+        start: cuts[index],
+        value: cuts[index],
+        detailed: regions.some((r) => r.surface || r.pattern || r.surface_inks),
+      };
+      button.classList.add("moving");
+      draw();
+    };
+    function track(e) {
+      const drag = draggingCut;
+      if (drag?.index !== index || drag.pointerId !== e.pointerId) return;
+      const z = limit(
+        drag.start + (drag.origin - e.clientY) / (view.scale * view.up[2]),
+      );
+      if (z !== drag.value) {
+        drag.value = z;
+        onTrack(index, z);
+        requestDetails(drag);
+        draw();
+      }
+    }
+    button.onpointermove = track;
+    function commit(value) {
+      if (value === cuts[index]) return;
+      cuts[index] = value;
+      pendingCut = { index, value };
+      onCut(index, value);
+      draw();
+    }
+    button.onpointerup = (e) => {
+      if (draggingCut?.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      track(e);
+      const value = draggingCut.value;
+      if (value === cuts[index]) {
+        cancelTracking();
+        return;
+      }
+      stopTracking();
+      commit(value);
+    };
+    button.onlostpointercapture = button.onpointercancel = (e) => {
+      if (draggingCut?.pointerId === e.pointerId) cancelTracking();
+    };
+    button.onkeydown = (e) => {
+      if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      commit(
+        limit(cuts[index] + (e.key === "ArrowUp" ? 1 : -1) * document.layer),
+      );
+    };
+    guides.append(button);
+  }
+  function escape(e) {
+    if (e.key === "Escape" && draggingCut) {
+      e.preventDefault();
+      cancelTracking();
+    }
+  }
+  window.addEventListener("keydown", escape);
+  window.addEventListener("blur", cancelTracking);
+  function section() {
+    const active = activeCut();
+    if (!active || renderedCuts[active.index] == null) return null;
+    const { index, value } = active,
+      from = renderedCuts[index];
+    const addedBand = value > from ? index : index + 1,
+      removedBand = value > from ? index + 1 : index;
+    const tints = mesh.groups.map((g) => {
+      if (
+        value === from ||
+        Math.floor(g.region / document.sectors) !== removedBand
+      )
+        return null;
+      const r =
+        document.regions[
+          addedBand * document.sectors + (g.region % document.sectors)
+        ];
+      return r && !r.pattern && !r.surface_inks
+        ? filamentColor(r.filament)
+        : null;
+    });
+    return {
+      from: from - document.height / 2,
+      to: value - document.height / 2,
+      tints,
+    };
   }
   function fallback(event) {
     event.preventDefault();
     engine.dispose();
-    engine = surfaceRenderer(stage, fallback, true);
+    engine = surfaceRenderer(stage, fallback, true, true);
     draw();
   }
   function paint() {
@@ -112,20 +292,32 @@ export function designCanvas(stage, onPick, onCut) {
       sa = Math.sin(az),
       ce = Math.cos(el),
       se = Math.sin(el);
-    view = {
+    const key = [
       width,
       height,
-      right: [ca, sa, 0],
-      up: [-sa * se, ca * se, ce],
-      eye: [sa * ce, -ca * ce, se],
-      scale:
-        zoom *
-        Math.min(
-          (width * 0.68) / document.width,
-          (height * 0.83) / Math.max(document.height, document.width * 0.85),
-        ),
-    };
-    engine.draw(mesh, 1, view, colors);
+      az,
+      el,
+      zoom,
+      document.width,
+      document.height,
+    ].join("/");
+    if (key !== cameraKey) {
+      cameraKey = key;
+      view = {
+        width,
+        height,
+        right: [ca, sa, 0],
+        up: [-sa * se, ca * se, ce],
+        eye: [sa * ce, -ca * ce, se],
+        scale:
+          zoom *
+          Math.min(
+            (width * 0.68) / document.width,
+            (height * 0.83) / Math.max(document.height, document.width * 0.85),
+          ),
+      };
+    }
+    engine.draw(mesh, 1, view, colors, section());
     guidePositions();
   }
   function draw() {
@@ -138,7 +330,7 @@ export function designCanvas(stage, onPick, onCut) {
     draw();
   }
   stage.onpointerdown = (e) => {
-    if (!mesh || pointer || e.button !== 0) return;
+    if (!mesh || pointer || draggingCut || e.button !== 0) return;
     stage.setPointerCapture(e.pointerId);
     pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, az, el };
     moved = false;
@@ -174,6 +366,7 @@ export function designCanvas(stage, onPick, onCut) {
   };
   stage.onwheel = (e) => {
     e.preventDefault();
+    if (draggingCut) return;
     zoom = Math.min(3, Math.max(0.55, zoom * Math.exp(-e.deltaY * 0.0015)));
     draw();
   };
@@ -189,37 +382,48 @@ export function designCanvas(stage, onPick, onCut) {
   };
   const observer = new ResizeObserver(draw);
   observer.observe(stage);
-  function tint(doc, library) {
+  function filamentColor(id) {
+    const hex = library.get(id)?.color || "#C4C0B8";
+    return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  }
+  function tint(doc, filaments) {
     if (!mesh) return;
+    library = filaments;
     colors = mesh.groups.map((g) => {
       const r = doc.regions[g.region];
-      const hex =
-        library.get(
-          r && !r.pattern && !r.surface_inks ? r.filament : g.filament,
-        )?.color || "#C4C0B8";
-      return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      return filamentColor(
+        r && !r.pattern && !r.surface_inks ? r.filament : g.filament,
+      );
     });
     draw();
   }
+  function decode(bytes) {
+    const n = new DataView(bytes).getUint32(0, true);
+    const meta = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(bytes, 4, n)),
+    );
+    return {
+      solid: true,
+      groups: meta.groups,
+      vertices: new Float32Array(bytes, 4 + n, 6 * meta.vertices),
+      indices: new Uint32Array(bytes, 4 + n + 24 * meta.vertices),
+    };
+  }
   return {
-    update(bytes, doc, library) {
-      const n = new DataView(bytes).getUint32(0, true);
-      const meta = JSON.parse(
-        new TextDecoder().decode(new Uint8Array(bytes, 4, n)),
-      );
-      mesh = {
-        solid: true,
-        groups: meta.groups,
-        vertices: new Float32Array(bytes, 4 + n, 6 * meta.vertices),
-        indices: new Uint32Array(bytes, 4 + n + 24 * meta.vertices),
-      };
+    update(bytes, doc, filaments) {
+      mesh = decode(bytes);
+      renderedCuts = doc.cuts.slice();
+      committed = { mesh, cuts: renderedCuts };
       document = doc;
       setCuts(doc);
-      tint(doc, library);
+      tint(doc, filaments);
     },
     tint,
     reset,
     dispose() {
+      stopTracking();
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", cancelTracking);
       observer.disconnect();
       cancelAnimationFrame(frame);
       engine.dispose();

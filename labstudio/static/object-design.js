@@ -125,6 +125,16 @@ export async function showObjectDesign(state) {
         <output id="design-status" role="status"></output></section><aside id="design-inspector" aria-label="Object properties"></aside></div>`;
     const pane = q("#design-inspector"),
       status = q("#design-status");
+    async function readMesh(recipe, signal) {
+      const res = await fetch("/api/v1/design/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(recipe),
+        signal,
+      });
+      if (!res.ok) throw Error((await res.json()).error);
+      return res.arrayBuffer();
+    }
     canvas = designCanvas(
       q("#design-model"),
       (i) => {
@@ -132,6 +142,17 @@ export async function showObjectDesign(state) {
         inspector();
       },
       (i, z) => change(() => (doc.cuts[i] = z)),
+      (index, value) => {
+        const band = Math.floor(active / doc.sectors);
+        const input =
+          band === index
+            ? q("#band-to", pane)
+            : band === index + 1
+              ? q("#band-from", pane)
+              : null;
+        if (input) input.value = value;
+      },
+      readMesh,
     );
     function persist() {
       try {
@@ -148,14 +169,7 @@ export async function showObjectDesign(state) {
         const request = new AbortController();
         controller = request;
         try {
-          const res = await fetch("/api/v1/design/preview", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(doc),
-            signal: request.signal,
-          });
-          if (!res.ok) throw Error((await res.json()).error);
-          const bytes = await res.arrayBuffer();
+          const bytes = await readMesh(doc, request.signal);
           if (alive && seq === current) {
             canvas.update(bytes, doc, library);
             status.textContent = "";
