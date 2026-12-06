@@ -350,8 +350,8 @@ private struct PhoneSurfaceDetail: View {
                 if result.flag("favorite") { Label("Favorite", systemImage: "star.fill").font(.caption) }
                 if !result.text("notes").isEmpty { Text(result.text("notes")) }
                 if result.flag("has_photo") || result.fields["has_photo"]?.int == 1,
-                   let api = studio.api, let id = result.recordID {
-                    AsyncImage(url: api.endpoint("surfaces/results/\(id)/photo")) { phase in
+                   let id = result.recordID {
+                    PhoneStudioPhoto(resource: "surfaces/results/\(id)/photo") { phase in
                         if let image = phase.image { image.resizable().scaledToFit().frame(maxHeight: 140) }
                     }
                 }
@@ -490,7 +490,7 @@ private struct PhoneSurfacePlate: View {
     @State private var primary: Int?
     @State private var nextFilaments: Set<Int> = []
     @State private var nextFinishes: Set<String> = []
-    @State private var printProfile: Int?
+    @State private var printProfile = PhonePrintProfileSelection()
     @State private var variant: String?
     @State private var plan: Plan?
     @State private var busy = false
@@ -514,6 +514,7 @@ private struct PhoneSurfacePlate: View {
     }
 
     private var filaments: [StudioRecord] { studio.records("filaments").filter { $0.recordID != nil } }
+    private var printProfiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
     private var alternatives: [StudioRecord] {
         studio.records("surface-profiles").filter { $0.id != profile.id && $0.recordID != nil && $0.version != nil }
     }
@@ -570,17 +571,14 @@ private struct PhoneSurfacePlate: View {
                             .disabled(nextFinishes.count >= 5 && !nextFinishes.contains(finish.id))
                         }
                     }
-                    let profiles = studio.records("preferences").filter { $0.fields["print_profile"]?.object != nil && $0.recordID != nil }
-                    if !profiles.isEmpty {
-                        Picker("Print profile", selection: $printProfile) {
-                            Text("Geometry only").tag(nil as Int?)
-                            ForEach(profiles) { row in Text(row.title).tag(row.recordID) }
-                        }
+                    if !printProfiles.isEmpty || printProfile.choice != nil {
+                        PhonePrintProfilePicker(selection: $printProfile, profiles: printProfiles)
+                            .disabled(busy)
                     }
                 }
                 Section {
                     Button("Share 3MF", systemImage: "square.and.arrow.up") { Task { await export() } }
-                        .disabled(currentPlan == nil || !studio.online || busy)
+                        .disabled(currentPlan == nil || !studio.online || busy || printProfile.needsReview(using: printProfiles))
                 }
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
             }
@@ -653,12 +651,20 @@ private struct PhoneSurfacePlate: View {
         busy = true
         defer { busy = false }
         issue = nil
+        let selectedProfile = printProfile.choice
         do {
             var fields = plan.input
             fields["expected_codes"] = .array(plan.samples.compactMap { $0["code"] })
-            if let printProfile { fields["print_profile_id"] = .int(printProfile) }
+            try printProfile.writeFields(into: &fields, using: printProfiles)
             file = try await studio.download("surfaces/plate", body: fields, fallback: "surface-plate.3mf")
-        } catch { issue = error.localizedDescription }
+        } catch {
+            if printProfile.invalidate(after: error, submitted: selectedProfile) {
+                await studio.refresh(force: true)
+                issue = PhonePrintProfileSelection.reviewMessage
+            } else {
+                issue = error.localizedDescription
+            }
+        }
     }
 }
 

@@ -94,7 +94,7 @@ private struct PhonePaletteDetails: View {
     let initial: StudioRecord
     @State private var layout = "chip"
     @State private var machine = ""
-    @State private var profile = 0
+    @State private var profile = PhonePrintProfileSelection()
     @State private var mesh: Data?
     @State private var preparing = false
     @State private var editing = false
@@ -105,7 +105,7 @@ private struct PhonePaletteDetails: View {
     private var record: StudioRecord { studio.records("palettes").first { $0.id == initial.id } ?? initial }
     private var members: [PhonePaletteMember] { PhonePaletteMember.read(record) }
     private var partColors: [String] { members.map(\.color) }
-    private var profiles: [StudioRecord] { studio.records("preferences").filter { $0.fields["print_profile"]?.object != nil } }
+    private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
 
     var body: some View {
         ScrollView {
@@ -134,16 +134,15 @@ private struct PhonePaletteDetails: View {
                     Text("Portable geometry").tag("")
                     Text("Standard P1S").tag("P1S")
                     Text("Standard P2S").tag("P2S")
-                    if !profiles.isEmpty { Text("Saved print profile").tag("profile") }
+                    if !profiles.isEmpty || machine == "profile" { Text("Saved print profile").tag("profile") }
                 }
                 if machine == "profile" {
-                    Picker("Profile", selection: $profile) {
-                        Text("Choose profile").tag(0)
-                        ForEach(profiles) { Text($0.title).tag($0.recordID ?? 0) }
-                    }
+                    PhonePrintProfilePicker(selection: $profile, profiles: profiles, emptyTitle: "Choose profile")
+                        .disabled(preparing)
                 }
                 Button("Share 3MF", systemImage: "square.and.arrow.up", action: export)
-                    .buttonStyle(.borderedProminent).disabled(!studio.online || preparing || (machine == "profile" && profile == 0))
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!studio.online || preparing || (machine == "profile" && (profile.choice == nil || profile.needsReview(using: profiles))))
                 if let issue { PhoneProblem(message: issue) }
             }.padding(18)
         }
@@ -183,15 +182,33 @@ private struct PhonePaletteDetails: View {
     }
 
     private func export() {
-        guard let id = record.recordID, let revision = record.version else { return }
+        guard !preparing, let id = record.recordID, let revision = record.version else { return }
+        let selectedProfile = machine == "profile" ? profile.choice : nil
+        var values: StudioFields = ["palette_id": .int(id), "version": .int(revision), "layout": .string(layout)]
+        if machine == "profile" {
+            guard selectedProfile != nil else { return }
+            do {
+                try profile.writeFields(into: &values, using: profiles)
+            } catch {
+                issue = error.localizedDescription
+                return
+            }
+        } else if !machine.isEmpty {
+            values["standard_machine"] = .string(machine)
+        }
         preparing = true
+        issue = nil
         Task {
             defer { preparing = false }
-            var values: StudioFields = ["palette_id": .int(id), "version": .int(revision), "layout": .string(layout)]
-            if machine == "profile" { values["print_profile_id"] = .int(profile) }
-            else if !machine.isEmpty { values["standard_machine"] = .string(machine) }
             do { share = try await studio.download("exports/palette", body: values, fallback: "palette.3mf") }
-            catch { issue = error.localizedDescription }
+            catch {
+                if profile.invalidate(after: error, submitted: selectedProfile) {
+                    await studio.refresh(force: true)
+                    issue = PhonePrintProfileSelection.reviewMessage
+                } else {
+                    issue = error.localizedDescription
+                }
+            }
         }
     }
 }

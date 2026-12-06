@@ -27,6 +27,7 @@
 		88A15B009D11E392ED1C36B1 /* PhoneDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFCE627456EB53D0589DA2C7 /* PhoneDevices.swift */; };
 		9162EE5471CE36DD8F992805 /* StudioModels3D.swift in Sources */ = {isa = PBXBuildFile; fileRef = 540105A259AD843E92E78082 /* StudioModels3D.swift */; };
 		988B2D152A250CF4D384A689 /* PhoneLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 332EC8583BF33ABC589FF9B4 /* PhoneLibrary.swift */; };
+		98FDF702B9466A23476B4A28 /* LabStudioUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81ED313A2264C2C322DC3E3 /* LabStudioUITests.swift */; };
 		9F51EC045FE36ABCAD37F3F8 /* ams-2-pro.glb in Resources */ = {isa = PBXBuildFile; fileRef = 5F652515C40B7DDF1CF7DE5E /* ams-2-pro.glb */; };
 		A505257DD452E7C8EBF2518C /* PhoneInventory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C95BEECDA3034DD8B7A565 /* PhoneInventory.swift */; };
 		AA9113AD9E5CB9651B043040 /* StudioCatalogReels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B428B852AB9295AFF2828CA5 /* StudioCatalogReels.swift */; };
@@ -48,6 +49,13 @@
 			remoteGlobalIDString = 3E4AEA862B8836D4FF565DD4;
 			remoteInfo = StudioWidgets;
 		};
+		9F896CB302611ED57A91D7E5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CCACF0B1EEBCD8ED48550132 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A5231B344A0E49B77A3ED198;
+			remoteInfo = LabStudio;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -67,6 +75,7 @@
 /* Begin PBXFileReference section */
 		10740F131CBAAB698B883252 /* StudioEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioEndpoint.swift; sourceTree = "<group>"; };
 		1217D2C72FADF3B0B7037FE3 /* PhoneBench.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneBench.swift; sourceTree = "<group>"; };
+		16EB2566BF5D0B04D0594BDE /* LabStudioUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LabStudioUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1CE8F1549A7E427C1C9A7221 /* StudioSurfaceSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioSurfaceSection.swift; sourceTree = "<group>"; };
 		25FE10B2CEA456D741BCB824 /* PhoneFilamentDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneFilamentDetail.swift; sourceTree = "<group>"; };
 		2A33F6226DC26570BF2EBFC3 /* p2s.glb */ = {isa = PBXFileReference; path = p2s.glb; sourceTree = "<group>"; };
@@ -89,6 +98,7 @@
 		AE7BDEA483AB152ABA5E48FF /* reels.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = reels.js; sourceTree = "<group>"; };
 		B428B852AB9295AFF2828CA5 /* StudioCatalogReels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioCatalogReels.swift; sourceTree = "<group>"; };
 		B5475CA4862E47AE6F8FADA0 /* PhoneFilamentEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneFilamentEditor.swift; sourceTree = "<group>"; };
+		B81ED313A2264C2C322DC3E3 /* LabStudioUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabStudioUITests.swift; sourceTree = "<group>"; };
 		D72CC596D5EB1BB2D1FDB9E3 /* earcut.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = earcut.js; sourceTree = "<group>"; };
 		DFCE627456EB53D0589DA2C7 /* PhoneDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDevices.swift; sourceTree = "<group>"; };
 		E09797BFB01A5548C5615B2B /* StudioWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioWidgetSnapshot.swift; sourceTree = "<group>"; };
@@ -128,9 +138,18 @@
 			isa = PBXGroup;
 			children = (
 				E64353504EAB7D6DF72BC521 /* LabStudio.app */,
+				16EB2566BF5D0B04D0594BDE /* LabStudioUITests.xctest */,
 				89C31FCC51BB25100235591F /* StudioWidgets.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		4F6FD94E4FEA1EBF4F9A31D5 /* LabStudioUITests */ = {
+			isa = PBXGroup;
+			children = (
+				B81ED313A2264C2C322DC3E3 /* LabStudioUITests.swift */,
+			);
+			path = LabStudioUITests;
 			sourceTree = "<group>";
 		};
 		583EFE990B24D05425528399 /* StudioWidgets */ = {
@@ -175,6 +194,7 @@
 				17E059B9FF116BCBC8A5EC5B /* LabStudio */,
 				707B49FE660B330251B00CC6 /* labstudio */,
 				7827114E841B5B7C4423264A /* LabStudio */,
+				4F6FD94E4FEA1EBF4F9A31D5 /* LabStudioUITests */,
 				AD253C0619A28F0FF22B273F /* Shared */,
 				F0BECD2C6456C181078E0DD1 /* static */,
 				583EFE990B24D05425528399 /* StudioWidgets */,
@@ -215,6 +235,24 @@
 			productReference = 89C31FCC51BB25100235591F /* StudioWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		5C2395AF58FF987A40F69BD9 /* LabStudioUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F4C8B9CDDC51FE263B1B599E /* Build configuration list for PBXNativeTarget "LabStudioUITests" */;
+			buildPhases = (
+				75490F05462072E9DE4AB78A /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C8026730FE2C2F60C5E5B65B /* PBXTargetDependency */,
+			);
+			name = LabStudioUITests;
+			packageProductDependencies = (
+			);
+			productName = LabStudioUITests;
+			productReference = 16EB2566BF5D0B04D0594BDE /* LabStudioUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		A5231B344A0E49B77A3ED198 /* LabStudio */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1AC0B6100D97481CAF76C548 /* Build configuration list for PBXNativeTarget "LabStudio" */;
@@ -247,6 +285,10 @@
 					3E4AEA862B8836D4FF565DD4 = {
 						ProvisioningStyle = Automatic;
 					};
+					5C2395AF58FF987A40F69BD9 = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = A5231B344A0E49B77A3ED198;
+					};
 					A5231B344A0E49B77A3ED198 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -268,6 +310,7 @@
 			targets = (
 				A5231B344A0E49B77A3ED198 /* LabStudio */,
 				3E4AEA862B8836D4FF565DD4 /* StudioWidgets */,
+				5C2395AF58FF987A40F69BD9 /* LabStudioUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -298,6 +341,14 @@
 				172B84BA28E0B720044A840B /* StudioPrintLiveActivity.swift in Sources */,
 				C3A7268B714F88C6E620623C /* StudioWidgetSnapshot.swift in Sources */,
 				41E56624CD714608EB4DD123 /* StudioWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		75490F05462072E9DE4AB78A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				98FDF702B9466A23476B4A28 /* LabStudioUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -335,6 +386,11 @@
 			target = 3E4AEA862B8836D4FF565DD4 /* StudioWidgets */;
 			targetProxy = 23480212432A1E886F923D1E /* PBXContainerItemProxy */;
 		};
+		C8026730FE2C2F60C5E5B65B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A5231B344A0E49B77A3ED198 /* LabStudio */;
+			targetProxy = 9F896CB302611ED57A91D7E5 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -353,6 +409,23 @@
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		358C776BC3ADBE7116E338F5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rustyameadows.LabStudio.iphone.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = LabStudio;
 			};
 			name = Debug;
 		};
@@ -387,6 +460,23 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.rustyameadows.LabStudio.iphone;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		99B76FA79660BA6F6ECF1F8B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rustyameadows.LabStudio.iphone.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = LabStudio;
 			};
 			name = Release;
 		};
@@ -464,7 +554,9 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LAB_STUDIO_APP_GROUP_ENTITLEMENTS = "";
+				"LAB_STUDIO_APP_GROUP_ENTITLEMENTS[sdk=iphonesimulator*]" = StudioAppGroup.entitlements;
 				LAB_STUDIO_APP_GROUP_IDENTIFIER = "";
+				"LAB_STUDIO_APP_GROUP_IDENTIFIER[sdk=iphonesimulator*]" = group.io.github.rustyameadows.LabStudio.iphone.simulator;
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -529,7 +621,9 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LAB_STUDIO_APP_GROUP_ENTITLEMENTS = "";
+				"LAB_STUDIO_APP_GROUP_ENTITLEMENTS[sdk=iphonesimulator*]" = StudioAppGroup.entitlements;
 				LAB_STUDIO_APP_GROUP_IDENTIFIER = "";
+				"LAB_STUDIO_APP_GROUP_IDENTIFIER[sdk=iphonesimulator*]" = group.io.github.rustyameadows.LabStudio.iphone.simulator;
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -569,6 +663,15 @@
 			buildConfigurations = (
 				C81DE377C22E93B4DAE5912B /* Debug */,
 				E521D7451E2CEF903FA81678 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F4C8B9CDDC51FE263B1B599E /* Build configuration list for PBXNativeTarget "LabStudioUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				358C776BC3ADBE7116E338F5 /* Debug */,
+				99B76FA79660BA6F6ECF1F8B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

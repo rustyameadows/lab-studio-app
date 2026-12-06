@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
@@ -14,31 +15,107 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
 
     struct Printer: Codable, Equatable, Sendable, Identifiable {
         enum Phase: String, Codable, Hashable, Sendable {
-            case printing, paused, idle, offline, unknown
+            case printing, paused, idle, finished, failed, offline, stale, unknown
 
             var title: String {
                 switch self {
                 case .printing: "Printing"
                 case .paused: "Paused"
                 case .idle: "Idle"
+                case .finished: "Finished"
+                case .failed: "Failed"
                 case .offline: "Offline"
+                case .stale: "Status is stale"
                 case .unknown: "Status unavailable"
                 }
             }
 
             var hasActiveJob: Bool { self == .printing || self == .paused }
+            var hasEndedJob: Bool { self == .finished || self == .failed }
+            var needsFreshReport: Bool { hasActiveJob || hasEndedJob || self == .idle }
+        }
+
+        enum ActivityChange: Equatable, Sendable {
+            case update(Date)
+            case end(Date)
         }
 
         let id: String
         let name: String
         let phase: Phase
         let progress: Int?
+        let reportedAt: Date?
 
-        init(id: String, name: String, phase: Phase, progress: Int?) {
+        // Match the host's printer heartbeat expiry instead of stretching the library snapshot's age.
+        static let freshness: TimeInterval = 90
+
+        init(id: String, name: String, phase: Phase, progress: Int?, reportedAt: Date? = nil) {
             self.id = String(id.unicodeScalars.prefix(128))
             self.name = StudioWidgetSnapshot.shortLabel(name, fallback: "Printer")
             self.phase = phase
             self.progress = phase.hasActiveJob ? progress.map { min(100, max(0, $0)) } : nil
+            self.reportedAt = reportedAt
+        }
+
+        init(id: String, name: String, connection: String?, state: String?, progress: Int?, seenAt: String?, observedAt: Date) {
+            let phase: Phase
+            switch connection {
+            case "offline": phase = .offline
+            case "stale": phase = .stale
+            case "live", "demo":
+                switch state {
+                case "RUNNING": phase = .printing
+                case "PAUSE", "PAUSED": phase = .paused
+                case "IDLE": phase = .idle
+                case "FINISH": phase = .finished
+                case "FAILED": phase = .failed
+                default: phase = .unknown
+                }
+            default: phase = .unknown
+            }
+            let date = Self.parseReportDate(seenAt) ?? (connection == "demo" && seenAt == nil ? observedAt : nil)
+            self.init(id: id, name: name, phase: phase, progress: progress, reportedAt: date)
+        }
+
+        private static func parseReportDate(_ timestamp: String?) -> Date? {
+            guard let timestamp else { return nil }
+            return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
+                ?? (try? Date.ISO8601FormatStyle().parse(timestamp))
+        }
+
+        var staleDate: Date? {
+            guard phase.needsFreshReport else { return nil }
+            return reportedAt?.addingTimeInterval(Self.freshness)
+        }
+
+        func freshReportDate(at date: Date) -> Date? {
+            guard phase.needsFreshReport, let reportedAt else { return nil }
+            let age = date.timeIntervalSince(reportedAt)
+            // The host and phone clocks can differ slightly at the point of the request.
+            return (-5..<Self.freshness).contains(age) ? reportedAt : nil
+        }
+
+        func displayPhase(at date: Date) -> Phase {
+            phase.needsFreshReport && freshReportDate(at: date) == nil ? .stale : phase
+        }
+
+        func activityChange(after previousReport: Date, phase previousPhase: Phase,
+                            progress previousProgress: Int?, at now: Date) -> ActivityChange? {
+            guard let date = freshReportDate(at: now), date > previousReport else { return nil }
+            if phase == .idle || phase.hasEndedJob { return .end(date) }
+            if phase.hasActiveJob && (phase != previousPhase || progress != previousProgress ||
+                                        now.timeIntervalSince(previousReport) >= 60) {
+                return .update(date)
+            }
+            return nil
+        }
+
+        func hasSameWidgetContent(as other: Self, at date: Date, otherDate: Date) -> Bool {
+            let visiblePhase = displayPhase(at: date)
+            let otherPhase = other.displayPhase(at: otherDate)
+            return id == other.id && name == other.name && visiblePhase == otherPhase &&
+                (visiblePhase.hasActiveJob ? progress == other.progress : true) &&
+                (reportedAt == nil) == (other.reportedAt == nil)
         }
     }
 
@@ -49,9 +126,10 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
     let featuredFilament: Filament?
     let printers: [Printer]
     let isDemo: Bool
+    let studioKey: String?
 
     init(observedAt: Date, filamentCount: Int, swatchedCount: Int, deviceCount: Int,
-         featuredFilament: Filament?, printers: [Printer], isDemo: Bool) {
+         featuredFilament: Filament?, printers: [Printer], isDemo: Bool, studioKey: String? = nil) {
         self.observedAt = observedAt
         self.filamentCount = max(0, filamentCount)
         self.swatchedCount = min(self.filamentCount, max(0, swatchedCount))
@@ -59,10 +137,20 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
         self.featuredFilament = featuredFilament
         self.printers = printers
         self.isDemo = isDemo
+        self.studioKey = studioKey
+    }
+
+    static func scope(studioID: String?, origin: URL?) -> String? {
+        if let studioID, !studioID.isEmpty { return studioID }
+        guard let origin else { return nil }
+        let hash = SHA256.hash(data: Data(origin.absoluteString.utf8))
+        return "legacy-" + hash.map { String(format: "%02x", $0) }.joined()
     }
 
     var featuredPrinter: Printer? {
-        printers.first { $0.phase.hasActiveJob } ?? printers.first
+        printers.first { $0.displayPhase(at: observedAt).hasActiveJob }
+            ?? printers.first { $0.displayPhase(at: observedAt).hasEndedJob }
+            ?? printers.first
     }
 
     var staleDate: Date { observedAt.addingTimeInterval(15 * 60) }
@@ -70,13 +158,32 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
     var widgetPayload: Self {
         // The widget needs one report. Keep other printers available to in-app Live Activities only.
         Self(observedAt: observedAt, filamentCount: filamentCount, swatchedCount: swatchedCount, deviceCount: deviceCount,
-             featuredFilament: featuredFilament, printers: [featuredPrinter].compactMap { $0 }, isDemo: isDemo)
+             featuredFilament: featuredFilament, printers: [featuredPrinter].compactMap { $0 }, isDemo: isDemo,
+             studioKey: studioKey)
     }
 
     func hasSameWidgetContent(as other: Self) -> Bool {
-        filamentCount == other.filamentCount && swatchedCount == other.swatchedCount &&
+        let samePrinter: Bool
+        switch (featuredPrinter, other.featuredPrinter) {
+        case (nil, nil): samePrinter = true
+        case (let printer?, let previous?): samePrinter = printer.hasSameWidgetContent(as: previous, at: observedAt, otherDate: other.observedAt)
+        default: samePrinter = false
+        }
+        return filamentCount == other.filamentCount && swatchedCount == other.swatchedCount &&
             deviceCount == other.deviceCount && featuredFilament == other.featuredFilament &&
-            featuredPrinter == other.featuredPrinter && isDemo == other.isDemo
+            samePrinter && isDemo == other.isDemo && studioKey == other.studioKey
+    }
+
+    func shouldPublishWidget(replacing previous: Self) -> Bool {
+        if studioKey != previous.studioKey { return true }
+        guard observedAt >= previous.observedAt else { return false }
+        if !hasSameWidgetContent(as: previous) || observedAt >= previous.staleDate.addingTimeInterval(-60) {
+            return true
+        }
+        guard let printer = featuredPrinter, let prior = previous.featuredPrinter, printer.id == prior.id,
+              let report = printer.freshReportDate(at: observedAt), let priorReport = prior.reportedAt,
+              report > priorReport, let expiry = prior.staleDate else { return false }
+        return observedAt >= expiry.addingTimeInterval(-30)
     }
 
     private static func shortLabel(_ value: String, fallback: String) -> String {
@@ -161,7 +268,8 @@ nonisolated struct StudioPrintActivityAttributes: ActivityAttributes {
     let printerID: String
     let printerName: String
     let isDemo: Bool
+    let studioKey: String?
 
-    static let freshness: TimeInterval = 2 * 60
+    static let freshness = StudioWidgetSnapshot.Printer.freshness
 }
 #endif

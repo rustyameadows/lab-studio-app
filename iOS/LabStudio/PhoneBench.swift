@@ -7,7 +7,7 @@ struct PhoneBench: View {
     @State private var selected: String?
     @State private var viewingBack = false
     @State private var tool: Tool?
-    @State private var profile: Int?
+    @State private var profile = PhonePrintProfileSelection()
     @State private var showImporter = false
     @State private var file: URL?
     @State private var busy = false
@@ -28,6 +28,7 @@ struct PhoneBench: View {
     private var spools: [StudioRecord] { studio.records("filaments") }
     private var visible: [StudioRecord] { spools.filter { $0.flag("swatched") == (queue == .printed) } }
     private var spool: StudioRecord? { visible.first(where: { $0.id == selected }) ?? visible.first }
+    private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
     private var recipe: StudioFields {
         var body: StudioFields = ["filament_id": .int(spool?.recordID ?? 0)]
         body["house_version"] = studio.swatchStyle["version"]
@@ -116,13 +117,8 @@ struct PhoneBench: View {
 
     private var exportActions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            let profiles = studio.records("preferences").filter { $0.fields["print_profile"]?.object != nil && $0.recordID != nil }
-            if !profiles.isEmpty {
-                Picker("Print profile", selection: $profile) {
-                    Text("Geometry only").tag(nil as Int?)
-                    ForEach(profiles) { row in Text(row.title).tag(row.recordID) }
-                }
-                .pickerStyle(.menu)
+            if !profiles.isEmpty || profile.choice != nil {
+                PhonePrintProfilePicker(selection: $profile, profiles: profiles)
             }
             ViewThatFits(in: .horizontal) {
                 HStack { exportButtons }
@@ -138,6 +134,7 @@ struct PhoneBench: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
+        .disabled(profile.needsReview(using: profiles))
         Menu {
             Button("Share print queue") { run { try await export("library", waitingOnly: true, fallback: "print-queue.zip") } }
             Button("Share full library") { run { try await export("library", fallback: "lab-studio-swatches.zip") } }
@@ -210,11 +207,125 @@ struct PhoneBench: View {
 
     private func export(_ action: String, waitingOnly: Bool = false, fallback: String) async throws {
         var fields = recipe
-        if action == "swatch", let profile {
-            fields["print_profile_id"] = .int(profile)
+        let selectedProfile = action == "swatch" ? profile.choice : nil
+        if action == "swatch" {
+            try profile.writeFields(into: &fields, using: profiles)
         }
         if waitingOnly { fields["pending_only"] = .bool(true) }
-        file = try await studio.download("exports/" + action, body: fields, fallback: fallback)
+        do {
+            file = try await studio.download("exports/" + action, body: fields,
+                                             fallback: selectedProfile == nil ? fallback : "swatch.3mf")
+        } catch {
+            if profile.invalidate(after: error, submitted: selectedProfile) {
+                await studio.refresh(force: true)
+                throw StudioAPIError.http(409, PhonePrintProfileSelection.reviewMessage)
+            }
+            throw error
+        }
+    }
+}
+
+nonisolated struct PhonePrintProfileOption: Identifiable, Hashable {
+    let id: Int
+    let revision: Int
+    let title: String
+    let studioKey: String
+
+    init?(_ record: StudioRecord, studioKey: String) {
+        guard let id = record.recordID, id > 0, let revision = record.version, revision > 0,
+              record.fields["print_profile"]?.object != nil, !record.flag("pending") else { return nil }
+        self.id = id
+        self.revision = revision
+        title = record.title
+        self.studioKey = studioKey
+    }
+}
+
+nonisolated struct PhonePrintProfileSelection {
+    static let reviewMessage = "The selected print profile changed or is unavailable. Choose a print profile again."
+
+    private(set) var choice: PhonePrintProfileOption?
+    private var rejected = false
+
+    mutating func select(_ option: PhonePrintProfileOption?) {
+        choice = option
+        rejected = false
+    }
+
+    func needsReview(using options: [PhonePrintProfileOption]) -> Bool {
+        guard let choice else { return false }
+        return rejected || !options.contains(choice)
+    }
+
+    func writeFields(into fields: inout StudioFields, using options: [PhonePrintProfileOption]) throws {
+        guard let choice else { return }
+        guard !needsReview(using: options) else { throw StudioAPIError.http(409, Self.reviewMessage) }
+        fields["print_profile_id"] = .int(choice.id)
+        fields["print_profile_version"] = .int(choice.revision)
+    }
+
+    @discardableResult
+    mutating func invalidate(after error: any Error, submitted: PhonePrintProfileOption?) -> Bool {
+        guard let submitted, submitted == choice,
+              let failure = error as? StudioAPIError,
+              case .http(let status, let message) = failure else { return false }
+        if status == 409 && message.localizedCaseInsensitiveContains("print profile changed") ||
+            status == 400 && message.localizedCaseInsensitiveContains("print profile is unavailable") {
+            rejected = true
+            return true
+        }
+        return false
+    }
+}
+
+struct PhonePrintProfilePicker: View {
+    @Environment(PhoneStudio.self) private var studio
+    @Binding var selection: PhonePrintProfileSelection
+    let profiles: [PhonePrintProfileOption]
+    var emptyTitle = "Geometry only"
+
+    private enum Entry: Hashable {
+        case empty
+        case saved(PhonePrintProfileOption)
+        case unavailable
+    }
+
+    static func options(in studio: PhoneStudio) -> [PhonePrintProfileOption] {
+        let studioKey = studio.studioID ?? studio.selectedAddress
+        return studio.records("preferences").compactMap { PhonePrintProfileOption($0, studioKey: studioKey) }
+    }
+
+    private var entry: Binding<Entry> {
+        Binding {
+            if selection.needsReview(using: profiles) { return .unavailable }
+            return selection.choice.map(Entry.saved) ?? .empty
+        } set: { entry in
+            switch entry {
+            case .empty: selection.select(nil)
+            case .saved(let profile): selection.select(profile)
+            case .unavailable: break
+            }
+        }
+    }
+
+    var body: some View {
+        Picker("Print profile", selection: entry) {
+            Text(emptyTitle).tag(Entry.empty)
+            if selection.needsReview(using: profiles) {
+                Text("Select a profile again").tag(Entry.unavailable)
+            }
+            ForEach(profiles) { row in
+                Text(row.title).tag(Entry.saved(row))
+            }
+        }
+        .pickerStyle(.menu)
+        if selection.needsReview(using: profiles) {
+            PhoneProblem(message: PhonePrintProfileSelection.reviewMessage)
+            Button("Refresh print profiles", systemImage: "arrow.clockwise") {
+                Task { await studio.refresh(force: true) }
+            }
+            .disabled(!studio.online)
+        }
     }
 }
 

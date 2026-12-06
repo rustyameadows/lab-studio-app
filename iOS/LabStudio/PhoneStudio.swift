@@ -10,9 +10,22 @@ final class PhoneStudio {
     private struct LocalCopy: Codable {
         let snapshot: StudioSnapshot
         let pending: [StudioMutation]
+        let rejections: [UUID: Rejection]?
+    }
+
+    private struct Rejection: Codable {
+        let status: Int
+        let message: String
+    }
+
+    struct RejectedEdit: Identifiable {
+        let change: StudioMutation
+        let message: String
+        var id: UUID { change.id }
     }
 
     private let cacheDirectory: URL
+    private let pairingStore: StudioPairingStore
     private var endpoint: StudioEndpoint?
     private var snapshot: StudioSnapshot?
     private var profiles: [String: StudioFields] = [:]
@@ -20,8 +33,10 @@ final class PhoneStudio {
     private var sending = false
     private var needsOriginalHost = false
     private var generation = UUID()
+    private var rejections: [UUID: Rejection] = [:]
 
     private(set) var api: StudioAPI?
+    private(set) var connectionID = UUID()
     private(set) var online = false
     private(set) var opening = false
     private(set) var demo = false
@@ -29,12 +44,14 @@ final class PhoneStudio {
     private(set) var catalog: StudioFields = [:]
     private(set) var pending: [StudioMutation] = []
     private(set) var conflict: StudioMutation?
+    private(set) var conflictReason: String?
     private(set) var problem: String?
     private(set) var lastUpdated: Date?
     var requestedBenchSpool: String?
 
-    init(cacheDirectory: URL? = nil) {
+    init(cacheDirectory: URL? = nil, pairingStore: StudioPairingStore = .keychain) {
         self.cacheDirectory = cacheDirectory ?? URL.applicationSupportDirectory.appending(path: "Studio Copies", directoryHint: .isDirectory)
+        self.pairingStore = pairingStore
         if let file = Bundle.main.url(forResource: "spool-catalog", withExtension: "json"),
            let bytes = try? Data(contentsOf: file), let catalog = try? JSONDecoder().decode(StudioFields.self, from: bytes) {
             applyCatalog(catalog)
@@ -46,10 +63,13 @@ final class PhoneStudio {
     var standStyle: StudioFields { snapshot?.standStyle ?? [:] }
     var selectedAddress: String { endpoint?.origin.absoluteString ?? "" }
     var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
+    var rejectedEdits: [RejectedEdit] {
+        pending.compactMap { change in rejections[change.id].map { RejectedEdit(change: change, message: $0.message) } }
+    }
 
     func records(_ collection: String) -> [StudioRecord] {
         var rows = snapshot?.collections[collection] ?? []
-        for mutation in pending where mutation.collection == collection {
+        for mutation in pending where mutation.collection == collection && rejections[mutation.id] == nil {
             switch mutation.method {
             case "POST":
                 var fields = mutation.body ?? [:]
@@ -84,9 +104,16 @@ final class PhoneStudio {
             endpoint = candidate
             snapshot = saved.snapshot
             pending = saved.pending
-            api = StudioAPI(origin: candidate.origin).pinned(to: studioID)
+            rejections = saved.rejections ?? [:]
         }
-        do { _ = try await connect(address) }
+        do {
+            if let cached = endpoint {
+                let restored = try selectTransport(for: cached)
+                endpoint = restored
+                api = restored.makeAPI().pinned(to: studioID)
+            }
+            _ = try await connect(address)
+        }
         catch where !Task.isCancelled { problem = error.localizedDescription }
         catch {}
     }
@@ -98,22 +125,31 @@ final class PhoneStudio {
         generation = UUID()
         reading = false
         defer { opening = false }
-        let selected = try StudioEndpoint(address)
-        let identity = try await selected.probe()
-        let connection = StudioAPI(origin: selected.origin).pinned(to: identity.studioID)
-        let saved = selected == endpoint ? pending : loadCopy(for: selected)?.pending ?? []
+        let input = try StudioEndpoint(address)
+        let selected = try selectTransport(for: input)
+        let unpinned = selected.makeAPI()
+        let identity = try await selected.probe(using: unpinned)
+        let connection = unpinned.pinned(to: identity.studioID)
+        let retainedConnection = selected.origin == endpoint?.origin
+        let cached = retainedConnection ? nil : loadCopy(for: selected)
+        let saved = retainedConnection ? pending : cached?.pending ?? []
+        let savedRejections = retainedConnection ? rejections : cached?.rejections ?? [:]
         guard saved.allSatisfy({ $0.studioID == identity.studioID }) else {
             throw StudioConnectionIssue.changedStudio
         }
         let next = try await Self.readSnapshot(connection, identity: identity.studioID)
         try Task.checkCancellation()
+        if let pairing = input.pairing { try pairingStore.write(input.origin, pairing) }
         endpoint = selected
         snapshot = next
         api = connection
+        connectionID = UUID()
         online = true
         demo = identity.demo
         pending = saved
+        rejections = savedRejections
         conflict = nil
+        conflictReason = nil
         problem = nil
         needsOriginalHost = false
         lastUpdated = .now
@@ -132,7 +168,7 @@ final class PhoneStudio {
         do {
             var updatedSnapshot = false
             if !online || studioID == nil {
-                let identity = try await endpoint.probe()
+                let identity = try await endpoint.probe(using: api)
                 guard generation == request else { return }
                 if let studioID, studioID != identity.studioID { throw StudioConnectionIssue.changedStudio }
                 if identity.demo != demo && lastUpdated != nil { throw StudioConnectionIssue.changedStudio }
@@ -182,8 +218,12 @@ final class PhoneStudio {
             do { try writeCopy() }
             catch { pending.removeLast(); throw error }
             await sendPending()
+            if let rejection = rejections[change.id] {
+                try discardRejected(change.id)
+                throw StudioAPIError.http(rejection.status, rejection.message)
+            }
             if conflict?.id == change.id {
-                throw StudioAPIError.http(409, "Open Studio to review the pending edit.")
+                throw StudioAPIError.http(409, conflictReason ?? "Open Studio to review the pending edit.")
             }
             return
         }
@@ -217,7 +257,16 @@ final class PhoneStudio {
         do { try writeCopy() }
         catch { pending = original; throw error }
         self.conflict = nil
+        conflictReason = nil
         await refresh(force: true)
+    }
+
+    func discardRejected(_ id: UUID) throws {
+        guard let rejection = rejections.removeValue(forKey: id) else { return }
+        let original = pending
+        pending.removeAll { $0.id == id }
+        do { try writeCopy() }
+        catch { pending = original; rejections[id] = rejection; throw error }
     }
 
     func download(_ resource: String, body: StudioFields? = nil, fallback: String) async throws -> URL {
@@ -266,14 +315,30 @@ final class PhoneStudio {
         guard !reading, !sending, online, conflict == nil, let api, let studioID else { return }
         sending = true
         defer { sending = false }
-        while let next = pending.first, next.studioID == studioID {
+        while let next = pending.first(where: { $0.studioID == studioID && rejections[$0.id] == nil }) {
             do {
                 let receipt: StudioMutationReceipt = try await api.write("sync/mutations", method: "POST", body: next)
                 guard receipt.operationID == next.id, receipt.studioID == studioID else { throw StudioAPIError.response }
-            } catch let error as StudioAPIError where [400, 404, 409, 422].contains(error.status ?? 0) {
-                conflict = next
-                if let remote = try? await Self.readSnapshot(api, identity: studioID) { snapshot = remote; persist() }
-                return
+            } catch StudioAPIError.http(let status, let reason) where [400, 404, 409, 422].contains(status) {
+                if status == 409 {
+                    do {
+                        let remote = try await Self.readSnapshot(api, identity: studioID)
+                        snapshot = remote
+                        if let id = next.recordID, let latest = remote.collections[next.collection]?.first(where: { $0.recordID == id }),
+                           let version = latest.version, version != next.baseVersion {
+                            conflict = next
+                            conflictReason = reason
+                            persist()
+                            return
+                        }
+                    } catch {
+                        if !Task.isCancelled { markUnavailable(error) }
+                        return
+                    }
+                }
+                rejections[next.id] = Rejection(status: status, message: reason)
+                persist()
+                continue
             } catch {
                 if !Task.isCancelled { markUnavailable(error) }
                 return
@@ -296,6 +361,11 @@ final class PhoneStudio {
         if case StudioConnectionIssue.changedStudio = error { needsOriginalHost = true }
         if case StudioAPIError.studioChanged = error { needsOriginalHost = true }
         problem = error.localizedDescription
+    }
+
+    private func selectTransport(for input: StudioEndpoint) throws -> StudioEndpoint {
+        guard input.pairing == nil, input.origin.scheme == "https" else { return input }
+        return try input.withSavedPairing(pairingStore.read(input.origin))
     }
 
     private nonisolated static func readSnapshot(_ api: StudioAPI, identity: String?) async throws -> StudioSnapshot {
@@ -327,7 +397,7 @@ final class PhoneStudio {
     private func writeCopy() throws {
         guard !demo, let snapshot, !snapshot.studioID.isEmpty, let endpoint else { return }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-        let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending))
+        let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending, rejections: rejections))
         try bytes.write(to: cacheURL(for: endpoint), options: .atomic)
     }
 

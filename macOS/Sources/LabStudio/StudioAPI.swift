@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import Security
 
 nonisolated enum StudioValue: Sendable, Codable, Equatable {
     case null, bool(Bool), int(Int), double(Double), string(String)
@@ -158,11 +160,48 @@ nonisolated struct StudioMutationReceipt: Decodable, Sendable {
     }
 }
 
-private nonisolated final class StudioRedirectPolicy: NSObject, URLSessionTaskDelegate {
+nonisolated struct StudioPeerPairing: Codable, Equatable, Sendable {
+    let fingerprint: String
+    let token: String
+}
+
+private nonisolated final class StudioSessionPolicy: NSObject, URLSessionTaskDelegate {
+    private let origin: URL
+    private let fingerprint: String?
+
+    init(origin: URL, fingerprint: String?) {
+        self.origin = origin
+        self.fingerprint = fingerprint
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         // Every Studio API operation has a canonical URL. A redirect is unexpected and may forward an edit.
         nil
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
+        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard let fingerprint else { return (.performDefaultHandling, nil) }
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              space.host.caseInsensitiveCompare(origin.host ?? "") == .orderedSame,
+              space.port == (origin.port ?? 443),
+              let trust = space.serverTrust,
+              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        let bytes = SecCertificateCopyData(leaf) as Data
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        // Trust the paired certificate for this origin only. The original TLS hostname policy still applies.
+        guard digest == fingerprint,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        return (.useCredential, URLCredential(trust: trust))
     }
 }
 
@@ -170,24 +209,30 @@ nonisolated struct StudioAPI: Sendable {
     let origin: URL
     private let session: URLSession
     private let studioID: String?
+    private let pairing: StudioPeerPairing?
 
-    init(origin: URL, configuration: URLSessionConfiguration = .ephemeral) {
+    init(origin: URL, configuration: URLSessionConfiguration = .ephemeral, pairing: StudioPeerPairing? = nil) {
         self.origin = origin
+        self.pairing = origin.scheme == "https" ? pairing : nil
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 120
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration, delegate: StudioRedirectPolicy(), delegateQueue: nil)
+        if self.pairing != nil { configuration.urlCredentialStorage = nil }
+        session = URLSession(configuration: configuration,
+                             delegate: StudioSessionPolicy(origin: origin, fingerprint: self.pairing?.fingerprint),
+                             delegateQueue: nil)
         studioID = nil
     }
 
-    private init(origin: URL, session: URLSession, studioID: String?) {
+    private init(origin: URL, session: URLSession, studioID: String?, pairing: StudioPeerPairing?) {
         self.origin = origin
         self.session = session
         self.studioID = studioID
+        self.pairing = pairing
     }
 
     func pinned(to studioID: String?) -> StudioAPI {
-        StudioAPI(origin: origin, session: session, studioID: studioID)
+        StudioAPI(origin: origin, session: session, studioID: studioID, pairing: pairing)
     }
 
     static func loopbackAddress(_ value: String) throws -> URL {
@@ -219,6 +264,7 @@ nonisolated struct StudioAPI: Sendable {
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if method != "GET", let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
+        if let pairing { request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse,
               http.url?.scheme == url.scheme, http.url?.host == url.host, http.url?.port == url.port,

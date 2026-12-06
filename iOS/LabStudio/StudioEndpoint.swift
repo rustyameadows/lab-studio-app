@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 nonisolated enum StudioConnectionIssue: LocalizedError {
     case address
@@ -6,6 +7,8 @@ nonisolated enum StudioConnectionIssue: LocalizedError {
     case demoRequired
     case unexpectedService
     case changedStudio
+    case pairingCode
+    case savePairing
 
     var errorDescription: String? {
         switch self {
@@ -19,15 +22,32 @@ nonisolated enum StudioConnectionIssue: LocalizedError {
             "The address didn’t respond as a compatible Lab Studio service."
         case .changedStudio:
             "This address now opens a different studio. Choose Connect to open it."
+        case .pairingCode:
+            "Paste the complete pairing code from your Lab Studio gateway."
+        case .savePairing:
+            "The iPhone could not access the studio pairing in Keychain."
         }
     }
 }
 
 nonisolated struct StudioEndpoint: Equatable, Sendable {
     let origin: URL
+    let pairing: StudioPeerPairing?
 
     init(_ input: String) throws {
-        let address = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix(PairingCode.prefix) {
+            let code = try PairingCode(value)
+            let endpoint = try StudioEndpoint(address: code.origin, pairing: code.pairing)
+            guard let host = endpoint.origin.host, host == "127.0.0.1" || Self.isPrivateIPv4(host),
+                  endpoint.origin.scheme == "https" else { throw StudioConnectionIssue.pairingCode }
+            self = endpoint
+        } else {
+            try self.init(address: value, pairing: nil)
+        }
+    }
+
+    private init(address: String, pairing: StudioPeerPairing?) throws {
         let hasScheme = address.contains("://")
         guard var parts = URLComponents(string: hasScheme ? address : "https://" + address),
               let host = parts.host?.lowercased(), !host.isEmpty,
@@ -47,7 +67,15 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
         }
         guard let url = parts.url else { throw StudioConnectionIssue.address }
         origin = url
+        self.pairing = pairing
     }
+
+    func withSavedPairing(_ saved: StudioPeerPairing?) throws -> StudioEndpoint {
+        guard pairing == nil, origin.scheme == "https", let saved else { return self }
+        return try StudioEndpoint(address: origin.absoluteString, pairing: saved)
+    }
+
+    func makeAPI() -> StudioAPI { StudioAPI(origin: origin, pairing: pairing) }
 
     func contains(_ url: URL) -> Bool {
         guard let originParts = URLComponents(url: origin, resolvingAgainstBaseURL: false),
@@ -60,37 +88,22 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
             && (parts.port ?? defaultPort) == (originParts.port ?? defaultPort)
     }
 
-    func probe() async throws -> StudioIdentity {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 6
-        configuration.timeoutIntervalForResource = 8
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let session = URLSession(configuration: configuration, delegate: StudioProbeRedirects(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
-        let healthURL = origin.appending(path: "api/v1/health")
-        let (healthData, response) = try await session.data(from: healthURL)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.url == healthURL,
-              let health = try? JSONDecoder().decode(Health.self, from: healthData),
-              health.service == "lab-studio", health.api == 1
-        else { throw StudioConnectionIssue.unexpectedService }
+    func probe(using existing: StudioAPI? = nil) async throws -> StudioIdentity {
+        let api = existing ?? makeAPI()
+        guard api.origin == origin else { throw StudioConnectionIssue.address }
+        let health: Health = try await api.read("health")
+        guard health.service == "lab-studio", health.api == 1 else { throw StudioConnectionIssue.unexpectedService }
 
         let demo = health.demo ?? false
         if origin.scheme == "http", !demo { throw StudioConnectionIssue.demoRequired }
 
-        let identityURL = origin.appending(path: "api/v1/sync/changes")
-        let (identityData, identityResponse) = try await session.data(from: identityURL)
-        guard let httpIdentity = identityResponse as? HTTPURLResponse, httpIdentity.url == identityURL
-        else { throw StudioConnectionIssue.unexpectedService }
-        if httpIdentity.statusCode == 404, origin.scheme == "https" {
+        do {
+            let identity: Identity = try await api.read("sync/changes")
+            guard UUID(uuidString: identity.studioID) != nil else { throw StudioConnectionIssue.unexpectedService }
+            return StudioIdentity(demo: demo, studioID: identity.studioID)
+        } catch let error as StudioAPIError where error.status == 404 && origin.scheme == "https" {
             return StudioIdentity(demo: demo, studioID: nil)
         }
-        guard httpIdentity.statusCode == 200,
-              let identity = try? JSONDecoder().decode(Identity.self, from: identityData),
-              UUID(uuidString: identity.studioID) != nil
-        else { throw StudioConnectionIssue.unexpectedService }
-        return StudioIdentity(demo: demo, studioID: identity.studioID)
     }
 
     private static func isLocalDemoHost(_ host: String) -> Bool {
@@ -105,6 +118,10 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
                     && label.utf8.allSatisfy { alphanumeric($0) || $0 == 45 }
             }
         }
+        return isPrivateIPv4(host)
+    }
+
+    private static func isPrivateIPv4(_ host: String) -> Bool {
         let octets = host.split(separator: ".", omittingEmptySubsequences: false)
         guard octets.count == 4 else { return false }
         let bytes = octets.compactMap { octet -> UInt8? in
@@ -128,6 +145,32 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
         let studioID: String
         enum CodingKeys: String, CodingKey { case studioID = "studio_id" }
     }
+
+    private struct PairingCode: Decodable {
+        static let prefix = "labstudio-pair-v1:"
+        let origin: String
+        let fingerprint: String
+        let token: String
+        var pairing: StudioPeerPairing { StudioPeerPairing(fingerprint: fingerprint, token: token) }
+
+        init(_ value: String) throws {
+            let body = String(value.dropFirst(Self.prefix.count))
+            guard body.utf8.count <= 1_024, let decoded = Self.decode(body),
+                  let candidate = try? JSONDecoder().decode(Self.self, from: decoded),
+                  candidate.fingerprint.utf8.count == 64,
+                  candidate.fingerprint.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  Self.decode(candidate.token)?.count == 32 else { throw StudioConnectionIssue.pairingCode }
+            self = candidate
+        }
+
+        private static func decode(_ value: String) -> Data? {
+            guard !value.isEmpty, value.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+            }) else { return nil }
+            let encoded = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            return Data(base64Encoded: encoded + String(repeating: "=", count: (4 - encoded.count % 4) % 4))
+        }
+    }
 }
 
 nonisolated struct StudioIdentity: Equatable, Sendable {
@@ -135,7 +178,42 @@ nonisolated struct StudioIdentity: Equatable, Sendable {
     let studioID: String?
 }
 
-private nonisolated final class StudioProbeRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest) async -> URLRequest? { nil }
+nonisolated struct StudioPairingStore: Sendable {
+    var read: @Sendable (URL) throws -> StudioPeerPairing?
+    var write: @Sendable (URL, StudioPeerPairing) throws -> Void
+
+    static let keychain = Self(read: { origin in
+        var query = item(for: origin)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let pairing = try? JSONDecoder().decode(StudioPeerPairing.self, from: data) else {
+            throw StudioConnectionIssue.savePairing
+        }
+        return pairing
+    }, write: { origin, pairing in
+        let item = item(for: origin)
+        let value = try JSONEncoder().encode(pairing)
+        var attributes = item
+        attributes[kSecValueData as String] = value
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let added = SecItemAdd(attributes as CFDictionary, nil)
+        let status = added == errSecDuplicateItem
+            ? SecItemUpdate(item as CFDictionary, [kSecValueData as String: value] as CFDictionary)
+            : added
+        guard status == errSecSuccess else { throw StudioConnectionIssue.savePairing }
+    })
+
+    private static func item(for origin: URL) -> [String: Any] {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "io.github.rustyameadows.LabStudio.iphone.gateway",
+                                    kSecAttrAccount as String: origin.absoluteString]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
+    }
 }

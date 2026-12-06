@@ -7,41 +7,53 @@ import ActivityKit
 
 @MainActor
 enum StudioSystemIntegration {
+    private static var pendingSnapshot: StudioWidgetSnapshot?
+    private static var isPublishing = false
+
     static func publish(_ snapshot: StudioWidgetSnapshot) async {
+        pendingSnapshot = snapshot
+        guard !isPublishing else { return }
+        isPublishing = true
+        defer { isPublishing = false }
+        while let next = pendingSnapshot {
+            pendingSnapshot = nil
+            await clearOtherStudios(retaining: next.studioKey)
+            // A newer snapshot may arrive while ActivityKit finishes the previous scope.
+            guard pendingSnapshot == nil else { continue }
+            await publishCurrent(next)
+        }
+    }
+
+    private static func publishCurrent(_ snapshot: StudioWidgetSnapshot) async {
         let previous = StudioWidgetStore.load()
-        if let previous {
-            if snapshot.observedAt >= previous.observedAt &&
-                (!snapshot.hasSameWidgetContent(as: previous) || snapshot.observedAt >= previous.staleDate.addingTimeInterval(-60)) {
-                writeWidget(snapshot)
-            }
-        } else {
+        if previous.map({ snapshot.shouldPublishWidget(replacing: $0) }) ?? true {
             writeWidget(snapshot)
         }
 
         #if os(iOS)
         for activity in Activity<StudioPrintActivityAttributes>.activities {
             let previous = activity.content.state
-            guard snapshot.observedAt > previous.reportedAt,
-                  snapshot.isDemo == activity.attributes.isDemo,
+            guard snapshot.studioKey == activity.attributes.studioKey, snapshot.isDemo == activity.attributes.isDemo,
                   let printer = snapshot.printers.first(where: { $0.id == activity.attributes.printerID }) else { continue }
 
-            if printer.phase.hasActiveJob {
-                if printer.phase != previous.phase || printer.progress != previous.progress ||
-                    snapshot.observedAt.timeIntervalSince(previous.reportedAt) >= 60 {
-                    await activity.update(activityContent(printer, observedAt: snapshot.observedAt))
-                }
-            } else if printer.phase == .idle {
-                await activity.end(activityContent(printer, observedAt: snapshot.observedAt), dismissalPolicy: .immediate)
+            switch printer.activityChange(after: previous.reportedAt, phase: previous.phase, progress: previous.progress, at: .now) {
+            case .update(let reportedAt):
+                await activity.update(activityContent(printer, reportedAt: reportedAt))
+            case .end(let reportedAt):
+                await activity.end(activityContent(printer, reportedAt: reportedAt), dismissalPolicy: .immediate)
+            case nil:
+                break
             }
-            // Offline, missing or unknown reports leave the prior status dated as it ages.
         }
         #endif
     }
 
-    static func clear() async {
-        writeWidget(nil)
+    private static func clearOtherStudios(retaining studioKey: String?) async {
+        if let previous = StudioWidgetStore.load(), previous.studioKey != studioKey {
+            writeWidget(nil)
+        }
         #if os(iOS)
-        for activity in Activity<StudioPrintActivityAttributes>.activities {
+        for activity in Activity<StudioPrintActivityAttributes>.activities where activity.attributes.studioKey != studioKey {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         #endif
@@ -55,9 +67,11 @@ enum StudioSystemIntegration {
         #endif
     }
 
-    static func isFollowing(printerID: String) -> Bool {
+    static func isFollowing(printerID: String, studioKey: String?) -> Bool {
         #if os(iOS)
-        Activity<StudioPrintActivityAttributes>.activities.contains { $0.attributes.printerID == printerID }
+        Activity<StudioPrintActivityAttributes>.activities.contains {
+            $0.attributes.printerID == printerID && $0.attributes.studioKey == studioKey
+        }
         #else
         false
         #endif
@@ -67,23 +81,25 @@ enum StudioSystemIntegration {
         #if os(iOS)
         guard canFollow else { throw StudioActivityError.disabled }
         guard printer.phase.hasActiveJob, snapshot.printers.contains(printer),
-              Date.now.timeIntervalSince(snapshot.observedAt) < StudioPrintActivityAttributes.freshness else {
+              let reportedAt = printer.freshReportDate(at: .now) else {
             throw StudioActivityError.outdated
         }
-        guard !isFollowing(printerID: printer.id) else { return }
+        guard !isFollowing(printerID: printer.id, studioKey: snapshot.studioKey) else { return }
         let attributes = StudioPrintActivityAttributes(printerID: printer.id,
                                                        printerName: printer.name,
-                                                       isDemo: snapshot.isDemo)
+                                                       isDemo: snapshot.isDemo,
+                                                       studioKey: snapshot.studioKey)
         _ = try Activity.request(attributes: attributes,
-                                 content: activityContent(printer, observedAt: snapshot.observedAt), pushType: nil)
+                                 content: activityContent(printer, reportedAt: reportedAt), pushType: nil)
         #else
         throw StudioActivityError.disabled
         #endif
     }
 
-    static func stopFollowing(printerID: String) async {
+    static func stopFollowing(printerID: String, studioKey: String?) async {
         #if os(iOS)
-        for activity in Activity<StudioPrintActivityAttributes>.activities where activity.attributes.printerID == printerID {
+        for activity in Activity<StudioPrintActivityAttributes>.activities
+        where activity.attributes.printerID == printerID && activity.attributes.studioKey == studioKey {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         #endif
@@ -96,10 +112,10 @@ enum StudioSystemIntegration {
     }
 
     #if os(iOS)
-    private static func activityContent(_ printer: StudioWidgetSnapshot.Printer, observedAt: Date)
+    private static func activityContent(_ printer: StudioWidgetSnapshot.Printer, reportedAt: Date)
         -> ActivityContent<StudioPrintActivityAttributes.ContentState> {
-        ActivityContent(state: .init(phase: printer.phase, progress: printer.progress, reportedAt: observedAt),
-                        staleDate: observedAt.addingTimeInterval(StudioPrintActivityAttributes.freshness))
+        ActivityContent(state: .init(phase: printer.phase, progress: printer.progress, reportedAt: reportedAt),
+                        staleDate: reportedAt.addingTimeInterval(StudioPrintActivityAttributes.freshness))
     }
     #endif
 }

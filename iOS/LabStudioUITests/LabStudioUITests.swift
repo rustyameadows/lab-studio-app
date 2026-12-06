@@ -1,0 +1,71 @@
+import Foundation
+import XCTest
+
+nonisolated final class LabStudioUITests: XCTestCase {
+    @MainActor func testDemoLibraryWheelEditorAndDeepLinks() throws {
+        continueAfterFailure = false
+        let demoURL = try XCTUnwrap(ProcessInfo.processInfo.environment["LAB_STUDIO_UI_TEST_DEMO_URL"],
+                                   "Start the isolated demo with tests/native/run-phone-ui-smoke.sh.")
+        let address = try XCTUnwrap(URLComponents(string: demoURL))
+        XCTAssertEqual(address.scheme, "http")
+        XCTAssertEqual(address.host, "127.0.0.1")
+        XCTAssertTrue((1...65535).contains(address.port ?? 0))
+
+        let app = XCUIApplication()
+        // Keep manual test launches isolated from a previously saved studio address and library layout.
+        app.launchArguments = ["-studioAddress", "", "-phoneLibraryLayout", "spools"]
+        app.launch()
+
+        let studioAddress = app.textFields["Studio address"].firstMatch
+        XCTAssertTrue(studioAddress.waitForExistence(timeout: 10), "Expected the native connection screen.")
+        studioAddress.tap()
+        studioAddress.typeText(demoURL)
+        let connect = app.buttons["Connect"].firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 4))
+        if !connect.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        connect.tap()
+        XCTAssertTrue(app.staticTexts["Filament library"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "12 spools")).firstMatch.exists)
+
+        app.buttons["Spools"].firstMatch.tap()
+        let wheel = app.buttons["Spool color wheel"].firstMatch
+        if !wheel.waitForExistence(timeout: 2) {
+            let submenu = app.buttons["Library view"].firstMatch
+            XCTAssertTrue(submenu.waitForExistence(timeout: 4))
+            submenu.tap()
+        }
+        XCTAssertTrue(wheel.waitForExistence(timeout: 4))
+        wheel.tap()
+
+        let colors = app.buttons.matching(NSPredicate(format: "label MATCHES %@", ".+, [0-9]+ spools"))
+        XCTAssertTrue(colors.firstMatch.waitForExistence(timeout: 6), "Expected the native color wheel controls.")
+        let sector = try XCTUnwrap(colors.allElementsBoundByIndex.first { $0.isHittable && !$0.isSelected })
+        sector.tap()
+        XCTAssertTrue(sector.isSelected, "The chosen sector should become the wheel's selection.")
+
+        app.buttons["Add filament"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Add filament"].firstMatch.waitForExistence(timeout: 8))
+        let name = app.textFields["Color or spool name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 4))
+        name.tap()
+        name.typeText("Simulator Smoke Blue")
+        let material = app.textFields.matching(NSPredicate(format: "label == %@ OR placeholderValue BEGINSWITH %@",
+                                                            "Material", "PLA, PETG")).firstMatch
+        XCTAssertTrue(material.waitForExistence(timeout: 4))
+        material.tap()
+        material.typeText("PLA")
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "13 spools"))
+            .firstMatch.waitForExistence(timeout: 10), "Expected the saved filament in the demo library.")
+
+        // These are the registered URLs used by the widget extension.
+        app.open(try XCTUnwrap(URL(string: "labstudio://bench")))
+        XCTAssertTrue(app.navigationBars["Swatch Bench"].firstMatch.waitForExistence(timeout: 10))
+        app.open(try XCTUnwrap(URL(string: "labstudio://devices")))
+        XCTAssertTrue(app.navigationBars["Devices"].firstMatch.waitForExistence(timeout: 10))
+        app.open(try XCTUnwrap(URL(string: "labstudio://library")))
+        XCTAssertTrue(app.staticTexts["Filament library"].firstMatch.waitForExistence(timeout: 10))
+    }
+}

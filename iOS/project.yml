@@ -9,6 +9,8 @@ settings:
     GENERATE_INFOPLIST_FILE: NO
     LAB_STUDIO_APP_GROUP_IDENTIFIER: ""
     LAB_STUDIO_APP_GROUP_ENTITLEMENTS: ""
+    "LAB_STUDIO_APP_GROUP_IDENTIFIER[sdk=iphonesimulator*]": group.io.github.rustyameadows.LabStudio.iphone.simulator
+    "LAB_STUDIO_APP_GROUP_ENTITLEMENTS[sdk=iphonesimulator*]": StudioAppGroup.entitlements
     MARKETING_VERSION: 0.1.0
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_VERSION: 6.0
@@ -59,6 +61,17 @@ targets:
         INFOPLIST_FILE: StudioWidgets/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: io.github.rustyameadows.LabStudio.iphone.widgets
         SKIP_INSTALL: YES
+  LabStudioUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [LabStudioUITests]
+    dependencies:
+      - target: LabStudio
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.rustyameadows.LabStudio.iphone.uitests
+        TEST_TARGET_NAME: LabStudio
 schemes:
   LabStudio:
     build:
@@ -66,5 +79,8 @@ schemes:
         LabStudio: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [LabStudioUITests]
     archive:
       config: Release

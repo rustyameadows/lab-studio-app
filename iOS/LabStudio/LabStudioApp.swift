@@ -25,6 +25,7 @@ private struct PhoneHome: View {
     @State private var showDevices = false
 
     var body: some View {
+        let publishableSnapshot = studio.online ? widgetSnapshot : nil
         Group {
             if studio.hasStudio {
                 tabs
@@ -58,13 +59,12 @@ private struct PhoneHome: View {
             }
             while !Task.isCancelled {
                 await studio.refresh()
-                if let snapshot = widgetSnapshot, studio.online { await StudioSystemIntegration.publish(snapshot) }
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
             }
         }
-        .onChange(of: studio.studioID) { old, new in
-            guard old != nil, old != new else { return }
-            Task { await StudioSystemIntegration.clear() }
+        .task(id: publishableSnapshot) {
+            guard let publishableSnapshot, !Task.isCancelled else { return }
+            await StudioSystemIntegration.publish(publishableSnapshot)
         }
     }
 
@@ -94,18 +94,14 @@ private struct PhoneHome: View {
         let printers = devices.map { printer in
             let state = studio.printerStatus[printer.id] ?? [:]
             let report = state["report"]?.object ?? [:]
-            let phase: StudioWidgetSnapshot.Printer.Phase
-            switch report["state"]?.string {
-            case "RUNNING": phase = .printing
-            case "PAUSE", "PAUSED": phase = .paused
-            case "IDLE", "FINISH": phase = .idle
-            default: phase = state["connection"]?.string == "offline" ? .offline : .unknown
-            }
-            return StudioWidgetSnapshot.Printer(id: printer.id, name: printer.title, phase: phase,
-                                                progress: report["progress"]?.int)
+            return StudioWidgetSnapshot.Printer(id: printer.id, name: printer.title,
+                                                connection: state["connection"]?.string, state: report["state"]?.string,
+                                                progress: report["progress"]?.int, seenAt: state["seen_at"]?.string,
+                                                observedAt: date)
         }
         return StudioWidgetSnapshot(observedAt: date, filamentCount: rows.count, swatchedCount: rows.filter { $0.flag("swatched") }.count,
-                                    deviceCount: devices.count, featuredFilament: featured, printers: printers, isDemo: studio.demo)
+                                    deviceCount: devices.count, featuredFilament: featured, printers: printers, isDemo: studio.demo,
+                                    studioKey: StudioWidgetSnapshot.scope(studioID: studio.studioID, origin: studio.api?.origin))
     }
 
     private func takeShortcut() {
@@ -124,12 +120,19 @@ private struct PhoneHome: View {
 }
 
 private struct PhoneConnectionView: View {
+    private enum Method: String, CaseIterable {
+        case address = "Studio address"
+        case pair = "Pairing code"
+    }
+
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let initialAddress: String
     var isSheet = false
     let didConnect: (String) -> Void
+    @State private var method = Method.address
     @State private var input = ""
+    @State private var pairingCode = ""
     @State private var issue: String?
     @FocusState private var addressFocused: Bool
 
@@ -141,13 +144,15 @@ private struct PhoneConnectionView: View {
                         .labelStyle(.iconOnly).buttonStyle(.bordered).frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 hero
-                PhoneHeading(title: "Connect to your studio", detail: "Enter the address of your Lab Studio host.")
-                TextField("Studio address", text: $input, prompt: Text("192.168.1.20:18777"))
-                    .textContentType(.URL).keyboardType(.URL)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .submitLabel(.go).focused($addressFocused).onSubmit(connect)
-                    .padding(15).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(PhoneColor.ink.opacity(0.16)))
+                PhoneHeading(title: "Connect to your studio", detail: method == .address
+                             ? "Enter the address of your Lab Studio host."
+                             : "Paste the code from your Lab Studio gateway.")
+                Picker("Connection method", selection: $method) {
+                    ForEach(Method.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: method) { issue = nil }
+                connectionInput
                 if let issue = issue ?? studio.problem { PhoneProblem(message: issue) }
                 Button(action: connect) {
                     HStack {
@@ -159,11 +164,13 @@ private struct PhoneConnectionView: View {
                     .font(.headline).frame(minHeight: 42)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 16))
-                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || studio.opening)
+                .disabled(selectedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || studio.opening)
                 #if targetEnvironment(simulator)
-                Button("Use the local demo", systemImage: "macbook") {
-                    input = "127.0.0.1:18777"
-                    connect()
+                if method == .address {
+                    Button("Use the local demo", systemImage: "macbook") {
+                        input = "127.0.0.1:18777"
+                        connect()
+                    }
                 }
                 #endif
             }.padding(22)
@@ -171,6 +178,30 @@ private struct PhoneConnectionView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(PhoneColor.paper.ignoresSafeArea())
+    }
+
+    private var selectedValue: String { method == .address ? input : pairingCode }
+
+    private var connectionInput: some View {
+        Group {
+            if method == .address {
+                TextField("Studio address", text: $input, prompt: Text("192.168.1.20:18777"))
+                    .textContentType(.URL).keyboardType(.URL)
+            } else {
+                HStack {
+                    SecureField("Pairing code", text: $pairingCode)
+                    PasteButton(payloadType: String.self) { values in
+                        if let value = values.first { pairingCode = value }
+                    }
+                    .labelStyle(.iconOnly)
+                    .accessibilityLabel("Paste pairing code")
+                }
+            }
+        }
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .submitLabel(.go).focused($addressFocused).onSubmit(connect)
+        .padding(15).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(PhoneColor.ink.opacity(0.16)))
     }
 
     private var hero: some View {
@@ -192,8 +223,13 @@ private struct PhoneConnectionView: View {
         guard !studio.opening else { return }
         issue = nil
         addressFocused = false
+        let value = selectedValue
         Task {
-            do { didConnect(try await studio.connect(input)) }
+            do {
+                let selected = try await studio.connect(value)
+                pairingCode = ""
+                didConnect(selected)
+            }
             catch { issue = error.localizedDescription }
         }
     }
@@ -204,6 +240,7 @@ struct PhoneStudioHub: View {
     let showConnections: () -> Void
     @State private var exported: URL?
     @State private var issue: String?
+    @State private var rejectedForRemoval: PhoneStudio.RejectedEdit?
 
     var body: some View {
         List {
@@ -229,8 +266,21 @@ struct PhoneStudioHub: View {
             if let conflict = studio.conflict {
                 Section("Sync needs attention") {
                     Text(conflict.title)
+                    if let reason = studio.conflictReason { PhoneProblem(message: reason) }
                     Button("Use my edit") { resolve(true) }
                     Button("Use the studio version", role: .destructive) { resolve(false) }
+                }
+            }
+            if !studio.rejectedEdits.isEmpty {
+                Section("Rejected edits") {
+                    ForEach(studio.rejectedEdits) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.change.title).font(.headline)
+                            PhoneProblem(message: item.message)
+                            Button("Discard draft", role: .destructive) { rejectedForRemoval = item }
+                                .buttonStyle(.borderless)
+                        }.padding(.vertical, 4)
+                    }
                 }
             }
             Section("Data") {
@@ -250,6 +300,15 @@ struct PhoneStudioHub: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PhoneShare(url: $exported))
         .refreshable { await studio.refresh(force: true) }
+        .alert("Discard this unsynced draft?", isPresented: Binding(
+            get: { rejectedForRemoval != nil }, set: { if !$0 { rejectedForRemoval = nil } }
+        ), presenting: rejectedForRemoval) { item in
+            Button("Discard draft", role: .destructive) {
+                do { try studio.discardRejected(item.id) }
+                catch { issue = error.localizedDescription }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in Text(item.change.title) }
     }
 
     private func resolve(_ keep: Bool) {

@@ -76,6 +76,34 @@ struct PhoneProblem: View {
     }
 }
 
+struct PhoneStudioPhoto<Content: View>: View {
+    @Environment(PhoneStudio.self) private var studio
+    let resource: String
+    @ViewBuilder var content: (AsyncImagePhase) -> Content
+    @State private var phase: AsyncImagePhase = .empty
+
+    private struct Request: Equatable {
+        let connection: UUID
+        let resource: String
+        let online: Bool
+    }
+
+    var body: some View {
+        let request = Request(connection: studio.connectionID, resource: resource, online: studio.online)
+        return content(phase)
+            .task(id: request) {
+                phase = .empty
+                guard request.online, let api = studio.api else { return }
+                do {
+                    let response = try await api.transfer(request.resource)
+                    guard let image = UIImage(data: response.data) else { throw StudioAPIError.response }
+                    if !Task.isCancelled { phase = .success(Image(uiImage: image)) }
+                } catch where !Task.isCancelled { phase = .failure(error) }
+                catch {}
+            }
+    }
+}
+
 struct PhoneShare: ViewModifier {
     @Binding var url: URL?
 

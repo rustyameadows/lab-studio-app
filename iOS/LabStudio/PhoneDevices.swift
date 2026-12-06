@@ -220,7 +220,8 @@ private struct PhonePrinterDetail: View {
         .alert("Printer", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) { issue = nil }
         } message: { Text(issue ?? "") }
-        .task(id: MonitorKey(origin: studio.online ? studio.api?.origin : nil, endpoint: endpoint)) { await monitor() }
+        .task(id: MonitorKey(origin: studio.online ? studio.api?.origin : nil, endpoint: endpoint,
+                             studioKey: activityStudioKey)) { await monitor() }
         .refreshable {
             await studio.refresh(force: true)
             await refresh()
@@ -230,6 +231,7 @@ private struct PhonePrinterDetail: View {
     private struct MonitorKey: Equatable {
         let origin: URL?
         let endpoint: String?
+        let studioKey: String?
     }
 
     private var canReadReport: Bool { sheet == nil && requested == nil && !busy }
@@ -237,7 +239,7 @@ private struct PhonePrinterDetail: View {
     private func monitor() async {
         report = nil
         reportDate = nil
-        following = StudioSystemIntegration.isFollowing(printerID: printer.id)
+        following = StudioSystemIntegration.isFollowing(printerID: printer.id, studioKey: activityStudioKey)
         guard studio.online, endpoint != nil else { return }
         while !Task.isCancelled {
             if canReadReport { await refresh() }
@@ -299,11 +301,12 @@ private struct PhonePrinterDetail: View {
             if following {
                 Button("Stop Live Activity", systemImage: "livephoto.slash") {
                     Task {
-                        await StudioSystemIntegration.stopFollowing(printerID: printer.id)
+                        await StudioSystemIntegration.stopFollowing(printerID: printer.id, studioKey: activityStudioKey)
                         following = false
                     }
                 }
-            } else if StudioSystemIntegration.canFollow && ["RUNNING", "PAUSED", "PAUSE"].contains(status.state) && reportDate != nil {
+            } else if StudioSystemIntegration.canFollow, let activityPrinter, activityPrinter.phase.hasActiveJob,
+                      activityPrinter.freshReportDate(at: .now) != nil {
                 Button("Follow on Lock Screen", systemImage: "livephoto") { follow() }
             }
             if let message = status.fields["message"]?.string, !message.isEmpty {
@@ -378,20 +381,25 @@ private struct PhonePrinterDetail: View {
         } catch { issue = error.localizedDescription }
     }
 
+    private var activityStudioKey: String? {
+        StudioWidgetSnapshot.scope(studioID: studio.studioID, origin: studio.api?.origin)
+    }
+
+    private var activityPrinter: StudioWidgetSnapshot.Printer? {
+        guard let reportDate else { return nil }
+        return StudioWidgetSnapshot.Printer(id: printer.id, name: printer.title,
+                                            connection: status.fields["connection"]?.string, state: status.state,
+                                            progress: status.report["progress"]?.int, seenAt: status.fields["seen_at"]?.string,
+                                            observedAt: reportDate)
+    }
+
     private func follow() {
-        guard let observedAt = reportDate else { return }
-        let phase: StudioWidgetSnapshot.Printer.Phase
-        switch status.state {
-        case "RUNNING": phase = .printing
-        case "PAUSE", "PAUSED": phase = .paused
-        default: return
-        }
-        let tracked = StudioWidgetSnapshot.Printer(id: printer.id, name: printer.title,
-                                                    phase: phase, progress: status.progress.map(Int.init))
+        guard let observedAt = reportDate, let tracked = activityPrinter else { return }
         let data = StudioWidgetSnapshot(observedAt: observedAt, filamentCount: filaments.count,
                                         swatchedCount: filaments.filter { $0.flag("swatched") }.count,
                                         deviceCount: studio.records("devices").count,
-                                        featuredFilament: nil, printers: [tracked], isDemo: studio.demo)
+                                        featuredFilament: nil, printers: [tracked], isDemo: studio.demo,
+                                        studioKey: activityStudioKey)
         do {
             try StudioSystemIntegration.follow(tracked, in: data)
             following = true

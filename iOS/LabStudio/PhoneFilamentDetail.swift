@@ -154,7 +154,7 @@ struct PhoneFilamentDetail: View {
     }
 
     private func studioPhoto(_ resource: String) -> some View {
-        AsyncImage(url: studio.online ? studio.api?.endpoint(resource) : nil) { phase in
+        PhoneStudioPhoto(resource: resource) { phase in
             switch phase {
             case .success(let image): image.resizable().scaledToFit().padding(8)
             case .failure: ContentUnavailableView("Photo unavailable", systemImage: "photo")
