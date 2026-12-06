@@ -75,6 +75,22 @@ def find_spool_profiles(query: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=READ)
+def export_refill_spool(style: Literal["slim", "sweep"], machine: Literal["P1S", "P2S"] | None = None,
+                        filament_id: Id | None = None) -> dict:
+    """Download both twist-lock halves as STLs with assembly instructions, or a two-plate 3MF for a machine. Optional owned filament, otherwise generic PLA."""
+    if machine:
+        return download("exports/reusable-spool", "POST", {
+            "style": style, "standard_machine": machine, "filament_id": filament_id or 0})
+    return download(f"spool-designs/{style}/kit")
+
+
+@mcp.tool(annotations=CREATE)
+def queue_refill_spool(printer_id: Id, style: Literal["slim", "sweep"], filament_id: Id) -> dict:
+    """Prepare both refill spool halves as separate waiting plates for this printer and library filament."""
+    return request(f"devices/{printer_id}/queue/spool", "POST", {"style": style, "filament_id": filament_id})
+
+
+@mcp.tool(annotations=READ)
 def find_catalog_materials(
     query: str = "", offset: int = 0, limit: int = 8
 ) -> list[dict]:

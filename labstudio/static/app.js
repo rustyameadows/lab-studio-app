@@ -15,6 +15,7 @@ import { editRecord } from "./forms.js";
 import { showFilament } from "./filament-detail.js";
 import { showDesigner, leaveDesigner } from "./pattern-designer.js";
 import { showSurfaces } from "./surface-profiles.js";
+import { showSpoolMaker } from "./spool-maker.js";
 import { showPrintQueue } from "./print-queue.js";
 import { showBench } from "./bench.js";
 
@@ -180,6 +181,7 @@ function render() {
   }
   const patternPage = /^surfaces\/patterns(?:\/(new|twill|collection\/[a-z][a-z0-9-]*|[1-9]\d*|from\/[1-9]\d*))?$/.exec(view);
   const surfacePage = /^surfaces(?:\/([1-9]\d*)(\/paint)?)?$/.exec(view);
+  const spoolPage = view === "library/spool-maker";
   const catalogPage = view === "library/catalog";
   const queuePage = /^queue(?:\/([1-9]\d*))?$/.exec(view);
   if (queuePage) view = "queue";
@@ -190,13 +192,13 @@ function render() {
   }
   const oldDetail = /^library\/filament\/([1-9]\d*)$/.exec(view);
   if (oldDetail) history.replaceState(null, "", "#library");
-  if (!patternPage && !surfacePage && !catalogPage && !Object.hasOwn(views, view)) view = "library";
+  if (!patternPage && !surfacePage && !catalogPage && !spoolPage && !Object.hasOwn(views, view)) view = "library";
   q("#dialog").close();
   document.title =
-    (patternPage ? "Pattern designer" : surfacePage ? views.surfaces : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
+    (spoolPage ? "Spool maker" : patternPage ? "Pattern designer" : surfacePage ? views.surfaces : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
   document.querySelectorAll("nav a").forEach((a) => {
-    if (a.dataset.view === (surfacePage || patternPage ? "surfaces" : catalogPage ? "library" : view))
-      a.setAttribute("aria-current", catalogPage || surfacePage?.[1] ? "location" : "page");
+    if (a.dataset.view === (surfacePage || patternPage ? "surfaces" : catalogPage || spoolPage ? "library" : view))
+      a.setAttribute("aria-current", catalogPage || spoolPage || surfacePage?.[1] ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
   if (patternPage) showDesigner(state,patternPage[1]);
@@ -209,6 +211,7 @@ function render() {
   }
   else if (queuePage) showPrintQueue(state.devices, Number(queuePage[1]) || null);
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
+  else if (spoolPage) showSpoolMaker(state);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "parts") showParts(state, openEditor, openLatest);
   else if (view === "palettes")
@@ -333,6 +336,7 @@ function library() {
               .join("")}
           </div>
         </details>
+        <a class="secondary" href="#library/spool-maker">Spool maker</a>
         <a id="filament-catalog" class="secondary" href="#library/catalog">Filament catalog</a>
         ${addBtn("Add filament")}
       </div>

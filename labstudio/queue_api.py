@@ -13,6 +13,11 @@ def route(handler, device, path, method, params):
         if not 0 <= before < 2**63:
             raise ValueError("Invalid history cursor.")
         return handler.reply(200, service.view(device, before))
+    if path == ["spool"] and method == "POST":
+        from .reusable_spools import prepare_plates
+
+        name, blob, stats = prepare_plates(service.store, row, handler.body())
+        return handler.reply(201, {"jobs": service.jobs.add(row, name, blob, stats)})
     if path == ["swatch"] and method == "POST":
         from .print_plate import prepare_swatch
 

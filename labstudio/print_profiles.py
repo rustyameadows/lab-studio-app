@@ -129,8 +129,10 @@ def project_file(action, data, store, *, surface_tiles=None):
             rows = [library[m["spool_id"]] for m in pal["members"]]
         except KeyError:
             raise Conflict("The palette changed. Reopen it to prepare the plate.") from None
-    elif action == "model":
-        row = filament_row(store, data.get("filament_id"))
+    elif action in ("model", "reusable-spool"):
+        row = filament_row(store, data.get("filament_id", 0))
+        if row is None and action == "reusable-spool":
+            row = {"name": "Generic PLA", "material": "PLA", "color": "#717375"}
         if not row:
             raise ValueError("Choose the model's filament.")
         rows = [row]
@@ -157,7 +159,14 @@ def project_file(action, data, store, *, surface_tiles=None):
     settings.pop("standard_machine", None)
     if any(row.get("diameter_mm") not in (None, 1.75) for row in rows):
         raise ValueError("P1S and P2S projects require 1.75 mm filament.")
-    if action == "model":
+    extra_models = []
+    if action == "reusable-spool":
+        from .reusable_spools import design, model_file, part_name, verify_plate_layout
+        style = data.get("style")
+        label = design(style)["name"]
+        name, blob = part_name(style, "socket"), model_file(style, "socket")
+        extra_models.append((part_name(style, "keyed"), model_file(style, "keyed")))
+    elif action == "model":
         encoded = data.get("stl_base64")
         if not isinstance(encoded, str) or len(encoded) > 4*((MAX_MODEL+2)//3):
             raise ValueError("Choose an STL up to 16 MiB.")
@@ -208,14 +217,24 @@ def project_file(action, data, store, *, surface_tiles=None):
         channels = [write(f"filament-{i}.json", filament_preset(r, machine, files)) for i, r in enumerate(rows)]
         source = folder / Path(name).name
         source.write_bytes(blob)
+        inputs = [str(source)]
+        for filename, model in extra_models:
+            extra = folder / filename
+            extra.write_bytes(model)
+            inputs.append(str(extra))
         target = folder / "project.3mf"
         cmd = [executable, "--datadir", str(folder / "config"), "--load-settings", ";".join(presets),
                "--load-filaments", ";".join(channels), "--curr-bed-type", profile["plate"],
-               "--export-3mf", str(target), str(source)]
+               *(["--arrange", "1"] if extra_models else []), "--export-3mf", str(target), *inputs]
         try:
-            result = subprocess.run(cmd, cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+            result = subprocess.run(cmd, cwd=folder, env={**os.environ, "TMPDIR": str(folder)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError("Bambu Studio could not prepare this project.") from exc
         if result.returncode or not target.is_file():
             raise ValueError("Bambu Studio could not combine these settings. Check the process and filament presets.")
-        return target.read_bytes(), "model/3mf", f"{source.stem}-{machine}.3mf"
+        project = target.read_bytes()
+        stem = source.stem
+        if action == "reusable-spool":
+            verify_plate_layout(project, style)
+            stem = f"Lab-{label}-spool"
+        return project, "model/3mf", f"{stem}-{machine}.3mf"

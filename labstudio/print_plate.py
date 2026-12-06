@@ -143,16 +143,8 @@ def read_plates(blob, model):
 
 def prepare_swatch(store, device, data):
     """Slice an owned swatch with the selected printer's native project settings."""
-    import shutil
-    import subprocess
-    import tempfile
-    from pathlib import Path
-
     from .swatches import export
 
-    executable = shutil.which("bambu-studio")
-    if not executable:
-        raise ValueError("Install Bambu Studio on the host, or import a sliced plate.")
     if (
         type(data.get("house_version")) is not int
         or type(data.get("filament_id")) is not int
@@ -184,6 +176,19 @@ def prepare_swatch(store, device, data):
                 "Choose a printer compatible with the selected print profile."
             )
     project, _, filename = export("swatch", options, store)
+    return slice_project(project, filename)
+
+
+def slice_project(project, filename, *, all_plates=False):
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    executable = shutil.which("bambu-studio")
+    if not executable:
+        raise ValueError("Install Bambu Studio on the host, or import a sliced plate.")
     with tempfile.TemporaryDirectory(prefix="lab-queue-slice-") as temp:
         work = Path(temp)
         source, target = work / "source.3mf", work / "plate.gcode.3mf"
@@ -195,19 +200,20 @@ def prepare_swatch(store, device, data):
                     "--datadir",
                     str(work / "config"),
                     "--slice",
-                    "1",
+                    "0" if all_plates else "1",
                     "--export-3mf",
                     str(target),
                     str(source),
                 ],
                 cwd=work,
+                env={**os.environ, "TMPDIR": str(work)},
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=120,
+                timeout=240 if all_plates else 120,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError(
-                "Bambu Studio could not finish slicing this swatch."
+                "Bambu Studio could not finish slicing this project."
             ) from exc
         if result.returncode or not target.exists() or target.stat().st_size > MAX_FILE:
             raise ValueError(
@@ -216,9 +222,8 @@ def prepare_swatch(store, device, data):
         stats = {}
         report = work / "result.json"
         if report.is_file():
-            for plate in json.loads(report.read_text()).get("sliced_plates", []):
-                # The bench slices exactly one plate.
-                stats[1] = {
+            for index, plate in enumerate(json.loads(report.read_text()).get("sliced_plates", []), 1):
+                stats[plate.get("id", index)] = {
                     f["id"]: number(f.get("main_used_g"))
                     for f in plate.get("filaments", [])
                     if "id" in f

@@ -106,6 +106,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"value": scan_label(self.body().get("photo"))})
         prefix = "/api/v1/"
         parts = path[len(prefix) :].split("/") if path.startswith(prefix) else []
+        if parts[:1] == ["spool-designs"] and method == "GET":
+            from . import reusable_spools as spools
+            if len(parts) == 1:
+                return self.reply(200, {"designs": [spools.design(k) for k in spools.STYLES],
+                                        "can_prepare": bool(shutil.which("bambu-studio"))})
+            if len(parts) == 3 and parts[1] in spools.STYLES:
+                style, view = parts[1:]
+                if view == "kit":
+                    return self.reply(200, spools.kit(style), "application/zip", f"Lab-{style}-spool.zip")
+                if view in ("assembled", "exploded"):
+                    return self.reply(200, spools.model_file(style, view), "model/stl")
+            raise Missing()
         if parts[:1] == ["print-queue"] and method == "GET":
             from .studio_queue import route
             return route(self, parts[1:], params)

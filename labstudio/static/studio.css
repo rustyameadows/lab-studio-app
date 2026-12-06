@@ -2178,3 +2178,34 @@ surface-shape.cad-field label { display:grid; gap:6px }
   .page-head:has(+ .studio-queue) { display:grid; justify-content:stretch; gap:1rem; }
   .page-head:has(+ .studio-queue) .page-actions { justify-content:space-between; }
 }
+
+.spool-maker { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(275px,1fr); gap:clamp(24px,5vw,80px); align-items:start; }
+.spool-portrait { min-width:0; text-align:center; }
+.spool-model { height:clamp(300px,51vh,570px); }
+.spool-model canvas { display:block; width:100%; height:100%; cursor:grab; touch-action:none; }
+.spool-model canvas:active { cursor:grabbing; }
+.spool-views { display:inline-flex; border:1px solid; }
+.spool-views button { background:white; padding:7px 13px; font-size:13px; }
+.spool-views button[aria-pressed=true] { color:white; background:black; }
+.spool-spec { max-width:420px; padding:12px 0; }
+.spool-spec fieldset { min-width:0; padding:0; margin:0; border:0; }
+.spool-spec legend { font-size:18px; font-weight:700; margin-bottom:8px; }
+.spool-choice { display:flex; align-items:center; padding:11px 0; gap:10px; cursor:pointer; }
+.spool-choice strong,.spool-choice small { display:block; }
+.spool-choice strong { font-size:16px; }
+.spool-choice small { font-size:13px; margin-top:3px; }
+.spool-dimensions { margin:20px 0 12px; padding-top:14px; border-top:1px solid; }
+.spool-dimensions div { display:flex; justify-content:space-between; gap:12px; padding:3px 0; font-size:14px; }
+.spool-dimensions dd { margin:0; font-variant-numeric:tabular-nums; }
+.spool-spec p { font-size:14px; line-height:1.45; margin:12px 0 18px; }
+.spool-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.spool-assembly { margin:18px 0 0; font-size:13px; }
+.spool-assembly summary { cursor:pointer; width:fit-content; }
+.spool-print-fields { display:grid; gap:12px; margin:16px 0 0; }
+.spool-print-fields label { display:grid; gap:5px; font-weight:600; }
+.spool-print-fields select { min-width:0; width:100%; }
+@media (max-width:840px) {
+  .spool-maker { grid-template-columns:1fr; gap:16px; }
+  .spool-model { height:clamp(200px,36vh,325px); }
+  .spool-spec { max-width:none; padding:0; }
+}
