@@ -38,7 +38,7 @@ The trusted CA bundle is the [public certificate bundle from Bambu Studio](https
 
 ## Queue plates and follow print history
 
-Open **Devices → your printer → Print queue**. Import a sliced project using **Queue sliced plate**, or select an owned filament in **Swatch bench → Queue swatch** and let the host run Bambu Studio. An imported file can contain multiple plates. Each appears as an individual job for its sliced printer model. Expand a waiting job to move it to the front, download its sliced file, or remove it.
+Open **Print queue** in the sidebar to see the entire studio. Filter by printer, or open the queue from a printer overview to select it directly. History brings monitored jobs and manually logged filament prints together by date. Manual entries show their photo when available and carry no printer assignment. For sliced plates Lab uses the slicer thumbnail or renders the archived plate geometry or extrusion paths. Jobs without visual data show “Preview unavailable.” Import a sliced project using **Queue sliced plate**, or select an owned filament in **Swatch bench → Queue swatch** and let the host run Bambu Studio. An imported file can contain multiple plates. Each appears as an individual job for its sliced printer model. Expand a waiting job to move it to the front, download its sliced file, or remove it.
 
 To dispatch directly, enable **Allow starting queued plates** in that printer’s connection settings. The Linux host uses implicit FTPS on port 990 plus the printer’s passive data port for the file and MQTT for the start request. Review the material sources, clear the bed, then choose **Bed is clear · Start print**. A single-color plate can use the rear reel or an AMS bay. Multicolor plates need distinct compatible AMS bays. If your network mode allows monitoring only, download the plate and send it through Bambu Studio.
 
@@ -91,7 +91,7 @@ Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is
 | --- | --- |
 | Identify a label, material, carrier or color | `scan_filament_label`, `find_catalog_materials`, `find_spool_profiles` |
 | See current printer telemetry or request a pause/resume on an opted-in printer | `get_printer_status`, `control_printer_job` |
-| Inspect waiting plates, current activity and observed printer history | `get_print_queue` |
+| Inspect the studio queue or get dispatch details for one printer | `get_studio_print_queue`, `get_print_queue` |
 | Stage a sliced file or slice and queue a library swatch | `queue_sliced_plate`, `queue_filament_swatch` |
 | Reorder or remove a waiting plate, or request a confirmed start | `edit_waiting_plate`, `start_queued_plate` |
 | Find owned records | `find_parts`, `find_filaments`, `find_print_preferences`, `list_printers`, `find_palettes` |

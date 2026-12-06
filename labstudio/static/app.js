@@ -15,6 +15,7 @@ import { editRecord } from "./forms.js";
 import { showFilament } from "./filament-detail.js";
 import { showDesigner, leaveDesigner } from "./pattern-designer.js";
 import { showSurfaces } from "./surface-profiles.js";
+import { showPrintQueue } from "./print-queue.js";
 import { showBench } from "./bench.js";
 
 import {
@@ -38,6 +39,7 @@ const views = {
   parts: "Parts library",
   palettes: "Palettes",
   bench: "Swatch bench",
+  queue: "Print queue",
   devices: "Devices",
   preferences: "Print preferences",
 };
@@ -179,6 +181,8 @@ function render() {
   const patternPage = /^surfaces\/patterns(?:\/(new|twill|collection\/[a-z][a-z0-9-]*|[1-9]\d*|from\/[1-9]\d*))?$/.exec(view);
   const surfacePage = /^surfaces(?:\/([1-9]\d*)(\/paint)?)?$/.exec(view);
   const catalogPage = view === "library/catalog";
+  const queuePage = /^queue(?:\/([1-9]\d*))?$/.exec(view);
+  if (queuePage) view = "queue";
   const printerLink = /^devices\/([1-9]\d*)$/.exec(view);
   if (printerLink) {
     view = "devices";
@@ -203,6 +207,7 @@ function render() {
     }
     showSurfaces(state, Number(surfacePage[1]) || null, Boolean(surfacePage[2]));
   }
+  else if (queuePage) showPrintQueue(state.devices, Number(queuePage[1]) || null);
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
   else if (view === "parts") showParts(state, openEditor, openLatest);

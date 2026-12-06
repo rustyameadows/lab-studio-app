@@ -1,4 +1,3 @@
-import { printQueue } from "./print-queue.js";
 import { reviewAms } from "./ams-match.js";
 import { api, esc, modal, notice, q } from "./ui.js";
 import { materialFor, profileFor } from "./catalog-data.js";
@@ -178,7 +177,7 @@ export function inspectPrinter(row, filaments, edit, updated) {
     portrait = q("device-portrait", dialog);
   const editButton = q("#edit-device", dialog);
   editButton.onclick = () => edit(row);
-  q("#printer-queue",dialog).onclick=()=>printQueue(row,()=>inspectPrinter(row,filaments,edit,updated));
+  q("#printer-queue",dialog).onclick=()=>{dialog.close(); location.hash="queue/"+row.id;};
   if (portrait) {
     portrait.configure(
       row.model,

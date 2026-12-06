@@ -4,6 +4,7 @@ const paths = {
   palettes:
     '<rect x="3" y="5" width="6" height="14" rx="1"/><path d="m10 6 4-1 4 13-5 1m2-14 4-1 3 11-3 1"/>',
   library: '<path d="M4 5v14m4-14v14m4-15v15m3-14 4 13"/>',
+  queue: '<rect x="4" y="3" width="16" height="8" rx="1"/><path d="M4 15h16M4 19h12"/>',
   bench: '<path d="m3 10 9-5 9 5-9 5zM3 14l9 5 9-5"/>',
   devices:
     '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M7 7h10m-5 0v4l-2 2m-3 4h10"/>',

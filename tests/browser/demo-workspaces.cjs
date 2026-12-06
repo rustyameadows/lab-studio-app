@@ -988,6 +988,8 @@ test("a queued demo plate starts with a cleared bed and leaves an auditable hist
     await button("Print queue").click();
     const foot=page.locator(".job-row").filter({hasText:"Press-fit foot"});
     await foot.waitFor();
+    assert.match(page.url(), /#queue\/\d+$/);
+    assert.equal(await page.locator("#navigation [aria-current]").innerText(),"Print queue");
     await button("Start next print").click();
     assert.equal(await page.locator('[name="ch1"]').inputValue(),"rear");
     await button("Bed is clear · Start print").click();
@@ -997,6 +999,15 @@ test("a queued demo plate starts with a cleared bed and leaves an auditable hist
     await finished.locator("summary").click();
     assert.ok(await finished.getByText(/8.4 g full-plate estimate/).isVisible());
     assert.ok(await finished.getByText(/Rear spool · Blue/).isVisible());
-    assert.ok(await page.evaluate(()=>document.querySelector("#dialog").scrollWidth<=document.querySelector("#dialog").clientWidth+1));
+    await page.getByRole("link",{name:"Print queue",exact:true}).click();
+    await page.locator(".waiting-job").filter({hasText:"Drawer pull"}).waitFor();
+    const stand=page.locator(".current-job").filter({hasText:"Swatch stand"});
+    await stand.waitFor();
+    assert.ok(await stand.getByText("P2S",{exact:true}).isVisible());
+    const pic=stand.locator("img");
+    await pic.evaluate(img=>img.decode());
+    assert.ok(await pic.evaluate(img=>img.naturalWidth>0 && img.offsetWidth<=img.parentElement.clientWidth+1));
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   })
 );
