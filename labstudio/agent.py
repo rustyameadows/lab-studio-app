@@ -906,12 +906,14 @@ def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ri
                          description: str = "", notes: str = "", nozzle: float = .4,
                          layer: float = .16, wall: float = 1.2,
                          profile_id: Id | None = None, revision: Id | None = None,
-                         band_width: float = 60, bindings: dict[Literal["ground","warp","weft"], Id] | None = None,
+                         band_width: float = 60, bindings: dict[Literal["ground","warp","weft","relief","crest"], Id] | None = None,
                          band_layers: int = 39, edge_layers: int | None = None,
                          line_paint: dict[str,list[Literal["ground","warp","weft"]]] | None = None) -> dict[str, Any]:
-    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs. For layered_check these roles mean ground, column, band. Use height=0, layer for each printed course, and band_layers for courses per row; edge_layers reserves solid band-colored courses at both edges. Between them, the mixed check alternates every course. line_paint maps crossing:1, plain:1, lower:1 or upper:1 (1-based from the bottom of each section) to [left, right] roles. Rim roles must match."""
+    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For ribs, bumps, stipple and knurl, bind ground (base), relief (features) and optionally crest (feature tops) to owned filament IDs. Unassigned features follow the base and unassigned tops follow the features. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs. For layered_check these roles mean ground, column, band. Use height=0, layer for each printed course, and band_layers for courses per row; edge_layers reserves solid band-colored courses at both edges. Between them, the mixed check alternates every course. line_paint maps crossing:1, plain:1, lower:1 or upper:1 (1-based from the bottom of each section) to [left, right] roles. Rim roles must match."""
     data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,
                 description=description,notes=notes,nozzle=nozzle,layer=layer,wall=wall,revision=revision)
+    if kind in ("ribs","bumps","stipple","knurl"):
+        data["bindings"] = bindings or {}
     if kind == "weave":
         data.update(band_width=band_width, bindings=bindings or {})
     if kind == "layered_check":
@@ -927,9 +929,14 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
                           standard_machine: Literal["P1S","P2S"] | None = None,
                           print_profile_id: Id | None = None, print_profile_version: Id | None = None,
                           shape: Literal["tile","cylinder","cube","sphere"] = "tile",
-                          warp_id: Id | None = None, weft_id: Id | None = None) -> dict[str, Any]:
-    """Prepare a labeled 3MF in mm. Choose a tile, cylinder, cube or sphere. Use one owned filament for one sample or three relief levels, or choose up to three distinct filaments for a material comparison. For weave, filaments sets the ground and optional warp_id and weft_id override saved ribbon filaments. Unassigned ribbons use the ground. No print is started."""
+                          warp_id: Id | None = None, weft_id: Id | None = None,
+                          relief_id: int | None = None, crest_id: int | None = None) -> dict[str, Any]:
+    """Prepare a labeled 3MF in mm. Choose a tile, cylinder, cube or sphere. Use one owned filament for one sample or three relief levels, or choose up to three distinct filaments for a material comparison. For weave, filaments sets the ground and optional warp_id and weft_id override saved ribbon filaments. Unassigned ribbons use the ground. For textured relief, filaments sets the base. Override relief_id or crest_id with an owned filament, or 0 to inherit the preceding color. Omit overrides to use the saved bindings. No print is started."""
     data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode,shape=shape)
+    if relief_id is not None:
+        data["relief_id"] = relief_id
+    if crest_id is not None:
+        data["crest_id"] = crest_id
     if warp_id is not None:
         data["warp_id"] = warp_id
     if weft_id is not None:
@@ -1023,14 +1030,18 @@ def get_surface_result_photo(result_id: Id) -> Image:
 @mcp.tool(annotations=CREATE)
 def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
                           face: Literal["top","bottom","front","back","left","right"],
-                          width: float, height: float, offset_u: float = 0, offset_v: float = 0) -> dict[str, Any]:
-    """Produce a new STL with a physical relief fused to an exterior axis-aligned planar face. Use a closed STL in mm up to 2 MiB. Width, height (2–80 mm), right and up offsets are measured looking at the face, relative to its bounding-box center. Front looks toward +Y, top looks toward -Z with +Y up. The patch must be fully backed. Preserves the original part coordinates."""
+                          width: float, height: float, offset_u: float = 0, offset_v: float = 0,
+                          filament_id: Id | None = None, standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
+    """Produce a new STL with a physical relief fused to an exterior axis-aligned planar face. Use a closed STL in mm up to 2 MiB. Width, height (2–80 mm), right and up offsets are measured looking at the face, relative to its bounding-box center. Front looks toward +Y, top looks toward -Z with +Y up. The patch must be fully backed. Pass filament_id for a multipart 3MF using the raised profile’s saved accent colors. Optionally include standard_machine for a native slicer project. Preserves the original part coordinates."""
     with Path(stl_path).expanduser().open("rb") as source:
         mesh = source.read(MAX_FILE+1)
     if len(mesh)>MAX_FILE:
         raise ValueError("Choose an STL up to 2 MiB.")
     data = dict(stl_base64=base64.b64encode(mesh).decode("ascii"), id=profile_id,revision=revision,
                 face=face,width=width,height=height,offset_u=offset_u,offset_v=offset_v)
+    if filament_id is not None:
+        data.update(format="3mf",filament_id=filament_id,standard_machine=standard_machine)
+        return download("surfaces/apply","POST",data,"surfaced-part.3mf")
     return download("surfaces/apply","POST",data,"surfaced-part.stl")
 
 

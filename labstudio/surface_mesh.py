@@ -69,12 +69,23 @@ def relief(x, y, spec):
     return result
 
 
+def relief_offset(amount, rim, spec):
+    """Recess a color interface into the body so fine surface accents slice reliably."""
+    height = spec["height"] * amount
+    threshold = spec.get("_boundary")
+    if threshold is None:
+        return height
+    # Cross the outer surface at the chosen contour. Taper to zero along
+    # template seams so adjacent faces still weld, including at cube corners.
+    return height - 0.8 * (amount - threshold) * rim
+
+
 def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
     m, np = kernel()
     if spec["kind"] == "smooth":
         return m.Manifold.cube((width, length, base))
     step = min(0.65, spec["pitch"] / 7)
-    if spec["kind"] == "weave":
+    if spec["kind"] == "weave" or spec.get("_exact"):
         step = min(0.30, spec["pitch"] / 12)
     nx, ny = math.ceil(width / step) + 1, math.ceil(length / step) + 1
     ys = np.linspace(0, length, ny)
@@ -84,7 +95,8 @@ def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
         ny = len(ys)
     x, y = np.meshgrid(np.linspace(0, width, nx), ys)
     border = np.minimum.reduce((x, width - x, y - foot, length - y))
-    z = base + spec["height"] * relief(x, y, spec) * np.clip(border / 0.85, 0, 1)
+    rim = np.clip(border / 0.85, 0, 1)
+    z = base + relief_offset(relief(x, y, spec) * rim, rim, spec)
     vertices = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
     grid = np.arange(nx * ny).reshape(ny, nx)
     a, b, c, d = (
@@ -115,7 +127,7 @@ def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
         ]
     )
     solid = m.Manifold(m.Mesh64(vertices, faces.astype(np.uint64)))
-    if spec["kind"] != "weave":
+    if spec["kind"] != "weave" and not spec.get("_exact"):
         solid = solid.simplify(0.012)
     if solid.status() != m.Error.NoError or solid.volume() <= 0:
         raise ValueError("Unable to generate this surface.")
@@ -204,17 +216,43 @@ def preview(kind, height, pitch, angle, seed, band_width=60):
 def plate_materials(tiles):
     rows = {}
     for tile in tiles:
-        for filament in (tile["filament"], *tile.get("yarns", {}).values()):
+        for filament in (tile["filament"], *tile.get("yarns", {}).values(), *tile.get("accents", {}).values()):
             rows[filament["id"]] = filament
     return list(rows.values())
 
 
 def material_parts(tile):
+    if "accents" in tile:
+        return relief_parts(tile)
     if tile["profile"]["kind"] == "layered_check":
         from .layered_check import material_parts as check_parts
 
         return check_parts(tile)
     return weave_parts(tile)
+
+
+def relief_parts(tile):
+    spec = dict(tile["profile"], height=tile["height"], _exact=True)
+    shape = tile.get("shape", "tile")
+    return partition_relief(
+        tile, tile_solid({**tile, "profile": spec}),
+        lambda threshold: sample_solid(shape, dict(spec, _boundary=threshold)),
+    )
+
+
+def partition_relief(tile, remainder, boundary):
+    """Each cut leaves two bodies with a shared interface and the original exterior."""
+    material, label = tile["filament"], "Base"
+    raised, crest = tile["accents"]["relief"], tile["accents"]["crest"]
+    pieces = []
+    for threshold, next_material, next_label in ((0.18, raised, "Relief"), (0.62, crest, "Crests")):
+        if material["id"] == next_material["id"]:
+            continue
+        inside, remainder = remainder.split(boundary(threshold))
+        pieces.append((label, material, inside))
+        material, label = next_material, next_label
+    pieces.append((label, material, remainder))
+    return pieces
 
 
 def weave_parts(tile):
@@ -231,14 +269,17 @@ def weave_parts(tile):
 
 
 def tile_preview(tile):
-    if not tile.get("yarns"):
+    if not tile.get("yarns") and not tile.get("accents"):
         return stl(tile_solid(tile))
     # The gallery reads the 16-bit facet attribute as a palette index.
     import struct
 
     _, np = kernel()
     packets = []
-    for material, (_, _, solid) in enumerate(material_parts(tile), 1):
+    for material, (_, filament, solid) in enumerate(material_parts(tile), 1):
+        if "accents" in tile:
+            channels = [tile["filament"]["id"], tile["accents"]["relief"]["id"], tile["accents"]["crest"]["id"]]
+            material = channels.index(filament["id"]) + 1
         mesh = solid.to_mesh64()
         triangles = mesh.vert_properties[mesh.tri_verts, :3]
         normals = np.cross(
@@ -262,7 +303,7 @@ def tile_preview(tile):
     return b"Lab Studio".ljust(80, b" ") + struct.pack("<I", len(data) // 50) + data
 
 
-def plate(tiles):
+def plate(tiles, *, applied_parts=None):
     model = ET.Element(
         "model",
         {
@@ -293,7 +334,11 @@ def plate(tiles):
         if "shape" in tile:
             name = f"{tile['shape'].title()} · {name}"
         multicolor = any(y["id"] != f["id"] for y in tile.get("yarns", {}).values())
-        if tile["profile"]["kind"] == "pattern":
+        multicolor = multicolor or bool(tile.get("accents"))
+        if applied_parts is not None:
+            name = "Textured part · " + tile["profile"]["name"]
+            pieces = applied_parts
+        elif tile["profile"]["kind"] == "pattern":
             from .patterns import material_parts as pattern_parts
             name = tile["profile"]["name"]
             pieces = pattern_parts(tile)
@@ -332,11 +377,12 @@ def plate(tiles):
             and tile["profile"]["kind"] not in ("layered_check", "pattern")
             else 26
         )
+        x, y = (0, 0) if applied_parts is not None else (origin + (i % 3) * 48, origin + (i // 3) * 48)
         ET.SubElement(
             build,
             "item",
             objectid=str(oid),
-            transform=f"1 0 0 0 1 0 0 0 1 {origin + (i % 3) * 48} {origin + (i // 3) * 48} 0",
+            transform=f"1 0 0 0 1 0 0 0 1 {x} {y} 0",
         )
     layout = ET.SubElement(config, "plate")
     metadata(layout, "plater_id", 1)
@@ -358,7 +404,7 @@ AXES = {
 }
 
 
-def apply_face(mesh, spec, face, width, height, offset_u, offset_v):
+def apply_face(mesh, spec, face, width, height, offset_u, offset_v, *, tile=None):
     m, np = kernel()
     if spec["kind"] == "layered_check":
         raise ValueError(
@@ -377,14 +423,29 @@ def apply_face(mesh, spec, face, width, height, offset_u, offset_v):
     def placed(s):
         return s.transform(matrix)
 
+    depth = max(spec["wall"], 0.8) if tile and tile.get("accents") else spec["wall"]
     backing = placed(
-        m.Manifold.cube((width, height, spec["wall"])).translate((0, 0, -spec["wall"]))
+        m.Manifold.cube((width, height, depth)).translate((0, 0, -depth))
     )
     if (backing - target).volume() > 0.0001:
         raise ValueError(
-            "The patch needs a flat, fully supported face with the profile's minimum wall thickness."
+            f"The patch needs a flat, fully supported face with a minimum wall thickness of {depth:g} mm."
         )
     if spec["kind"] == "smooth":
         return mesh
+    if tile and tile.get("accents"):
+        def patch_at(settings):
+            return slab(dict(settings, _exact=True), width, height, base=0.8).translate((0, 0, -0.8))
+        patch = patch_at(spec)
+        local = partition_relief(tile, patch, lambda t: patch_at(dict(spec, _boundary=t)))
+        # Replace only the full patch inside the original mesh, keeping the
+        # remainder of the imported part in the base filament.
+        name, base, ground = local[0]
+        pieces = [(name, base, (target - placed(patch)) + placed(ground))]
+        pieces.extend((label, fil, placed(solid)) for label, fil, solid in local[1:])
+        return plate([tile], applied_parts=pieces)
     patch = slab(spec, width, height, base=0.1).translate((0, 0, -0.1))
-    return stl(target + placed(patch))
+    part = target + placed(patch)
+    if tile:
+        return plate([tile], applied_parts=[("Base", tile["filament"], part)])
+    return stl(part)

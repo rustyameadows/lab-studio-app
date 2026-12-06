@@ -191,6 +191,35 @@ class SurfaceProfiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             lib.plan(self.store, dict(request, shape="torus"))
 
+    def test_relief_colors_follow_the_feature_across_shapes(self):
+        base, raised, crest = [f["id"] for f in self.store.list("filaments")[:3]]
+        original = lib.read(self.store, 3)
+        saved = lib.save(self.store, dict(original, name="Accent bumps",
+                                          bindings={"ground": base, "relief": raised}))
+        data = dict(id=saved["id"], revision=1, filaments=[base])
+        inherited, = lib.plan(self.store, data)
+        self.assertEqual(inherited["accents"]["crest"]["id"], raised)
+        plain, = lib.plan(self.store, dict(data, relief_id=0))
+        self.assertNotIn("accents", plain)
+        with self.assertRaises(ValueError):
+            lib.plan(self.store, dict(data, crest_id=999999))
+        for shape in ("tile", "cube", "sphere", "cylinder"):
+            tile, = lib.plan(self.store, dict(data, shape=shape, crest_id=crest))
+            parts = geo.material_parts(tile)
+            self.assertEqual([f["id"] for _, f, _ in parts], [base, raised, crest])
+            for _, _, solid in parts:
+                self.assertGreater(solid.volume(), 0)
+                self.assertEqual(solid.status(), kernel()[0].Error.NoError)
+            full = geo.tile_solid(dict(tile, profile=dict(tile["profile"], _exact=True)))
+            self.assertAlmostEqual(sum(s.volume() for _, _, s in parts), full.volume(), places=4)
+        repeated, = lib.plan(self.store, dict(data, crest_id=base))
+        self.assertEqual([f["id"] for f in geo.plate_materials([repeated])], [base, raised])
+        with zipfile.ZipFile(io.BytesIO(geo.plate([repeated]))) as archive:
+            cfg = ET.fromstring(archive.read("Metadata/model_settings.config"))
+            self.assertEqual([n.get("value") for n in cfg.findall("object/part/metadata[@key='extruder']")],
+                             ["1", "2", "1"])
+        self.assertEqual(original, lib.read(self.store, 3))
+
     def test_weave_assignments_printable_volumes_and_history(self):
         m, np = kernel()
         profile = next(p for p in lib.profiles(self.store) if p["kind"] == "weave")
@@ -377,6 +406,7 @@ class SurfaceProfiles(unittest.TestCase):
             p for p in lib.profiles(self.store) if p["kind"] == "layered_check"
         )
         item = starter["id"]
+        copy_id = max(p["id"] for p in lib.profiles(self.store)) + 1
         with self.store.connect() as db:
             db.execute(
                 """UPDATE surface_revisions SET body=json_set(body, '$.band_layers', 47,
@@ -391,7 +421,7 @@ class SurfaceProfiles(unittest.TestCase):
             )
             db.execute(
                 "INSERT INTO surface_revisions VALUES (?,1,?)",
-                (item + 1, json.dumps(old)),
+                (copy_id, json.dumps(old)),
             )
             changed = dict(
                 old, name="Paint study", line_paint={"crossing:3": ["weft", "ground"]}
@@ -399,7 +429,7 @@ class SurfaceProfiles(unittest.TestCase):
             changed.pop("starter")
             db.execute(
                 "INSERT INTO surface_revisions VALUES (?,2,?)",
-                (item + 1, json.dumps(changed)),
+                (copy_id, json.dumps(changed)),
             )
             lib.initialize(db)
             lib.initialize(db)
@@ -410,7 +440,7 @@ class SurfaceProfiles(unittest.TestCase):
         )
         self.assertEqual(lib.read(self.store, item, 1)["edge_layers"], 8)
         self.assertEqual(
-            lib.read(self.store, item + 1), dict(changed, id=item + 1, revision=2)
+            lib.read(self.store, copy_id), dict(changed, id=copy_id, revision=2)
         )
 
     def test_weave_starter_upgrades_an_occupied_library(self):

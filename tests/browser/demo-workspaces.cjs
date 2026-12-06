@@ -724,6 +724,30 @@ test("surface shapes follow the finish through the gallery, editor, comparison a
   })
 );
 
+test("relief profiles preview independent base, bump and top colors and inherit plate overrides", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1240,height:840});
+    await page.goto(url + "/#surfaces");
+    await page.getByRole("link",{name:/Porcelain dots/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const editor=page.locator("#surface-editor");
+    const base=await editor.locator("[name=ground]").inputValue();
+    const preview=editor.locator(".cad-object");
+    const before=await preview.screenshot();
+    await editor.getByLabel("Bump tops",{exact:true}).selectOption(base);
+    assert.notDeepEqual(before,await preview.screenshot());
+    await editor.getByRole("button",{name:"Save as copy"}).click();
+    await page.getByRole("heading",{name:"Porcelain dots copy",exact:true}).waitFor();
+    const controls=page.locator(".surface-controls");
+    assert.equal(await controls.locator("[name=crest_id]").inputValue(),base);
+    const planned=page.waitForResponse(r=>r.url().endsWith("/surfaces/plan") && r.request().postDataJSON().crest_id===0);
+    await controls.locator("[name=crest_id]").selectOption("0");
+    const [tile]=await (await planned).json();
+    assert.equal(tile.accents.crest.id,tile.accents.relief.id);
+    assert.notEqual(tile.filament.id,tile.accents.relief.id);
+  })
+);
+
 test("basket weave colors follow owned filaments from the editor to the plate", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width:1280,height:880});

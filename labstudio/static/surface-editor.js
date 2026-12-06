@@ -1,7 +1,7 @@
 import { api, esc, modal, q } from "./ui.js";
 import { mountSurfaceViewport } from "./surface-viewport.js";
 
-import { roles, weaveColors } from "./surface-weave.js";
+import { roles, rolesFor, isRelief, unassignedLabel, weaveColors } from "./surface-weave.js";
 import { mountLinePainter, painterPanel } from "./line-painter.js";
 import { drawRepeat } from "./layered-check.js";
 import { rgb } from "./gallery.js";
@@ -131,15 +131,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
             `<option value="${k}" ${k === profile.kind ? "selected" : ""}>${v}</option>`,
         )
         .join("")}</select></label>
-      <fieldset class="cad-yarns" hidden><legend>Filaments</legend>${roles
-        .map(([role, label]) => {
-          const selected = profile.bindings?.[role];
-          return `<label><i aria-hidden="true"></i><span>${label}</span><select name="${role}">
-          <option value="">Example · ${{ ground: "Ivory", warp: "Apricot", weft: "Sky blue" }[role]}</option>
-          ${selected && !filaments.some((f) => f.id === selected) ? `<option selected value="${selected}">Missing filament</option>` : ""}
-          ${filaments.map((f) => `<option value="${f.id}" ${selected === f.id ? "selected" : ""}>${esc(filamentLabel(f))}</option>`).join("")}</select></label>`;
-        })
-        .join("")}</fieldset>
+      <fieldset class="cad-yarns" hidden><legend>Filaments</legend><div data-filament-fields></div></fieldset>
       <label class="cad-field check-layer" hidden>Print layer height<select name="check_layer">${[
         0.12,
         0.16,
@@ -203,6 +195,21 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     },
     { once: true },
   );
+  const draftBindings = {...profile.bindings};
+  function showFilaments(kind) {
+    const container = q("[data-filament-fields]", form);
+    for (const select of container.querySelectorAll("select"))
+      draftBindings[select.name] = Number(select.value);
+    container.innerHTML = rolesFor({kind}).map(([role, label], i) => {
+      const selected = draftBindings[role];
+      const missing = selected && !filaments.some(f => f.id === selected);
+      return `<label><i aria-hidden="true"></i><span>${label}</span><select name="${role}" aria-label="${label}">
+        <option value="">${unassignedLabel({kind}, i)}</option>
+        ${missing ? `<option selected value="${selected}">Missing filament</option>` : ""}
+        ${filaments.map(f => `<option value="${f.id}" ${selected === f.id ? "selected" : ""}>${esc(filamentLabel(f))}</option>`).join("")}</select></label>`;
+    }).join("");
+    q(".cad-yarns", form).hidden = !container.children.length;
+  }
   function showControls() {
     const smooth = fields.kind.value === "smooth",
       random = fields.kind.value === "stipple";
@@ -213,7 +220,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     }
     const layered = fields.kind.value === "layered_check";
     const woven = fields.kind.value === "weave";
-    if (edit) q("[data-save-copy]", form).hidden = !layered;
+    if (edit) q("[data-save-copy]", form).hidden = !(layered || isRelief(fields.kind.value));
     for (const key of ["angle", "height", "crossing_layers", "edge_layers"]) {
       const hidden = key.endsWith("_layers") ? !layered : layered;
       q(`[data-parameter="${key}"]`, form).hidden = hidden;
@@ -222,27 +229,12 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     q('[for="cad-pitch"]', form).textContent = layered
       ? "Column width"
       : "Pitch";
-    for (const [i, [role]] of roles.entries()) {
-      fields[role].options[0].textContent =
-        "Example · " +
-        (layered
-          ? ["White", "Orange", "Blue"]
-          : ["Ivory", "Apricot", "Sky blue"])[i];
-    }
+    showFilaments(fields.kind.value);
     q(".check-layer", form).hidden = !layered;
     fields.layer.closest("label").hidden = layered;
     fields.layer.disabled = layered;
     q(".check-proof", form).hidden = !layered;
     q(".cad-section", form).hidden = layered;
-    q(".cad-yarns", form)
-      .querySelectorAll("label>span")
-      .forEach(
-        (el, i) =>
-          (el.textContent = layered
-            ? ["Ground", "Column", "Band"][i]
-            : roles[i][1]),
-      );
-    q(".cad-yarns", form).hidden = !(woven || layered);
     q('[data-parameter="band_width"]', form).hidden = !woven;
     fields.band_width.disabled = !woven;
     q("[data-seed]", form).hidden = !random;
@@ -250,7 +242,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
   }
   function readBindings() {
     return Object.fromEntries(
-      roles
+      rolesFor({kind:fields.kind.value})
         .filter(([key]) => fields[key].value)
         .map(([key]) => [key, Number(fields[key].value)]),
     );
@@ -283,10 +275,10 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
           ? input.valueAsNumber
           : initial[key];
     }
-    if (["weave", "layered_check"].includes(geometry.kind)) {
+    if (rolesFor(geometry).length) {
       const bindings = readBindings();
       const colors = weaveColors({ kind: geometry.kind, bindings }, filaments);
-      geometry.colors = colors.map(rgb);
+      geometry.colors = colors?.map(rgb);
       if (geometry.kind === "layered_check") {
         geometry.band_layers =
           geometry.crossing_layers + 2 * geometry.edge_layers;
@@ -307,7 +299,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
       }
       q(".cad-yarns", form)
         .querySelectorAll("i")
-        .forEach((dot, i) => (dot.style.backgroundColor = colors[i]));
+        .forEach((dot, i) => (dot.style.backgroundColor = colors?.[i] || "#9C9B97"));
     }
     if (smooth) geometry.height = 0;
     if (geometry.kind === "stipple") {
@@ -369,7 +361,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     } else if (
       input.name !== "seed" &&
       input.name !== "check_layer" &&
-      !roles.some(([key]) => key === input.name)
+      !rolesFor({kind:fields.kind.value}).some(([key]) => key === input.name)
     )
       return;
     update();
@@ -417,9 +409,9 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
         Number.isFinite(v) && v >= Number(el.min) && v <= Number(el.max);
       data[key] = inRange ? v : initial[key];
     }
+    data.bindings = readBindings();
     if (data.kind === "weave") {
       data.band_width = fields.band_width.valueAsNumber;
-      data.bindings = readBindings();
     }
     if (data.kind === "layered_check") {
       data.line_paint = painter.paint;
@@ -427,7 +419,6 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
       data.band_layers =
         fields.crossing_layers.valueAsNumber + 2 * data.edge_layers;
       data.layer = Number(fields.check_layer.value);
-      data.bindings = readBindings();
       data.height = 0;
       data.angle = 0;
     }

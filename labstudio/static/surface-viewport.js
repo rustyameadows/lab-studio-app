@@ -225,6 +225,7 @@ export function mountSurfaceViewport(form) {
     if (solid && !layered && templateShape !== recipe.shape) return;
     if (recipe.kind === "stipple" && noiseSeed !== recipe.seed) return;
     const nextKey = [
+      Boolean(recipe.colors),
       recipe.shape,
       solid ? recipe.height : "",
       recipe.kind,

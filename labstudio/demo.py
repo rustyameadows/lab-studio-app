@@ -34,6 +34,16 @@ def seed_parts(store):
 
 def seed_surfaces(store):
     from .surface_library import plan, register, samples, observe
+    from .surface_library import profiles, save
+    owned = {f["name"]: f["id"] for f in store.list("filaments")}
+    existing = {p["name"]: p for p in profiles(store)}
+    for name, source, colors in (
+        ("Porcelain dots", "Coarse Bump", ("Ice Blue", "Jade White")),
+        ("Signal ribs", "Ribbed Grip", ("Dark Green", "Ice Blue", "Lemon Yellow")),
+    ):
+        if name not in existing and source in existing and all(c in owned for c in colors):
+            bindings = dict(zip(("ground", "relief", "crest"), (owned[c] for c in colors)))
+            save(store, dict(existing[source], name=name, bindings=bindings))
     # Illustrative observations belong only to a disposable tester.
     if samples(store, 5):
         return

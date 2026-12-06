@@ -11,6 +11,14 @@ Open **Surface library**. Choose Tile, Cylinder, Cube or Sphere under **Swatch s
 - The cylinder has a 20 mm diameter and a 52 mm tall barrel. The 28 mm cube carries relief on the top and four sides. The 32 mm sphere has a flat base that brings its height to 30 mm. These nominal dimensions exclude relief. Solid samples carry the sample code underneath.
 - After printing, **Record print** on the prepared sample to attach a note, a favorite or a photo. Preparing a file does not log a physical print.
 
+## Multicolor relief
+
+Open a rib, bump, stipple or knurl profile and choose **Edit profile → Filaments**. Choose a base spool and a second spool for the raised features. The tops inherit the feature color until you assign a third filament. **Save as copy** keeps the original finish available. **Test plate** can override each assignment for one export. A 3MF keeps the materials aligned in one object.
+
+In the isolated tester, **Porcelain dots** uses white bumps on ice blue. **Signal ribs** uses dark green, ice blue and yellow. To apply your colors to an imported part, open the saved profile and choose **Apply to STL**, then download the textured 3MF.
+
+Agents can save owned filament IDs in `bindings` under `ground`, `relief` and `crest`. For a plate, `filaments` sets the base. Omit `relief_id` or `crest_id` to reuse saved assignments, or pass zero to inherit the preceding color. For a textured part, pass the base as `filament_id` to `apply_surface_to_face`.
+
 ## Applying a finish to a part
 
 **Apply to STL** adds the revision's relief to a rectangular patch on a closed STL in millimeters, preserving source coordinates. Choose an outer flat face and enter patch dimensions and offsets from its bounding-box center as seen looking at that face. The suggested minimum wall is checked across the whole patch, including interior holes. Width and height are 2–80 mm and input files can be up to 2 MiB. The smooth profile returns the original shape. Curved and oblique face selection are outside this version.

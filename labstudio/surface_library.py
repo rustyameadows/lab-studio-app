@@ -10,6 +10,7 @@ from .surface_forms import shape_name
 from .store import Conflict, Missing, decode_photo
 
 TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl", "weave", "layered_check")
+RELIEF_TYPES = ("bumps", "ribs", "stipple", "knurl")
 STARTERS = (
     (
         "Smooth Show Face",
@@ -212,14 +213,16 @@ def validated(data):
                 raise ValueError("Use one filament across a continuous edge.")
         if paint:
             weave["line_paint"] = paint
-    if kind in ("weave", "layered_check"):
+    if kind in (*RELIEF_TYPES, "weave", "layered_check"):
+        roles = ("ground", "relief", "crest") if kind in RELIEF_TYPES else ("ground", "warp", "weft")
         assignments = data.get("bindings", {})
         if not isinstance(assignments, dict) or any(
-            role not in ("ground", "warp", "weft") or type(key) is not int or key < 1
+            role not in roles or type(key) is not int or key < 1
             for role, key in assignments.items()
         ):
-            raise ValueError("Assign library filament IDs to ground, warp or weft.")
-        weave["bindings"] = assignments
+            raise ValueError("Assign library filament IDs to " + ", ".join(roles) + ".")
+        if assignments or kind not in RELIEF_TYPES:
+            weave["bindings"] = assignments
     return {
         **weave,
         "name": name,
@@ -281,7 +284,7 @@ def save(store, data, item=None):
                 "SELECT 1 FROM records WHERE kind='filaments' AND id=?", (key,)
             ).fetchone():
                 raise ValueError(
-                    "A ribbon or ground filament is missing from the library."
+                    "A surface filament is missing from the library."
                 )
         if item is None:
             item = db.execute(
@@ -385,6 +388,19 @@ def plan(store, data):
                         raise ValueError(f"Choose an available {role} filament.")
                     yarns[role] = snapshot(fil)
                 tile["yarns"] = yarns
+            if recipe["kind"] in RELIEF_TYPES:
+                bindings = recipe.get("bindings", {})
+                # An omitted override uses the saved binding. Zero explicitly
+                # follows the preceding color, including on comparison plates.
+                raised = data.get("relief_id", bindings.get("relief", 0))
+                crest = data.get("crest_id", bindings.get("crest", 0))
+                for selected in (raised, crest):
+                    if type(selected) is not int or (selected and selected not in rows):
+                        raise ValueError("Choose an available surface filament.")
+                raised = raised or key
+                crest = crest or raised
+                if raised != key or crest != key:
+                    tile["accents"] = {"relief": snapshot(raised), "crest": snapshot(crest)}
             if shape != "tile":  # Preserve the identity of existing flat samples.
                 tile["shape"] = shape
             signature = json.dumps(tile, sort_keys=True, separators=(",", ":")).encode()

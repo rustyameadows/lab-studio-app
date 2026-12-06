@@ -98,7 +98,7 @@ def filament_preset(row, machine, files):
     raise ValueError(f"No installed generic {family} preset for {machine}. Export without a profile to assign it in Bambu Studio.")
 
 
-def project_file(action, data, store, *, surface_tiles=None):
+def project_file(action, data, store, *, surface_tiles=None, surface_part=None):
     from .swatches import export, filament_row, text_filament
     executable = shutil.which("bambu-studio")
     if not executable:
@@ -181,7 +181,10 @@ def project_file(action, data, store, *, surface_tiles=None):
         name = filename_stem({"name":str(data.get("name") or "model")[:100], "id":"model"}) + ".stl"
     elif action == "surface":
         from .surface_mesh import plate
-        blob, name = plate(surface_tiles), f"surface-{surface_tiles[0]['code']}.3mf"
+        if surface_part is None:
+            blob, name = plate(surface_tiles), f"surface-{surface_tiles[0]['code']}.3mf"
+        else:
+            blob, name = surface_part, "surfaced-part.3mf"
     else:
         blob, _, name = export(action, settings, store)
     machine = profile["machine"]

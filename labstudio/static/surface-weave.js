@@ -10,10 +10,34 @@ const checkRoles = [
   ["warp", "Column", "#EB923D"],
   ["weft", "Band", "#6EAFE1"],
 ];
-export const rolesFor = (profile) =>
-  profile.kind === "layered_check" ? checkRoles : roles;
+const featureNames = {
+  ribs: ["Ribs", "Rib tops"], bumps: ["Bumps", "Bump tops"],
+  stipple: ["Stipple", "Peaks"], knurl: ["Diamonds", "Peaks"],
+};
+export const isRelief = kind => Object.hasOwn(featureNames, kind);
+export function rolesFor({kind}) {
+  if (kind === "layered_check") return checkRoles;
+  if (kind === "weave") return roles;
+  if (!isRelief(kind)) return [];
+  const [feature, tops] = featureNames[kind];
+  return [["ground", "Base"], ["relief", feature], ["crest", tops]];
+}
+
+export function unassignedLabel({kind}, index) {
+  if (isRelief(kind)) return ["Swatch filament", "Same as base", "Same as " + featureNames[kind][0].toLowerCase()][index];
+  const examples = kind === "layered_check" ? ["White", "Orange", "Blue"] : ["Ivory", "Apricot", "Sky blue"];
+  return "Example · " + examples[index];
+}
 
 export function weaveColors(profile, filaments) {
+  if (isRelief(profile.kind)) {
+    const color = key => filaments.find(row => row.id === profile.bindings?.[key])?.color;
+    const base = color("ground"), raised = color("relief"), crest = color("crest");
+    if (!base && !raised && !crest) return null;
+    const ground = base || "#9C9B97";
+    return [ground, raised || ground, crest || raised || ground];
+  }
+  if (profile.kind === "smooth") return null;
   return rolesFor(profile).map(
     ([key, , example]) =>
       filaments.find((row) => row.id === profile.bindings?.[key])?.color ||

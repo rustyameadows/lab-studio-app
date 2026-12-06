@@ -1,6 +1,7 @@
+import { colorContours } from "./surface-contours.js";
 import { buildLayeredCheck } from "./layered-check.js";
 import { api } from "./ui.js";
-import { groupRibbons } from "./surface-weave.js";
+import { groupRibbons, isRelief } from "./surface-weave.js";
 import { BASE, buildField, textureField } from "./surface-field.js";
 
 export const shapes = {
@@ -118,6 +119,7 @@ export function buildSolid(recipe, noise, template) {
   const { points } = template;
   const indices = warp ? template.indices.slice() : template.indices;
   const exposed = warp && new Uint8Array(points.length / 10);
+  const levels = isRelief(recipe.kind) && recipe.colors && new Float32Array(points.length / 10);
   const vertices = new Float32Array((points.length / 10) * 6);
   function displacement(i, texture) {
     const rim = points[i + 8];
@@ -140,6 +142,7 @@ export function buildSolid(recipe, noise, template) {
   }
   for (let i = 0, k = 0; i < points.length; i += 10, k += 6) {
     const amount = displacement(i, field);
+    if (levels) levels[i / 10] = amount;
     if (warp)
       exposed[i / 10] =
         amount < 0.0001 ? 0 : amount - displacement(i, warp) > 0.0001 ? 2 : 1;
@@ -176,7 +179,8 @@ export function buildSolid(recipe, noise, template) {
     vertices[i + 2] /= length;
   }
   const groups = warp ? groupRibbons(indices, exposed) : null;
-  return { vertices, indices, sample, groups, solid: true };
+  const mesh = { vertices, indices, sample, groups, solid: true };
+  return levels ? colorContours(mesh, levels) : mesh;
 }
 
 // A section across the forward face or the front half of the equator, in mm.

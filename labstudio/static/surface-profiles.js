@@ -1,11 +1,11 @@
 import { api, esc, header, modal, notice, q } from "./ui.js";
 import { canvasFor, mountModels, paintedPose, rgb } from "./gallery.js";
 import { selectedShape, shapes, gallerySolid } from "./surface-shapes.js";
-import { roles, rolesFor, weaveColors, nearestFilament } from "./surface-weave.js";
+import { roles, rolesFor, isRelief, unassignedLabel, weaveColors, nearestFilament } from "./surface-weave.js";
 import { swatchMesh } from "./models.js";
 import { editProfile, kinds } from "./surface-editor.js";
 import { saveResponse } from "./download.js";
-import { profileChoice, profileRequest } from "./print-profiles.js";
+import { profileChoice, profileRequest, swatchProfile } from "./print-profiles.js";
 import { fileImage, photoCanvas } from "./photos.js";
 
 const root = "surfaces/";
@@ -14,14 +14,14 @@ const cache = new Map();
 const neutral = "#9C9B97";
 const back = (url, label) => `<a class="surface-back" href="#${url}">← ${label}</a>`;
 const isCheck = p => p.kind === "layered_check";
-const usesFilaments = p => p.kind==="weave" || isCheck(p);
+const usesFilaments = p => rolesFor(p).length > 0;
 const settings = p => isCheck(p) ? `Flush · ${p.band_layers} layers per band` : p.kind === "smooth" ? "0 mm relief" : `${p.height} mm relief · ${p.pitch} mm pitch`;
 
 // Both the gallery and interactive editor render the physical mesh used for export.
 class SurfaceModel extends HTMLElement {
   show(recipe, color = neutral, interactive = false, tileRequest = null) {
     const shape = tileRequest?.shape || selectedShape();
-    const key = tileRequest?.code || JSON.stringify([shape,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers,recipe.line_paint]);
+    const key = tileRequest?.code || JSON.stringify([shape,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers,recipe.line_paint,Boolean(recipe.colors)]);
     const colors = usesFilaments(recipe) ? recipe.colors : null;
     const paletteKey = JSON.stringify(colors);
     if (key === this.key && color === this.color && paletteKey === this.paletteKey) return;
@@ -96,8 +96,8 @@ export async function showSurfaces(state, id, openPainter = false) {
       `<div class="surface-detail"><div class="surface-hero"><surface-model></surface-model></div>
       <section class="surface-recipe"><h2>Print recipe</h2><p>${esc(profile.description)}</p>
       <dl>${[["Texture",kinds[profile.kind]],...(isCheck(profile) ? [["Column width",profile.pitch+" mm"],["Layers per band",profile.band_layers],["Each border",`${profile.edge_layers} layers · ${(profile.edge_layers*profile.layer).toFixed(2)} mm`],["Relief","0 mm"]] : profile.kind === "smooth" ? [] : [["Relief",profile.height+" mm"],["Pitch",profile.pitch+" mm"],["Orientation",profile.angle+"°"]]),
-        ...(usesFilaments(profile) ? [...(isCheck(profile)?[]:[["Ribbon width",profile.band_width+"%"]]),...rolesFor(profile).map(([key,label],i)=>[label,
-          state.filaments.find(f=>f.id===profile.bindings?.[key])?.name || (profile.bindings?.[key]?"Missing filament":(isCheck(profile)?["Example white","Example orange","Example blue"]:["Example ivory","Example apricot","Example sky blue"])[i])])] : []),
+        ...(usesFilaments(profile) && (!isRelief(profile.kind) || Object.keys(profile.bindings || {}).length) ? [...(profile.kind==="weave"?[["Ribbon width",profile.band_width+"%"]]:[]),...rolesFor(profile).map(([key,label],i)=>[label,
+          state.filaments.find(f=>f.id===profile.bindings?.[key])?.name || (profile.bindings?.[key]?"Missing filament":unassignedLabel(profile,i))])] : []),
         ...(profile.kind === "stipple" ? [["Seed",profile.seed]] : []),["Suggested nozzle",profile.nozzle+" mm"],["Layer height",profile.layer+" mm"],["Minimum wall",profile.wall+" mm"],["Revision",profile.revision]].map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(String(v))}</dd></div>`).join("")}</dl>
       ${profile.notes ? `<p>${esc(profile.notes)}</p>` : ""}</section></div>
       <section class="surface-plate"><h2>Test plate</h2><div class="surface-controls"></div><div class="surface-variants"></div>
@@ -106,7 +106,7 @@ export async function showSurfaces(state, id, openPainter = false) {
     const preview = () => q("surface-model",panel).show({...profile,colors}, neutral, true);
     q("surface-shape", panel).addEventListener("shapechange", preview);
     preview();
-    if (!isCheck(profile)) q("#apply-surface",panel).onclick = () => applyToPart(profile);
+    if (!isCheck(profile)) q("#apply-surface",panel).onclick = () => applyToPart(profile,state);
     q("#edit-surface",panel).onclick = () => editProfile(profile, () => showSurfaces(state,id),state.filaments);
     if (openPainter && isCheck(profile)) editProfile(profile, () => showSurfaces(state,id),state.filaments,true);
     const history = () => showHistory(q(".surface-history",panel),id);
@@ -126,8 +126,8 @@ async function testPlate(panel, p, state, history) {
   controls.innerHTML = `<label>Plate<select name="mode"><option value="single">One swatch</option>
     ${p.kind!=="smooth" && !isCheck(p) ? '<option value="relief">Compare relief</option>' : ""}
     ${spools.length>1 ? '<option value="filaments">Compare filaments</option>' : ""}</select></label>
-    <label>${usesFilaments(p)?"Ground":"Filament"}<select name="first">${options}</select></label>
-    ${usesFilaments(p) ? rolesFor(p).slice(1).map(([key,label])=>`<label>${label}<select name="${key}_id">${options}</select></label>`).join(""):""}<div class="surface-extras"></div>${profileChoice(state.preferences,"",["P1S","P2S"])}`;
+    <label>${rolesFor(p)[0]?.[1] || "Filament"}<select name="first">${options}</select></label>
+    ${usesFilaments(p) ? rolesFor(p).slice(1).map(([key,label],i)=>`<label>${label}<select name="${key}_id">${isRelief(p.kind)?`<option value="0">${unassignedLabel(p,i+1)}</option>`:""}${options}</select></label>`).join(""):""}<div class="surface-extras"></div>${profileChoice(state.preferences,"",["P1S","P2S"])}`;
   if (isCheck(p)) {
     for (const machine of ["P1S","P2S"]) {
       const option = controls.querySelector(`[name="project_profile"] option[value="${machine}"]`);
@@ -143,13 +143,15 @@ async function testPlate(panel, p, state, history) {
       const ground = spools.find(f=>String(f.id)===first.value);
       const family = key==="ground" ? pla : spools.filter(f=>f.material===ground?.material);
       const saved = p.bindings?.[key];
-      select.value = saved || nearestFilament(family.length ? family : spools,example).id;
+      select.value = saved || (isRelief(p.kind) ? (key==="ground" ? first.value : "0") : nearestFilament(family.length ? family : spools,example).id);
       if (saved && !select.value) {
         select.add(new Option("Choose a replacement", "", true,true),0);
       }
     }
   }
-  let serial=0, current=null;
+  let serial=0, current=null, profilePicked=false, presets;
+  const profileMenu=q('[name="project_profile"]',controls);
+  if (profileMenu) profileMenu.addEventListener("change",()=>{profilePicked=true;});
   function extraChoices() {
     if (mode.value !== "filaments") { extras.replaceChildren(); return; }
     const others = spools.filter(s=>s.id !== Number(first.value));
@@ -163,16 +165,30 @@ async function testPlate(panel, p, state, history) {
     const ids=[Number(first.value),...Array.from(extras.querySelectorAll("select")).map(s=>Number(s.value)).filter(Boolean)];
     const shape=selectedShape();
     const data={id:p.id,revision:p.revision,mode:mode.value,filaments:ids,shape};
-    if(usesFilaments(p)) for(const key of ["warp_id","weft_id"]) data[key]=Number(q(`[name="${key}"]`,controls).value);
+    for (const [role] of rolesFor(p).slice(1)) {
+      const key = role + "_id", value = q(`[name="${key}"]`,controls).value;
+      data[key] = value === "" ? null : Number(value);
+    }
     q("small",actions).textContent = isCheck(p) ? `${shape==="tile"?"42 × 4 × 16 mm upright coupon":shapes[shape].dimensions} · Print with ${p.layer} mm first and subsequent layers` : shape === "tile" ? "42 × 42 mm per tile · Identification engraved on the back"
       : "Base " + shapes[shape].dimensions + " · Sample code engraved underneath";
     variants.replaceChildren();
     try {
       const tiles=await json("plan","POST",data);
       if (!panel.isConnected || serial!==ticket) return;
+      if (profileMenu && !profilePicked && isRelief(p.kind)) {
+        const preferred = state.devices.find(d=>d.accessory==="ams-2-pro") || state.devices[0];
+        let machine = "";
+        if (preferred && tiles.some(t=>t.accents)) {
+          presets ??= api("process-presets").then(r=>r.json()).catch(()=>null);
+          const available = await presets;
+          if (!panel.isConnected || serial!==ticket) return;
+          if (available?.project_export && available.machines[preferred.model]?.length) machine = preferred.model;
+        }
+        if (!profilePicked) profileMenu.value = machine;
+      }
       current={...data,expected_codes:tiles.map(t=>t.code)};
       variants.innerHTML=tiles.map(t=>`<figure><surface-model></surface-model><figcaption><strong>${esc(t.filament.name)}</strong><small>${isCheck(t.profile)?t.profile.layer+" mm layers":t.height+" mm relief"}</small></figcaption></figure>`).join("");
-      variants.querySelectorAll("surface-model").forEach((model,i)=>model.show({...p,height:tiles[i].height,colors:tiles[i].yarns ? [tiles[i].filament.color,tiles[i].yarns.warp.color,tiles[i].yarns.weft.color] : null},tiles[i].filament.color,true,{...data,code:tiles[i].code}));
+      variants.querySelectorAll("surface-model").forEach((model,i)=>model.show({...p,height:tiles[i].height,colors:tiles[i].yarns ? [tiles[i].filament.color,tiles[i].yarns.warp.color,tiles[i].yarns.weft.color] : tiles[i].accents ? [tiles[i].filament.color,tiles[i].accents.relief.color,tiles[i].accents.crest.color] : null},tiles[i].filament.color,true,{...data,code:tiles[i].code}));
       exportButton.disabled=false;
     } catch(error) { if(serial===ticket) variants.textContent=error.message; }
   }
@@ -194,7 +210,7 @@ async function showHistory(el, id) {
   const tiles = await json("profiles/"+id+"/samples");
   if (!el.isConnected || !tiles.length) return;
   el.innerHTML="<h2>Prepared samples</h2>"+tiles.map(t=>`<article><div><strong>${esc(t.filament.name)} · ${isCheck(t.profile)?t.profile.layer+" mm layers":t.height+" mm"}</strong>
-    <small>${t.yarns ? esc(t.yarns.warp.name)+(isCheck(t.profile)?" column · ":" warp · ")+esc(t.yarns.weft.name)+(isCheck(t.profile)?" band · ":" weft · ") : ""}${shapes[t.shape || "tile"].name} · ${t.code} · Revision ${t.profile.revision}</small></div><button class="secondary" data-code="${t.code}">Record print</button>
+    <small>${t.accents ? rolesFor(t.profile).slice(1).map(([key,label])=>esc(label)+" · "+esc(t.accents[key].name)).join(" · ")+" · " : ""}${t.yarns ? esc(t.yarns.warp.name)+(isCheck(t.profile)?" column · ":" warp · ")+esc(t.yarns.weft.name)+(isCheck(t.profile)?" band · ":" weft · ") : ""}${shapes[t.shape || "tile"].name} · ${t.code} · Revision ${t.profile.revision}</small></div><button class="secondary" data-code="${t.code}">Record print</button>
     ${t.results.map(r=>`<div class="surface-result">${r.has_photo?`<img src="/api/v1/surfaces/results/${r.id}/photo" alt="Printed surface sample">`:""}
     <div><small>${esc(r.created.slice(0,10))}${r.favorite?" · Favorite":""}</small><p>${esc(r.notes)}</p></div></div>`).join("")}</article>`).join("");
   for (const button of el.querySelectorAll("button")) button.onclick=()=>recordPrint(button.dataset.code,()=>showHistory(el,id));
@@ -219,18 +235,21 @@ function recordPrint(code, refresh) {
   };
 }
 
-function applyToPart(p) {
+function applyToPart(p, state) {
+  const colored = isRelief(p.kind) && Object.keys(p.bindings || {}).length > 0;
   modal("Apply to STL", `<form id="surface-part"><div class="dialog-body surface-fields">
     <label class="surface-wide">Part STL (mm)<input name="file" type="file" accept=".stl" required></label>
+    ${colored ? `<label>Base filament<select name="filament_id" required>${state.filaments.map(f=>`<option value="${f.id}" ${f.id===p.bindings.ground?"selected":""}>${esc([f.name,f.material].join(" · "))}</option>`).join("")}</select></label><div data-print-profile></div>` : ""}
     <label class="surface-wide">Flat face<select name="face">${["top","bottom","front","back","left","right"].map(f=>`<option value="${f}">${f[0].toUpperCase()+f.slice(1)}</option>`).join("")}</select></label>
     ${field("Width (mm)","width",30,'type="number" min="2" max="80" step=".1" required')}
     ${field("Height (mm)","height",30,'type="number" min="2" max="80" step=".1" required')}
     ${field("Right of center (mm)","offset_u",0,'type="number" min="-1000" max="1000" step=".1" required')}
     ${field("Above center (mm)","offset_v",0,'type="number" min="-1000" max="1000" step=".1" required')}
-    <p class="surface-wide">Place the rectangle on a flat outer face with at least ${p.wall} mm of solid backing.</p>
+    <p class="surface-wide">Place the rectangle on a flat outer face with at least ${colored ? Math.max(.8,p.wall) : p.wall} mm of solid backing.</p>
     ${p.kind==="weave" ? '<p class="surface-wide">STL carries the relief in one material. Use the test plate for a multicolor 3MF.</p>' : ""}
-    <p class="surface-wide" role="alert"></p></div><div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button><button class="primary">Download textured STL</button></div></form>`);
+    <p class="surface-wide" role="alert"></p></div><div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button><button class="primary">Download textured ${colored?"3MF":"STL"}</button></div></form>`);
   const form=q("#surface-part"); q(".cancel",form).onclick=()=>q("#dialog").close();
+  if (colored) swatchProfile(q("[data-print-profile]",form),state,true);
   form.onsubmit=async e=>{
     e.preventDefault(); const button=q(".primary",form); button.disabled=true;
     try {
@@ -242,8 +261,9 @@ function applyToPart(p) {
       });
       const data={id:p.id,revision:p.revision,face:form.elements.face.value,stl_base64:encoded};
       for(const key of ["width","height","offset_u","offset_v"]) data[key]=Number(form.elements[key].value);
+      if (colored) Object.assign(data,{format:"3mf",filament_id:Number(form.elements.filament_id.value)},profileRequest(form,state.preferences));
       const result=await api(root+"apply","POST",data);
-      await saveResponse(result,file.name.replace(/\.stl$/i,"")+"-"+p.name+".stl",false);
+      await saveResponse(result,file.name.replace(/\.stl$/i,"")+"-"+p.name+(colored?".3mf":".stl"),false);
       q("#dialog").close();
     } catch(error){q('[role="alert"]',form).textContent=error.message;}
     finally{button.disabled=false;}
@@ -260,7 +280,17 @@ function compareFinishes(profiles,state) {
   const selected=()=>[...form.querySelectorAll('[name="finish"]:checked')].map(el=>profiles.find(p=>p.id===Number(el.value)));
   const update=()=>{
     const filament=state.filaments.find(f=>f.id===Number(form.elements.filament.value));
-    form.querySelectorAll("surface-model").forEach((m,i)=>m.show({...profiles[i],colors:roles.map(([key])=>(key==="ground"?filament:state.filaments.find(f=>f.id===profiles[i].bindings?.[key]) || filament).color)},filament.color));
+    form.querySelectorAll("surface-model").forEach((model,i)=>{
+      const profile = profiles[i];
+      let colors = null;
+      if (isRelief(profile.kind) && (profile.bindings?.relief || profile.bindings?.crest)) {
+        colors = weaveColors({...profile,bindings:{...profile.bindings,ground:filament.id}},state.filaments);
+      } else if (profile.kind==="weave" || isCheck(profile)) {
+        colors = roles.map(([key]) => (key==="ground" ? filament :
+          state.filaments.find(f=>f.id===profile.bindings?.[key]) || filament).color);
+      }
+      model.show({...profile,colors},filament.color);
+    });
     const rows=selected(); button.disabled=!rows.length || rows.length>6;
     q('[role="alert"]',form).textContent=rows.length>6?"Choose up to six finishes for one plate.":"";
   };

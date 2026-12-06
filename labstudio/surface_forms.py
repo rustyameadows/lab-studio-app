@@ -132,7 +132,7 @@ def template_bytes(shape):
 
 
 def displaced_points(shape, points, spec):
-    from .surface_mesh import relief
+    from .surface_mesh import relief, relief_offset
 
     _, np = kernel()
     xyz = points[:, :3].astype(float)
@@ -170,7 +170,7 @@ def displaced_points(shape, points, spec):
             field[polar] += (t[polar] ** 2 * (3 - 2 * t[polar])) * (
                 relief(xyz[polar, 0], xyz[polar, 1], spec) - field[polar]
             )
-        xyz += points[:, 3:6] * (rim * field * spec["height"])[:, None]
+        xyz += points[:, 3:6] * relief_offset(rim * field, rim, spec)[:, None]
     return xyz
 
 

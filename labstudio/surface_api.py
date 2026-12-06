@@ -133,6 +133,18 @@ def route(handler, parts, method, params):
             {"name": "surface", "stl_base64": data.get("stl_base64")},
             preserve_position=True,
         )[-1]
+        if data.get("format") == "3mf":
+            if spec["kind"] not in library.RELIEF_TYPES:
+                raise ValueError("Choose a raised surface profile for a colored part.")
+            tile, = library.plan(store, {"id": spec["id"], "revision": spec["revision"],
+                                         "filaments": [data.get("filament_id")]})
+            blob = geometry.apply_face(mesh, spec, data.get("face"), *values, *offsets, tile=tile)
+            if data.get("standard_machine") or data.get("print_profile_id"):
+                from .print_profiles import project_file
+                blob, _, name = project_file("surface", data, store, surface_tiles=[tile], surface_part=blob)
+            else:
+                name = "surfaced-part.3mf"
+            return reply(200, blob, "model/3mf", name)
         return reply(
             200,
             geometry.apply_face(mesh, spec, data.get("face"), *values, *offsets),

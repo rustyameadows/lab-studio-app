@@ -1,4 +1,5 @@
-import { weaveHeight, groupRibbons } from "./surface-weave.js";
+import { colorContours } from "./surface-contours.js";
+import { weaveHeight, groupRibbons, isRelief } from "./surface-weave.js";
 // Sampling coordinates and units match surface_mesh.relief on the print host.
 export const TILE = 42;
 export const BASE = 2.4;
@@ -76,7 +77,7 @@ export function buildField(recipe, noise) {
       ? 7
       : Math.min(
           224,
-          Math.max(56, (warp ? 20 : 7) * Math.ceil(TILE / recipe.pitch)),
+          Math.max(56, (warp ? 20 : recipe.colors ? 12 : 7) * Math.ceil(TILE / recipe.pitch)),
         );
   const stride = n + 1,
     step = TILE / n;
@@ -84,6 +85,7 @@ export function buildField(recipe, noise) {
   const vertices = new Float32Array((count + 20) * 6);
   const indices = new Uint16Array(n * n * 6 + 30);
   const exposed = warp && new Uint8Array(count + 20);
+  const levels = isRelief(recipe.kind) && recipe.colors && new Float32Array(count + 20);
   let index = 0;
   for (let j = 0; j <= n; j++) {
     for (let i = 0; i <= n; i++) {
@@ -92,6 +94,7 @@ export function buildField(recipe, noise) {
       vertices[k] = i * step - TILE / 2;
       vertices[k + 1] = j * step - TILE / 2;
       vertices[k + 2] = sample(i * step, j * step);
+      if (levels) levels[v] = vertices[k + 2];
       if (warp) {
         const top = vertices[k + 2];
         exposed[v] =
@@ -157,5 +160,6 @@ export function buildField(recipe, noise) {
     [0, 0, -1],
   );
   const groups = warp ? groupRibbons(indices, exposed) : null;
-  return { vertices, indices, count, sample, groups };
+  const mesh = { vertices, indices, count, sample, groups };
+  return levels ? colorContours(mesh, levels) : mesh;
 }
