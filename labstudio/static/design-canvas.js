@@ -53,7 +53,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     for (const [i, button] of Array.from(guides.children).entries()) {
       const z = active?.index === i ? active.value : cuts[i];
       button.style.top = yFor(z) + "px";
-      button.style.left = left + "px";
+      button.style.left = `min(${left}px, calc(100% - var(--cut-width) - 4px))`;
       button.dataset.label = z + " mm";
       button.toggleAttribute("data-inset", left > view.width - 90);
       button.setAttribute(

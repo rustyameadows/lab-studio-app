@@ -1146,3 +1146,65 @@ test("a Design boundary tracks the surface during a drag and commits a single la
     assert.ok(await handle.evaluate(button => button === document.activeElement));
   })
 );
+
+test("Design fills the viewport, preserves edits across inspector layouts and returns to the originating workspace", () =>
+  withDemo(async (page, url) => {
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 &&
+      document.querySelector("#design-status").textContent === "");
+    const toggle = page.getByRole("button", { name: "Inspector", exact: true });
+    const back = page.getByRole("link", { name: "Back to Lab Studio Demo" });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(url + "/#parts");
+    await page.getByRole("link", { name: "Design", exact: true }).click();
+    await ready();
+    assert.ok(await page.locator(".rail").isHidden());
+    assert.equal(await back.getAttribute("href"), "#parts");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    const model = page.locator("#design-model");
+    const openWidth = (await model.boundingBox()).width;
+    await toggle.focus();
+    await toggle.press("Space");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.ok(await page.locator("#design-panel-body").isHidden());
+    assert.ok((await model.boundingBox()).width > openWidth + 200);
+    await toggle.press("Enter");
+    await page.locator("#form-width").fill("29");
+    await page.locator("#form-width").press("Enter");
+    await ready();
+
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.waitForFunction(() => document.querySelector("#design-panel-toggle").getAttribute("aria-expanded") === "false");
+    for (const cut of await page.locator(".design-cut").all()) {
+      const hit = await cut.boundingBox();
+      assert.ok(hit.width >= 44 && hit.x + hit.width <= 375);
+    }
+    await toggle.click();
+    assert.equal(await page.locator("#form-width").inputValue(), "29");
+    const sheet = await page.locator(".design-panel").boundingBox();
+    const drawing = await model.boundingBox();
+    assert.ok(drawing.height >= 180 && drawing.y + drawing.height <= sheet.y + 1);
+    const save = page.getByRole("button", { name: "Save design", exact: true });
+    const footer = await save.boundingBox();
+    assert.ok(footer.y + footer.height <= 812);
+    assert.ok(await page.evaluate(() =>
+      document.documentElement.scrollWidth <= innerWidth + 1 && document.documentElement.scrollHeight <= innerHeight + 1));
+    await save.click();
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await save.evaluate(b => b === document.activeElement));
+
+    await page.reload();
+    await ready();
+    assert.equal(await back.getAttribute("href"), "#parts");
+    await back.click();
+    await page.getByRole("heading", { name: "Parts library", exact: true }).waitFor();
+    assert.ok(await page.locator(".rail").isVisible());
+    await page.getByRole("link", { name: "Design", exact: true }).click();
+    await ready();
+    await toggle.click();
+    assert.equal(await page.locator("#form-width").inputValue(), "29");
+  })
+);

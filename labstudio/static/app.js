@@ -63,7 +63,7 @@ const state = {
 let view,
   ready = false,
   refreshNumber = 0;
-let libraryReturn;
+let libraryReturn, lastStudioRoute;
 const openEditor = (kind, row, dismiss) =>
   editRecord(kind, row, state, async () => {
     if (view === "library" && row?.id)
@@ -204,6 +204,7 @@ function render() {
       a.setAttribute("aria-current", catalogPage || spoolPage || surfacePage?.[1] ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
+  if (view !== "design") lastStudioRoute = location.hash || "#library";
   if (patternPage) showDesigner(state,patternPage[1]);
   else if (surfacePage) {
     if (surfacePage[2]) {
@@ -212,7 +213,12 @@ function render() {
     }
     showSurfaces(state, Number(surfacePage[1]) || null, surfacePage[2]);
   }
-  else if (view === "design") showObjectDesign(state);
+  else if (view === "design") {
+    const returnTo = history.state?.designReturn || lastStudioRoute || "#library";
+    if (!history.state?.designReturn)
+      history.replaceState({ ...history.state, designReturn: returnTo }, "");
+    showObjectDesign(state, returnTo);
+  }
   else if (queuePage) showPrintQueue(state.devices, Number(queuePage[1]) || null);
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (spoolPage) showSpoolMaker(state);

@@ -6,6 +6,7 @@ import { bindStudy } from "./pattern-gallery.js";
 import { designCanvas } from "./design-canvas.js";
 
 const key = "lab-object-design-v1";
+const panelChoices = new Map();
 let leave;
 export function leaveObjectDesign() {
   leave?.();
@@ -62,8 +63,11 @@ function newObject(obj, filaments, demo = false) {
     pattern_specs: {},
   };
 }
-export async function showObjectDesign(state) {
+export async function showObjectDesign(state, returnTo) {
   const main = q("#main");
+  const brand = esc(q(".brand").textContent.trim());
+  const back = `<a class="design-exit" href="${esc(returnTo)}" aria-label="Back to ${brand}">${icon("arrow", 16)}${brand}</a>`;
+  const compact = matchMedia("(max-width: 700px), (max-height: 500px)");
   let alive = true,
     canvas,
     seq = 0,
@@ -74,10 +78,24 @@ export async function showObjectDesign(state) {
     seq++;
     clearTimeout(timer);
     controller?.abort();
+    compact.removeEventListener("change", syncPanel);
     canvas?.dispose();
   };
-  main.innerHTML =
-    '<header class="page-head"><h1>Design</h1></header><p role="status">Opening object library…</p>';
+  function syncPanel() {
+    const panel = q(".design-panel", main);
+    if (!panel) return;
+    const open = panelChoices.get(compact.matches) ?? !compact.matches;
+    const trigger = q("#design-panel-toggle", panel);
+    if (!open && q("#design-panel-body", panel).contains(document.activeElement))
+      trigger.focus({ preventScroll: true });
+    trigger.setAttribute("aria-expanded", String(open));
+    panel.toggleAttribute("data-open", open);
+    q("#design-panel-body", panel).hidden = !open;
+  }
+  function message(markup) {
+    main.innerHTML = `<section class="design-workspace design-pending" aria-label="Design editor">${back}${markup}</section>`;
+  }
+  message('<p role="status">Opening object library…</p>');
   try {
     const [catalog, profiles, patterns, studies] = await Promise.all(
       [
@@ -113,18 +131,34 @@ export async function showObjectDesign(state) {
       dirty = sessionStorage.getItem(key + "-dirty") === "true";
     const undo = [],
       redo = [];
-    main.innerHTML = `<header class="page-head design-head"><h1>Design</h1><div class="design-actions">
-      <button id="object-library" class="secondary">Object library</button>
-      <button id="design-save" class="secondary">Save design</button>
-      <button id="design-export" class="primary">Export 3MF</button></div></header>
-      <div class="design-workspace"><section class="design-stage" aria-label="Object viewport">
-        <div class="design-stage-head"><div><span id="design-collection"></span><h2 id="design-title"></h2></div>
-        <div class="design-history"><button id="design-undo" aria-label="Undo">↶</button><button id="design-redo" aria-label="Redo">↷</button></div></div>
+    main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
+      <section class="design-stage" aria-label="Object viewport">
+        <header class="design-stage-head">
+          <div class="design-navigation">${back}<button id="object-library">${icon("design", 16)} Object library</button></div>
+          <div class="design-object-heading"><span id="design-collection"></span><h1 id="design-title"></h1></div>
+        </header>
         <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."></div>
-        <div class="design-stage-foot"><span id="design-measures"></span><button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)} Fit view</button></div>
-        <output id="design-status" role="status"></output></section><aside id="design-inspector" aria-label="Object properties"></aside></div>`;
+        <div class="design-stage-foot"><span id="design-measures"></span><div class="design-history">
+          <button id="design-undo" aria-label="Undo" title="Undo">↶</button><button id="design-redo" aria-label="Redo" title="Redo">↷</button>
+          <button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)} Fit view</button></div></div>
+        <output id="design-status" role="status"></output>
+      </section>
+      <aside class="design-panel" aria-label="Object properties">
+        <button id="design-panel-toggle" aria-controls="design-panel-body">${icon("sliders", 16)} Inspector<span class="panel-indicator" aria-hidden="true"></span></button>
+        <div id="design-panel-body" hidden>
+          <div id="design-inspector"></div>
+          <footer class="design-panel-actions"><button id="design-save" class="secondary">Save design</button>
+          <button id="design-export" class="primary">Export 3MF</button></footer>
+        </div>
+      </aside></div>`;
     const pane = q("#design-inspector"),
       status = q("#design-status");
+    syncPanel();
+    compact.addEventListener("change", syncPanel);
+    q("#design-panel-toggle").onclick = (event) => {
+      panelChoices.set(compact.matches, event.currentTarget.getAttribute("aria-expanded") !== "true");
+      syncPanel();
+    };
     async function readMesh(recipe, signal) {
       const res = await fetch("/api/v1/design/preview", {
         method: "POST",
@@ -627,6 +661,6 @@ export async function showObjectDesign(state) {
     refresh();
   } catch (err) {
     if (alive)
-      main.innerHTML = `<header class="page-head"><h1>Design</h1></header><p class="error" role="alert">${esc(err.message)}</p>`;
+      message(`<p class="error" role="alert">${esc(err.message)}</p>`);
   }
 }

@@ -2,6 +2,8 @@
 
 Open **Design → Object library** to choose a form. **Games / Chess** contains all six original classic chess pieces. The basic forms are a cylinder, cube and sphere. **Import STL** adds a closed, outward-facing mesh in millimeters, up to 8 MiB. Imports keep their orientation, center their XY bounds on the design axis and rest on the build plate.
 
+Design opens as a full-window canvas. **Inspector** shows or hides the editing controls and the Save and Export actions. On a phone, it opens below the model. The studio link in the upper left returns to the workspace you came from.
+
 Drag the object to orbit, scroll to zoom and choose **Fit view** to reset the camera. Click the model or a numbered chip to select a region. Change width and height independently. On chess pieces, the waist control reshapes the middle of the piece and tapers back to the original foot and crown.
 
 **Height bands** divide the form from bed to top. Drag the small boundary handles alongside the model, use their arrow keys or enter an exact height in the inspector. A dashed contour follows the cut around the visible surface while you drag. The height and filament bands update at each print layer. Release to keep the cut or press Escape to restore it. **Radial sectors** meet on the vertical center axis. Rotate the starting angle to place a seam. Three bands and six sectors produce eighteen independently assignable regions.
