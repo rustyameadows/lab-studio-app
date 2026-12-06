@@ -2,6 +2,15 @@ import CryptoKit
 import Foundation
 import Observation
 
+nonisolated struct StudioReplacement: LocalizedError, Equatable, Sendable {
+    let origin: URL
+    let originalStudioID: String
+    let replacementStudioID: String
+    let pendingIDs: [UUID]
+
+    var errorDescription: String? { "This address now opens a different Studio." }
+}
+
 nonisolated struct StudioObservationAttempt {
     private var previousFields: StudioFields?
     private var previousStudio: String?
@@ -324,7 +333,7 @@ final class PhoneStudio {
     }
 
     @discardableResult
-    func connect(_ address: String) async throws -> String {
+    func connect(_ address: String, confirming replacement: StudioReplacement? = nil) async throws -> String {
         guard !opening, !sending else { throw StudioAPIError.retry }
         opening = true
         generation = UUID()
@@ -341,7 +350,17 @@ final class PhoneStudio {
         let addressCopy = try loadCopy(for: selected)
         let addressDrafts = selected.origin == endpoint?.origin ? pending : addressCopy?.pending ?? []
         let sameDemo = demo && selected.origin == endpoint?.origin && studioID == identity.studioID
-        guard addressDrafts.allSatisfy({ (!identity.demo || sameDemo) && $0.studioID == identity.studioID }) else {
+        if !addressDrafts.allSatisfy({ (!identity.demo || sameDemo) && $0.studioID == identity.studioID }) {
+            guard selected.origin.scheme == "https", !identity.demo,
+                  let originalID = addressCopy?.studioID, let replacementID = identity.studioID,
+                  originalID != replacementID, addressDrafts.allSatisfy({ $0.studioID == originalID }) else {
+                throw StudioConnectionIssue.changedStudio
+            }
+            let verified = StudioReplacement(origin: selected.origin, originalStudioID: originalID,
+                                             replacementStudioID: replacementID, pendingIDs: addressDrafts.map(\.id))
+            guard let replacement else { throw verified }
+            guard replacement == verified else { throw StudioConnectionIssue.changedStudio }
+        } else if replacement != nil {
             throw StudioConnectionIssue.changedStudio
         }
         let next = try await Self.readSnapshot(connection, identity: identity.studioID)

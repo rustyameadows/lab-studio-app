@@ -165,10 +165,16 @@ struct PhoneBench: View {
             if let spool {
                 Button(queue == .printed ? "Move to print queue" : "Mark as printed",
                        systemImage: queue == .printed ? "arrow.uturn.backward" : "checkmark") {
+                    let startQueue = queue
+                    let startSelection = selected
+                    let source = studio.connectionID
                     run {
                         var values = spool.fields
                         values["swatched"] = .bool(!spool.flag("swatched"))
                         try await studio.save(collection: "filaments", record: spool, fields: values)
+                        if startQueue == .waiting, queue == startQueue, selected == startSelection, studio.connectionID == source {
+                            selected = StudioSwatchQueue.nextPending(after: spool.id, in: spools)
+                        }
                     }
                 }
                 .disabled(busy || (!studio.online && studio.studioID == nil) || spool.flag("pending"))
@@ -382,7 +388,6 @@ private struct PhoneSwatchStyle: View {
     @State private var version: Int?
     @State private var saving = false
     @State private var issue: String?
-    @State private var inscription: StudioFields?
 
     private let names = [("brand", "Brand"), ("material", "Material"), ("color", "Color name"), ("id", "Filament ID")]
     private var previewColors: [String] {
@@ -439,24 +444,8 @@ private struct PhoneSwatchStyle: View {
                         }))
                     }
                 }
-                if !markings.isEmpty {
-                    Section("Printed lettering") {
-                        if let inscription {
-                            if let error = inscription["error"]?.string { PhoneProblem(message: error) }
-                            let lines = inscription["lines"]?.array?.compactMap(\.string) ?? []
-                            if !lines.isEmpty {
-                                Text(lines.joined(separator: "\n")).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                            }
-                            if inscription["shortened"]?.bool == true {
-                                Label("The lettering was abbreviated to fit.", systemImage: "textformat.size.smaller")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            if let missing = inscription["missing"]?.array?.compactMap(\.string), !missing.isEmpty {
-                                Text("Missing text: \(missing.joined(separator: ", "))").font(.footnote).foregroundStyle(.secondary)
-                            }
-                        } else { ProgressView("Checking lettering") }
-                    }
-                }
+                let title = studio.records("custom-swatches").first { $0.id == shape }?.title ?? shape.capitalized
+                PhoneMarkingProof(fields: request, shapes: [.init(id: shape, title: title)])
                 Section {
                     Button("Print comparison", systemImage: "square.grid.2x2") { comparisonDraft = draft }
                         .disabled(saving || draft == nil || !studio.online)
@@ -491,20 +480,6 @@ private struct PhoneSwatchStyle: View {
             PhoneBenchBuilder(stand: false, filament: filament, comparisonDraft: draft)
         }
         .interactiveDismissDisabled(saving)
-        .task(id: request) { [request] in
-            inscription = nil
-            guard studio.online, let api = studio.api, !markings.isEmpty else { return }
-            let style = request["style"]?.string ?? "medallion"
-            var fields = request
-            fields["shapes"] = .array([.string(style)])
-            do {
-                try await Task.sleep(for: .milliseconds(170))
-                let result: StudioFields = try await api.write("previews/markings", method: "POST", body: fields)
-                guard !Task.isCancelled else { return }
-                inscription = result[style]?.object ?? ["error": .string("The studio did not return a lettering preview.")]
-            } catch where !Task.isCancelled { inscription = ["error": .string(error.localizedDescription)] }
-            catch {}
-        }
     }
 
     @ViewBuilder private var previewStage: some View {
@@ -660,6 +635,9 @@ private struct PhoneBenchBuilder: View {
                             }))
                         }
                     }
+                    PhoneMarkingProof(fields: fields, shapes: models.filter { included.contains($0.key) }.map {
+                        .init(id: $0.key, title: $0.name)
+                    })
                 }
                 exportActions
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
@@ -774,6 +752,103 @@ private struct PhoneBenchBuilder: View {
         guard connection == studio.connectionID else { return }
         version = saved["version"]?.int
         await studio.refresh(force: true)
+    }
+}
+
+private struct PhoneMarkingProof: View {
+    @Environment(PhoneStudio.self) private var studio
+    let fields: StudioFields
+    let shapes: [StudioMarkingProof.Shape]
+    @State private var result: Result?
+    @State private var attempt = 0
+
+    private struct Request: Equatable {
+        let connection: UUID
+        let online: Bool
+        let fields: StudioFields
+        let shapes: [StudioMarkingProof.Shape]
+        let filamentRevision: Int?
+        let shapeRevisions: [Int?]
+        let attempt: Int
+    }
+
+    private struct Result {
+        enum Content {
+            case ready([StudioMarkingProof.Group])
+            case failed(String)
+        }
+        let request: Request
+        let content: Content
+    }
+
+    private var request: Request? {
+        guard let payload = StudioMarkingProof.request(fields: fields, shapes: shapes) else { return nil }
+        let filamentID = payload["filament_id"]?.int
+        let filament = studio.records("filaments").first { $0.recordID == filamentID && filamentID != nil }
+        let customShapes = studio.records("custom-swatches")
+        return Request(connection: studio.connectionID, online: studio.online && !studio.opening,
+                       fields: payload, shapes: shapes, filamentRevision: filament?.version,
+                       shapeRevisions: shapes.map { shape in customShapes.first { $0.id == shape.id }?.version }, attempt: attempt)
+    }
+
+    var body: some View {
+        if let request {
+            Section("Printed lettering") {
+                if let result, result.request == request {
+                    switch result.content {
+                    case .ready(let groups):
+                        ForEach(groups) { group in
+                            VStack(alignment: .leading, spacing: 6) {
+                                if request.shapes.count > 1 { Text(group.titles.joined(separator: " · ")).font(.subheadline.weight(.medium)) }
+                                lettering(group.lettering)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    case .failed(let message):
+                        PhoneProblem(message: message)
+                        Button("Retry lettering preview") { attempt += 1 }
+                    }
+                } else if request.online {
+                    ProgressView("Checking lettering")
+                } else {
+                    Text("Connect to Studio to check lettering.").foregroundStyle(.secondary)
+                }
+            }
+            .task(id: request) { await load(request) }
+        }
+    }
+
+    @ViewBuilder private func lettering(_ proof: StudioMarkingProof.Lettering) -> some View {
+        switch proof {
+        case .fitted(let lines, let shortened, let missing):
+            Text(lines.isEmpty ? "No lettering" : lines.joined(separator: "\n"))
+                .font(.system(.body, design: .monospaced)).textSelection(.enabled)
+            if shortened {
+                Label("The lettering was abbreviated to fit.", systemImage: "textformat.size.smaller")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !missing.isEmpty {
+                Text("Missing text: \(missing.map(StudioMarkingProof.fieldTitle).joined(separator: ", "))")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        case .unavailable(let message):
+            PhoneProblem(message: message)
+        }
+    }
+
+    private func load(_ request: Request) async {
+        guard !Task.isCancelled, request == self.request else { return }
+        result = nil
+        guard request.online, let api = studio.api else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(170))
+            guard request == self.request else { return }
+            let response: StudioFields = try await api.write("previews/markings", method: "POST", body: request.fields)
+            guard !Task.isCancelled, request == self.request else { return }
+            result = Result(request: request, content: .ready(StudioMarkingProof.groups(request.shapes, response: response)))
+        } catch where !Task.isCancelled && request == self.request {
+            result = Result(request: request, content: .failed(error.localizedDescription))
+        } catch {}
     }
 }
 

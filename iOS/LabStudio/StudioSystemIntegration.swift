@@ -31,12 +31,47 @@ enum StudioSystemIntegration {
         if previous.map({ snapshot.shouldPublishWidget(replacing: $0) }) ?? true {
             writeWidget(snapshot)
         }
+        await updateActivities(printers: snapshot.printers, studioKey: snapshot.studioKey, isDemo: snapshot.isDemo)
+    }
 
+    static func publishBackgroundPrinterReports(_ reports: StudioScopedPrinterReports) async {
+        guard !isPublishing, !Task.isCancelled else { return }
+        let date = Date.now
+        var printers: [StudioWidgetSnapshot.Printer] = []
+        if let previous = StudioWidgetStore.load(), let refreshed = reports.applying(to: previous, at: date) {
+            if refreshed.shouldPublishWidget(replacing: previous) { writeWidget(refreshed) }
+            printers = refreshed.printers
+        }
+        #if os(iOS)
+        let cachedIDs = Set(printers.map(\.id))
+        for activity in Activity<StudioPrintActivityAttributes>.activities
+        where activity.attributes.studioKey == reports.studioID && activity.attributes.isDemo == reports.demo {
+            let attributes = activity.attributes
+            if !cachedIDs.contains(attributes.printerID), let status = reports.reports[attributes.printerID] {
+                printers.append(.init(id: attributes.printerID, name: attributes.printerName, status: status, observedAt: date))
+            }
+        }
+        #endif
+        await updateActivities(printers: printers, studioKey: reports.studioID, isDemo: reports.demo)
+    }
+
+    static func hasTrackedPrint(in studioID: String) -> Bool {
+        #if os(iOS)
+        Activity<StudioPrintActivityAttributes>.activities.contains {
+            $0.attributes.studioKey == studioID && !$0.attributes.isDemo
+        }
+        #else
+        false
+        #endif
+    }
+
+    private static func updateActivities(printers: [StudioWidgetSnapshot.Printer], studioKey: String?, isDemo: Bool) async {
         #if os(iOS)
         for activity in Activity<StudioPrintActivityAttributes>.activities {
+            guard !Task.isCancelled else { return }
             let previous = activity.content.state
-            guard snapshot.studioKey == activity.attributes.studioKey, snapshot.isDemo == activity.attributes.isDemo,
-                  let printer = snapshot.printers.first(where: { $0.id == activity.attributes.printerID }) else { continue }
+            guard studioKey == activity.attributes.studioKey, isDemo == activity.attributes.isDemo,
+                  let printer = printers.first(where: { $0.id == activity.attributes.printerID }) else { continue }
 
             switch printer.activityChange(after: previous.reportedAt, phase: previous.phase, progress: previous.progress, at: .now) {
             case .update(let reportedAt):

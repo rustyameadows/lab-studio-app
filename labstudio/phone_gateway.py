@@ -25,12 +25,13 @@ from urllib.parse import urlsplit
 
 from .phone_demo import listen_address
 from .print_profiles import MAX_MODEL
+from .server import STUDIO_ID
 
 MAX_BODY = 4 * ((MAX_MODEL + 2) // 3) + 4096
 PAIR_PREFIX = "labstudio-pair-v1:"
 STATE_FILE = "pairing.json"
 API_PATH = re.compile(r"/api/v1/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*")
-STUDIO_ID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+PRINTER_STATUS_PATH = "/api/v1/sync/printer-status"
 RESPONSE_HEADERS = ("Content-Type", "Content-Disposition", "Content-Length", "X-Lab-Studio-ID",
                     "X-Stand-Size", "X-Stand-Preview-Radius")
 
@@ -182,11 +183,22 @@ class GatewayRequest(BaseHTTPRequestHandler):
 
     do_OPTIONS = do_HEAD
 
+    def authorized(self):
+        values = self.headers.get_all("Authorization", [])
+        if len(values) != 1:
+            return False
+        provided = values[0].encode("latin-1")
+        if hmac.compare_digest(provided, self.server.authorization):
+            return True
+        # Check the literal target so alternate spellings cannot acquire this scope.
+        target = self.requestline.split(maxsplit=2)[1]
+        return (self.command == "GET" and target.partition("?")[0] == PRINTER_STATUS_PATH
+                and hmac.compare_digest(provided, self.server.printer_status_authorization))
+
     def forward(self):
         if self.headers.get_all("Host", []) != [self.server.authority]:
             return self.reply_error(421, "Use the paired Studio gateway address.")
-        values = self.headers.get_all("Authorization", [])
-        if len(values) != 1 or not hmac.compare_digest(values[0].encode("latin-1"), self.server.authorization):
+        if not self.authorized():
             return self.reply_error(401, "Pair with this Studio gateway.")
         if self.headers.get_all("Origin", []) not in ([], ["https://" + self.server.authority]):
             return self.reply_error(403, "Cross-origin requests are unavailable.")
@@ -264,7 +276,10 @@ class Gateway(ThreadingHTTPServer):
         if not 1 <= upstream_port <= 65535 or not 0 <= port <= 65535:
             raise ValueError("Use a valid port for the gateway and its local upstream.")
         self.upstream_port = upstream_port
-        self.authorization = b"Bearer " + identity.token.encode("ascii")
+        master = identity.token.encode("ascii")
+        self.authorization = b"Bearer " + master
+        printer_status_token = hmac.new(master, b"lab-studio/printer-status/v1", hashlib.sha256).hexdigest()
+        self.printer_status_authorization = b"Bearer " + printer_status_token.encode("ascii")
         self.tls = ssl_context(identity)
         self.slots = threading.BoundedSemaphore(32)
         super().__init__((address, port), GatewayRequest)

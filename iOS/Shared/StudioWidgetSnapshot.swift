@@ -127,9 +127,11 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
     let printers: [Printer]
     let isDemo: Bool
     let studioKey: String?
+    let printerObservedAt: Date?
 
     init(observedAt: Date, filamentCount: Int, swatchedCount: Int, deviceCount: Int,
-         featuredFilament: Filament?, printers: [Printer], isDemo: Bool, studioKey: String? = nil) {
+         featuredFilament: Filament?, printers: [Printer], isDemo: Bool, studioKey: String? = nil,
+         printerObservedAt: Date? = nil) {
         self.observedAt = observedAt
         self.filamentCount = max(0, filamentCount)
         self.swatchedCount = min(self.filamentCount, max(0, swatchedCount))
@@ -138,6 +140,7 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
         self.printers = printers
         self.isDemo = isDemo
         self.studioKey = studioKey
+        self.printerObservedAt = printerObservedAt
     }
 
     static func scope(studioID: String?, origin: URL?) -> String? {
@@ -147,9 +150,11 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
         return "legacy-" + hash.map { String(format: "%02x", $0) }.joined()
     }
 
+    var printerCaptureDate: Date { printerObservedAt ?? observedAt }
+
     var featuredPrinter: Printer? {
-        printers.first { $0.displayPhase(at: observedAt).hasActiveJob }
-            ?? printers.first { $0.displayPhase(at: observedAt).hasEndedJob }
+        printers.first { $0.displayPhase(at: printerCaptureDate).hasActiveJob }
+            ?? printers.first { $0.displayPhase(at: printerCaptureDate).hasEndedJob }
             ?? printers.first
     }
 
@@ -166,7 +171,7 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
 
     func hasSameWidgetContent(as other: Self) -> Bool {
         let samePrinters = printers.elementsEqual(other.printers) { printer, previous in
-            printer.hasSameWidgetContent(as: previous, at: observedAt, otherDate: other.observedAt)
+            printer.hasSameWidgetContent(as: previous, at: printerCaptureDate, otherDate: other.printerCaptureDate)
         }
         return filamentCount == other.filamentCount && swatchedCount == other.swatchedCount &&
             deviceCount == other.deviceCount && featuredFilament == other.featuredFilament &&
@@ -175,14 +180,14 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
 
     func shouldPublishWidget(replacing previous: Self) -> Bool {
         if studioKey != previous.studioKey { return true }
-        guard observedAt >= previous.observedAt else { return false }
+        guard observedAt >= previous.observedAt, printerCaptureDate >= previous.printerCaptureDate else { return false }
         if !hasSameWidgetContent(as: previous) || observedAt >= previous.staleDate.addingTimeInterval(-60) {
             return true
         }
         return zip(printers, previous.printers).contains { printer, prior in
-            guard let report = printer.freshReportDate(at: observedAt), let priorReport = prior.reportedAt,
+            guard let report = printer.freshReportDate(at: printerCaptureDate), let priorReport = prior.reportedAt,
                   report > priorReport, let expiry = prior.staleDate else { return false }
-            return observedAt >= expiry.addingTimeInterval(-30)
+            return printerCaptureDate >= expiry.addingTimeInterval(-30)
         }
     }
 

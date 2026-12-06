@@ -19,6 +19,8 @@ Use the iPhone Share Sheet to save or send an export. A connected Studio can als
 
 Stand Maker shows the measured size and occupied slots for the current preview before export. In **Surface library**, choose **Compare finishes** to select test plate finishes and choose the P1S or P2S standard process, a saved profile, or a portable 3MF.
 
+**Print Comparison** previews the actual lettering for each selected shape, including shortened or missing fields. In the Swatch Bench queue, **Mark as printed** moves to the next waiting spool.
+
 ## Start an isolated studio for testing
 
 Use Python 3.10 or later. In the repository, install the engine dependencies once and start the demo.
@@ -52,6 +54,8 @@ The host owns Studio records and each iPhone keeps its own cached copy. On a hos
 
 If you move the same Studio to a new gateway address, pair it again with a code for that address. The iPhone recognizes the verified Studio ID and keeps the existing offline copy and queued edits.
 
+If the same address starts serving a replacement Studio while edits are waiting, the iPhone asks which Studio to open. Pair the original Studio again to recover its pending edits, even if it has a new address.
+
 On an upgraded host, retrying an unconfirmed print or surface sample from the same form can recover the original saved record. On older hosts, check the history before starting another record if the app reports an unconfirmed save.
 
 ### Upgrade an older Studio host
@@ -71,11 +75,13 @@ In another terminal, check that `http://127.0.0.1:18779/api/v1/sync/changes` res
 
 Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio** scheme. The target supports iOS 17 and later. Select an iPhone simulator or a connected iPhone. For a connected phone, use your Apple development team for **LabStudio** and **StudioWidgets**, choose compatible bundle identifiers, and run the app. Allow Local Network access if iOS asks when connecting to a Studio on your Wi-Fi.
 
+For a connected iPhone, pair it in Xcode and trust the Mac when the phone asks. In **Settings → Privacy & Security → Developer Mode**, enable Developer Mode, let the phone restart, and confirm after unlocking. [Apple’s device setup instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
+
 The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts and long-press actions on the Home Screen icon open the library, bench, and devices.
 
 Add the **Lab Studio** overview or **Printer Status** to the Home Screen. Printer Status also has rectangular, circular, and inline Lock Screen layouts. In the widget settings, choose a specific printer or leave the selection empty to follow the active print. Tap a configured widget to open that printer. On iOS 18 or later, add the Filament Library, Swatch Bench, or Devices control to Control Center, the Lock Screen, or a supported Action button.
 
-The Devices screen can follow an active print in a Live Activity. Opening Lab Studio refreshes printer reports. While iOS suspends the app, widgets and Live Activities mark older reports as stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
+The Devices screen can follow an active print in a Live Activity. Opening Lab Studio refreshes printer reports. With the updated Studio and pairing gateway, a Printer Status widget or tracked print can also refresh on Wi-Fi when iOS grants background runtime. The phone uses a status-only credential for that refresh. Widgets and Live Activities mark old reports as stale between updates. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos. [Apple’s background scheduling documentation](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate)
 
 ## Local verification
 

@@ -12,6 +12,7 @@ import unittest
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from labstudio.phone_gateway import MAX_BODY, PAIR_PREFIX, Gateway, create_identity, listen_address, load_identity
@@ -102,6 +103,56 @@ class PhoneGatewayTest(unittest.TestCase):
             self.assertEqual(headers.get_content_type(), "application/vnd.sqlite3")
             self.assertEqual(headers.get_filename(), "lab-studio-backup.sqlite3")
             self.assertTrue(bytes_.startswith(b"SQLite format 3"))
+
+    def test_printer_status_credential_only_reads_redacted_reports_for_the_verified_studio(self):
+        with tempfile.TemporaryDirectory() as tmp, make_server(
+            Path(tmp) / "studio.sqlite3", 0, demo=True
+        ) as studio, running(studio), Gateway(
+            "127.0.0.1", 0, studio.server_port, self.identity
+        ) as gateway, running(gateway):
+            device = studio.store.save("devices", {"name": "Test printer", "model": "P2S", "accessory": "ams-2-pro"})
+            _, _, body = self.request(gateway, "GET", "/api/v1/sync/snapshot")
+            studio_id = json.loads(body)["studio_id"]
+            route = "/api/v1/sync/printer-status"
+            verified = f"{route}?studio_id={studio_id}"
+            derived = hmac.new(self.identity.token.encode("ascii"), b"lab-studio/printer-status/v1", hashlib.sha256)
+
+            def read_only(method, path):
+                return self.request(gateway, method, path, authenticated=False,
+                                    headers={"Authorization": f"Bearer {derived.hexdigest()}"})
+
+            with patch.object(studio.printers, "all") as reports:
+                status, _, body = read_only("GET", f"{route}?studio_id={uuid4()}")
+                self.assertEqual(status, 409)
+                self.assertEqual(json.loads(body)["code"], "studio_changed")
+                for path in (route, f"{route}?studio_id=invalid", f"{verified}&studio_id="):
+                    self.assertEqual(read_only("GET", path)[0], 400)
+                reports.assert_not_called()
+
+            status, _, body = read_only("GET", verified)
+            self.assertEqual(status, 200)
+            scoped = json.loads(body)
+            self.assertEqual(set(scoped), {"studio_id", "demo", "reports"})
+            self.assertEqual(scoped["studio_id"], studio_id)
+            self.assertIs(scoped["demo"], True)
+            report = scoped["reports"][str(device["id"])]
+            self.assertEqual(set(report), {"connection", "seen_at", "report"})
+            self.assertEqual(report["connection"], "demo")
+            self.assertTrue(report["seen_at"])
+            self.assertEqual(report["report"], {"state": "RUNNING", "progress": 42})
+
+            for method in ("POST", "PUT", "DELETE"):
+                self.assertEqual(read_only(method, verified)[0], 401)
+            for method in ("HEAD", "OPTIONS"):
+                self.assertEqual(read_only(method, verified)[0], 405)
+            for path in ("/api/v1/health", "/api/v1/printer-status", "/api/v1/sync/snapshot", "/" + verified,
+                         verified.replace("printer-status", "%70rinter-status")):
+                self.assertEqual(read_only("GET", path)[0], 401)
+            self.assertEqual(self.request(gateway, "GET", verified, authenticated=False)[0], 401)
+            self.assertEqual(self.request(gateway, "GET", verified)[0], 200)
+            status, _, body = self.request(gateway, "GET", "/api/v1/printer-status")
+            self.assertEqual(status, 200)
+            self.assertTrue(json.loads(body)[str(device["id"])]["token"])
 
     def test_rejects_unauthenticated_requests_wrong_origin_and_non_api_routes(self):
         with ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as upstream, Gateway(

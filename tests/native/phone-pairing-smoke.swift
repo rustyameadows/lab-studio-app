@@ -47,6 +47,7 @@ struct PhonePairingSmoke {
         precondition(app.records("filaments").count == 12)
         let savedPairing = try vault.store.read(endpoint.origin)
         precondition(savedPairing == endpoint.pairing)
+        try await verifyPrinterRefresh(app, endpoint: endpoint)
 
         let jpeg = try photoFixture()
         let photo = try await loadLabelPhoto(jpeg, from: app)
@@ -124,8 +125,102 @@ struct PhonePairingSmoke {
                                         tile: try require(sample.history.first?["code"]?.string))
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
         try await checkLongExport(restored)
+        try await checkReplacementRecovery(fixture, cache: cache, vault: vault)
         try await checkAddressChange(fixture, cache: cache, vault: vault)
-        print("iPhone transport passed pairing, offline photos and samples, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, and Studio address changes.")
+        print("iPhone transport passed pairing, scoped printer refresh, offline photos and samples, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, replacement recovery, and Studio address changes.")
+    }
+
+    @MainActor private static func verifyPrinterRefresh(_ studio: PhoneStudio, endpoint: StudioEndpoint) async throws {
+        let target = try require(StudioPrinterRefreshTarget(origin: endpoint.origin, studioID: studio.studioID))
+        let pairing = try require(endpoint.pairing)
+        let readOnly = StudioPrinterRefreshTarget.readOnlyPairing(from: pairing)
+        precondition(readOnly.fingerprint == pairing.fingerprint && readOnly.token != pairing.token)
+        let api = StudioAPI(origin: endpoint.origin, pairing: readOnly)
+        let reports = try await target.read(using: api)
+        let printer = try require(studio.records("devices").first)
+        let status = try require(reports.reports[printer.id])
+        precondition(Set(status.keys).isSubset(of: ["connection", "seen_at", "report"]))
+        precondition(Set(status["report"]?.object?.keys.map { $0 } ?? []).isSubset(of: ["state", "progress"]))
+
+        let oldDate = Date.now.addingTimeInterval(-1_000)
+        let capture = Date.now
+        let saved = StudioWidgetSnapshot(observedAt: oldDate, filamentCount: 12, swatchedCount: 4, deviceCount: 1,
+                                         featuredFilament: nil, printers: [.init(id: printer.id, name: printer.title, phase: .printing,
+                                                                                progress: 20, reportedAt: oldDate)],
+                                         isDemo: false, studioKey: studio.studioID)
+        let refreshed = try require(reports.applying(to: saved, at: capture))
+        precondition(refreshed.observedAt == oldDate && refreshed.printerCaptureDate == capture && refreshed.filamentCount == 12)
+        precondition(refreshed.printers.first?.name == printer.title && refreshed.shouldPublishWidget(replacing: saved))
+        precondition(reports.applying(to: refreshed, at: oldDate) == nil)
+        precondition(!saved.shouldPublishWidget(replacing: refreshed))
+
+        do {
+            _ = try await api.health()
+            throw StudioAPIError.response
+        } catch let error as StudioAPIError where error.status == 401 {}
+        let foreign = try require(StudioPrinterRefreshTarget(origin: endpoint.origin, studioID: UUID().uuidString))
+        do {
+            _ = try await foreign.read(using: api)
+            throw StudioAPIError.response
+        } catch StudioAPIError.studioChanged {}
+    }
+
+    @MainActor private static func checkReplacementRecovery(_ fixture: Fixture, cache: URL, vault: TestPairings) async throws {
+        let workspace = cache.appending(path: "replacement-recovery")
+        let app = PhoneStudio(cacheDirectory: workspace, pairingStore: vault.store)
+        let address = try await app.connect(fixture.secondaryPairing)
+        let baseline = try require(app.records("parts").dropFirst().first)
+        let note = "Draft for the original Studio after replacement"
+        try checkpoint("REPLACEMENT_OFFLINE")
+        await app.refresh(force: true)
+        var fields = baseline.fields
+        fields["notes"] = .string(note)
+        try await app.save(collection: "parts", record: baseline, fields: fields)
+        let draft = try require(app.pending.first)
+
+        try checkpoint("REPLACEMENT_AVAILABLE")
+        await app.refresh(force: true)
+        precondition(!app.online && app.pending == [draft] && app.studioID == fixture.studioID)
+        let first: StudioReplacement
+        do {
+            _ = try await app.connect(address)
+            throw StudioAPIError.response
+        } catch let candidate as StudioReplacement {
+            first = candidate
+        }
+        precondition(first.originalStudioID == fixture.studioID && first.pendingIDs == [draft.id])
+
+        try checkpoint("REPLACEMENT_CHANGED")
+        do {
+            _ = try await app.connect(address, confirming: first)
+            throw StudioAPIError.response
+        } catch StudioConnectionIssue.changedStudio {}
+        precondition(!app.online && app.studioID == fixture.studioID && app.pending == [draft])
+
+        let latest: StudioReplacement
+        do {
+            _ = try await app.connect(address)
+            throw StudioAPIError.response
+        } catch let candidate as StudioReplacement {
+            latest = candidate
+        }
+        precondition(latest.replacementStudioID != first.replacementStudioID)
+        _ = try await app.connect(address, confirming: latest)
+        precondition(app.online && app.studioID == latest.replacementStudioID && app.pending.isEmpty)
+        let replacementPart = try require(app.records("parts").first { $0.recordID == baseline.recordID })
+        precondition(replacementPart.version == baseline.version && replacementPart.text("notes") != note)
+
+        let reopened = PhoneStudio(cacheDirectory: workspace, pairingStore: vault.store)
+        await reopened.restore(address)
+        precondition(reopened.studioID == latest.replacementStudioID && reopened.pending.isEmpty)
+        _ = try await reopened.connect(fixture.pairing)
+        precondition(reopened.studioID == fixture.studioID && reopened.pending.isEmpty)
+        let recovered = try require(reopened.records("parts").first { $0.recordID == baseline.recordID })
+        precondition(recovered.text("notes") == note && recovered.version == (baseline.version ?? 0) + 1)
+        let api = try require(reopened.api)
+        let receipt: StudioFields = try await api.read("fixture/address-operation")
+        precondition(receipt["operation_id"]?.string.flatMap(UUID.init(uuidString:)) == draft.id)
+        try checkpoint("GATEWAY_ORIGINAL")
     }
 
     @MainActor private static func checkObservationRetry(studio: PhoneStudio, filament: Int,

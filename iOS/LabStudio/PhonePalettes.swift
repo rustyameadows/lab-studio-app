@@ -88,12 +88,25 @@ private struct PhonePaletteStrip: View {
     }
 }
 
+private struct PhonePaletteProcesses {
+    let models: [String]
+    let preferred: String
+
+    init(_ presets: StudioProcessPresets?, printers: [StudioRecord]) {
+        models = ["P2S", "P1S"].filter { presets?.processes(for: $0).isEmpty == false }
+        preferred = models.first { model in
+            printers.contains { $0.recordID != nil && $0.text("model") == model }
+        } ?? models.first ?? ""
+    }
+}
+
 private struct PhonePaletteDetails: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let initial: StudioRecord
     @State private var layout = "chip"
-    @State private var machine = ""
+    @State private var machineSelection: (connection: UUID, value: String)?
+    @State private var standardProcesses: (connection: UUID, value: PhonePaletteProcesses)?
     @State private var profile = PhonePrintProfileSelection()
     @State private var mesh: Data?
     @State private var preparing = false
@@ -108,11 +121,21 @@ private struct PhonePaletteDetails: View {
     private var members: [PhonePaletteMember] { PhonePaletteMember.read(record) }
     private var partColors: [String] { members.map(\.color) }
     private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
+    private var presetSource: UUID? { studio.online && !studio.opening ? studio.connectionID : nil }
+    private var processes: PhonePaletteProcesses? {
+        guard standardProcesses?.connection == studio.connectionID else { return nil }
+        return standardProcesses?.value
+    }
+    private var machine: String {
+        if let machineSelection, machineSelection.connection == studio.connectionID { return machineSelection.value }
+        return processes?.preferred ?? ""
+    }
     private var canPrepare: Bool {
-        studio.online && !studio.opening && !preparing && !record.flag("pending") &&
+        presetSource != nil && processes != nil && !preparing && !record.flag("pending") &&
             (machine != "profile" || (profile.choice != nil && !profile.needsReview(using: profiles)))
     }
     var body: some View {
+        let source = presetSource
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PhoneHeading(title: record.title, detail: record.text("focus"))
@@ -147,12 +170,14 @@ private struct PhonePaletteDetails: View {
                     else { ContentUnavailableView("Preview unavailable offline", systemImage: "wifi.slash") }
                 }
                 .frame(height: 212).frame(maxWidth: .infinity).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 19))
-                Picker("Export settings", selection: $machine) {
+                Picker("Export settings", selection: Binding(get: { machine }, set: {
+                    guard let source, source == presetSource else { return }
+                    machineSelection = (source, $0)
+                })) {
                     Text("Portable geometry").tag("")
-                    Text("Standard P1S").tag("P1S")
-                    Text("Standard P2S").tag("P2S")
+                    ForEach(processes?.models ?? [], id: \.self) { Text("\($0) · Standard 0.20 mm").tag($0) }
                     if !profiles.isEmpty || machine == "profile" { Text("Saved print profile").tag("profile") }
-                }
+                }.disabled(processes == nil || preparing)
                 if machine == "profile" {
                     PhonePrintProfilePicker(selection: $profile, profiles: profiles, emptyTitle: "Choose profile")
                         .disabled(preparing)
@@ -189,6 +214,8 @@ private struct PhonePaletteDetails: View {
             }
         }
         .onAppear { if record.text("focus") == "Material" { layout = "pieces" } }
+        .onChange(of: studio.connectionID) { _, _ in profile = PhonePrintProfileSelection() }
+        .task(id: source) { await loadProcesses(source) }
         .task(id: "\(layout)-\(record.version ?? 0)-\(studio.online)") { await preview() }
         .sheet(isPresented: $editing) { PhonePaletteEditor(record: record) }
         .modifier(PhoneShare(url: $share))
@@ -205,6 +232,13 @@ private struct PhonePaletteDetails: View {
     private func loadSummary(_ placements: [StudioPaletteLoad]?, statusAvailable: Bool) -> String {
         guard let placements else { return statusAvailable ? "No known load" : "Load status unavailable" }
         return placements.map(\.title).joined(separator: ", ")
+    }
+
+    private func loadProcesses(_ source: UUID?) async {
+        guard let source, !Task.isCancelled, source == presetSource, processes == nil, let api = studio.api else { return }
+        let presets: StudioProcessPresets? = try? await api.read("process-presets")
+        guard !Task.isCancelled, source == presetSource else { return }
+        standardProcesses = (source, PhonePaletteProcesses(presets, printers: studio.records("devices")))
     }
 
     private func preview() async {

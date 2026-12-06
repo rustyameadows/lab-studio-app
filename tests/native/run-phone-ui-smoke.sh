@@ -4,10 +4,39 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
-if ! /usr/bin/xcodebuild -version >/dev/null 2>&1 || ! /usr/bin/xcrun --find simctl >/dev/null 2>&1; then
-    printf '%s\n' 'The native UI smoke test requires full Xcode and an installed iOS Simulator runtime.' >&2
+if ! /usr/bin/xcodebuild -version >/dev/null 2>&1; then
+    printf '%s\n' 'Select full Xcode 26 or later in Xcode Settings → Locations before running the native UI smoke test.' >&2
     exit 2
 fi
+
+if ! simulator_sdk=$(/usr/bin/xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null) || [[ ! -d "$simulator_sdk" ]]; then
+    printf '%s\n' 'The selected Xcode has no iOS Simulator SDK. Install iOS platform support in Xcode before running this test.' >&2
+    exit 2
+fi
+
+if ! /usr/bin/xcrun --find simctl >/dev/null 2>&1; then
+    printf '%s\n' 'The selected Xcode cannot find simctl. Complete its iOS Simulator setup before running this test.' >&2
+    exit 2
+fi
+
+# Check the language features and the same minimum iOS target used by the app.
+compiler_cache=$(mktemp -d "${TMPDIR:-/tmp}/lab-studio-swift-preflight.XXXXXXXX")
+trap 'rm -rf "$compiler_cache"' EXIT
+if ! /usr/bin/xcrun --sdk iphonesimulator swiftc -sdk "$simulator_sdk" \
+    -target "$(uname -m)-apple-ios17.0-simulator" -swift-version 6 -default-isolation MainActor \
+    -module-cache-path "$compiler_cache" -typecheck - >/dev/null 2>&1 <<'SWIFT'
+import Foundation
+
+nonisolated enum StudioSmokeCompiler {
+    @concurrent static func sample() async -> UUID { UUID() }
+}
+SWIFT
+then
+    printf '%s\n' 'The selected toolchain cannot typecheck Swift 6.2 code for the iOS 17 simulator. Use Xcode 26 or later with iOS platform support.' >&2
+    exit 2
+fi
+rm -rf "$compiler_cache"
+trap - EXIT
 
 python=${LAB_STUDIO_PYTHON:-.venv/bin/python}
 if ! "$python" -B -c 'import manifold3d, numpy, paho.mqtt.client' >/dev/null 2>&1; then

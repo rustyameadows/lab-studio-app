@@ -57,6 +57,16 @@ nonisolated struct StudioSwatchDraft: Identifiable, Sendable {
     }
 }
 
+nonisolated enum StudioSwatchQueue {
+    static func nextPending(after id: String, in rows: [StudioRecord]) -> String? {
+        if let index = rows.firstIndex(where: { $0.id == id }),
+           let next = rows.dropFirst(index + 1).first(where: { !$0.flag("swatched") }) {
+            return next.id
+        }
+        return rows.first { $0.id != id && !$0.flag("swatched") }?.id
+    }
+}
+
 nonisolated struct StudioStandMeasurement: Sendable {
     let dimensions: [Double]
     let layout: String

@@ -29,6 +29,7 @@ def ui_build():
 
 
 MAX_BODY = 1_300_000
+STUDIO_ID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 
 
 def accepts_host(host, address, port):
@@ -142,6 +143,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, backup.open("rb"), "application/vnd.sqlite3", filename)
         if parts == ["sync", "snapshot"] and method == "GET":
             return self.reply(200, snapshot(store, KINDS))
+        if parts == ["sync", "printer-status"] and method == "GET":
+            expected = parse_qs(url.query, keep_blank_values=True).get("studio_id", [])
+            if len(expected) != 1 or not STUDIO_ID.fullmatch(expected[0]):
+                raise ValueError("Use a valid Studio identity.")
+            with store.transaction() as db:
+                current = studio_identity(db)
+            if expected[0].lower() != current:
+                return self.reply(409, {
+                    "error": "This address now opens a different studio. Reconnect before refreshing printers.",
+                    "code": "studio_changed",
+                })
+            reports = {}
+            for item, status in self.server.printers.all().items():
+                entry = {key: status[key] for key in ("connection", "seen_at") if key in status}
+                if report := status.get("report"):
+                    entry["report"] = {key: report[key] for key in ("state", "progress") if key in report}
+                reports[item] = entry
+            return self.reply(200, {
+                "studio_id": current,
+                "demo": self.server.demo,
+                "reports": reports,
+            })
         if parts == ["sync", "changes"] and method == "GET":
             after = params.get("after", ["0"])[0]
             if not re.fullmatch(r"[0-9]{1,19}", after) or int(after) >= 2**63:

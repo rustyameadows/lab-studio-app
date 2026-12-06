@@ -10,6 +10,9 @@ struct LabStudioApp: App {
             PhoneHome()
                 .tint(PhoneColor.accent)
         }
+        .backgroundTask(.appRefresh(StudioPrinterBackgroundRefresh.taskIdentifier)) {
+            await StudioPrinterBackgroundRefresh.refresh()
+        }
     }
 }
 
@@ -90,6 +93,9 @@ private struct PhoneHome: View {
         .onReceive(NotificationCenter.default.publisher(for: StudioShortcutRoute.didRequest)) { _ in
             takeShortcut()
         }
+        .onChange(of: phase) {
+            if phase == .background { StudioPrinterBackgroundRefresh.schedule() }
+        }
         .task(id: phase) {
             guard phase == .active else { return }
             takeShortcut()
@@ -104,6 +110,7 @@ private struct PhoneHome: View {
         }
         .task(id: publishableSnapshot) {
             guard let publishableSnapshot, !Task.isCancelled else { return }
+            StudioPrinterBackgroundRefresh.rememberStudio(publishableSnapshot, origin: studio.api?.origin, connectionID: studio.connectionID)
             await StudioSystemIntegration.publish(publishableSnapshot)
         }
     }
@@ -154,11 +161,7 @@ private struct PhoneHome: View {
         let printers = devices.compactMap { printer -> StudioWidgetSnapshot.Printer? in
             guard let recordID = printer.recordID else { return nil }
             let state = studio.printerStatus[printer.id] ?? [:]
-            let report = state["report"]?.object ?? [:]
-            return StudioWidgetSnapshot.Printer(id: String(recordID), name: printer.title,
-                                                connection: state["connection"]?.string, state: report["state"]?.string,
-                                                progress: report["progress"]?.int, seenAt: state["seen_at"]?.string,
-                                                observedAt: date)
+            return StudioWidgetSnapshot.Printer(id: String(recordID), name: printer.title, status: state, observedAt: date)
         }
         return StudioWidgetSnapshot(observedAt: date, filamentCount: rows.count, swatchedCount: rows.filter { $0.flag("swatched") }.count,
                                     deviceCount: devices.count, featuredFilament: featured, printers: printers, isDemo: studio.demo,
@@ -202,6 +205,7 @@ private struct PhoneConnectionView: View {
     @State private var input = ""
     @State private var pairingCode = ""
     @State private var issue: String?
+    @State private var replacement: StudioReplacement?
     @FocusState private var addressFocused: Bool
 
     var body: some View {
@@ -246,6 +250,16 @@ private struct PhoneConnectionView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(PhoneColor.paper.ignoresSafeArea())
+        .onChange(of: selectedValue) { replacement = nil }
+        .alert("Open replacement Studio?", isPresented: Binding(
+            get: { replacement != nil }, set: { if !$0 { replacement = nil } }
+        ), presenting: replacement) { candidate in
+            Button("Open replacement") { connect(confirming: candidate) }
+            Button("Cancel", role: .cancel) {}
+        } message: { candidate in
+            let count = candidate.pendingIDs.count
+            Text("This address now opens a different Studio. Your \(count) unsent \(count == 1 ? "edit will" : "edits will") stay on this iPhone. Pair again with the original Studio to sync them.")
+        }
     }
 
     private var selectedValue: String { method == .address ? input : pairingCode }
@@ -290,17 +304,26 @@ private struct PhoneConnectionView: View {
     }
 
     private func connect() {
+        connect(confirming: nil)
+    }
+
+    private func connect(confirming approval: StudioReplacement?) {
         guard !studio.opening else { return }
         issue = nil
+        replacement = nil
         addressFocused = false
         let value = selectedValue
         Task {
             do {
-                let selected = try await studio.connect(value)
+                let selected = try await studio.connect(value, confirming: approval)
                 pairingCode = ""
                 didConnect(selected)
             }
-            catch { issue = error.localizedDescription }
+            catch let candidate as StudioReplacement {
+                guard value == selectedValue else { return }
+                issue = candidate.errorDescription
+                replacement = candidate
+            } catch { issue = error.localizedDescription }
         }
     }
 }

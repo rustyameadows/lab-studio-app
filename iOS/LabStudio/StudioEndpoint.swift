@@ -193,34 +193,41 @@ nonisolated struct StudioPairingStore: Sendable {
     var read: @Sendable (URL) throws -> StudioPeerPairing?
     var write: @Sendable (URL, StudioPeerPairing) throws -> Void
 
-    static let keychain = Self(read: { origin in
-        var query = item(for: origin)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data,
-              let pairing = try? JSONDecoder().decode(StudioPeerPairing.self, from: data) else {
-            throw StudioConnectionIssue.savePairing
-        }
-        return pairing
-    }, write: { origin, pairing in
-        let item = item(for: origin)
-        let value = try JSONEncoder().encode(pairing)
-        var attributes = item
-        attributes[kSecValueData as String] = value
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let added = SecItemAdd(attributes as CFDictionary, nil)
-        let status = added == errSecDuplicateItem
-            ? SecItemUpdate(item as CFDictionary, [kSecValueData as String: value] as CFDictionary)
-            : added
-        guard status == errSecSuccess else { throw StudioConnectionIssue.savePairing }
-    })
+    static let keychain = makeKeychain(service: "io.github.rustyameadows.LabStudio.iphone.gateway", whileLocked: false)
+    static let printerStatusKeychain = makeKeychain(service: "io.github.rustyameadows.LabStudio.iphone.printer-status",
+                                                    whileLocked: true)
 
-    private static func item(for origin: URL) -> [String: Any] {
+    private static func makeKeychain(service: String, whileLocked: Bool) -> Self {
+        Self(read: { origin in
+            var query = item(for: origin, service: service)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecItemNotFound { return nil }
+            guard status == errSecSuccess, let data = result as? Data,
+                  let pairing = try? JSONDecoder().decode(StudioPeerPairing.self, from: data) else {
+                throw StudioConnectionIssue.savePairing
+            }
+            return pairing
+        }, write: { origin, pairing in
+            let item = item(for: origin, service: service)
+            let value = try JSONEncoder().encode(pairing)
+            var attributes = item
+            attributes[kSecValueData as String] = value
+            attributes[kSecAttrAccessible as String] = whileLocked
+                ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            let added = SecItemAdd(attributes as CFDictionary, nil)
+            let status = added == errSecDuplicateItem
+                ? SecItemUpdate(item as CFDictionary, [kSecValueData as String: value] as CFDictionary)
+                : added
+            guard status == errSecSuccess else { throw StudioConnectionIssue.savePairing }
+        })
+    }
+
+    private static func item(for origin: URL, service: String) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "io.github.rustyameadows.LabStudio.iphone.gateway",
+                                    kSecAttrService as String: service,
                                     kSecAttrAccount as String: origin.absoluteString]
         #if os(macOS)
         query[kSecUseDataProtectionKeychain as String] = true

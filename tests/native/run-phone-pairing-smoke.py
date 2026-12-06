@@ -55,6 +55,7 @@ def run(folder):
     executable = folder / "phone-pairing-smoke"
     sources = ["macOS/Sources/LabStudio/StudioAPI.swift", "iOS/LabStudio/StudioEndpoint.swift",
                "iOS/LabStudio/PhonePhotoCache.swift", "iOS/LabStudio/PhoneStudio.swift",
+               "iOS/Shared/StudioWidgetSnapshot.swift", "iOS/LabStudio/StudioPrinterRefresh.swift",
                "tests/native/phone-pairing-smoke.swift"]
     subprocess.run(["swiftc", "-swift-version", "6", "-default-isolation", "MainActor",
                     "-module-cache-path", folder / "modules",
@@ -132,21 +133,29 @@ def run(folder):
     with ExitStack() as stack:
         upstream = stack.enter_context(make_server(folder / "test.sqlite3", 0))
         other = stack.enter_context(make_server(folder / "foreign.sqlite3", 0))
+        replacement = stack.enter_context(make_server(folder / "replacement.sqlite3", 0))
         seed(upstream.store)
         seed(other.store)
+        seed(replacement.store)
         original_foreign = snapshot(other.store, KINDS)
+        original_replacement = snapshot(replacement.store, KINDS)
         identity = snapshot(upstream.store, KINDS)["studio_id"]
         upstream.RequestHandlerClass = Interruptible
         second_identity = create_identity("127.0.0.1")
         foreign_identity = create_identity("127.0.0.1")
         second = stack.enter_context(Gateway("127.0.0.1", 0, upstream.server_port, second_identity))
         foreign = stack.enter_context(Gateway("127.0.0.1", 0, other.server_port, foreign_identity))
-        for server in (upstream, other, second, foreign):
+        for server in (upstream, other, replacement, second, foreign):
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             stack.callback(worker.join)
             stack.callback(server.shutdown)
         state = folder / "first-gateway-state"
+        unused = stack.enter_context(socket.socket())
+        unused.bind(("127.0.0.1", 0))
+
+        def target_second(port):
+            second.upstream_port = port
 
         def gateway_process(port):
             process = stack.enter_context(subprocess.Popen([
@@ -192,6 +201,10 @@ def run(folder):
             ("LEGACY_HOST", legacy.set), ("LOSE_LEGACY_OBSERVATION_REPLY", lambda: lost_replies.add("prints")),
             ("DISCONNECT", unavailable.set),
             ("UPGRADED_HOST", upgrade_host), ("HOLD_SNAPSHOT", hold_next_snapshot.set),
+            ("REPLACEMENT_OFFLINE", lambda: target_second(unused.getsockname()[1])),
+            ("REPLACEMENT_AVAILABLE", lambda: target_second(other.server_port)),
+            ("REPLACEMENT_CHANGED", lambda: target_second(replacement.server_port)),
+            ("GATEWAY_ORIGINAL", lambda: target_second(upstream.server_port)),
             ("OLD_ADDRESS_OFFLINE", stop_first), ("OLD_ADDRESS_ONLINE", restart_first),
         )
         for expected, transition in checkpoints:
@@ -205,6 +218,7 @@ def run(folder):
         assert not legacy_observations_during_rollback, "Protected retries must never fall back to a legacy insert."
         assert len(address_posts) == 1, "A moved draft should make exactly one replay request."
         assert snapshot(other.store, KINDS) == original_foreign, "The foreign Studio must remain untouched."
+        assert snapshot(replacement.store, KINDS) == original_replacement, "The replacement must never receive the original draft."
         print(output)
 
 
