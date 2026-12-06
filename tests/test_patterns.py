@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from labstudio import patterns
+from labstudio.pattern_collection import STUDIES, get_study
 from labstudio.store import Conflict, Store
 from labstudio.surface_mesh import plate_materials
 
@@ -33,6 +34,31 @@ class PrintPatterns(unittest.TestCase):
             layer=0.2,
             phase=1,
         )
+
+    def test_collection_contains_distinct_printable_native_repeats(self):
+        self.assertGreaterEqual(len(STUDIES), 20)
+        self.assertEqual(len({s["slug"] for s in STUDIES}), len(STUDIES))
+        signatures = set()
+        for study in STUDIES:
+            with self.subTest(study=study["slug"]):
+                self.assertEqual(get_study(study["slug"]), study)
+                palette = self.spec["palette"][: len(study["inks"])]
+                data = patterns.validate(dict(study, palette=palette))
+                indices = {i for row in data["rows"] for i in row}
+                self.assertEqual(indices, set(range(len(palette))))
+                # A different palette on the same draft is still the same drawing.
+                roles = {}
+                signature = tuple(
+                    tuple(roles.setdefault(i, len(roles)) for i in row)
+                    for row in data["rows"]
+                )
+                self.assertNotIn(signature, signatures)
+                signatures.add(signature)
+                self.assertEqual(
+                    len(plate_materials([patterns.tile_for(self.store, data)])),
+                    len(palette),
+                )
+        self.assertEqual(patterns.list_designs(self.store), [])
 
     def test_roundtrip_and_conflict(self):
         saved = patterns.save(self.store, self.spec)

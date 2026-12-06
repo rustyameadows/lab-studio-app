@@ -873,3 +873,72 @@ test("a solid draft can be painted, scaled, saved and reopened independently of 
     assert.equal((await fetchDesign(savedURL)).name,"Ink stripe");
   })
 );
+
+test("a collection draft opens, binds to library spools and saves as an independent pattern", () =>
+  withDemo(async (page, url) => {
+    const endpoint = url + "/api/v1/surfaces/patterns";
+    const builtIn = async () => (await page.request.get(endpoint + "/collection/madras")).json();
+    const source = await builtIn();
+    await page.goto(url + "/#surfaces/patterns");
+    await page.getByRole("link", { name: "Madras", exact: true }).click();
+    const select = page.getByLabel("Brush filament");
+    const initial = await select.inputValue();
+    const alternative = await select.locator("option").evaluateAll((options, current) =>
+      options.find(option => option.value && option.value !== current).value, initial);
+    await select.selectOption(alternative);
+    await page.getByLabel("Pattern name").fill("Studio madras");
+    await page.getByRole("button", { name: "Save pattern", exact: true }).click();
+    await page.waitForURL(/patterns\/\d+$/);
+    const saved = await (await page.request.get(endpoint + "/" + page.url().split("/").pop())).json();
+    assert.equal(saved.name, "Studio madras");
+    assert.equal(saved.palette[0], Number(alternative));
+    assert.equal(new Set(saved.palette).size, source.inks.length);
+    assert.deepEqual(saved.rows, source.rows);
+    assert.deepEqual(await builtIn(), source);
+    await page.goto(url + "/#surfaces/patterns/collection/madras");
+    assert.equal(await page.getByLabel("Pattern name").inputValue(), "Madras");
+  })
+);
+
+test("a small library can preview every ink and combine missing colors before exporting", () =>
+  withDemo(async (page, url) => {
+    const spools = await (await page.request.get(url + "/api/v1/filaments")).json();
+    await page.route("**/api/v1/filaments", route => route.fulfill({ json: spools.slice(0, 1) }));
+    await page.goto(url + "/#surfaces/patterns/collection/tulip-field");
+    const palette = page.locator(".pattern-chips button");
+    await palette.first().waitFor();
+    assert.equal(await palette.count(), 3);
+    assert.ok(await page.getByRole("button", { name: "Export 3MF" }).isDisabled());
+    while (await palette.count() > 1) {
+      const count = await palette.count();
+      for (let i = 0; i < count; i++) {
+        await palette.nth(i).click();
+        const binding = page.getByLabel("Brush filament");
+        if (await binding.inputValue() === "") {
+          await binding.selectOption(String(spools[0].id));
+          break;
+        }
+      }
+      assert.equal(await palette.count(), count - 1);
+    }
+    assert.ok(await page.getByRole("button", { name: "Export 3MF" }).isEnabled());
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    assert.equal(await palette.count(), 2);
+    assert.ok(await page.getByRole("button", { name: "Export 3MF" }).isDisabled());
+  })
+);
+
+test("an empty library can see and edit the collection in its original colors", () =>
+  withDemo(async (page, url) => {
+    await page.route("**/api/v1/filaments", route => route.fulfill({ json: [] }));
+    await page.goto(url + "/#surfaces/patterns");
+    const card = page.getByRole("link", { name: "Houndstooth", exact: true });
+    await card.scrollIntoViewIfNeeded();
+    await card.locator("canvas[data-drawn]").waitFor();
+    await card.click();
+    await page.getByRole("button", { name: "Ink · Unassigned" }).click();
+    await page.locator(".pattern-draft").press("Space");
+    assert.ok(await page.getByRole("button", { name: "Undo", exact: true }).isEnabled());
+    assert.ok(await page.getByRole("button", { name: "Save pattern" }).isDisabled());
+  })
+);

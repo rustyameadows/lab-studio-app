@@ -47,6 +47,8 @@ In MCP, save a surface profile with `kind="layered_check"`, `height=0`, `pitch`,
 
 Open **Surface library → Pattern designer**. Start with Solid, Stepped twill or a copy of Layered Check. Opening a saved Layered Check from its profile carries its painted courses and filament bindings into the designer.
 
+Browse **Pattern collection** to open a built-in repeat as an editable draft. Each card shows the repeat laid flat and wrapped on its sample form. The designer matches colors to distinct owned filaments from one material family. When a color has no match, its original ink stays visible until you assign a filament. Saving creates a personal copy. Agents can browse the same drafts with `get_pattern_collection`.
+
 Each column is one division across the repeat. Each course is one row read upwards from the build plate. Add library filaments, select a brush color and drag in the draft. Paint individual cells, full rows, columns, connected regions or alternating courses. **Magnify courses** lets you paint twelve rows at a time. Arrow keys move the draft cursor, Space paints, and Undo reverses a stroke. Changing a brush filament recolors every cell assigned to that palette position.
 
 Choose a form and adjust the wrap count, layers per course, starting course and physical layer height. Flat forms repeat across each face. Round forms close a whole number of repeats at the seam. The waisted drum narrows the same pattern through its middle. Drag the form to orbit or scroll to zoom.

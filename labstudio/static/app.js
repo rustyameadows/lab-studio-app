@@ -176,7 +176,7 @@ function render() {
     view = view.slice("bench/".length);
     history.replaceState(null, "", "#" + view);
   }
-  const patternPage = /^surfaces\/patterns(?:\/(new|twill|[1-9]\d*|from\/[1-9]\d*))?$/.exec(view);
+  const patternPage = /^surfaces\/patterns(?:\/(new|twill|collection\/[a-z][a-z0-9-]*|[1-9]\d*|from\/[1-9]\d*))?$/.exec(view);
   const surfacePage = /^surfaces(?:\/([1-9]\d*)(\/paint)?)?$/.exec(view);
   const catalogPage = view === "library/catalog";
   const printerLink = /^devices\/([1-9]\d*)$/.exec(view);

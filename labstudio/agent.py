@@ -862,6 +862,19 @@ def list_pattern_designs() -> list[dict[str, Any]]:
     return request("surfaces/patterns")
 
 
+@mcp.tool(annotations=READ)
+def get_pattern_collection(slug: str | None = None) -> dict[str, Any]:
+    """Browse the built-in pattern collection. Pass a slug for its colors and printable repeat. To save a personal copy, bind the inks in order to owned filament IDs and call save_pattern_design."""
+    if slug is not None:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,79}", slug):
+            raise ValueError("Choose a slug from the pattern collection.")
+        return request(f"surfaces/patterns/collection/{slug}")
+    return {"patterns": [
+        {key: item[key] for key in ("slug", "name", "shape", "inks")}
+        for item in request("surfaces/patterns/collection")
+    ]}
+
+
 @mcp.tool(annotations=EDIT)
 def save_pattern_design(name: str, palette: list[Id], rows: list[list[int]],
                         shape: Literal["tile","cube","cylinder","sphere","spindle"]="tile",

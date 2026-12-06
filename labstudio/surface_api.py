@@ -12,6 +12,12 @@ def route(handler, parts, method, params):
     store, reply = handler.server.store, handler.reply
     if parts[:1] == ["patterns"]:
         from . import patterns
+        if parts[1:2] == ["collection"] and method == "GET":
+            from .pattern_collection import STUDIES, get_study
+            if len(parts) == 2:
+                return reply(200, STUDIES)
+            if len(parts) == 3:
+                return reply(200, get_study(parts[2]))
         if parts == ["patterns"] and method == "GET":
             return reply(200, patterns.list_designs(store))
         if parts == ["patterns"] and method == "POST":

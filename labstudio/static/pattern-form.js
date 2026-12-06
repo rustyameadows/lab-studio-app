@@ -137,7 +137,7 @@ export function mountForm(el, readout, onError, interactive = true) {
     engine = surfaceRenderer(el, () => {}, true);
     schedule();
   }
-  engine = surfaceRenderer(el, failover);
+  engine = surfaceRenderer(el, failover, !interactive);
   function draw() {
     frame = 0;
     if (!mesh || dead) return;
@@ -195,7 +195,7 @@ export function mountForm(el, readout, onError, interactive = true) {
       colors = palette.map((hex) =>
         [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16) / 255),
       );
-      readout.textContent = model.dimensions.join(" × ") + " mm";
+      if (readout) readout.textContent = model.dimensions.join(" × ") + " mm";
       schedule();
     } catch (error) {
       if (!dead && serial === version) onError(error.message);

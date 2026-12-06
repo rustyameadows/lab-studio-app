@@ -2,6 +2,7 @@ import { api, esc, header, notice, q } from "./ui.js";
 import { nearestFilament, rolesFor } from "./surface-weave.js";
 import { paintedPair, lineRoles } from "./layered-check.js";
 import { forms, mountForm } from "./pattern-form.js";
+import { bindStudy, mountCollection } from "./pattern-gallery.js";
 import { mountDraft } from "./pattern-draft.js";
 import { saveResponse } from "./download.js";
 import { profileChoice, profileRequest } from "./print-profiles.js";
@@ -37,7 +38,7 @@ function solid(filaments) {
     phase: 0,
   };
 }
-function colorMatch(filaments, hex) {
+function scoreForColor(hex) {
   // Compare hue separately from chroma so pastel oranges still match orange.
   const components = (color) => {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
@@ -46,7 +47,7 @@ function colorMatch(filaments, hex) {
     return { light: (r + g + b) / 3, x, y, chroma: Math.hypot(x, y) };
   };
   const target = components(hex);
-  const score = (f) => {
+  return (f) => {
     const sample = components(f.color);
     const distance =
       (sample.light - target.light) ** 2 +
@@ -58,6 +59,9 @@ function colorMatch(filaments, hex) {
       (sample.chroma * target.chroma);
     return distance + 55000 * (1 - cosine);
   };
+}
+function colorMatch(filaments, hex) {
+  const score = scoreForColor(hex);
   return filaments.reduce((best, f) => (score(f) < score(best) ? f : best));
 }
 function sameMaterial(filaments, base) {
@@ -166,9 +170,10 @@ export async function showDesigner(state, route) {
   const filaments = state.filaments;
   try {
     if (!route) {
-      const [saved, profiles] = await Promise.all([
+      const [saved, profiles, studies] = await Promise.all([
         json(path),
         json("surfaces/profiles"),
+        json(path + "/collection"),
       ]);
       if (!root.isConnected) return;
       const starter =
@@ -178,13 +183,23 @@ export async function showDesigner(state, route) {
         back("#surfaces", "Surface library") +
         header("Pattern designer") +
         (!filaments.length
-          ? '<p>Add a filament to start a pattern. <a class="text-action" href="#library">Filament library →</a></p>'
+          ? '<p>Add a filament to save or export a pattern. <a class="text-action" href="#library">Filament library →</a></p>'
           : '<section class="pattern-library"><h2>Start a pattern</h2><div class="pattern-cards" data-start></div></section>') +
         (saved.length
           ? '<section class="pattern-library"><h2>Saved patterns</h2><div class="pattern-cards" data-saved></div></section>'
-          : "");
+          : "") +
+        `<section class="pattern-library"><h2>Pattern collection <small>${studies.length}</small></h2><div class="pattern-cards collection-grid" data-collection></div></section>`;
+      const stopCollection = mountCollection(
+        q("[data-collection]", root),
+        studies,
+        filaments,
+        scoreForColor,
+      );
       const portraits = [];
-      cleanup = () => portraits.forEach((v) => v.dispose());
+      cleanup = () => {
+        stopCollection();
+        portraits.forEach((v) => v.dispose());
+      };
       function card(container, link, label, d, subtitle) {
         const a = document.createElement("a");
         a.href = link;
@@ -241,15 +256,17 @@ export async function showDesigner(state, route) {
         );
       return;
     }
-    if (!filaments.length) {
+    const collectionPage = route.startsWith("collection/");
+    if (!filaments.length && !collectionPage) {
       root.innerHTML =
         back(url, "Pattern designer") +
         header("Add a library filament") +
         '<a class="secondary" href="#library">Filament library</a>';
       return;
     }
-    let spec =
-      route === "new"
+    let spec = collectionPage
+      ? bindStudy(await json(path + "/" + route), filaments, scoreForColor)
+      : route === "new"
         ? solid(filaments)
         : route === "twill"
           ? twill(filaments)
@@ -291,9 +308,14 @@ function editor(root, state, initial, storageKey, dirty) {
     exporting = false;
   const filaments = state.filaments,
     find = (id) => filaments.find((f) => f.id === id);
-  const colors = () => spec.palette.map((id) => find(id)?.color || "#888888"),
+  const colors = () =>
+      spec.palette.map(
+        (id, i) => find(id)?.color || spec.inks?.[i]?.color || "#888888",
+      ),
     names = () =>
-      spec.palette.map((id) => find(id)?.name || "Missing filament");
+      spec.palette.map(
+        (id, i) => find(id)?.name || spec.inks?.[i]?.name || "Missing filament",
+      );
   root.innerHTML =
     back(url, "Pattern designer") +
     `<header class="pattern-head"><input name="pattern-name" aria-label="Pattern name" maxlength="80"><div class="bench-actions"><button class="text-action" data-copy hidden>Save a copy</button><button class="secondary" data-export>Export 3MF</button><button class="primary" data-save>Save pattern</button></div></header>
@@ -311,6 +333,7 @@ function editor(root, state, initial, storageKey, dirty) {
     <div class="pattern-section-head"><h2>Filament palette</h2><button data-add>Add filament</button></div>
     <div class="pattern-chips" aria-label="Filament brushes"></div>
     <label class="pattern-binding"><span>Brush filament</span><select name="binding"></select><button type="button" data-remove hidden>Remove</button></label>
+    <p class="collection-binding-note" hidden></p>
     <div class="pattern-physical"><label>Print layer<select name="layer">${opts([0.12, 0.16, 0.2, 0.24, 0.28].map((n) => [n, n.toFixed(2) + " mm"]))}</select></label>
       <label>Starting course<input type="number" name="phase" min="1"></label></div>
     </section></div><div class="pattern-messages" role="status"></div>`;
@@ -327,14 +350,22 @@ function editor(root, state, initial, storageKey, dirty) {
     status();
   }
   function status() {
-    get("[data-save]").disabled = saving || (!dirty && !!spec.id);
+    const missing = spec.palette.some((id) => !find(id));
+    const note = get(".collection-binding-note");
+    note.hidden = !missing;
+    if (missing)
+      note.innerHTML = filaments.length
+        ? "Choose a library filament for each unassigned color to save or export."
+        : 'Add a <a class="text-action" href="#library">library filament</a> to save or export.';
+    get("[data-save]").disabled = missing || saving || (!dirty && !!spec.id);
+    get("[data-export]").disabled = missing;
     get("[data-save]").textContent = saving
       ? "Saving…"
       : !dirty && spec.id
         ? "Saved"
         : "Save pattern";
     get("[data-copy]").hidden = !spec.id;
-    get("[data-copy]").disabled = saving;
+    get("[data-copy]").disabled = missing || saving;
     get("[data-undo]").disabled = !undo.length;
     get("[data-redo]").disabled = !redo.length;
   }
@@ -375,21 +406,26 @@ function editor(root, state, initial, storageKey, dirty) {
     get(".pattern-chips").innerHTML = spec.palette
       .map(
         (id, i) =>
-          `<button data-brush="${i}" aria-pressed="${i === brush}"><i style="background:${esc(find(id)?.color || "#888")}"></i>${esc(names()[i])}</button>`,
+          `<button data-brush="${i}" aria-pressed="${i === brush}"><i style="background:${esc(colors()[i])}"></i>${esc(names()[i])}${find(id) ? "" : " · Unassigned"}</button>`,
       )
       .join("");
     field("binding").innerHTML =
       (!find(spec.palette[brush])
-        ? '<option value="">Missing filament</option>'
+        ? '<option disabled value="">Choose filament</option>'
         : "") +
       opts(
         filaments
           .filter(
-            (f) => f.id === spec.palette[brush] || !spec.palette.includes(f.id),
+            (f) =>
+              !find(spec.palette[brush]) ||
+              f.id === spec.palette[brush] ||
+              !spec.palette.includes(f.id),
           )
           .map((f) => [f.id, f.name + " · " + f.brand + " " + f.material]),
       );
-    field("binding").value = String(spec.palette[brush]);
+    field("binding").value = find(spec.palette[brush])
+      ? String(spec.palette[brush])
+      : "";
     get("[data-remove]").hidden =
       spec.palette.length === 1 || spec.rows.some((r) => r.includes(brush));
     get("[data-add]").disabled =
@@ -452,7 +488,25 @@ function editor(root, state, initial, storageKey, dirty) {
     }
   };
   field("binding").onchange = (e) =>
-    mutate(() => (spec.palette[brush] = Number(e.target.value)));
+    mutate(() => {
+      const id = Number(e.target.value),
+        existing = spec.palette.indexOf(id);
+      if (existing < 0 || existing === brush) {
+        spec.palette[brush] = id;
+        return;
+      }
+      // Explicitly using an already assigned spool merges the two ink slots.
+      const removed = brush;
+      spec.rows = spec.rows.map((row) =>
+        row.map((i) => {
+          const n = i === removed ? existing : i;
+          return n > removed ? n - 1 : n;
+        }),
+      );
+      spec.palette.splice(removed, 1);
+      spec.inks?.splice(removed, 1);
+      brush = existing > removed ? existing - 1 : existing;
+    });
   get("[data-add]").onclick = () => {
     const unused = filaments.filter((f) => !spec.palette.includes(f.id));
     if (!unused.length) return;
@@ -465,6 +519,7 @@ function editor(root, state, initial, storageKey, dirty) {
   get("[data-remove]").onclick = () =>
     mutate(() => {
       spec.palette.splice(brush, 1);
+      spec.inks?.splice(brush, 1);
       spec.rows = spec.rows.map((r) => r.map((i) => (i > brush ? i - 1 : i)));
       brush = Math.max(0, brush - 1);
     });

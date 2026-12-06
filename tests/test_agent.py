@@ -130,6 +130,8 @@ class AgentTest(unittest.TestCase):
                 ),
                 ("list_printers", {}, "Bench"),
                 ("get_swatch_style", {}, "medallion"),
+                ("get_pattern_collection", {}, "optical-fade"),
+                ("get_pattern_collection", {"slug": "shot-silk"}, "rows"),
                 (
                     "find_catalog_materials",
                     {"query": "Panchroma Matte refill"},
