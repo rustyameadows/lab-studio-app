@@ -10,7 +10,7 @@ Build the Mac app for a local studio or connect it to an existing Linux host. [B
 
 ## Run on iPhone
 
-Open Lab Studio from the iPhone Home Screen or run the iOS target from Xcode. Both use the same Filament library, Spool color wheel, and studio workflows. [Install and test Lab Studio on iPhone](docs/iphone.md)
+Build the native iPhone app from Xcode. Lab Studio for iPhone combines a SwiftUI workspace, interactive Metal models, widgets, and the existing studio API. [Install and test Lab Studio on iPhone](docs/iphone.md)
 
 ## Run on Linux
 

@@ -136,7 +136,12 @@ nonisolated enum StudioAPIError: LocalizedError, Sendable {
         case .response: "Lab Studio returned an unexpected response."
         case .http(_, let message): message
         case .retry: "Reconnect before trying this action again."
-        case .studioChanged: "This address now opens a different studio. Your local copy and pending edits are still on this Mac. Connect to the original studio to sync them."
+        case .studioChanged:
+            #if os(iOS)
+            "This address now opens a different studio. Connect to the original studio to sync the local copy and pending edits on this iPhone."
+            #else
+            "This address now opens a different studio. Your local copy and pending edits are still on this Mac. Connect to the original studio to sync them."
+            #endif
         }
     }
 

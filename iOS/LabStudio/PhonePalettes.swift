@@ -1,0 +1,279 @@
+import SwiftUI
+
+struct PhonePalettes: View {
+    @Environment(PhoneStudio.self) private var studio
+    @State private var query = ""
+    @State private var adding = false
+    private var rows: [StudioRecord] {
+        studio.records("palettes").filter {
+            query.isEmpty || [$0.title, $0.text("focus"), $0.text("notes")].joined(separator: " ").localizedStandardContains(query)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PhoneHeading(title: "Palettes", detail: "\(studio.records("palettes").count.formatted()) saved recipes")
+                if rows.isEmpty {
+                    ContentUnavailableView(query.isEmpty ? "Create a palette" : "No matching palettes", systemImage: "swatchpalette",
+                                           description: Text(query.isEmpty ? "Combine library filaments in proportions you can print." : "Try another search."))
+                }
+                ForEach(rows) { record in
+                    NavigationLink { PhonePaletteDetails(initial: record) } label: {
+                        VStack(alignment: .leading, spacing: 11) {
+                            PhonePaletteStrip(members: PhonePaletteMember.read(record))
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(record.title).font(.system(.title3, design: .rounded, weight: .semibold))
+                                    Text(record.text("focus")).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.up.right").font(.footnote.weight(.medium)).foregroundStyle(PhoneColor.accent)
+                            }
+                        }
+                        .padding(12).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 20))
+                    }.buttonStyle(.plain)
+                }
+            }.padding(18)
+        }
+        .background(PhoneColor.paper.ignoresSafeArea())
+        .navigationTitle("Palettes").navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: "Search palettes")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("New palette", systemImage: "plus") { adding = true }.labelStyle(.iconOnly)
+                    .disabled(studio.records("filaments").filter { $0.recordID != nil }.count < 2)
+            }
+        }
+        .sheet(isPresented: $adding) { PhonePaletteEditor() }
+        .refreshable { await studio.refresh(force: true) }
+    }
+}
+
+private struct PhonePaletteMember: Identifiable, Equatable {
+    var id = UUID()
+    var spool: Int
+    var parts = 1
+    var role = ""
+    var name = ""
+    var color = "#8b938e"
+
+    static func read(_ record: StudioRecord?) -> [Self] {
+        (record?.fields["members"]?.array ?? []).compactMap { value in
+            guard let fields = value.object, let spool = fields["spool_id"]?.int else { return nil }
+            return PhonePaletteMember(spool: spool, parts: max(1, fields["parts"]?.int ?? 1),
+                                      role: fields["role"]?.string ?? "", name: fields["name"]?.string ?? "",
+                                      color: fields["color"]?.string ?? "#8b938e")
+        }
+    }
+}
+
+private struct PhonePaletteStrip: View {
+    let members: [PhonePaletteMember]
+
+    var body: some View {
+        GeometryReader { geometry in
+            let total = max(1, members.reduce(0) { $0 + $1.parts })
+            HStack(spacing: 0) {
+                ForEach(Array(members.enumerated()), id: \.offset) { _, member in
+                    Rectangle().fill(PhoneColor.filament(member.color).gradient)
+                        .frame(width: CGFloat(member.parts) / CGFloat(total) * geometry.size.width)
+                        .accessibilityLabel("\(member.name), \(member.parts) parts")
+                }
+            }
+        }
+        .frame(height: 75)
+        .background(PhoneColor.mint)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct PhonePaletteDetails: View {
+    @Environment(PhoneStudio.self) private var studio
+    @Environment(\.dismiss) private var dismiss
+    let initial: StudioRecord
+    @State private var layout = "chip"
+    @State private var machine = ""
+    @State private var profile = 0
+    @State private var mesh: Data?
+    @State private var preparing = false
+    @State private var editing = false
+    @State private var removing = false
+    @State private var issue: String?
+    @State private var previewIssue: String?
+    @State private var share: URL?
+    private var record: StudioRecord { studio.records("palettes").first { $0.id == initial.id } ?? initial }
+    private var members: [PhonePaletteMember] { PhonePaletteMember.read(record) }
+    private var partColors: [String] { members.map(\.color) }
+    private var profiles: [StudioRecord] { studio.records("preferences").filter { $0.fields["print_profile"]?.object != nil } }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PhoneHeading(title: record.title, detail: record.text("focus"))
+                PhonePaletteStrip(members: members)
+                if !record.text("notes").isEmpty { Text(record.text("notes")).textSelection(.enabled) }
+                ForEach(members, id: \.spool) { member in
+                    HStack {
+                        Circle().fill(PhoneColor.filament(member.color)).frame(width: 20, height: 20)
+                        VStack(alignment: .leading) { Text(member.name); if !member.role.isEmpty { Text(member.role).font(.caption).foregroundStyle(.secondary) } }
+                        Spacer()
+                        Text("\(member.parts) parts").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                Picker("Palette form", selection: $layout) { Text("Joined chip").tag("chip"); Text("Separate pieces").tag("pieces") }
+                    .pickerStyle(.segmented)
+                Group {
+                    if let mesh { StudioSTLPreview(data: mesh, colorHex: partColors.first ?? "#8d928e", partColors: partColors) }
+                    else if let previewIssue { ContentUnavailableView("Preview unavailable", systemImage: "cube", description: Text(previewIssue)) }
+                    else if studio.online { ProgressView("Preparing palette") }
+                    else { ContentUnavailableView("Preview unavailable offline", systemImage: "wifi.slash") }
+                }
+                .frame(height: 212).frame(maxWidth: .infinity).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 19))
+                Picker("Export settings", selection: $machine) {
+                    Text("Portable geometry").tag("")
+                    Text("Standard P1S").tag("P1S")
+                    Text("Standard P2S").tag("P2S")
+                    if !profiles.isEmpty { Text("Saved print profile").tag("profile") }
+                }
+                if machine == "profile" {
+                    Picker("Profile", selection: $profile) {
+                        Text("Choose profile").tag(0)
+                        ForEach(profiles) { Text($0.title).tag($0.recordID ?? 0) }
+                    }
+                }
+                Button("Share 3MF", systemImage: "square.and.arrow.up", action: export)
+                    .buttonStyle(.borderedProminent).disabled(!studio.online || preparing || (machine == "profile" && profile == 0))
+                if let issue { PhoneProblem(message: issue) }
+            }.padding(18)
+        }
+        .background(PhoneColor.paper.ignoresSafeArea())
+        .navigationTitle("Palette").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Palette actions", systemImage: "ellipsis.circle") {
+                    Button("Edit", systemImage: "pencil") { editing = true }
+                    Button("Delete", systemImage: "trash", role: .destructive) { removing = true }
+                }.disabled(record.flag("pending"))
+            }
+        }
+        .onAppear { if record.text("focus") == "Material" { layout = "pieces" } }
+        .task(id: "\(layout)-\(record.version ?? 0)-\(studio.online)") { await preview() }
+        .sheet(isPresented: $editing) { PhonePaletteEditor(record: record) }
+        .modifier(PhoneShare(url: $share))
+        .confirmationDialog("Delete this palette?", isPresented: $removing, titleVisibility: .visible) {
+            Button("Delete palette", role: .destructive) {
+                Task {
+                    do { try await studio.save(collection: "palettes", record: record, fields: nil, deleting: true); dismiss() }
+                    catch { issue = error.localizedDescription }
+                }
+            }
+        }
+    }
+
+    private func preview() async {
+        guard studio.online, let api = studio.api else { return }
+        previewIssue = nil
+        let values: StudioFields = ["layout": .string(layout), "parts": .array(members.map { .int($0.parts) })]
+        do {
+            let reply = try await api.transfer("previews/palette", method: "POST", body: JSONEncoder().encode(values))
+            if !Task.isCancelled { mesh = reply.data }
+        } catch where !Task.isCancelled { previewIssue = error.localizedDescription }
+        catch {}
+    }
+
+    private func export() {
+        guard let id = record.recordID, let revision = record.version else { return }
+        preparing = true
+        Task {
+            defer { preparing = false }
+            var values: StudioFields = ["palette_id": .int(id), "version": .int(revision), "layout": .string(layout)]
+            if machine == "profile" { values["print_profile_id"] = .int(profile) }
+            else if !machine.isEmpty { values["standard_machine"] = .string(machine) }
+            do { share = try await studio.download("exports/palette", body: values, fallback: "palette.3mf") }
+            catch { issue = error.localizedDescription }
+        }
+    }
+}
+
+private struct PhonePaletteEditor: View {
+    @Environment(PhoneStudio.self) private var studio
+    @Environment(\.dismiss) private var dismiss
+    let record: StudioRecord?
+    @State private var name: String
+    @State private var focus: String
+    @State private var notes: String
+    @State private var members: [PhonePaletteMember]
+    @State private var issue: String?
+    @State private var saving = false
+
+    init(record: StudioRecord? = nil) {
+        self.record = record
+        _name = State(initialValue: record?.title ?? "")
+        _focus = State(initialValue: record?.text("focus", fallback: "Color") ?? "Color")
+        _notes = State(initialValue: record?.text("notes") ?? "")
+        _members = State(initialValue: PhonePaletteMember.read(record))
+    }
+
+    private var filaments: [StudioRecord] { studio.records("filaments").filter { $0.recordID != nil } }
+    private var remaining: [StudioRecord] { filaments.filter { row in !members.contains { $0.spool == row.recordID } } }
+    private var previewMembers: [PhonePaletteMember] {
+        members.map { member in
+            var result = member
+            if let row = filaments.first(where: { $0.recordID == member.spool }) { result.name = row.title; result.color = row.text("color") }
+            return result
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Palette name", text: $name)
+                    Picker("Type", selection: $focus) {
+                        ForEach(["Color", "Material", "Color & material"], id: \.self) { Text($0).tag($0) }
+                    }
+                    if !members.isEmpty { PhonePaletteStrip(members: previewMembers) }
+                    TextField("Notes", text: $notes, axis: .vertical)
+                }
+                Section("Filaments in print order") {
+                    ForEach($members) { $member in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Picker("Filament", selection: $member.spool) {
+                                ForEach(filaments) { Text($0.title).tag($0.recordID ?? 0) }
+                            }
+                            TextField("Role", text: $member.role)
+                            Stepper("Relative parts: \(member.parts)", value: $member.parts, in: 1...99)
+                        }
+                    }
+                    .onDelete { members.remove(atOffsets: $0) }
+                    .onMove { members.move(fromOffsets: $0, toOffset: $1) }
+                    Button("Add filament", systemImage: "plus") {
+                        if let id = remaining.first?.recordID { members.append(PhonePaletteMember(spool: id)) }
+                    }.disabled(remaining.isEmpty || members.count >= 32)
+                }
+                if let issue { PhoneProblem(message: issue) }
+            }
+            .navigationTitle(record == nil ? "New palette" : "Edit palette")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || members.count < 2) }
+                ToolbarItem(placement: .bottomBar) { EditButton() }
+            }
+        }
+    }
+
+    private func save() {
+        guard Set(members.map(\.spool)).count == members.count else { issue = "Choose different filaments for each band."; return }
+        saving = true
+        let values: StudioFields = ["name": .string(name), "focus": .string(focus), "notes": .string(notes), "members": .array(members.map {
+            .object(["spool_id": .int($0.spool), "role": .string($0.role), "parts": .int($0.parts)])
+        })]
+        Task {
+            defer { saving = false }
+            do { try await studio.save(collection: "palettes", record: record, fields: values); dismiss() }
+            catch { issue = error.localizedDescription }
+        }
+    }
+}

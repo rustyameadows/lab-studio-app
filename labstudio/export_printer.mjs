@@ -7,11 +7,12 @@ import {
   visibleParts,
 } from "./static/device-scene.js";
 import { deviceGlb } from "./static/device-export.js";
+import { observedLoads } from "./static/printer-live.js";
 
 const [target] = process.argv.slice(2);
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { printer, filaments, profiles } = JSON.parse(
+const { printer, filaments, profiles, status } = JSON.parse(
   Buffer.concat(chunks).toString("utf8"),
 );
 const spec = printerModel(printer.model);
@@ -29,6 +30,6 @@ const pieces = await printerPieces(
     );
   },
 );
-const loads = resolvedLoads(printer.loads, filaments, (id) => profiles[id]);
+const loads = observedLoads(resolvedLoads(printer.loads, filaments, (id) => profiles[id]), status);
 const glb = deviceGlb(visibleParts(pieces, loads), printer.name);
 await writeFile(target, new Uint8Array(await glb.arrayBuffer()));

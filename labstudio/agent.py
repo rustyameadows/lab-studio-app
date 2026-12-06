@@ -3,8 +3,6 @@
 import base64
 import json
 import re
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
@@ -15,6 +13,7 @@ from mcp.types import ToolAnnotations
 from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, StandOptions, TextFilament
 from .custom_swatches import MAX_FILE
 from .agent_io import current, download, records, request, response
+from .printer_export import printer_filename, write_printer_model
 
 mcp = FastMCP(
     "Lab Studio",
@@ -747,40 +746,13 @@ def export_printer_model(printer_id: Id) -> dict[str, Any]:
     printer = next((d for d in list_printers() if d["id"] == printer_id), None)
     if printer is None:
         raise ValueError("No such printer.")
-    node = shutil.which("node")
-    if node is None:
-        raise ValueError("Install Node.js 22.12 or newer to export the printer GLB.")
-    filaments = [
-        f for f in records("filaments") if f["id"] in printer["loads"].values()
-    ]
-    profile_ids = {f["profile_id"] for f in filaments}
-    profiles = {
-        p["id"]: p
-        for p in records("filament-catalog")["profiles"]
-        if p["id"] in profile_ids
-    }
-    name = (re.sub(r"[^a-zA-Z0-9_-]", "-", printer["name"]) or "printer") + ".glb"
+    name = printer_filename(printer["name"])
     with tempfile.NamedTemporaryFile(
         prefix="lab-studio-", suffix="-" + name, delete=False
     ) as dest:
         path = Path(dest.name)
     try:
-        result = subprocess.run(
-            [node, str(Path(__file__).with_name("export_printer.mjs")), str(path)],
-            input=json.dumps(
-                {"printer": printer, "filaments": filaments, "profiles": profiles}
-            ),
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=60,
-        )
-        if result.returncode:
-            if "no studio portrait" in result.stderr:
-                raise ValueError("This printer model has no studio portrait.")
-            raise ValueError(
-                "Could not export the portrait. Check that Node.js 22.12+ and the studio meshes are installed."
-            )
+        write_printer_model(path, printer, records("filaments"), records("filament-catalog")["profiles"])
     except BaseException:
         path.unlink(missing_ok=True)
         raise

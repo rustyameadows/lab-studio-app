@@ -1,0 +1,335 @@
+import CryptoKit
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class PhoneStudio {
+    private nonisolated static let collections = ["filaments", "parts", "palettes", "devices", "preferences", "custom-swatches"]
+
+    private struct LocalCopy: Codable {
+        let snapshot: StudioSnapshot
+        let pending: [StudioMutation]
+    }
+
+    private let cacheDirectory: URL
+    private var endpoint: StudioEndpoint?
+    private var snapshot: StudioSnapshot?
+    private var profiles: [String: StudioFields] = [:]
+    private var reading = false
+    private var sending = false
+    private var needsOriginalHost = false
+    private var generation = UUID()
+
+    private(set) var api: StudioAPI?
+    private(set) var online = false
+    private(set) var opening = false
+    private(set) var demo = false
+    private(set) var printerStatus: [String: StudioFields] = [:]
+    private(set) var catalog: StudioFields = [:]
+    private(set) var pending: [StudioMutation] = []
+    private(set) var conflict: StudioMutation?
+    private(set) var problem: String?
+    private(set) var lastUpdated: Date?
+    var requestedBenchSpool: String?
+
+    init(cacheDirectory: URL? = nil) {
+        self.cacheDirectory = cacheDirectory ?? URL.applicationSupportDirectory.appending(path: "Studio Copies", directoryHint: .isDirectory)
+        if let file = Bundle.main.url(forResource: "spool-catalog", withExtension: "json"),
+           let bytes = try? Data(contentsOf: file), let catalog = try? JSONDecoder().decode(StudioFields.self, from: bytes) {
+            applyCatalog(catalog)
+        }
+    }
+
+    var hasStudio: Bool { snapshot != nil }
+    var swatchStyle: StudioFields { snapshot?.swatchStyle ?? [:] }
+    var standStyle: StudioFields { snapshot?.standStyle ?? [:] }
+    var selectedAddress: String { endpoint?.origin.absoluteString ?? "" }
+    var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
+
+    func records(_ collection: String) -> [StudioRecord] {
+        var rows = snapshot?.collections[collection] ?? []
+        for mutation in pending where mutation.collection == collection {
+            switch mutation.method {
+            case "POST":
+                var fields = mutation.body ?? [:]
+                fields["id"] = .string(mutation.id.uuidString)
+                fields["pending"] = .bool(true)
+                rows.append(StudioRecord(fields))
+            case "PUT":
+                if let index = rows.firstIndex(where: { $0.recordID == mutation.recordID }) {
+                    rows[index].fields.merge(mutation.body ?? [:], uniquingKeysWith: { _, new in new })
+                    rows[index].fields["pending"] = .bool(true)
+                }
+            case "DELETE":
+                rows.removeAll { $0.recordID == mutation.recordID }
+            default: break
+            }
+        }
+        return rows
+    }
+
+    func profile(_ id: String) -> StudioFields? { profiles[id] }
+
+    func profileData(_ id: String) -> Data? {
+        guard let profile = profiles[id] else { return nil }
+        return try? JSONEncoder().encode(profile)
+    }
+
+    func printHistory(_ id: String) -> [StudioRecord]? { snapshot?.printHistory?[id] }
+
+    func restore(_ address: String) async {
+        guard !address.isEmpty else { return }
+        if let candidate = try? StudioEndpoint(address), let saved = loadCopy(for: candidate) {
+            endpoint = candidate
+            snapshot = saved.snapshot
+            pending = saved.pending
+            api = StudioAPI(origin: candidate.origin).pinned(to: studioID)
+        }
+        do { _ = try await connect(address) }
+        catch where !Task.isCancelled { problem = error.localizedDescription }
+        catch {}
+    }
+
+    @discardableResult
+    func connect(_ address: String) async throws -> String {
+        guard !opening, !sending else { throw StudioAPIError.retry }
+        opening = true
+        generation = UUID()
+        reading = false
+        defer { opening = false }
+        let selected = try StudioEndpoint(address)
+        let identity = try await selected.probe()
+        let connection = StudioAPI(origin: selected.origin).pinned(to: identity.studioID)
+        let saved = selected == endpoint ? pending : loadCopy(for: selected)?.pending ?? []
+        guard saved.allSatisfy({ $0.studioID == identity.studioID }) else {
+            throw StudioConnectionIssue.changedStudio
+        }
+        let next = try await Self.readSnapshot(connection, identity: identity.studioID)
+        try Task.checkCancellation()
+        endpoint = selected
+        snapshot = next
+        api = connection
+        online = true
+        demo = identity.demo
+        pending = saved
+        conflict = nil
+        problem = nil
+        needsOriginalHost = false
+        lastUpdated = .now
+        printerStatus = [:]
+        persist()
+        await refreshAuxiliary(connection, request: generation, includeCatalog: true)
+        await sendPending()
+        return selected.origin.absoluteString
+    }
+
+    func refresh(force: Bool = false) async {
+        guard let api, let endpoint, !reading, !sending, !opening, !needsOriginalHost || force else { return }
+        reading = true
+        let request = generation
+        defer { if generation == request { reading = false } }
+        do {
+            var updatedSnapshot = false
+            if !online || studioID == nil {
+                let identity = try await endpoint.probe()
+                guard generation == request else { return }
+                if let studioID, studioID != identity.studioID { throw StudioConnectionIssue.changedStudio }
+                if identity.demo != demo && lastUpdated != nil { throw StudioConnectionIssue.changedStudio }
+                let current = api.pinned(to: identity.studioID)
+                let next = try await Self.readSnapshot(current, identity: identity.studioID)
+                guard generation == request, !Task.isCancelled else { return }
+                self.api = current
+                snapshot = next
+                demo = identity.demo
+                updatedSnapshot = true
+            } else if let studioID, let snapshot {
+                let query = [URLQueryItem(name: "studio_id", value: studioID),
+                             URLQueryItem(name: "after", value: String(snapshot.cursor))]
+                let changes: StudioChanges = try await api.read("sync/changes", query: query)
+                guard changes.studioID == studioID else { throw StudioConnectionIssue.changedStudio }
+                if force || changes.reset || changes.cursor != snapshot.cursor {
+                    let next = try await Self.readSnapshot(api, identity: studioID)
+                    guard generation == request else { return }
+                    self.snapshot = next
+                    updatedSnapshot = true
+                }
+            }
+            guard generation == request, !Task.isCancelled else { return }
+            online = true
+            needsOriginalHost = false
+            problem = nil
+            lastUpdated = .now
+            if updatedSnapshot { persist() }
+            if let api = self.api { await refreshAuxiliary(api, request: request, includeCatalog: false) }
+            guard generation == request else { return }
+            reading = false
+            await sendPending()
+        } catch where !Task.isCancelled {
+            guard generation == request else { return }
+            markUnavailable(error)
+        } catch {}
+    }
+
+    func save(collection: String, record: StudioRecord?, fields: StudioFields?, deleting: Bool = false) async throws {
+        guard !opening, record?.flag("pending") != true else { throw StudioAPIError.retry }
+        let method = deleting ? "DELETE" : record?.recordID == nil ? "POST" : "PUT"
+        if let studioID {
+            let change = StudioMutation(studioID: studioID, method: method, collection: collection,
+                                        recordID: record?.recordID, baseVersion: record?.version,
+                                        body: StudioMutation.content(fields))
+            pending.append(change)
+            do { try writeCopy() }
+            catch { pending.removeLast(); throw error }
+            await sendPending()
+            if conflict?.id == change.id {
+                throw StudioAPIError.http(409, "Open Studio to review the pending edit.")
+            }
+            return
+        }
+        guard online, let api else { throw StudioAPIError.retry }
+        let path = collection == "surface-profiles" ? "surfaces/profiles" : collection
+        let resource = record?.recordID.map { "\(path)/\($0)" } ?? path
+        if deleting {
+            _ = try await api.transfer(resource, method: "DELETE", query: [URLQueryItem(name: "version", value: String(record?.version ?? 0))])
+        } else {
+            var body = fields ?? [:]
+            if let version = record?.version {
+                body[collection == "surface-profiles" ? "revision" : "version"] = .int(version)
+            }
+            let _: StudioRecord = try await api.write(resource, method: method, body: body)
+        }
+        await refresh(force: true)
+    }
+
+    func resolveConflict(keepEdit: Bool) async throws {
+        guard let conflict else { return }
+        let original = pending
+        if keepEdit {
+            guard let saved = snapshot?.collections[conflict.collection]?.first(where: { $0.recordID == conflict.recordID }),
+                  let version = saved.version else { throw StudioAPIError.http(409, "The host no longer has this record.") }
+            let next = StudioMutation(studioID: conflict.studioID, method: conflict.method, collection: conflict.collection,
+                                      recordID: conflict.recordID, baseVersion: version, body: conflict.body)
+            pending = pending.map { $0.id == conflict.id ? next : $0 }
+        } else {
+            pending.removeAll { $0.id == conflict.id }
+        }
+        do { try writeCopy() }
+        catch { pending = original; throw error }
+        self.conflict = nil
+        await refresh(force: true)
+    }
+
+    func download(_ resource: String, body: StudioFields? = nil, fallback: String) async throws -> URL {
+        guard online, let api else { throw StudioAPIError.retry }
+        let content = try body.map { try JSONEncoder().encode($0) }
+        let file = try await api.transfer(resource, method: body == nil ? "GET" : "POST", body: content)
+        return try exportURL(file.data, suggested: file.response.suggestedFilename ?? fallback, fallback: fallback)
+    }
+
+    func backup() async throws -> URL {
+        guard online, let api else { throw StudioAPIError.retry }
+        let file = try await api.transfer("backup")
+        let title = "lab-studio-backup.sqlite3"
+        return try exportURL(file.data, suggested: title, fallback: title)
+    }
+
+    private func exportURL(_ data: Data, suggested: String, fallback: String) throws -> URL {
+        let name = (suggested as NSString).lastPathComponent
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let url = folder.appending(path: ["", ".", ".."].contains(name) || name.utf8.count > 240 ? fallback : name)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    private func refreshAuxiliary(_ api: StudioAPI, request: UUID, includeCatalog: Bool) async {
+        async let statuses: [String: StudioFields]? = try? api.read("printer-status")
+        if includeCatalog {
+            if let result: StudioFields = try? await api.read("filament-catalog"), generation == request, !Task.isCancelled {
+                applyCatalog(result)
+            }
+        }
+        let reports = await statuses
+        if generation == request, !Task.isCancelled { printerStatus = reports ?? [:] }
+    }
+
+    private func applyCatalog(_ catalog: StudioFields) {
+        self.catalog = catalog
+        profiles = Dictionary((catalog["profiles"]?.array ?? []).compactMap { item in
+            guard let row = item.object, let id = row["id"]?.string else { return nil }
+            return (id, row)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func sendPending() async {
+        guard !reading, !sending, online, conflict == nil, let api, let studioID else { return }
+        sending = true
+        defer { sending = false }
+        while let next = pending.first, next.studioID == studioID {
+            do {
+                let receipt: StudioMutationReceipt = try await api.write("sync/mutations", method: "POST", body: next)
+                guard receipt.operationID == next.id, receipt.studioID == studioID else { throw StudioAPIError.response }
+            } catch let error as StudioAPIError where [400, 404, 409, 422].contains(error.status ?? 0) {
+                conflict = next
+                if let remote = try? await Self.readSnapshot(api, identity: studioID) { snapshot = remote; persist() }
+                return
+            } catch {
+                if !Task.isCancelled { markUnavailable(error) }
+                return
+            }
+            do {
+                let remote = try await Self.readSnapshot(api, identity: studioID)
+                snapshot = remote
+                pending.removeAll { $0.id == next.id }
+                persist()
+            } catch {
+                if !Task.isCancelled { markUnavailable(error) }
+                return
+            }
+        }
+    }
+
+    private func markUnavailable(_ error: any Error) {
+        online = false
+        printerStatus = [:]
+        if case StudioConnectionIssue.changedStudio = error { needsOriginalHost = true }
+        if case StudioAPIError.studioChanged = error { needsOriginalHost = true }
+        problem = error.localizedDescription
+    }
+
+    private nonisolated static func readSnapshot(_ api: StudioAPI, identity: String?) async throws -> StudioSnapshot {
+        if let identity {
+            let snapshot: StudioSnapshot = try await api.read("sync/snapshot")
+            guard snapshot.studioID == identity else { throw StudioConnectionIssue.changedStudio }
+            return snapshot
+        }
+        var collections: [String: [StudioRecord]] = [:]
+        for resource in Self.collections { collections[resource] = try await api.read(resource) }
+        do { collections["surface-profiles"] = try await api.read("surfaces/profiles") }
+        catch let error as StudioAPIError where error.status == 404 { collections["surface-profiles"] = [] }
+        async let swatch: StudioFields = api.read("swatch-style")
+        async let stand: StudioFields = api.read("stand-style")
+        return try await StudioSnapshot(studioID: "", cursor: 0, collections: collections, swatchStyle: swatch, standStyle: stand)
+    }
+
+    private func cacheURL(for endpoint: StudioEndpoint) -> URL {
+        let hash = SHA256.hash(data: Data(endpoint.origin.absoluteString.utf8))
+        let key = hash.map { String(format: "%02x", $0) }.joined()
+        return cacheDirectory.appending(path: key + ".json")
+    }
+
+    private func loadCopy(for endpoint: StudioEndpoint) -> LocalCopy? {
+        guard let data = try? Data(contentsOf: cacheURL(for: endpoint)) else { return nil }
+        return try? JSONDecoder().decode(LocalCopy.self, from: data)
+    }
+
+    private func writeCopy() throws {
+        guard !demo, let snapshot, !snapshot.studioID.isEmpty, let endpoint else { return }
+        try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending))
+        try bytes.write(to: cacheURL(for: endpoint), options: .atomic)
+    }
+
+    private func persist() { try? writeCopy() }
+}

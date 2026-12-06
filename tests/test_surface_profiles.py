@@ -2,17 +2,21 @@ import base64
 import io
 import json
 import shutil
+import struct
 import subprocess
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
+from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
 from labstudio import surface_library as lib
 from labstudio import surface_mesh as geo
 from labstudio.demo import seed
 from labstudio.marking_mesh import kernel, oriented_solid
+from labstudio.server import make_server
 from labstudio.store import Conflict, Store
 
 
@@ -171,3 +175,39 @@ class SurfaceProfiles(unittest.TestCase):
         hole = base - m.Manifold.cube((4, 4, 12)).translate((18, 1, 22))
         with self.assertRaisesRegex(ValueError, "supported"):
             geo.apply_face(geo.stl(hole), profile, "top", 18, 18, 0, 0)
+
+    def test_apply_surface_exports_a_solid_after_degenerate_boolean_faces(self):
+        m, _ = kernel()
+        base = m.Manifold.cube((42, 42, 5))
+        profile = lib.read(self.store, 2)
+        payload = {
+            "id": profile["id"],
+            "revision": profile["revision"],
+            "face": "top",
+            "width": 18,
+            "height": 18,
+            "offset_u": 0,
+            "offset_v": 0,
+            "stl_base64": base64.b64encode(geo.stl(base)).decode("ascii"),
+        }
+        with make_server(self.store.path, 0, demo=True) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                request = Request(
+                    f"http://127.0.0.1:{server.server_port}/api/v1/surfaces/apply",
+                    data=json.dumps(payload).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(request, timeout=10) as response:
+                    self.assertEqual(response.headers["Content-Type"], "model/stl")
+                    exported = response.read()
+            finally:
+                server.shutdown()
+                worker.join()
+
+        count = struct.unpack_from("<I", exported, 80)[0]
+        self.assertEqual(len(exported), 84 + count * 50)
+        solid = oriented_solid(exported, False)
+        self.assertEqual(len(solid.decompose()), 1)
+        self.assertGreater(solid.volume(), base.volume())

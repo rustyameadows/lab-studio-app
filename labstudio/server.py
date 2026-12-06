@@ -22,7 +22,7 @@ def ui_build():
     import hashlib
     digest = hashlib.sha256()
     for path in sorted(STATIC.iterdir()):
-        if path.suffix in {".html", ".js", ".css", ".webmanifest"}:
+        if path.suffix in {".html", ".js", ".css"}:
             digest.update(path.name.encode() + b"\0" + path.read_bytes())
     return digest.hexdigest()[:16]
 
@@ -116,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"build": self.server.ui_build})
             if path == "/api/v1/health":
                 return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo})
-            if path in ("/", "/studio.webmanifest") or re.fullmatch(
+            if path == "/" or re.fullmatch(
                 r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico|glb)", path
             ):
                 asset = STATIC / ("index.html" if path == "/" else path[1:])
@@ -126,8 +126,7 @@ class Handler(BaseHTTPRequestHandler):
                         content = content.replace(b"__STUDIO_BUILD__", self.server.ui_build.encode())
                     if self.server.demo and asset.name == "index.html":
                         content = content.replace(b"<!--studio-mode-->", b" Demo")
-                    mime = "application/manifest+json" if asset.suffix == ".webmanifest" else mimetypes.guess_type(asset.name)[0]
-                    return self.reply(200, content, mime)
+                    return self.reply(200, content, mimetypes.guess_type(asset.name)[0])
         if path == "/api/v1/scan-label" and method == "POST":
             from .barcodes import scan_label
 
@@ -160,6 +159,16 @@ class Handler(BaseHTTPRequestHandler):
         if (len(parts) == 3 and parts[0] == "devices" and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1])):
             item = int(parts[1])
             links = self.server.printers
+            if parts[2] == "model" and method == "GET":
+                from .printer_export import printer_filename, write_printer_model
+
+                printer = links.device(item)
+                filaments = store.list("filaments")
+                status = links.status(item, printer, filaments)
+                with TemporaryDirectory(prefix="lab-studio-model-") as directory:
+                    target = Path(directory) / "printer.glb"
+                    write_printer_model(target, printer, filaments, CATALOG["profiles"], status=status)
+                    return self.reply(200, target.open("rb"), "model/gltf-binary", printer_filename(printer["name"]))
             if parts[2] == "ams-match" and method == "POST":
                 return self.reply(200, links.confirm(item, self.body()))
             if parts[2] == "connection":

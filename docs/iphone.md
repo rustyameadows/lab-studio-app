@@ -1,10 +1,19 @@
-# Lab Studio on iPhone
+# Lab Studio for iPhone
 
-The iPhone app uses the same studio screens, reels, and print previews as the desktop workspace. An isolated demo lets you try the libraries, palette recipes, swatch exports, and simulated printer status with sample data.
+The iPhone app uses SwiftUI for the workspace and MetalKit for interactive models. The catalog supplies the same original reel geometry and artwork. The printer views use the P1S, P2S, and AMS models. Swatch, palette, and finish previews render the studio engine’s geometry, and the iPhone Share Sheet handles supported model exports.
 
-## Run the demo on your Mac
+| Workspace | iPhone workflows |
+| --- | --- |
+| Library | Reel gallery, shelf, color wheel, inventory search, catalog and package selection, label scans, print history, and printer loads |
+| Palettes | Color proportions and filament roles, joined or separate Metal previews, and 3MF plate export |
+| Bench | Print queue, editable swatch lettering with exact text preview, custom STL imports, stands, comparison plates, and batch exports |
+| Studio | Parts inventory, surface recipes and printed samples, printer monitoring and AMS confirmation, print profiles, and backups |
 
-From the repository, use Python 3.10 or later with the printer and swatch dependencies.
+The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
+
+## Start an isolated studio for testing
+
+Use Python 3.10 or later. In the repository, install the engine dependencies once and start the demo.
 
 ```sh
 python3 -m venv .venv
@@ -12,20 +21,30 @@ python3 -m venv .venv
 .venv/bin/python -m labstudio.phone_demo
 ```
 
-Open [the iPhone demo](http://127.0.0.1:18777/) on the Mac. The server listens on loopback by default. Changes to the demo last until the server stops.
-
-## Open it from the iPhone Home Screen
-
-With the iPhone and the Mac on the same private Wi-Fi network, stop the loopback demo and pass the Mac's Wi-Fi IPv4 address to `--listen`. Replace `192.168.1.20` with the Mac's address.
+Use `127.0.0.1:18777` in an iPhone simulator on that Mac. To connect from a physical iPhone on the same private Wi-Fi, stop the loopback preview and run it again with your Mac's Wi-Fi IPv4 address.
 
 ```sh
 .venv/bin/python -m labstudio.phone_demo --listen 192.168.1.20
 ```
 
-Open the address printed in the terminal in Safari on the iPhone. In Safari, choose **Share → Add to Home Screen**, turn on **Open as Web App** if it appears, and tap **Add**. Keep the demo running on the Mac while using the Home Screen app. The local HTTP preview uses sample records and simulated printers. Use photo upload for label photos on the HTTP preview.
+Enter the address printed in the terminal. The launcher uses temporary records and simulated printer reports. Enter the trusted HTTPS origin of an existing studio to work on your own data. Loopback-only installations require a private HTTPS gateway for iPhone access.
 
-## Run the native iPhone app
+## Install with Xcode
 
-Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio** scheme. The target supports iOS 17 and later. Use an iPhone simulator with the loopback demo, or select a connected iPhone and choose your team in **Signing & Capabilities**. Run the app and enter the demo address under **Connect to a studio**. Use the Mac's Wi-Fi address on a physical iPhone. The device may ask for Local Network access when connecting.
+Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio** scheme. The target supports iOS 17 and later. Select an iPhone simulator or a connected iPhone. For a connected phone, use your Apple development team for **LabStudio** and **StudioWidgets**, choose compatible bundle identifiers, and run the app. Allow Local Network access if iOS asks when connecting to a demo.
 
-The native app also accepts an HTTPS address for a Studio already served through a trusted HTTPS origin. The phone uses that host's data while connected. Existing Linux loopback installations remain reachable from the Mac's SSH tunnel. The iPhone preview has its own disposable demo and requires a running host for studio data.
+To share fresh widget data, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. The widget extension is embedded in the app. Open the connected app once so it can publish a dated snapshot for Home Screen and Lock Screen widgets. Shortcuts can open the library, bench, and devices.
+
+The Devices screen can follow an active print in a Live Activity. The app updates it with the printer reports it receives. The activity shows when its last report becomes stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
+
+## Local verification
+
+With the demo running on loopback, compile and run the native data layer smoke test on a Mac with the Swift Command Line Tools. It writes to the disposable demo.
+
+```sh
+swiftc -swift-version 6 -default-isolation MainActor \
+  macOS/Sources/LabStudio/StudioAPI.swift iOS/LabStudio/StudioEndpoint.swift \
+  iOS/LabStudio/PhoneStudio.swift tests/native/phone-workspace-smoke.swift \
+  -o /tmp/lab-studio-phone-smoke
+/tmp/lab-studio-phone-smoke 127.0.0.1:18777
+```

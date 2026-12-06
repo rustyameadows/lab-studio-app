@@ -239,4 +239,5 @@ def apply_face(mesh, spec, face, width, height, offset_u, offset_v):
     if spec["kind"] == "smooth":
         return mesh
     patch = slab(spec, width, height, base=0.1).translate((0, 0, -0.1))
-    return stl(target + placed(patch))
+    # Collapse zero-area Boolean seams while the shared edges are still indexed.
+    return stl((target + placed(patch)).simplify())

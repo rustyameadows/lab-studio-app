@@ -1,258 +1,261 @@
 import SwiftUI
-import UIKit
 
 @main
 struct LabStudioApp: App {
     var body: some Scene {
         WindowGroup {
-            StudioScreen()
+            PhoneHome()
+                .tint(PhoneColor.accent)
                 .preferredColorScheme(.light)
         }
     }
 }
 
-@Observable
-final class StudioConnection {
-    struct Session: Identifiable {
-        let id = UUID()
-        let endpoint: StudioEndpoint
-        let identity: StudioIdentity
-    }
-
-    enum State: Equatable {
-        case disconnected
-        case online
-        case interrupted(String)
-        case moved
-    }
-
-    private(set) var session: Session?
-    private(set) var state = State.disconnected
-    private(set) var connecting = false
-    private(set) var reconnectToken = UUID()
-    private var revision = UUID()
-    private var checking = false
-
-    var online: Bool { state == .online }
-
-    @discardableResult
-    func connect(address: String) async throws -> StudioEndpoint {
-        guard !connecting else { throw CancellationError() }
-        connecting = true
-        let revision = UUID()
-        self.revision = revision
-        defer { connecting = false }
-
-        let endpoint = try StudioEndpoint(address)
-        let identity = try await endpoint.probe()
-        try Task.checkCancellation()
-
-        if let session, session.endpoint == endpoint, session.identity == identity {
-            reconnectToken = UUID()
-        } else {
-            session = Session(endpoint: endpoint, identity: identity)
-        }
-        state = .online
-        return endpoint
-    }
-
-    func refresh() async {
-        guard let session, state != .moved, !connecting, !checking else { return }
-        let expected = revision
-        checking = true
-        defer { checking = false }
-        do {
-            let identity = try await session.endpoint.probe()
-            guard !Task.isCancelled, expected == revision else { return }
-            guard identity == session.identity else {
-                state = .moved
-                return
-            }
-            if state != .online { reconnectToken = UUID() }
-            state = .online
-        } catch {
-            guard !Task.isCancelled, expected == revision else { return }
-            if let issue = error as? StudioConnectionIssue, case .demoRequired = issue {
-                state = .moved
-            } else {
-                state = .interrupted(error.localizedDescription)
-            }
-        }
-    }
-
-    func pageFailed(_ error: any Error, for sessionID: UUID) {
-        guard session?.id == sessionID, state != .moved else { return }
-        state = .interrupted(error.localizedDescription)
-    }
+private enum PhoneTab: String, CaseIterable {
+    case library, palettes, bench, studio
 }
 
-private struct StudioScreen: View {
-    @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("studioAddress") private var savedAddress = ""
-    @State private var studio = StudioConnection()
+private struct PhoneHome: View {
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("studioAddress") private var address = ""
+    @State private var studio = PhoneStudio()
+    @State private var tab = PhoneTab.library
     @State private var restored = false
     @State private var showConnections = false
-    @State private var restoreError: String?
-    @State private var exported: StudioExport?
-    @State private var exportError: String?
+    @State private var showDevices = false
 
     var body: some View {
         Group {
-            if let session = studio.session {
-                StudioWebView(session: session, online: studio.online, reconnectToken: studio.reconnectToken,
-                              onPageFailure: { studio.pageFailed($0, for: session.id) },
-                              onDownload: { exported = $0 },
-                              onDownloadFailure: { exportError = $0.localizedDescription })
-                    .id(session.id)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { connectionBar }
+            if studio.hasStudio {
+                tabs
             } else {
-                addressForm(canCancel: false)
+                PhoneConnectionView(initialAddress: address) { selected in
+                    address = selected
+                }
             }
         }
-        .background(.white)
+        .environment(studio)
         .sheet(isPresented: $showConnections) {
-            addressForm(canCancel: true)
+            PhoneConnectionView(initialAddress: address, isSheet: true) { selected in
+                address = selected
+                showConnections = false
+            }
+            .environment(studio)
         }
-        .sheet(item: $exported) { export in
-            StudioShareSheet(export: export)
+        .onOpenURL { url in
+            guard let route = StudioShortcutRoute(url: url) else { return }
+            routeTo(route)
         }
-        .alert("Download unavailable", isPresented: Binding(
-            get: { exportError != nil }, set: { if !$0 { exportError = nil } }
-        )) {
-            Button("OK") { exportError = nil }
-        } message: {
-            Text(exportError ?? "")
+        .onReceive(NotificationCenter.default.publisher(for: StudioShortcutRoute.didRequest)) { _ in
+            takeShortcut()
         }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            takeShortcut()
             if !restored {
-                if !savedAddress.isEmpty {
-                    do { try await studio.connect(address: savedAddress) }
-                    catch where !Task.isCancelled { restoreError = error.localizedDescription }
-                    catch {}
-                }
-                if !Task.isCancelled { restored = true }
+                await studio.restore(address)
+                restored = !Task.isCancelled
             }
             while !Task.isCancelled {
                 await studio.refresh()
-                do { try await Task.sleep(for: .seconds(6)) }
-                catch { return }
+                if let snapshot = widgetSnapshot, studio.online { await StudioSystemIntegration.publish(snapshot) }
+                do { try await Task.sleep(for: .seconds(6)) } catch { return }
             }
+        }
+        .onChange(of: studio.studioID) { old, new in
+            guard old != nil, old != new else { return }
+            Task { await StudioSystemIntegration.clear() }
         }
     }
 
-    private var connectionBar: some View {
-        HStack {
-            switch studio.state {
-            case .online:
-                EmptyView()
-            case .moved:
-                Label("Studio changed", systemImage: "exclamationmark.circle")
-            case .interrupted(let reason):
-                Label("Host disconnected", systemImage: "exclamationmark.circle")
-                    .accessibilityHint(reason)
-            case .disconnected:
-                Label("Host disconnected", systemImage: "exclamationmark.circle")
+    private var tabs: some View {
+        TabView(selection: $tab) {
+            NavigationStack { PhoneLibrary() }
+                .tabItem { Label("Library", systemImage: "circle.hexagongrid") }.tag(PhoneTab.library)
+            NavigationStack { PhonePalettes() }
+                .tabItem { Label("Palettes", systemImage: "swatchpalette") }.tag(PhoneTab.palettes)
+            NavigationStack { PhoneBench() }
+                .tabItem { Label("Bench", systemImage: "square.stack.3d.up") }.tag(PhoneTab.bench)
+            NavigationStack {
+                PhoneStudioHub(showConnections: { showConnections = true })
+                    .navigationDestination(isPresented: $showDevices) { PhoneDevices() }
             }
-            Spacer()
-            if case .interrupted = studio.state {
-                Button("Reconnect") { Task { await studio.refresh() } }
-            }
-            Button {
-                restoreError = nil
-                showConnections = true
-            } label: {
-                Label("Change studio", systemImage: "link")
-                    .labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .accessibilityLabel("Change studio")
+            .tabItem { Label("Studio", systemImage: "cube.transparent") }.tag(PhoneTab.studio)
+            .badge(studio.pending.count)
         }
-        .font(.footnote)
-        .tint(.black)
-        .frame(minHeight: 44)
-        .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .background(.white)
-        .overlay(alignment: .top) { Divider() }
+        .background(PhoneColor.paper)
     }
 
-    private func addressForm(canCancel: Bool) -> some View {
-        StudioAddressForm(studio: studio, savedAddress: savedAddress, previousError: restoreError,
-                          cancellation: canCancel ? { showConnections = false } : nil) { endpoint in
-            savedAddress = endpoint.origin.absoluteString
-            restoreError = nil
-            showConnections = false
+    private var widgetSnapshot: StudioWidgetSnapshot? {
+        guard let date = studio.lastUpdated else { return nil }
+        let rows = studio.records("filaments")
+        let featured = rows.first.map { StudioWidgetSnapshot.Filament(name: $0.title, colorHex: $0.text("color", fallback: "#557264")) }
+        let devices = studio.records("devices")
+        let printers = devices.map { printer in
+            let state = studio.printerStatus[printer.id] ?? [:]
+            let report = state["report"]?.object ?? [:]
+            let phase: StudioWidgetSnapshot.Printer.Phase
+            switch report["state"]?.string {
+            case "RUNNING": phase = .printing
+            case "PAUSE", "PAUSED": phase = .paused
+            case "IDLE", "FINISH": phase = .idle
+            default: phase = state["connection"]?.string == "offline" ? .offline : .unknown
+            }
+            return StudioWidgetSnapshot.Printer(id: printer.id, name: printer.title, phase: phase,
+                                                progress: report["progress"]?.int)
+        }
+        return StudioWidgetSnapshot(observedAt: date, filamentCount: rows.count, swatchedCount: rows.filter { $0.flag("swatched") }.count,
+                                    deviceCount: devices.count, featuredFilament: featured, printers: printers, isDemo: studio.demo)
+    }
+
+    private func takeShortcut() {
+        if let route = StudioShortcutRoute.takePending() { routeTo(route) }
+    }
+
+    private func routeTo(_ destination: StudioShortcutRoute) {
+        switch destination {
+        case .library: tab = .library
+        case .bench: tab = .bench
+        case .devices:
+            tab = .studio
+            showDevices = true
         }
     }
 }
 
-private struct StudioAddressForm: View {
-    let studio: StudioConnection
-    let savedAddress: String
-    let previousError: String?
-    let cancellation: (() -> Void)?
-    let connected: (StudioEndpoint) -> Void
-
-    @State private var address = ""
-    @State private var error: String?
-    @FocusState private var editingAddress: Bool
+private struct PhoneConnectionView: View {
+    @Environment(PhoneStudio.self) private var studio
+    @Environment(\.dismiss) private var dismiss
+    let initialAddress: String
+    var isSheet = false
+    let didConnect: (String) -> Void
+    @State private var input = ""
+    @State private var issue: String?
+    @FocusState private var addressFocused: Bool
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Studio address", text: $address, prompt: Text("http://Mac-address:18777"))
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .focused($editingAddress)
-                        .onSubmit(connect)
-                    Button(action: connect) {
-                        if studio.connecting { ProgressView("Connecting…") }
-                        else { Text("Connect") }
-                    }
-                    .disabled(studio.connecting || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } footer: {
-                    Text("Enter the address of a Lab Studio host. A local HTTP address can open the demo.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if isSheet {
+                    Button("Done", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly).buttonStyle(.bordered).frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                if let error = error ?? previousError {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.circle")
+                hero
+                PhoneHeading(title: "Connect to your studio", detail: "Enter the address of your Lab Studio host.")
+                TextField("Studio address", text: $input, prompt: Text("192.168.1.20:18777"))
+                    .textContentType(.URL).keyboardType(.URL)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.go).focused($addressFocused).onSubmit(connect)
+                    .padding(15).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(PhoneColor.ink.opacity(0.16)))
+                if let issue = issue ?? studio.problem { PhoneProblem(message: issue) }
+                Button(action: connect) {
+                    HStack {
+                        if studio.opening { ProgressView().tint(.white) }
+                        Text(studio.opening ? "Connecting…" : "Connect")
+                        Spacer()
+                        Image(systemName: "arrow.right")
                     }
+                    .font(.headline).frame(minHeight: 42)
                 }
-            }
-            .navigationTitle("Connect to a studio")
-            .navigationBarTitleDisplayMode(.inline)
-            .tint(.black)
-            .toolbar {
-                if let cancellation {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel", action: cancellation).disabled(studio.connecting)
-                    }
-                }
-            }
-            .onAppear {
-                guard address.isEmpty else { return }
-                address = savedAddress
+                .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 16))
+                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || studio.opening)
                 #if targetEnvironment(simulator)
-                if address.isEmpty { address = "http://127.0.0.1:18777" }
+                Button("Use the local demo", systemImage: "macbook") {
+                    input = "127.0.0.1:18777"
+                    connect()
+                }
                 #endif
-            }
+            }.padding(22)
+            .onAppear { if input.isEmpty { input = studio.selectedAddress.isEmpty ? initialAddress : studio.selectedAddress } }
         }
-        .interactiveDismissDisabled(studio.connecting)
+        .scrollDismissesKeyboard(.interactively)
+        .background(PhoneColor.paper.ignoresSafeArea())
+    }
+
+    private var hero: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 30).fill(PhoneColor.mint.gradient)
+            StudioSpoolPreview(colorHex: "#ead567", finish: "Matte", fill: 0.83, interactive: true,
+                               profileJSON: studio.profileData("bambu-abs"), remainingGrams: 830)
+                .frame(height: 256)
+                .padding(.top, 20)
+            Text("Lab Studio")
+                .font(.system(.title, design: .rounded, weight: .bold))
+                .tracking(-1.4).foregroundStyle(PhoneColor.ink).padding(19)
+        }
+        .frame(height: 270)
+        .clipShape(RoundedRectangle(cornerRadius: 30))
     }
 
     private func connect() {
-        guard !studio.connecting, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        editingAddress = false
-        error = nil
+        guard !studio.opening else { return }
+        issue = nil
+        addressFocused = false
         Task {
-            do { connected(try await studio.connect(address: address)) }
-            catch is CancellationError {}
-            catch { self.error = error.localizedDescription }
+            do { didConnect(try await studio.connect(input)) }
+            catch { issue = error.localizedDescription }
+        }
+    }
+}
+
+struct PhoneStudioHub: View {
+    @Environment(PhoneStudio.self) private var studio
+    let showConnections: () -> Void
+    @State private var exported: URL?
+    @State private var issue: String?
+
+    var body: some View {
+        List {
+            Section {
+                HStack(alignment: .top) {
+                    PhoneHeading(title: "Studio", detail: studio.demo ? "Demo studio" : studio.online ? "Host connected" : "Offline copy")
+                    Image(systemName: studio.online ? "dot.radiowaves.left.and.right" : "wifi.slash")
+                        .font(.title3).foregroundStyle(PhoneColor.accent).padding(8)
+                }
+                .padding(.vertical, 8)
+                Button("Connections", systemImage: "link", action: showConnections)
+                if let problem = studio.problem { PhoneProblem(message: problem) }
+                if !studio.pending.isEmpty {
+                    Label("\(studio.pending.count) pending edits", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            Section("Workshop") {
+                NavigationLink { PhoneDevices() } label: { Label("Devices", systemImage: "printer") }
+                NavigationLink { PhoneInventory(section: .parts) } label: { Label("Parts library", systemImage: "shippingbox") }
+                NavigationLink { PhoneSurfaces() } label: { Label("Surface library", systemImage: "square.3.layers.3d") }
+                NavigationLink { PhoneInventory(section: .preferences) } label: { Label("Print preferences", systemImage: "slider.horizontal.3") }
+            }
+            if let conflict = studio.conflict {
+                Section("Sync needs attention") {
+                    Text(conflict.title)
+                    Button("Use my edit") { resolve(true) }
+                    Button("Use the studio version", role: .destructive) { resolve(false) }
+                }
+            }
+            Section("Data") {
+                Button("Refresh Studio", systemImage: "arrow.clockwise") { Task { await studio.refresh(force: true) } }
+                Button("Share studio backup", systemImage: "square.and.arrow.up") {
+                    Task {
+                        do { exported = try await studio.backup() }
+                        catch { issue = error.localizedDescription }
+                    }
+                }
+                .disabled(!studio.online || studio.demo)
+                if let issue { PhoneProblem(message: issue) }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(PhoneColor.paper)
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(PhoneShare(url: $exported))
+        .refreshable { await studio.refresh(force: true) }
+    }
+
+    private func resolve(_ keep: Bool) {
+        Task {
+            do { try await studio.resolveConflict(keepEdit: keep) }
+            catch { issue = error.localizedDescription }
         }
     }
 }
