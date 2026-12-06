@@ -59,10 +59,19 @@ def open_generated(mesh, filename):
             os.replace(temp.name, target)
         finally:
             Path(temp.name).unlink(missing_ok=True)
+    command = [executable, str(target)]
+    streams = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        subprocess.Popen([executable, str(target)], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    except OSError as error:
+        cgroup = Path("/proc/self/cgroup")
+        manager = shutil.which("systemd-run") if cgroup.is_file() and "/lab-studio-desktop.service" in cgroup.read_text() else None
+        if manager:
+            # A new process session still belongs to the desktop service's cgroup.
+            # Give the slicer its own lifetime, including any unsaved project edits.
+            subprocess.run([manager, "--user", "--quiet", "--collect", "--property=Type=exec",
+                            "--", *command], check=True, timeout=10, **streams)
+        else:
+            subprocess.Popen(command, start_new_session=True, **streams)
+    except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f"Could not open {name}. Download the file and open it in your slicer.") from error
     return {"name": name}
 
