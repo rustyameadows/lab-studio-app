@@ -263,7 +263,15 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) >= 2 and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1]):
             item = int(parts[1])
             if parts[2:] == ["photo"] and kind == "filaments" and method == "GET":
-                return self.reply(200, store.photo(item), "image/jpeg")
+                revision = None
+                if "version" in params:
+                    values = params["version"]
+                    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,18}", values[0]):
+                        raise ValueError("Use a valid filament revision.")
+                    revision = int(values[0])
+                    if revision >= 2**63:
+                        raise ValueError("Use a valid filament revision.")
+                return self.reply(200, store.photo(item, expected_version=revision), "image/jpeg")
             if kind == "filaments" and parts[2:3] == ["prints"]:
                 if len(parts) == 3:
                     if method == "GET":

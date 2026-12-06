@@ -108,11 +108,16 @@ struct StudioSTLPreview: View {
     }
 }
 
+nonisolated struct StudioPrinterReel: Equatable, Sendable {
+    let filamentHex: String
+    let carrierHex: String?
+}
+
 struct StudioPrinterPreview: View {
     let origin: URL
     let model: String
     let accessory: String
-    let loads: [String: String]
+    let loads: [String: StudioPrinterReel]
     var interactive = true
     @State private var assets: StudioPrinterAssets?
     @State private var failed: StudioPrinterRequest?
@@ -203,7 +208,7 @@ private struct StudioModelSurface: View {
 
 private enum StudioRenderModel: Equatable {
     case stl(Data, String, [String])
-    case printer(StudioPrinterAssets, [String: String])
+    case printer(StudioPrinterAssets, [String: StudioPrinterReel])
     case catalogSpool(StudioCatalogReel, String, String)
 
     var startingPose: SIMD2<Float> {
@@ -551,6 +556,17 @@ private nonisolated struct StudioMaterial: Sendable {
 
     init(_ colorHex: String, roughness: Float, kind: Float = 0, opacity: Float = 1,
          pitch: Float = 0.0175, mounted: Bool = false, catalog: SIMD4<Float> = .zero) {
+        let rgb = Self.linearColor(colorHex)
+        color = [rgb.x, rgb.y, rgb.z, mounted ? 1 : 0]
+        properties = [roughness, kind, opacity, pitch]
+        self.catalog = catalog
+    }
+
+    func tinted(_ hex: String) -> Self {
+        Self(linearRGB: Self.linearColor(hex), roughness: properties.x, metallic: color.w, opacity: properties.z)
+    }
+
+    private static func linearColor(_ colorHex: String) -> SIMD3<Float> {
         let stripped = colorHex.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let value = stripped.count == 6 ? UInt32(stripped, radix: 16) ?? 0x888B90 : 0x888B90
@@ -558,9 +574,7 @@ private nonisolated struct StudioMaterial: Sendable {
             let srgb = Float(n & 255) / 255
             return srgb <= 0.04045 ? srgb / 12.92 : pow((srgb + 0.055) / 1.055, 2.4)
         }
-        color = [linear(value >> 16), linear(value >> 8), linear(value), mounted ? 1 : 0]
-        properties = [roughness, kind, opacity, pitch]
-        self.catalog = catalog
+        return [linear(value >> 16), linear(value >> 8), linear(value)]
     }
 
     init(linearRGB: SIMD3<Float>, roughness: Float, metallic: Float, opacity: Float) {
@@ -904,11 +918,14 @@ private final class StudioMetalResources {
             }
             let visible = printerMeshes[assets]?.compactMap { piece -> StudioDraw? in
                 if piece.node == "Printer" || piece.node == "AMS 2 Pro" { return piece.draw }
-                guard let shade = loads[piece.node] else { return nil }
-                if piece.surface == "Filament" {
-                    return StudioDraw(mesh: piece.draw.mesh, material: StudioMaterial(shade, roughness: 0.44))
+                guard let load = loads[piece.node] else { return nil }
+                let shade: String? = switch piece.surface {
+                case "Filament": load.filamentHex
+                case "Carrier": load.carrierHex
+                default: nil
                 }
-                return piece.draw
+                guard let shade, !shade.isEmpty else { return piece.draw }
+                return StudioDraw(mesh: piece.draw.mesh, material: piece.draw.material.tinted(shade))
             } ?? []
             return visible.filter { $0.material.properties.z >= 1 } + visible.filter { $0.material.properties.z < 1 }
         }

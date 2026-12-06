@@ -13,6 +13,7 @@ final class PhoneStudio {
         let rejections: [UUID: Rejection]?
         let capturedAt: Date?
         let separatelyLoadedPrints: [Int: [StudioRecord]]?
+        let legacyPhotoScope: UUID?
     }
 
     private struct Rejection: Codable {
@@ -27,9 +28,11 @@ final class PhoneStudio {
     }
 
     private let cacheDirectory: URL
+    private let photoCache: PhonePhotoCache
     private let pairingStore: StudioPairingStore
     private var endpoint: StudioEndpoint?
     private var snapshot: StudioSnapshot?
+    private var legacyPhotoScope = UUID()
     private var separatelyLoadedPrints: [Int: [StudioRecord]] = [:]
     @ObservationIgnored private var printHistoryReads: [Int: UUID] = [:]
     private var profiles: [String: StudioFields] = [:]
@@ -56,6 +59,8 @@ final class PhoneStudio {
 
     init(cacheDirectory: URL? = nil, pairingStore: StudioPairingStore = .keychain) {
         self.cacheDirectory = cacheDirectory ?? URL.applicationSupportDirectory.appending(path: "Studio Copies", directoryHint: .isDirectory)
+        photoCache = PhonePhotoCache(directory: (cacheDirectory ?? .cachesDirectory)
+            .appending(path: "Studio Photos", directoryHint: .isDirectory))
         self.pairingStore = pairingStore
         if let file = Bundle.main.url(forResource: "spool-catalog", withExtension: "json"),
            let bytes = try? Data(contentsOf: file), let catalog = try? JSONDecoder().decode(StudioFields.self, from: bytes) {
@@ -100,6 +105,41 @@ final class PhoneStudio {
     func profileData(_ id: String) -> Data? {
         guard let profile = profiles[id] else { return nil }
         return try? JSONEncoder().encode(profile)
+    }
+
+    func photoKey(for resource: String, revision: Int? = nil) -> PhonePhotoKey? {
+        guard hasStudio else { return nil }
+        return PhonePhotoKey(studio: studioID ?? legacyPhotoScope.uuidString, resource: resource, revision: revision)
+    }
+
+    func photo(for key: PhonePhotoKey, connection source: UUID) async throws -> Data? {
+        func isCurrent() -> Bool {
+            connectionID == source && photoKey(for: key.resource, revision: key.revision) == key
+        }
+        guard isCurrent() else { return nil }
+        let cached = demo ? nil : photoCache.read(key)
+        guard online, !opening, let api else { return cached }
+        do {
+            let revision = key.revision.map { [URLQueryItem(name: "version", value: String($0))] } ?? []
+            let response = try await api.transfer(key.resource, query: revision)
+            try Task.checkCancellation()
+            guard isCurrent() else { return nil }
+            guard response.response.mimeType?.lowercased() == "image/jpeg", PhonePhotoCache.accepts(response.data) else {
+                throw StudioAPIError.response
+            }
+            if !demo, cached != response.data { try? photoCache.store(response.data, for: key) }
+            return response.data
+        } catch let error as StudioAPIError where error.status == 404 {
+            guard isCurrent() else { return nil }
+            photoCache.remove(key)
+            throw error
+        } catch {
+            try Task.checkCancellation()
+            guard isCurrent() else { return nil }
+            let serverStatus = (error as? StudioAPIError)?.status
+            if let cached, error is URLError || (serverStatus ?? 0) >= 500 { return cached }
+            throw error
+        }
     }
 
     func printHistory(for filament: Int) -> [StudioRecord]? {
@@ -156,6 +196,7 @@ final class PhoneStudio {
             rejections = saved.rejections ?? [:]
             lastUpdated = saved.capturedAt
             separatelyLoadedPrints = saved.separatelyLoadedPrints ?? [:]
+            legacyPhotoScope = saved.legacyPhotoScope ?? UUID()
             do {
                 let restored = try selectTransport(for: candidate)
                 endpoint = restored
@@ -201,6 +242,7 @@ final class PhoneStudio {
         endpoint = selected
         snapshot = next
         separatelyLoadedPrints = [:]
+        legacyPhotoScope = UUID()
         api = connection
         connectionID = UUID()
         online = true
@@ -488,7 +530,8 @@ final class PhoneStudio {
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending,
                                                        rejections: rejections, capturedAt: lastUpdated,
-                                                       separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints))
+                                                       separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints,
+                                                       legacyPhotoScope: snapshot.studioID.isEmpty ? legacyPhotoScope : nil))
         try bytes.write(to: cacheURL(for: endpoint), options: .atomic)
     }
 

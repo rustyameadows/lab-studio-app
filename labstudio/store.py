@@ -486,13 +486,15 @@ class Store:
             return [r for r in result if matches_part(r, terms)] if terms else result
         return [row for row in result if matches(row, query, material)]
 
-    def photo(self, item):
+    def photo(self, item, *, expected_version=None):
         with closing(self.connect()) as db:
             row = db.execute(
-                "SELECT photo FROM records WHERE kind='filaments' AND id=?", (item,)
+                "SELECT photo, version FROM records WHERE kind='filaments' AND id=?", (item,)
             ).fetchone()
             if row is None or row[0] is None:
                 raise Missing()
+            if expected_version is not None and row[1] != expected_version:
+                raise Conflict("The filament changed. Open its current label photo.")
             return row[0]
 
     def list_prints(self, filament_id):

@@ -10,22 +10,36 @@ struct PhoneCatalog: View {
     @State private var display = "Materials"
     @State private var shuffled = 0
 
+    private struct Entry: Identifiable {
+        let product: PhoneCatalogMaterial
+        let option: Int
+        let shade: String
+        var id: String { product.id }
+    }
+
     private var materials: [PhoneCatalogMaterial] { PhoneCatalogMaterial.materials(in: studio.catalog) }
-    private var matches: [PhoneCatalogMaterial] {
-        materials.filter { row in
-            (maker.isEmpty || maker == row.maker) && (material.isEmpty || material == row.material)
-            && row.options.contains { option in
-                (gauge == 0 || gauge == option["diameter_mm"]?.number)
-                && (package.isEmpty || studio.profile(option["profile_id"]?.string ?? "")?["format"]?.string == package)
+    private var matches: [Entry] {
+        materials.compactMap { row in
+            guard (maker.isEmpty || maker == row.maker), (material.isEmpty || material == row.material) else { return nil }
+            let options = row.options
+            let candidates = options.indices.filter { index in
+                let option = options[index]
+                return (gauge == 0 || gauge == option["diameter_mm"]?.number)
+                    && (package.isEmpty || studio.profile(option["profile_id"]?.string ?? "")?["format"]?.string == package)
             }
-            && (query.isEmpty || row.searchText.localizedStandardContains(query))
+            guard let selection = StudioCatalogInspection.selection(options: options, candidates: candidates, query: query,
+                                                                    matchesMaterial: query.isEmpty || row.searchText.localizedStandardContains(query)) else { return nil }
+            let shades = StudioCatalogInspection.shades(in: options[selection.option]).sorted()
+            let sampled = shades.isEmpty ? "Custom" : shades[Int(shuffled.magnitude % UInt(shades.count))]
+            return Entry(product: row, option: selection.option, shade: selection.shade ?? sampled)
         }
     }
 
     var body: some View {
+        let entries = matches
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                PhoneHeading(title: "Filament catalog", detail: "\(matches.count.formatted()) materials")
+                PhoneHeading(title: "Filament catalog", detail: "\(entries.count.formatted()) materials")
                 Picker("Catalog view", selection: $display) {
                     Text("Materials").tag("Materials")
                     Text("Specifications").tag("Specifications")
@@ -40,13 +54,13 @@ struct PhoneCatalog: View {
                             .buttonStyle(.bordered)
                     }
                 }
-                if matches.isEmpty { ContentUnavailableView.search(text: query) }
+                if entries.isEmpty { ContentUnavailableView.search(text: query) }
                 else {
                     LazyVStack(spacing: 9) {
-                        ForEach(matches) { product in
+                        ForEach(entries) { entry in
                             NavigationLink {
-                                PhoneCatalogDetail(product: product, initialGauge: gauge, initialPackage: package)
-                            } label: { catalogRow(product) }
+                                PhoneCatalogDetail(product: entry.product, initialOption: entry.option, initialShade: entry.shade)
+                            } label: { catalogRow(entry) }
                             .buttonStyle(.plain)
                         }
                     }
@@ -85,9 +99,9 @@ struct PhoneCatalog: View {
         }.buttonStyle(.bordered)
     }
 
-    private func catalogRow(_ product: PhoneCatalogMaterial) -> some View {
-        let shades = product.colors.keys.sorted()
-        let shade = shades.isEmpty ? "" : shades[Int(shuffled.magnitude % UInt(shades.count))]
+    private func catalogRow(_ entry: Entry) -> some View {
+        let product = entry.product
+        let shade = entry.shade
         return HStack(spacing: 13) {
             RoundedRectangle(cornerRadius: 12).fill(PhoneColor.filament(product.colors[shade]?.string ?? "#8d938c").gradient)
                 .frame(width: 46, height: 46)
@@ -98,7 +112,7 @@ struct PhoneCatalog: View {
                     Text("\(product.maker) · \(sizes.map { $0.formatted() }.joined(separator: ", ")) mm · \(product.options.count) packages")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text(shade.isEmpty ? product.maker : "\(product.maker) · \(shade)").font(.caption).foregroundStyle(.secondary)
+                    Text(shade == "Custom" ? product.maker : "\(product.maker) · \(shade)").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
@@ -156,7 +170,7 @@ struct PhoneCatalogMaterial: Identifiable {
         }
     }
 
-    static func normalized(_ value: String) -> String { value.lowercased().filter { $0.isLetter || $0.isNumber } }
+    static func normalized(_ value: String) -> String { StudioCatalogInspection.normalizedCode(value) }
 }
 
 struct PhoneCatalogMatch: Identifiable {
@@ -168,16 +182,23 @@ struct PhoneCatalogMatch: Identifiable {
 private struct PhoneCatalogDetail: View {
     @Environment(PhoneStudio.self) private var studio
     let product: PhoneCatalogMaterial
-    let initialGauge: Double
-    let initialPackage: String
-    @State private var option = 0
-    @State private var shade = ""
+    @State private var option: Int
+    @State private var shade: String
     @State private var custom = PhoneColor.accent
     @State private var adding = false
 
+    init(product: PhoneCatalogMaterial, initialOption: Int, initialShade: String) {
+        self.product = product
+        _option = State(initialValue: initialOption)
+        _shade = State(initialValue: initialShade)
+    }
+
     private var variant: StudioFields { product.options.indices.contains(option) ? product.options[option] : [:] }
-    private var shades: [String] { variant["colors"]?.array?.compactMap(\.string) ?? [] }
-    private var draft: StudioFields { product.draft(option: variant, shade: shade, custom: shade == "Custom" ? PhoneColor.hex(custom) : nil) }
+    private var shades: [String] { StudioCatalogInspection.shades(in: variant) }
+    private var selectedShade: String { shade == "Custom" || shades.contains(shade) ? shade : shades.first ?? "Custom" }
+    private var draft: StudioFields {
+        product.draft(option: variant, shade: selectedShade, custom: selectedShade == "Custom" ? PhoneColor.hex(custom) : nil)
+    }
     private var physical: StudioFields? { studio.profile(variant["profile_id"]?.string ?? "") }
 
     var body: some View {
@@ -207,39 +228,55 @@ private struct PhoneCatalogDetail: View {
         }
         .background(PhoneColor.paper.ignoresSafeArea())
         .navigationTitle("Material").navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            option = product.options.firstIndex { value in
-                (initialGauge == 0 || value["diameter_mm"]?.number == initialGauge) &&
-                (initialPackage.isEmpty || studio.profile(value["profile_id"]?.string ?? "")?["format"]?.string == initialPackage)
-            } ?? 0
-            resetShade()
-        }
-        .onChange(of: option) { resetShade() }
+        .onChange(of: option) { shade = selectedShade }
         .sheet(isPresented: $adding) { PhoneFilamentEditor(prefill: draft) }
     }
 
     private var specification: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let details = StudioCatalogInspection(material: product.fields, option: variant, shade: selectedShade,
+                                               references: studio.catalog["sources"]?.object ?? [:])
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Specifications").font(.headline)
             if let physical {
                 LabeledContent("Package", value: physical["name"]?.string ?? "")
                 if let grams = physical["net_g"]?.number { LabeledContent("Rated capacity", value: "\(grams.formatted()) g") }
-                forDimensions(physical["published_mm"]?.object ?? [:], prefix: "Published")
-                forDimensions(physical["estimated_mm"]?.object ?? [:], prefix: "Estimated")
+                if physical["format"]?.string != "unspecified", physical["appearance"]?.object?["face"]?.string != "unverified" {
+                    forDimensions(physical["published_mm"]?.object ?? [:], prefix: "Published")
+                    forDimensions(physical["estimated_mm"]?.object ?? [:], prefix: "Estimated")
+                }
                 if let notes = physical["notes"]?.string, !notes.isEmpty { Text(notes).foregroundStyle(.secondary) }
             }
-            if let settings = product.fields["print_settings"]?.object {
+            if let evidence = details.colorEvidence { Text(evidence).foregroundStyle(.secondary) }
+            if !details.colorComponents.isEmpty {
+                LabeledContent("Listed color components", value: details.colorComponents.joined(separator: " / "))
+            }
+            if !details.codes.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Product codes").fontWeight(.medium)
+                    Text(details.codes.joined(separator: "\n")).monospaced().textSelection(.enabled)
+                }
+            }
+            if let settings = details.printSettings, !settings.isEmpty {
+                Text(details.usesListingSettings ? "Manufacturer settings" : "Material line settings").fontWeight(.medium)
                 forTemperatures(settings, key: "nozzle_c", title: "Nozzle")
                 forTemperatures(settings, key: "bed_c", title: "Bed")
             }
-            let ids = product.fields["sources"]?.array?.compactMap(\.string) ?? []
-            let chart = studio.catalog["sources"]?.object ?? [:]
-            ForEach(ids, id: \.self) { id in
-                if let item = chart[id]?.object,
-                   let text = item["url"]?.string, let url = URL(string: text), url.scheme == "https" {
-                    Link(item["title"]?.string ?? "Manufacturer source", destination: url)
+            if let photo = details.packagePhoto {
+                Link(photo.title, destination: photo.url)
+                if let source = details.packageSpecification, !details.sources.contains(where: { $0.id == source.id }) {
+                    Link("Manufacturer specification", destination: source.url)
+                }
+            } else if details.unverifiedPackage {
+                Text("Reel appearance unverified. The preview shows filament only.").foregroundStyle(.secondary)
+            }
+            if let note = details.optionNote, !note.isEmpty { Text(note).foregroundStyle(.secondary) }
+            if !details.familyColors.isEmpty {
+                DisclosureGroup("Manufacturer color chart (\(details.familyColors.count))") {
+                    Text(details.familyColors.joined(separator: " · ")).textSelection(.enabled)
+                    if let source = details.familySource { Link(source.title, destination: source.url) }
                 }
             }
+            ForEach(details.sources) { source in Link(source.title, destination: source.url) }
         }
         .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(13)
         .background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 17))
@@ -249,8 +286,6 @@ private struct PhoneCatalogDetail: View {
         let name = studio.profile(value["profile_id"]?.string ?? "")?["name"]?.string ?? "Package"
         return value["diameter_mm"]?.number.map { "\($0.formatted()) mm · \(name)" } ?? name
     }
-    private func resetShade() { if !shades.contains(shade) { shade = shades.first ?? "Custom" } }
-
     private func forDimensions(_ values: StudioFields, prefix: String) -> some View {
         ForEach(values.keys.sorted(), id: \.self) { key in
             if let number = values[key]?.number { LabeledContent("\(prefix) \(key)", value: "\(number.formatted()) mm") }

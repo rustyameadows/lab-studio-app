@@ -4,7 +4,7 @@ The iPhone app uses SwiftUI for the workspace and MetalKit for interactive model
 
 | Workspace | iPhone workflows |
 | --- | --- |
-| Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, catalog and package selection, label scans, print history, and printer loads |
+| Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, and printer loads |
 | Palettes | Color proportions and filament roles, recorded and matched printer slots, joined or separate Metal previews, and 3MF plate export |
 | Bench | Print queue, editable swatch lettering with exact text preview, batch STL imports with marking guides, stands, comparison plates, and batch exports |
 | Studio | Parts inventory with size and kit search, surface recipes and printed samples, printer monitoring and AMS confirmation, print profiles, and backups |
@@ -40,7 +40,7 @@ Enter the Studio's address if it already has trusted HTTPS. If Studio runs on lo
 
 Port `18765` is the Mac tunnel in this example. Use `8765` when running the gateway directly alongside the Linux Studio on its default port. Omitting `--listen` binds only to loopback. The gateway prints a pairing code. Select **Pairing code** on the iPhone's connection screen and paste it there privately. To open this screen from an existing workspace, use **Studio → Connections**. The iPhone stores the credential in its device Keychain and pins the gateway's TLS certificate. Use the same private address, port, and state folder on restart to keep the pairing valid. Run the gateway on the private LAN.
 
-The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Print history updates within an open filament detail when another client adds or removes an entry. Print and printer actions that need the host show their connection requirement.
+The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Print history updates within an open filament detail when another client adds or removes an entry. Recently viewed label, print, and sample photos can be opened from cached records while offline. Print and printer actions that need the host show their connection requirement.
 
 ### Upgrade an older Studio host
 
@@ -80,12 +80,13 @@ With the demo running on loopback, compile and run the native data layer smoke t
 ```sh
 swiftc -swift-version 6 -default-isolation MainActor \
   macOS/Sources/LabStudio/StudioAPI.swift iOS/LabStudio/StudioEndpoint.swift \
-  iOS/LabStudio/PhoneStudio.swift tests/native/phone-workspace-smoke.swift \
+  iOS/LabStudio/PhonePhotoCache.swift iOS/LabStudio/PhoneStudio.swift \
+  tests/native/phone-workspace-smoke.swift \
   -o /tmp/lab-studio-phone-smoke
 /tmp/lab-studio-phone-smoke 127.0.0.1:18777
 ```
 
-To check private HTTPS pairing, offline replay, two-client print history, conflict recovery, and older-host compatibility against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
+To check private HTTPS pairing, offline replay and photos, two-client print history, conflict recovery, and older-host compatibility against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
 
 ```sh
 .venv/bin/python tests/native/run-phone-pairing-smoke.py

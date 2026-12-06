@@ -50,7 +50,8 @@ def run(folder):
     folder = Path(folder)
     executable = folder / "phone-pairing-smoke"
     sources = ["macOS/Sources/LabStudio/StudioAPI.swift", "iOS/LabStudio/StudioEndpoint.swift",
-               "iOS/LabStudio/PhoneStudio.swift", "tests/native/phone-pairing-smoke.swift"]
+               "iOS/LabStudio/PhonePhotoCache.swift", "iOS/LabStudio/PhoneStudio.swift",
+               "tests/native/phone-pairing-smoke.swift"]
     subprocess.run(["swiftc", "-swift-version", "6", "-default-isolation", "MainActor",
                     "-module-cache-path", folder / "modules",
                     *sources, "-o", executable], cwd=ROOT, check=True)

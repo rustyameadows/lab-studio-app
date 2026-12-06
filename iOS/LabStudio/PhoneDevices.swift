@@ -62,6 +62,30 @@ private struct PhonePrinterReport {
     var state: String { report["state"]?.string ?? "" }
     var progress: Double? { report["progress"]?.number.map { min(100, max(0, $0)) } }
     var hasJob: Bool { ["RUNNING", "PAUSED", "PAUSE", "SLICING", "PREPARE"].contains(state) }
+    var seenAt: String? { fields["seen_at"]?.string }
+    var reportedAt: Date? {
+        guard let seenAt else { return nil }
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(seenAt))
+            ?? (try? Date.ISO8601FormatStyle().parse(seenAt))
+    }
+    var hasPendingCommand: Bool { fields["pending"].map { $0 != .null } ?? false }
+    var commandFeedback: String? {
+        if hasPendingCommand {
+            if let raw = fields["pending"]?.string, let action = PhonePrinterCommand.Kind(rawValue: raw) {
+                return action.title + " requested. Waiting for the printer."
+            }
+            return "Waiting for the printer."
+        }
+        guard let message = fields["message"]?.string, !message.isEmpty else { return nil }
+        return message
+    }
+    var trays: [PhonePrinterTray] {
+        (report["ams_slots"]?.object ?? [:]).compactMap { key, value in
+            guard let tray = PhonePrinterTray(key: key, value: value),
+                  tray.unit != 0 || report["first_ams_present"]?.bool != false else { return nil }
+            return tray
+        }.sorted { ($0.unit, $0.bay, $0.id) < ($1.unit, $1.bay, $1.id) }
+    }
 
     var title: String {
         switch connection {
@@ -86,10 +110,40 @@ private struct PhonePrinterReport {
     }
 
     var command: PhonePrinterCommand? {
-        guard isLive, fields["controls"]?.bool == true, fields["pending"]?.string == nil,
+        guard isLive, fields["controls"]?.bool == true, !hasPendingCommand,
               let raw = fields["action"]?.string, let action = PhonePrinterCommand.Kind(rawValue: raw),
+              action.matches(state),
               let token = fields["token"]?.string, !token.isEmpty else { return nil }
         return PhonePrinterCommand(kind: action, token: token)
+    }
+}
+
+private struct PhonePrinterTray: Identifiable {
+    let id: String
+    let unit: Int
+    let bay: Int
+    let material: String
+    let color: String?
+
+    var title: String { "AMS \(unit + 1) · Bay \(bay + 1)" }
+
+    init?(key: String, value: StudioValue) {
+        let parts = key.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, let unit = Int(parts[0]), (0...999).contains(unit),
+              let bay = Int(parts[1]), (0...3).contains(bay) else { return nil }
+        id = key
+        self.unit = unit
+        self.bay = bay
+        if value == .null {
+            material = "Empty"
+            color = nil
+        } else if let tray = value.object {
+            let name = tray["material"]?.string ?? ""
+            material = name.isEmpty ? "Unidentified" : name
+            color = tray["color"]?.string.flatMap { $0.range(of: #"^#[a-fA-F0-9]{6}$"#, options: .regularExpression) == nil ? nil : $0 }
+        } else {
+            return nil
+        }
     }
 }
 
@@ -98,17 +152,46 @@ private struct PhonePrinterCommand: Equatable {
         case pause, resume
         var title: String { self == .pause ? "Pause print" : "Resume print" }
         var icon: String { self == .pause ? "pause.fill" : "play.fill" }
+
+        func matches(_ state: String) -> Bool {
+            switch self {
+            case .pause: state == "RUNNING"
+            case .resume: state == "PAUSE" || state == "PAUSED"
+            }
+        }
     }
     let kind: Kind
     let token: String
+}
+
+private struct PhonePrinterStatus {
+    private(set) var report: PhonePrinterReport?
+    private(set) var lastReportedAt: Date?
+    private(set) var receivedAt: Date?
+
+    mutating func update(_ fields: StudioFields, receivedAt: Date? = nil) {
+        let report = PhonePrinterReport(fields)
+        self.report = report
+        self.receivedAt = receivedAt
+        if report.connection == "unpaired" {
+            lastReportedAt = nil
+        } else if let date = report.reportedAt {
+            lastReportedAt = date
+        }
+    }
+
+    mutating func markStale() {
+        update(["connection": .string("stale")])
+    }
 }
 
 private struct PhonePrinterDetail: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let original: StudioRecord
-    @State private var report: StudioFields?
-    @State private var reportDate: Date?
+    @State private var printerStatus = PhonePrinterStatus()
+    @State private var monitorScope: MonitorScope?
+    @State private var statusRequest = 0
     @State private var sheet: Editor?
     @State private var requested: PhonePrinterCommand?
     @State private var removing = false
@@ -124,7 +207,11 @@ private struct PhonePrinterDetail: View {
     }
 
     private var printer: StudioRecord { studio.records("devices").first(where: { $0.id == original.id }) ?? original }
-    private var status: PhonePrinterReport { PhonePrinterReport(studio.online ? report ?? studio.printerStatus[printer.id] : nil) }
+    private var status: PhonePrinterReport {
+        guard studio.online, !studio.opening else { return PhonePrinterReport(nil) }
+        if monitorScope == monitorKey.scope, let report = printerStatus.report { return report }
+        return PhonePrinterReport(studio.printerStatus[printer.id])
+    }
     private var slotNames: [String] { PhonePrinterSlot.names(for: printer) }
     private var endpoint: String? { printer.recordID.map { "devices/" + String($0) } }
     private var filaments: [StudioRecord] { studio.records("filaments") }
@@ -133,26 +220,9 @@ private struct PhonePrinterDetail: View {
         return ["p1s", "p2s", "bambu lab p1s", "bambu lab p2s"].contains(model)
     }
 
-    private var loadColors: [String: String] {
-        let assignments = printer.fields["loads"]?.object ?? [:]
-        var colors = assignments.compactMapValues { assigned in
-            guard let id = assigned.int else { return nil as String? }
-            return filaments.first(where: { $0.recordID == id })?.text("color")
-        }
-        if status.report["first_ams_present"]?.bool == false {
-            for slot in slotNames where slot.hasPrefix("ams") { colors.removeValue(forKey: slot) }
-        }
-        for number in 1...4 {
-            let slot = "ams\(number)"
-            let confidence = status.fields["ams_matches"]?.object?[slot]?.object?["state"]?.string
-            guard let reported = status.report["ams_slots"]?.object?["0:\(number - 1)"] else { continue }
-            if reported == .null {
-                colors.removeValue(forKey: slot)
-            } else if (confidence != "confirmed" && confidence != "consistent") || colors[slot] == nil {
-                colors[slot] = reported.object?["color"]?.string ?? "#888888"
-            }
-        }
-        return colors
+    private var sceneLoads: [String: StudioPrinterReel] {
+        PhonePrinterSceneLoads.resolve(recorded: printer.fields["loads"]?.object ?? [:],
+                                       status: status.fields, filaments: filaments, profile: { studio.profile($0) })
     }
 
     var body: some View {
@@ -220,8 +290,7 @@ private struct PhonePrinterDetail: View {
         .alert("Printer", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) { issue = nil }
         } message: { Text(issue ?? "") }
-        .task(id: MonitorKey(origin: studio.online ? studio.api?.origin : nil, endpoint: endpoint,
-                             studioKey: activityStudioKey)) { await monitor() }
+        .task(id: monitorKey) { [monitorKey] in await monitor(monitorKey) }
         .refreshable {
             await studio.refresh(force: true)
             await refresh()
@@ -229,18 +298,36 @@ private struct PhonePrinterDetail: View {
     }
 
     private struct MonitorKey: Equatable {
-        let origin: URL?
+        let scope: MonitorScope
+        let reachable: Bool
+    }
+
+    private struct MonitorScope: Equatable {
+        let connectionID: UUID
         let endpoint: String?
         let studioKey: String?
     }
 
+    private var monitorKey: MonitorKey {
+        MonitorKey(scope: MonitorScope(connectionID: studio.connectionID, endpoint: endpoint, studioKey: activityStudioKey),
+                   reachable: studio.online && !studio.opening)
+    }
     private var canReadReport: Bool { sheet == nil && requested == nil && !busy }
 
-    private func monitor() async {
-        report = nil
-        reportDate = nil
+    private func monitor(_ key: MonitorKey) async {
+        guard !Task.isCancelled, key == monitorKey else { return }
+        if monitorScope != key.scope {
+            monitorScope = key.scope
+            printerStatus = PhonePrinterStatus()
+            if let cached = studio.printerStatus[printer.id] { printerStatus.update(cached) }
+            requested = nil
+        }
         following = StudioSystemIntegration.isFollowing(printerID: printer.id, studioKey: activityStudioKey)
-        guard studio.online, endpoint != nil else { return }
+        guard key.reachable, key.scope.endpoint != nil else {
+            requested = nil
+            printerStatus.markStale()
+            return
+        }
         while !Task.isCancelled {
             if canReadReport { await refresh() }
             do { try await Task.sleep(for: .seconds(5)) }
@@ -253,7 +340,7 @@ private struct PhonePrinterDetail: View {
             RoundedRectangle(cornerRadius: 22).fill(PhoneColor.panel)
             if hasModel {
                 StudioPrinterPreview(origin: studio.api?.origin ?? Bundle.main.bundleURL, model: printer.text("model"),
-                                     accessory: printer.text("accessory"), loads: loadColors, interactive: true)
+                                     accessory: printer.text("accessory"), loads: sceneLoads, interactive: true)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
             } else {
                 VStack(spacing: 10) {
@@ -294,9 +381,30 @@ private struct PhonePrinterDetail: View {
                 status.report["bed_c"]?.number.map { "Bed \($0.formatted()) °C" },
             ].compactMap { $0 }
             if !temperatures.isEmpty { Text(temperatures.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+            if !status.isLive, monitorScope == monitorKey.scope, let lastReportedAt = printerStatus.lastReportedAt {
+                LabeledContent("Last report", value: lastReportedAt.formatted(date: .abbreviated, time: .standard))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            let trays = status.trays
+            if !trays.isEmpty {
+                DisclosureGroup("AMS report") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(trays) { tray in
+                            LabeledContent(tray.title) {
+                                HStack(spacing: 6) {
+                                    if let color = tray.color { PhoneMaterialDot(hex: color) }
+                                    Text(tray.material)
+                                }
+                            }
+                        }
+                    }
+                    .font(.footnote).padding(.top, 6)
+                }
+                .font(.subheadline)
+            }
             if let command = status.command {
                 Button(command.kind.title, systemImage: command.kind.icon) { requested = command }
-                    .buttonStyle(.borderedProminent).disabled(busy)
+                    .buttonStyle(.borderedProminent).disabled(busy || !monitorKey.reachable)
             }
             if following {
                 Button("Stop Live Activity", systemImage: "livephoto.slash") {
@@ -309,7 +417,9 @@ private struct PhonePrinterDetail: View {
                       activityPrinter.freshReportDate(at: .now) != nil {
                 Button("Follow on Lock Screen", systemImage: "livephoto") { follow() }
             }
-            if let message = status.fields["message"]?.string, !message.isEmpty {
+            if busy && !status.hasPendingCommand {
+                ProgressView("Sending request").font(.footnote)
+            } else if let message = status.commandFeedback {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -349,36 +459,43 @@ private struct PhonePrinterDetail: View {
     }
 
     private func refresh() async {
-        guard studio.online, let api = studio.api, let endpoint else { return }
+        let key = monitorKey
+        guard key.reachable, monitorScope == key.scope, !busy, let api = studio.api, let endpoint = key.scope.endpoint else { return }
+        statusRequest &+= 1
+        let request = statusRequest
         do {
             let fresh: StudioFields = try await api.read(endpoint + "/connection")
-            guard !Task.isCancelled, studio.online, studio.api?.origin == api.origin else { return }
-            report = fresh
-            reportDate = Date.now
-        } catch {
-            if !Task.isCancelled {
-                report = ["connection": .string("stale")]
-                reportDate = nil
-            }
-        }
+            guard !Task.isCancelled, key == monitorKey, request == statusRequest else { return }
+            printerStatus.update(fresh, receivedAt: .now)
+        } catch where !Task.isCancelled && key == monitorKey && request == statusRequest {
+            printerStatus.markStale()
+        } catch {}
     }
 
     private func send(_ action: PhonePrinterCommand) async {
-        guard !busy, studio.online, let api = studio.api, let endpoint else { return }
+        let key = monitorKey
+        guard !busy, key.reachable, monitorScope == key.scope, let api = studio.api,
+              let endpoint = key.scope.endpoint, status.command == action else { return }
         busy = true
+        statusRequest &+= 1
         defer { busy = false }
         do {
             let latest: StudioFields = try await api.read(endpoint + "/connection")
-            report = latest
-            reportDate = Date.now
-            guard studio.online, studio.api?.origin == api.origin, PhonePrinterReport(latest).command == action else {
-                throw StudioAPIError.http(409, "The printer changed state. Review the current job.")
+            guard !Task.isCancelled, key == monitorKey else { return }
+            printerStatus.update(latest, receivedAt: .now)
+            guard PhonePrinterReport(latest).command == action else {
+                issue = "The printer changed state. Review the current job."
+                return
             }
             let request: StudioFields = ["action": .string(action.kind.rawValue), "token": .string(action.token)]
-            report = try await api.write(endpoint + "/job-control", method: "POST", body: request)
-            reportDate = Date.now
+            let result: StudioFields = try await api.write(endpoint + "/job-control", method: "POST", body: request)
+            guard !Task.isCancelled, key == monitorKey else { return }
+            printerStatus.update(result, receivedAt: .now)
             await studio.refresh(force: true)
-        } catch { issue = error.localizedDescription }
+        } catch where !Task.isCancelled && key == monitorKey {
+            printerStatus.markStale()
+            issue = error.localizedDescription
+        } catch {}
     }
 
     private var activityStudioKey: String? {
@@ -386,15 +503,15 @@ private struct PhonePrinterDetail: View {
     }
 
     private var activityPrinter: StudioWidgetSnapshot.Printer? {
-        guard let reportDate else { return nil }
+        guard monitorScope == monitorKey.scope, let receivedAt = printerStatus.receivedAt else { return nil }
         return StudioWidgetSnapshot.Printer(id: printer.id, name: printer.title,
                                             connection: status.fields["connection"]?.string, state: status.state,
-                                            progress: status.report["progress"]?.int, seenAt: status.fields["seen_at"]?.string,
-                                            observedAt: reportDate)
+                                            progress: status.report["progress"]?.int, seenAt: status.seenAt,
+                                            observedAt: receivedAt)
     }
 
     private func follow() {
-        guard let observedAt = reportDate, let tracked = activityPrinter else { return }
+        guard let observedAt = printerStatus.receivedAt, let tracked = activityPrinter else { return }
         let data = StudioWidgetSnapshot(observedAt: observedAt, filamentCount: filaments.count,
                                         swatchedCount: filaments.filter { $0.flag("swatched") }.count,
                                         deviceCount: studio.records("devices").count,
@@ -747,5 +864,42 @@ private struct PhonePrinterMatch: View {
             matches = [:]
             await studio.refresh(force: true)
         } catch { issue = error.localizedDescription }
+    }
+}
+
+private nonisolated enum PhonePrinterSceneLoads {
+    static func resolve(recorded: StudioFields, status: StudioFields, filaments: [StudioRecord],
+                        profile: (String) -> StudioFields?) -> [String: StudioPrinterReel] {
+        let assignments = status["recorded_loads"]?.object ?? recorded
+        var loads = assignments.compactMapValues { assignment -> StudioPrinterReel? in
+            guard let id = assignment.int, let spool = filaments.first(where: { $0.recordID == id }) else { return nil }
+            let package = profile(spool.text("profile_id"))
+            // Refills appear mounted on the reusable carrier in a printer portrait.
+            let carrier = package?["format"]?.string == "refill" ? "#d4d3cd" : package?["appearance"]?.object?["tone"]?.string
+            return StudioPrinterReel(filamentHex: spool.text("color"), carrierHex: carrier)
+        }
+        guard let connection = status["connection"]?.string, ["demo", "live"].contains(connection),
+              let report = status["report"]?.object else { return loads }
+
+        let confirmedStates = ["confirmed", "consistent"]
+        let feederPresent = report["first_ams_present"]?.bool != false
+        let slots = report["ams_slots"]?.object
+        let matches = status["ams_matches"]?.object
+        for index in 0..<4 {
+            let slot = "ams\(index + 1)"
+            if !feederPresent { loads.removeValue(forKey: slot) }
+            guard let tray = slots?["0:\(index)"] else { continue }
+            if tray == .null {
+                loads.removeValue(forKey: slot)
+            } else {
+                let confidence = matches?[slot]?.object?["state"]?.string ?? ""
+                if !confirmedStates.contains(confidence) || loads[slot] == nil {
+                    let observedColor = tray.object?["color"]?.string ?? ""
+                    loads[slot] = StudioPrinterReel(filamentHex: observedColor.isEmpty ? "#888888" : observedColor,
+                                                   carrierHex: nil)
+                }
+            }
+        }
+        return loads
     }
 }

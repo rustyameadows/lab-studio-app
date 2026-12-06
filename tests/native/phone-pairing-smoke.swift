@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Observation
 import Synchronization
 
@@ -43,6 +45,10 @@ struct PhonePairingSmoke {
         let savedPairing = try vault.store.read(endpoint.origin)
         precondition(savedPairing == endpoint.pairing)
 
+        let jpeg = try photoFixture()
+        let photo = try await loadLabelPhoto(jpeg, from: app)
+        try checkPhotoBudget(jpeg, under: cache)
+
         do {
             try await app.save(collection: "filaments", record: nil, fields: ["name": .string("Invalid now")])
             throw StudioAPIError.response
@@ -60,6 +66,15 @@ struct PhonePairingSmoke {
         let reopened = PhoneStudio(cacheDirectory: cache, pairingStore: vault.store)
         await reopened.restore(address)
         precondition(reopened.hasStudio && !reopened.online && reopened.pending.count == 2)
+        let offlinePhoto = try await reopened.photo(for: photo, connection: reopened.connectionID)
+        precondition(offlinePhoto == jpeg)
+        let unviewedRevision = PhonePhotoKey(studio: photo.studio, resource: photo.resource,
+                                            revision: photo.revision.map { $0 + 1 })
+        let expiredPhoto = try await reopened.photo(for: unviewedRevision, connection: reopened.connectionID)
+        precondition(expiredPhoto == nil, "A cached image must not stand in for a new label revision.")
+        let otherStudio = PhonePhotoKey(studio: UUID().uuidString, resource: photo.resource, revision: photo.revision)
+        let foreignPhoto = try await reopened.photo(for: otherStudio, connection: reopened.connectionID)
+        precondition(foreignPhoto == nil)
 
         try checkpoint("RECONNECT")
         await reopened.refresh(force: true)
@@ -92,8 +107,55 @@ struct PhonePairingSmoke {
         precondition(restored.pending.isEmpty)
         precondition(restored.records("filaments").first { $0.recordID == id }?.fields["grams"]?.int == 375)
         try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
-        try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault)
-        print("iPhone transport passed pairing, offline replay, print history updates, conflict resolution, and legacy upgrade.")
+        try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
+        print("iPhone transport passed pairing, offline replay and photos, print history updates, conflict resolution, and legacy upgrade.")
+    }
+
+    @MainActor private static func loadLabelPhoto(_ data: Data, from studio: PhoneStudio) async throws -> PhonePhotoKey {
+        let filament = try require(studio.records("filaments").first)
+        let id = try require(filament.recordID)
+        var fields = filament.fields
+        fields["photo"] = .string("data:image/jpeg;base64," + data.base64EncodedString())
+        try await studio.save(collection: "filaments", record: filament, fields: fields)
+        let updated = try require(studio.records("filaments").first { $0.recordID == id })
+        precondition(updated.flag("has_photo"))
+        let key = try require(studio.photoKey(for: "filaments/\(id)/photo", revision: updated.version))
+        let received = try await studio.photo(for: key, connection: studio.connectionID)
+        precondition(received == data)
+        if !studio.usesLegacyHost, let version = key.revision, version > 1 {
+            let stale = PhonePhotoKey(studio: key.studio, resource: key.resource, revision: version - 1)
+            do {
+                _ = try await studio.photo(for: stale, connection: studio.connectionID)
+                throw StudioAPIError.response
+            } catch let error as StudioAPIError where error.status == 409 {}
+        }
+        return key
+    }
+
+    private static func checkPhotoBudget(_ data: Data, under folder: URL) throws {
+        let cache = PhonePhotoCache(directory: folder.appending(path: "Budget Test"), byteBudget: data.count)
+        let first = PhonePhotoKey(studio: "test", resource: "filaments/1/photo", revision: 1)
+        let second = PhonePhotoKey(studio: "test", resource: "filaments/1/photo", revision: 2)
+        try cache.store(data, for: first)
+        try cache.store(data, for: second)
+        precondition(cache.read(first) == nil && cache.read(second) == data, "The cache must respect its byte budget.")
+        cache.remove(second)
+        precondition(cache.read(second) == nil)
+    }
+
+    private static func photoFixture() throws -> Data {
+        let size = 4
+        let context = try require(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 0.18, green: 0.52, blue: 0.63, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+        let image = try require(context.makeImage())
+        let data = NSMutableData()
+        let output = try require(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(output, image, nil)
+        precondition(CGImageDestinationFinalize(output))
+        return data as Data
     }
 
     @MainActor private static func checkPrintHistory(filament: Int, writer: PhoneStudio, address: String,
@@ -121,7 +183,7 @@ struct PhonePairingSmoke {
     }
 
     @MainActor private static func checkLegacyUpgrade(address: String, studioID: String, cache: URL,
-                                                       vault: TestPairings) async throws {
+                                                       vault: TestPairings, photo: Data) async throws {
         try checkpoint("LEGACY_HOST")
         let protected = PhoneStudio(cacheDirectory: cache, pairingStore: vault.store)
         await protected.restore(address)
@@ -132,6 +194,7 @@ struct PhonePairingSmoke {
         let legacy = PhoneStudio(cacheDirectory: legacyCache, pairingStore: vault.store)
         _ = try await legacy.connect(address)
         precondition(legacy.online && legacy.usesLegacyHost)
+        let legacyPhoto = try await loadLabelPhoto(photo, from: legacy)
         let filament = try require(legacy.records("filaments").first?.recordID)
         precondition(legacy.printHistory(for: filament) == nil)
         try await legacy.logPrint(for: filament, fields: ["name": .string("Legacy cached print"),
@@ -149,6 +212,8 @@ struct PhonePairingSmoke {
         precondition(offline.lastUpdated == lastRead && offline.pending.isEmpty)
         precondition(offline.records("parts").contains(part))
         precondition(offline.printHistory(for: filament) == history)
+        let cachedPhoto = try await offline.photo(for: legacyPhoto, connection: offline.connectionID)
+        precondition(cachedPhoto == photo)
         do {
             try await offline.save(collection: "parts", record: nil, fields: ["name": .string("Requires upgrade")])
             throw StudioAPIError.response
@@ -162,6 +227,8 @@ struct PhonePairingSmoke {
         precondition(offline.records("parts").contains(part))
         precondition(offline.printHistory(for: filament) == history)
         precondition(offline.pending.isEmpty)
+        let previousPhoto = try await offline.photo(for: legacyPhoto, connection: offline.connectionID)
+        precondition(previousPhoto == nil)
         try await checkRefreshAfterWrite(offline)
     }
 

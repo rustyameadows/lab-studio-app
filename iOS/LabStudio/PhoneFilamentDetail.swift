@@ -110,7 +110,7 @@ struct PhoneFilamentDetail: View {
             } else if let previewIssue { ContentUnavailableView("Swatch unavailable", systemImage: "cube", description: Text(previewIssue)) }
             else { ProgressView("Preparing swatch") }
         case .label:
-            if let id = record.recordID { studioPhoto("filaments/\(id)/photo").id(record.version) }
+            if let id = record.recordID { studioPhoto("filaments/\(id)/photo", revision: record.version) }
         }
     }
 
@@ -163,7 +163,7 @@ struct PhoneFilamentDetail: View {
                 if entry.flag("has_photo"), let id = entry.recordID {
                     Button("Print photo", systemImage: "photo") {
                         fullPhoto = PhonePrintPhoto(title: entry.title, resource: "filaments/\(filament)/prints/\(id)/photo")
-                    }.labelStyle(.iconOnly).disabled(!studio.online)
+                    }.labelStyle(.iconOnly)
                 }
                 Button("Remove \(entry.title)", systemImage: "trash", role: .destructive) { removingPrint = entry }
                     .labelStyle(.iconOnly).disabled(!studio.online)
@@ -172,8 +172,8 @@ struct PhoneFilamentDetail: View {
         }
     }
 
-    private func studioPhoto(_ resource: String) -> some View {
-        PhoneStudioPhoto(resource: resource) { phase in
+    private func studioPhoto(_ resource: String, revision: Int? = nil) -> some View {
+        PhoneStudioPhoto(resource: resource, revision: revision) { phase in
             switch phase {
             case .success(let image): image.resizable().scaledToFit().padding(8)
             case .failure: ContentUnavailableView("Photo unavailable", systemImage: "photo")
