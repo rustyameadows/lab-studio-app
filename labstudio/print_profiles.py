@@ -79,7 +79,8 @@ def preset_choices():
                     choices[key].append(name)
         except (OSError, ValueError, KeyError):
             continue
-    return {"machines": {key: sorted(names) for key, names in choices.items()}, "plates": PLATES}
+    return {"machines": {key: sorted(names) for key, names in choices.items()}, "plates": PLATES,
+            "project_export": bool(shutil.which("bambu-studio"))}
 
 
 def filament_preset(row, machine, files):
@@ -133,17 +134,22 @@ def project_file(action, data, store, *, surface_tiles=None):
         if not row:
             raise ValueError("Choose the model's filament.")
         rows = [row]
-    elif action == "swatch":
-        house = {**store.swatch_style(), **data}
+    elif action in ("swatch", "comparison"):
+        from .markings import marking_fields
+        # A standalone style uses its own markings. Bench and comparison requests
+        # inherit any fields they did not override from the saved style.
+        settings = data
+        if action == "comparison" or "style" not in data or "house_version" in data:
+            settings = {**store.swatch_style(), **data}
         base = filament_row(store, data.get("filament_id", 0))
-        if not base:
-            raise ValueError("Select a filament to apply a print profile.")
+        base = base or {"name": "Sample filament", "material": "PLA", "color": "#ADADAD"}
         rows = [base]
-        if house.get("fields") and house.get("text_filament") not in ("same", None):
-            accent = text_filament(house["text_filament"], store)
-            if not accent.get("id"):
-                raise ValueError("Choose a library filament for the lettering before applying a print profile.")
-            rows.append(accent)
+        marks = data if "fields" in data or "label" in data else settings
+        if marking_fields(marks):
+            accent = text_filament(settings.get("text_filament", "same"), store)
+            if accent:
+                # An unchosen lettering filament still needs its own editable project slot.
+                rows.append({"material": base["material"], **accent})
     else:
         raise ValueError("Apply a print profile to a swatch or palette.")
     settings = dict(data)

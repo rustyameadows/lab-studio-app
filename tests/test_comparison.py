@@ -1,5 +1,8 @@
 import io
+import json
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -95,6 +98,48 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(self.store.swatch_style()["text_filament"], "slicer")
         self.assertGreater(self.store.swatch_style()["version"], house["version"])
         self.assertEqual(export("swatch", {**data, "fields": []}, self.store)[1], "model/stl")
+
+    @unittest.skipUnless(shutil.which("bambu-studio"), "requires the Bambu Studio project exporter")
+    def test_bambu_handoff_has_editable_project_filaments_and_part_assignments(self):
+        from labstudio.print_profiles import preset_files
+        if "Bambu Lab P2S 0.4 nozzle" not in preset_files("machine"):
+            self.skipTest("requires Bambu printer profiles")
+        ink = self.store.save("filaments", {"name": "Red", "color": "#DB2511", "material": "PLA"})
+        house = self.store.save_swatch_style({**self.store.swatch_style(), "style": "tile",
+            "text_filament": "slicer", "mark_face": "back", "mark_relief": "channel"})
+        base = {"filament_id": self.row["id"], "version": house["version"]}
+        cases = [
+            ({}, "P2S", "#EEEEEE", 1),
+            ({"standard_machine": "P1S", "text_filament": ink["id"]}, "P1S", ink["color"], 1),
+            ({"shapes": ["tile", "medallion"]}, "P2S", "#EEEEEE", 2),
+        ]
+        # Run the real project exporter, intercepting only the final GUI launch.
+        real_popen = subprocess.Popen
+        opened = []
+        def launch(command, *args, **kwargs):
+            if command[0] == "/test/gui":
+                opened.append(Path(command[1]))
+                return
+            return real_popen(command, *args, **kwargs)
+
+        for index, (changes, machine, text_color, count) in enumerate(cases):
+            cache = self.store.path.parent / str(index)
+            with self.subTest(changes=changes), patch.dict("os.environ", {"XDG_CACHE_HOME": str(cache)}), \
+                 patch("labstudio.slicer.installed_slicer", return_value=("/test/gui", "Bambu Studio")), \
+                 patch("subprocess.Popen", side_effect=launch):
+                open_swatch(self.store, {**base, **changes})
+                project = opened.pop()
+                with zipfile.ZipFile(project) as archive:
+                    settings = json.loads(archive.read("Metadata/project_settings.config"))
+                    objects = ET.fromstring(archive.read("Metadata/model_settings.config")).findall("object")
+                self.assertIn(machine, settings["printer_settings_id"])
+                self.assertEqual([v.upper() for v in settings["filament_colour"]],
+                                 [self.row["color"].upper(), text_color.upper()])
+                self.assertEqual(len(settings["filament_settings_id"]), 2)
+                self.assertEqual(len(objects), count)
+                for obj in objects:
+                    self.assertEqual([m.get("value") for m in obj.findall("part/metadata[@key='extruder']")], ["1", "2"])
+                    self.assertTrue(obj.findall("part/metadata[@key='name']")[1].get("value").startswith("Channel lettering"))
 
     def test_stand_slots_and_colors(self):
         for shape in SWATCH_STYLES:

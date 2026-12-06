@@ -78,7 +78,8 @@ test("a raised-text filament follows the swatch style into the bench and compari
     await page.getByRole("button", { name: "Print comparison" }).click();
     const request = page.waitForRequest(r => r.url().endsWith("/exports/comparison"));
     await page.getByRole("button", { name: "Download 3MF" }).click();
-    assert.equal((await request).postDataJSON().text_filament, black.id);
+    const compared = (await request).postDataJSON();
+    assert.equal(compared.text_filament, black.id);
     await page.getByRole("button", { name: "Back", exact: true }).click();
     assert.equal(await choice.inputValue(), String(black.id));
     await page.getByRole("button", { name: "Save swatch style" }).click();
@@ -88,7 +89,7 @@ test("a raised-text filament follows the swatch style into the bench and compari
       page.waitForEvent("download"),
       page.getByRole("button", { name: "Download 3MF", exact: true }).click(),
     ]);
-    assert.match(download.suggestedFilename(), /-medallion\.3mf$/);
+    assert.ok(download.suggestedFilename().endsWith("-medallion" + (compared.standard_machine ? "-" + compared.standard_machine : "") + ".3mf"));
   })
 );
 
@@ -428,7 +429,15 @@ test("imported STLs can be selected, compared, and downloaded after reopening th
     assert.ok(await page.getByRole("button", {name:"View front"}).isVisible());
     const mesh = page.waitForEvent("download");
     await page.getByRole("button", {name: "Download 3MF"}).click();
-    assert.match((await mesh).suggestedFilename(), /-Flat-chip\.3mf$/);
+    const machine = await page.locator('[name="project_profile"]').evaluateAll(menus => menus[0]?.value || "");
+    assert.ok((await mesh).suggestedFilename().endsWith("-Flat-chip" + (machine ? "-" + machine : "") + ".3mf"));
+    if (machine) {
+      assert.equal(machine, "P2S");
+      await page.getByLabel("Print profile").selectOption("");
+      const portable = page.waitForEvent("download");
+      await page.getByRole("button", {name: "Download 3MF"}).click();
+      assert.match((await portable).suggestedFilename(), /-Flat-chip\.3mf$/);
+    }
     await settings.click();
     assert.equal(await page.getByLabel("Text filament").inputValue(), "slicer");
     await page.getByLabel("Text filament").selectOption("same");

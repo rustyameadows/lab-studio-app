@@ -1,4 +1,5 @@
 import { canvasFor, mountModels, paintedPose, rgb, textColor } from "./gallery.js";
+import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { swatchMesh } from "./models.js";
 import { api, esc, idLabel, modal, notice, q } from "./ui.js";
 
@@ -287,6 +288,7 @@ function printComparison(state, download, style, back) {
     ).join("") || '<option value="0">Sample filament</option>'}</select></div>
     <fieldset class="plate-shapes"><legend>Shapes on plate</legend>${Object.entries(shapes).map(([key, s]) =>
       `<label><input type="checkbox" name="shape" value="${key}" ${initialShapes.includes(key) ? "checked" : ""}>${esc(s.name)}</label>`).join("")}</fieldset>
+    <div class="swatch-profile"></div>
     <div class="plate-preview"></div>
     <div class="marking-proof" aria-live="polite"></div>
     <p class="error" role="alert"></p></div><div class="dialog-foot">
@@ -295,6 +297,7 @@ function printComparison(state, download, style, back) {
     <button type="button" class="primary" id="open-plate" hidden>Open in slicer</button></div></div></form>`);
   const form = q("#comparison-form"), stage = q(".plate-preview", form);
   const file = q("#download-plate"), slicer = q("#open-plate");
+  const profileReady = swatchProfile(q(".swatch-profile", form), state, Boolean(style.fields.length && style.text_filament !== "same"));
   let unmount;
   const proof = markingProof(form, shapes);
   function chosen() {
@@ -320,10 +323,11 @@ function printComparison(state, download, style, back) {
   const stop = () => { unmount?.(); q("#dialog").removeEventListener("close", stop); };
   q("#dialog").addEventListener("close", stop, { once: true });
   q("#leave-comparison").onclick = () => { stop(); back(); q("#style-compare").focus(); };
-  form.onchange = render;
+  form.onchange = event => { if (event.target.name !== "project_profile") render(); };
   form.onsubmit = event => event.preventDefault();
-  file.onclick = () => {
-    const data = chosen();
+  file.onclick = async () => {
+    await profileReady;
+    const data = {...chosen(), ...profileRequest(form, state.preferences)};
     download(file, "comparison", data, (data.filament_id ? idLabel(data.filament_id) : "SAMPLE") + "-comparison.3mf", q(".error", form));
   };
   function showSlicer(name) {
@@ -336,7 +340,8 @@ function printComparison(state, download, style, back) {
     slicer.dataset.busy = "true";
     slicer.disabled = true;
     try {
-      const result = await (await api("slicer", "POST", chosen())).json();
+      await profileReady;
+      const result = await (await api("slicer", "POST", {...chosen(), ...profileRequest(form, state.preferences)})).json();
       notice("Opened in " + result.name + " on the studio host.");
     } catch (error) { q(".error", form).textContent = error.message; }
     finally { delete slicer.dataset.busy; slicer.disabled = !chosen().shapes.length; }

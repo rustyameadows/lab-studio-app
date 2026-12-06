@@ -440,7 +440,7 @@ def swatch_file(design, name, row, accent):
 
 def export(action, data, store, *, preview=False):
     from .swatch_design import make_design
-    if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview:
+    if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview and action != "library":
         from .print_profiles import project_file
         return project_file(action, data, store)
     if action == "palette":
@@ -509,8 +509,11 @@ def export(action, data, store, *, preview=False):
             )
             for row in rows:
                 label = label_text(row)
-                design = make_design(style,custom,row,fields,sticker,data)
-                mesh, _, filename = swatch_file(design,label,row,accent)
+                if data.get("print_profile_id") is not None or data.get("standard_machine") is not None:
+                    mesh, _, filename = export("swatch", {**data, "filament_id": row["id"]}, store)
+                else:
+                    design = make_design(style,custom,row,fields,sticker,data)
+                    mesh, _, filename = swatch_file(design,label,row,accent)
                 archive.writestr(filename, mesh)
                 values = [
                     row[key]

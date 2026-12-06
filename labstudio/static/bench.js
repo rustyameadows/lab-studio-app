@@ -1,5 +1,5 @@
 import { download } from "./download.js";
-import { profileChoice, profileRequest } from "./print-profiles.js";
+import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { canvasFor, configureSwatchPreviews, mountGallery } from "./gallery.js";
 import { materialFor } from "./catalog-data.js";
 import { api, esc, header, idLabel, notice, q } from "./ui.js";
@@ -28,6 +28,7 @@ export function showBench(state, addFilament, refresh) {
     button.onclick = async () => {
       button.disabled = true;
       try {
+        await profileReady;
         const result = await (await api("slicer", "POST", {filament_id: row?.id || 0, version: state.house.version, ...profileRequest(preview,state.preferences)})).json();
         notice("Opened in " + result.name + " on the studio host.");
       } catch (error) { notice(error.message); }
@@ -35,7 +36,7 @@ export function showBench(state, addFilament, refresh) {
     };
   }
 
-  let back = false, selectedProfile = "";
+  let back = false, selectedProfile, profileReady;
   function showPreview(row) {
     const house = state.house, shape = swatchShapes(state)[house.style];
     const format = house.fields.length && house.text_filament && house.text_filament !== "same" ? "3mf" : "stl";
@@ -47,18 +48,16 @@ export function showBench(state, addFilament, refresh) {
     preview.innerHTML = `<div class="bench-preview-head"><h2>${esc(shape.name)}</h2>
       <small>${shape.footprint} · ${Number(((shape.thickness ?? 2.4) + (raised ? .6 : 0)).toFixed(2))} mm thick</small></div>
       <button class="flip-swatch" type="button">${back ? "View front" : "View back"}</button><div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>
-      ${row ? profileChoice(state.preferences, selectedProfile) : ""}<div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
+      <div class="swatch-profile"></div><div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
       ${row ? `<small>${esc(material(row))} · ${label}</small>` : ""}</div>
       <div class="bench-actions"><button class="secondary" id="slicer" hidden>Open in slicer</button><button class="secondary" id="one">Download ${format.toUpperCase()}</button>
       ${row ? `<button class="primary" id="mark-swatch">${row.swatched ? "Move to print queue" : "Mark printed"}</button>` : ""}</div></div>`;
-    const profile = q('[name="project_profile"]', preview);
-    if (profile) {
-      profile.onchange = () => {
-        selectedProfile = profile.value;
-        q("#one",preview).textContent = "Download " + (selectedProfile ? "3MF" : format.toUpperCase());
-      };
-      profile.onchange();
-    }
+    const downloadButton = q("#one", preview);
+    const multicolor = format === "3mf";
+    profileReady = (row || multicolor) && swatchProfile(q(".swatch-profile", preview), state, multicolor, selectedProfile, (value, initial) => {
+      if (!initial) selectedProfile = value;
+      downloadButton.textContent = "Download " + (value ? "3MF" : format.toUpperCase());
+    });
     function showFace() {
       mountGallery(q(".bench-model", preview), "swatches", row ? [row] : [], {pose:[(back ? Math.PI : 0)-.25,-.28,0]});
       q(".flip-swatch",preview).textContent = back ? "View front" : "View back";
@@ -66,8 +65,11 @@ export function showBench(state, addFilament, refresh) {
     q(".flip-swatch",preview).onclick = () => { back = !back; showFace(); };
     showFace();
     bindSlicer(q("#slicer"), row);
-    q("#one").onclick = event => download(event.currentTarget, "swatch", { house_version: house.version, filament_id: row?.id || 0, ...profileRequest(preview,state.preferences) },
-      label + "-" + house.style + "." + format);
+    downloadButton.onclick = async () => {
+      await profileReady;
+      return download(downloadButton, "swatch", { house_version: house.version, filament_id: row?.id || 0, ...profileRequest(preview,state.preferences) },
+        label + "-" + house.style + "." + format);
+    };
     if (row) q("#mark-swatch").onclick = async event => {
       const button = event.currentTarget;
       if (button.disabled) return;
@@ -140,9 +142,14 @@ export function showBench(state, addFilament, refresh) {
     await refresh();
     if (preview.isConnected) renderQueue();
   });
-  q("#remaining").onclick = event => download(event.currentTarget, "library",
-    { house_version: state.house.version, pending_only: true }, "lab-studio-to-print.zip");
-  q("#batch").onclick = event => download(event.currentTarget, "library", { house_version: state.house.version }, "lab-studio-swatches.zip");
+  for (const [selector, pending] of [["#remaining", true], ["#batch", false]]) {
+    q(selector).onclick = async event => {
+      const button = event.currentTarget;
+      await profileReady;
+      const options = {house_version: state.house.version, pending_only: pending, ...profileRequest(preview, state.preferences)};
+      return download(button, "library", options, pending ? "lab-studio-to-print.zip" : "lab-studio-swatches.zip");
+    };
+  }
   q("#stand").onclick = () => openStandMaker(state, download);
   renderQueue();
   api("slicer").then(r => r.json()).then(({name}) => {
