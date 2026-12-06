@@ -51,7 +51,9 @@ class PhoneDemoTest(unittest.TestCase):
 
                 health_status, health, _ = get("/api/v1/health")
                 self.assertEqual(health_status, 200)
-                self.assertEqual(json.loads(health), {"service": "lab-studio", "api": 1, "demo": True})
+                self.assertEqual(json.loads(health), {
+                    "service": "lab-studio", "api": 1, "demo": True, "retry_safe_observations": True,
+                })
                 self.assertEqual(len(json.loads(get("/api/v1/filaments")[1])), 12)
                 printers = json.loads(get("/api/v1/printer-status")[1])
                 self.assertTrue(printers)

@@ -176,6 +176,58 @@ class SyncTest(unittest.TestCase):
             {"collection": "surface-samples", "id": str(saved["id"]), "action": "invalidate"},
         ])
 
+    def test_http_observation_ids_bind_payload_and_studio_across_concurrent_retries(self):
+        spool = self.store.save("filaments", {"name": "Blue", "material": "PLA", "color": "#123456"})
+        initial = snapshot(self.store, KINDS)
+        profile = initial["collections"]["surface-profiles"][0]
+        tiles = surface_library.plan(self.store, {"id": profile["id"], "revision": profile["revision"],
+                                                  "mode": "single", "filaments": [spool["id"]]})
+        surface_library.register(self.store, tiles)
+        print_route = f"/filaments/{spool['id']}/prints"
+        tile_route = f"/surfaces/tiles/{tiles[0]['code']}/results"
+        protected_print = f"/sync/observations/filament-print/{spool['id']}"
+        protected_tile = f"/sync/observations/surface-result/{tiles[0]['code']}"
+        with make_server(self.database, 0) as server:
+            worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+            worker.start()
+            base = f"http://127.0.0.1:{server.server_port}/api/v1"
+
+            def post(route, body):
+                request = Request(base + route, method="POST", data=json.dumps(body).encode(),
+                                  headers={"Content-Type": "application/json"})
+                with urlopen(request, timeout=5) as response:
+                    return json.load(response)
+
+            try:
+                prior = None
+                for route, legacy_route, value in (
+                    (protected_print, print_route, {"name": "Bracket", "printed_on": "2026-12-05"}),
+                    (protected_tile, tile_route, {"notes": "First surface", "favorite": True}),
+                ):
+                    with self.subTest(route=route):
+                        body = {"studio_id": initial["studio_id"], "operation_id": str(uuid4()), **value}
+                        with ThreadPoolExecutor(max_workers=4) as pool:
+                            accepted = list(pool.map(lambda _: post(route, body), range(4)))
+                        self.assertEqual(accepted, [accepted[0]] * 4)
+                        self.assertNotEqual(post(route, {**body, "operation_id": str(uuid4())})["id"], accepted[0]["id"])
+                        with self.assertRaises(HTTPError) as missing_id:
+                            post(route, value)
+                        self.assertEqual(missing_id.exception.code, 400)
+                        missing_id.exception.close()
+                        self.assertNotEqual(post(legacy_route, value)["id"], accepted[0]["id"])
+                        for rejected in ({**body, "studio_id": str(uuid4())}, {**body, "photo": None},
+                                         *([{**body, "operation_id": prior}] if prior else [])):
+                            with self.assertRaises(HTTPError) as caught:
+                                post(route, rejected)
+                            self.assertEqual(caught.exception.code, 409)
+                            caught.exception.close()
+                        prior = body["operation_id"]
+                self.assertEqual(len(self.store.list_prints(spool["id"])), 3)
+                self.assertEqual(len(surface_library.samples(self.store, profile["id"])[0]["results"]), 3)
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_http_snapshot_changes_and_replay_are_available_on_loopback(self):
         with make_server(self.database, 0) as server:
             thread = Thread(target=server.serve_forever)

@@ -512,7 +512,7 @@ class Store:
                 )
             ]
 
-    def log_print(self, filament_id, data):
+    def log_print(self, filament_id, data, *, connection=None):
         name = data.get("name")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
             raise ValueError("Enter a print name of up to 120 characters.")
@@ -523,7 +523,7 @@ class Store:
         except (TypeError, ValueError):
             raise ValueError("Enter a valid print date.") from None
         photo = decode_photo(data.get("photo"))
-        with closing(self.connect()) as db, db:
+        with self.transaction(connection) as db:
             cursor = db.execute(
                 """INSERT INTO filament_prints(filament_id,name,printed_on,photo)
                    SELECT id,?,?,? FROM records WHERE id=? AND kind='filaments'""",

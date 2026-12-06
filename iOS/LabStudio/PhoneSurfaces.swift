@@ -6,14 +6,22 @@ import UniformTypeIdentifiers
 struct PhoneSurfaces: View {
     @Environment(PhoneStudio.self) private var studio
     @State private var editing = false
+    @State private var comparing = false
 
     private var finishes: [StudioRecord] { studio.records("surface-profiles") }
+    private var comparableFinishes: [StudioRecord] { PhoneSurfacePlate.selectableFinishes(finishes) }
 
     var body: some View {
         List {
             if finishes.isEmpty {
                 ContentUnavailableView("No surface finishes", systemImage: "square.3.layers.3d",
                                        description: Text("Create a print recipe to start the library."))
+            }
+            if !comparableFinishes.isEmpty {
+                Section {
+                    Button("Compare finishes", systemImage: "square.stack.3d.up") { comparing = true }
+                        .disabled(!studio.online || studio.opening || !studio.records("filaments").contains { $0.recordID != nil })
+                }
             }
             ForEach(finishes) { profile in
                 NavigationLink {
@@ -44,6 +52,7 @@ struct PhoneSurfaces: View {
             }
         }
         .sheet(isPresented: $editing) { PhoneSurfaceEditor(original: nil) }
+        .sheet(isPresented: $comparing) { PhoneSurfacePlate(initialFinishes: comparableFinishes) }
     }
 }
 
@@ -246,7 +255,8 @@ private struct PhoneSurfaceDetail: View {
     }
 
     private enum Destination: Identifiable {
-        case edit, plate, stencil
+        case edit, plate
+        case stencil(PhoneSurfaceApplySelection)
         case observation(String)
 
         var id: String {
@@ -308,8 +318,13 @@ private struct PhoneSurfaceDetail: View {
                 Menu {
                     Button("Edit finish", systemImage: "square.and.pencil") { presented = .edit }
                         .disabled(profile.flag("pending"))
-                    Button("Apply to STL", systemImage: "square.and.arrow.up.on.square") { presented = .stencil }
-                        .disabled(!studio.online || !validRevision)
+                    Button("Apply to STL", systemImage: "square.and.arrow.up.on.square") {
+                        guard studio.online, !studio.opening,
+                              let selection = PhoneSurfaceApplySelection(profile: profile, connectionID: studio.connectionID,
+                                                                         studioID: studio.studioID, origin: studio.api?.origin) else { return }
+                        presented = .stencil(selection)
+                    }
+                    .disabled(!studio.online || studio.opening || !validRevision)
                 } label: {
                     Label("Finish actions", systemImage: "ellipsis.circle")
                 }
@@ -319,7 +334,7 @@ private struct PhoneSurfaceDetail: View {
             switch action {
             case .edit: PhoneSurfaceEditor(original: profile)
             case .plate: PhoneSurfacePlate(profile: profile)
-            case .stencil: PhoneSurfaceApply(profile: profile)
+            case .stencil(let selection): PhoneSurfaceApply(selection: selection)
             case .observation(let code): PhoneSurfaceObservation(code: code)
             }
         }
@@ -505,12 +520,13 @@ private struct PhoneSurfaceEditor: View {
 private struct PhoneSurfacePlate: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
-    let profile: StudioRecord
-    @State private var mode = Mode.single
+    let profile: StudioRecord?
+    @State private var mode: Mode
     @State private var primary: Int?
     @State private var nextFilaments: Set<Int> = []
-    @State private var nextFinishes: Set<String> = []
+    @State private var nextFinishes: Set<String>
     @State private var printProfile = PhonePrintProfileSelection()
+    @State private var standardMachine: StandardMachine?
     @State private var variant: String?
     @State private var plan: Plan?
     @State private var previewAttempt = 0
@@ -518,6 +534,25 @@ private struct PhoneSurfacePlate: View {
     @State private var busy = false
     @State private var issue: String?
     @State private var file: URL?
+
+    init(profile: StudioRecord? = nil, initialFinishes: [StudioRecord] = []) {
+        self.profile = profile
+        _mode = State(initialValue: profile == nil ? .profiles : .single)
+        _nextFinishes = State(initialValue: Set(initialFinishes.prefix(6).map(\.id)))
+    }
+
+    static func selectableFinishes(_ rows: [StudioRecord]) -> [StudioRecord] {
+        rows.filter { $0.recordID != nil && $0.version != nil && !$0.flag("pending") }
+    }
+
+    private enum StandardMachine: String, CaseIterable {
+        case p1s = "P1S"
+        case p2s = "P2S"
+    }
+
+    private enum PrintChoice: Hashable {
+        case portable, standard(StandardMachine), saved(PhonePrintProfileOption), unavailable
+    }
 
     private enum Mode: String, CaseIterable {
         case single, relief, filaments, profiles
@@ -547,8 +582,10 @@ private struct PhoneSurfacePlate: View {
 
     private var filaments: [StudioRecord] { studio.records("filaments").filter { $0.recordID != nil } }
     private var printProfiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
+    private var isSampler: Bool { profile == nil }
+    private var finishLimit: Int { isSampler ? 6 : 5 }
     private var alternatives: [StudioRecord] {
-        studio.records("surface-profiles").filter { $0.id != profile.id && $0.recordID != nil && $0.version != nil }
+        Self.selectableFinishes(studio.records("surface-profiles")).filter { $0.id != profile?.id }
     }
     private var selectedFilaments: [Int] {
         guard let primary else { return [] }
@@ -556,21 +593,25 @@ private struct PhoneSurfacePlate: View {
         return [primary] + extra
     }
     private var previewKey: PreviewKey? {
-        guard studio.online, !studio.opening, let profileID = profile.recordID, let revision = profile.version else { return nil }
+        guard studio.online, !studio.opening else { return nil }
         let selected = selectedFilaments
         let rows = filaments
         let revisions = selected.compactMap { id in
             rows.first { $0.recordID == id && !$0.flag("pending") }?.version
         }
         guard !selected.isEmpty, revisions.count == selected.count else { return nil }
-        var input: StudioFields = ["id": .int(profileID), "revision": .int(revision), "mode": .string(mode.rawValue),
-                                   "filaments": .array(selected.map(StudioValue.int))]
+        var input: StudioFields = ["mode": .string(mode.rawValue), "filaments": .array(selected.map(StudioValue.int))]
         if mode == .profiles {
-            let selected = alternatives.filter { nextFinishes.contains($0.id) }
-            input["profiles"] = .array(([profile] + selected).compactMap { row in
+            let finishes = (profile.map { [$0] } ?? []) + alternatives.filter { nextFinishes.contains($0.id) }
+            guard !finishes.isEmpty else { return nil }
+            input["profiles"] = .array(finishes.compactMap { row in
                 guard let id = row.recordID, let revision = row.version else { return nil }
                 return .object(["id": .int(id), "revision": .int(revision)])
             })
+        } else {
+            guard let profileID = profile?.recordID, let revision = profile?.version else { return nil }
+            input["id"] = .int(profileID)
+            input["revision"] = .int(revision)
         }
         return PreviewKey(connectionID: studio.connectionID, studioID: studio.studioID, input: input,
                           filamentRevisions: revisions, attempt: previewAttempt)
@@ -584,10 +625,12 @@ private struct PhoneSurfacePlate: View {
         NavigationStack {
             Form {
                 previewSection
-                Section(profile.title) {
-                    Picker("Layout", selection: $mode) {
-                        ForEach(Mode.allCases.filter { $0 != .relief || profile.text("kind") != "smooth" }, id: \.self) {
-                            Text($0.title).tag($0)
+                Section(profile?.title ?? "Finishes") {
+                    if let profile {
+                        Picker("Layout", selection: $mode) {
+                            ForEach(Mode.allCases.filter { $0 != .relief || profile.text("kind") != "smooth" }, id: \.self) {
+                                Text($0.title).tag($0)
+                            }
                         }
                     }
                     Picker("Filament", selection: $primary) {
@@ -604,16 +647,17 @@ private struct PhoneSurfacePlate: View {
                         }
                     }
                     if mode == .profiles {
+                        if isSampler && nextFinishes.isEmpty {
+                            Text("Choose one to six finishes.").foregroundStyle(.secondary)
+                        }
                         ForEach(alternatives) { finish in
                             Toggle(finish.title, isOn: Binding(get: { nextFinishes.contains(finish.id) }, set: { enabled in
                                 if enabled { nextFinishes.insert(finish.id) } else { nextFinishes.remove(finish.id) }
                             }))
-                            .disabled(nextFinishes.count >= 5 && !nextFinishes.contains(finish.id))
+                            .disabled(nextFinishes.count >= finishLimit && !nextFinishes.contains(finish.id))
                         }
                     }
-                    if !printProfiles.isEmpty || printProfile.choice != nil {
-                        PhonePrintProfilePicker(selection: $printProfile, profiles: printProfiles)
-                    }
+                    printProfilePicker
                 }
                 .disabled(busy)
                 Section {
@@ -628,7 +672,7 @@ private struct PhoneSurfacePlate: View {
                 }
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
             }
-            .navigationTitle("Test Plate")
+            .navigationTitle(isSampler ? "Compare finishes" : "Test Plate")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .modifier(PhoneShare(url: $file))
         }
@@ -637,8 +681,53 @@ private struct PhoneSurfacePlate: View {
             nextFilaments.formIntersection(ids)
         }
         .onChange(of: primary) { if let primary { nextFilaments.remove(primary) } }
+        .onChange(of: alternatives.map(\.id)) { _, ids in nextFinishes.formIntersection(ids) }
         .task(id: previewKey) { [previewKey] in
             await prepare(previewKey)
+        }
+    }
+
+    private var profileChoice: Binding<PrintChoice> {
+        Binding {
+            if printProfile.needsReview(using: printProfiles) { return .unavailable }
+            if let standardMachine { return .standard(standardMachine) }
+            return printProfile.choice.map(PrintChoice.saved) ?? .portable
+        } set: { item in
+            switch item {
+            case .portable:
+                standardMachine = nil
+                printProfile.select(nil)
+            case .standard(let machine):
+                standardMachine = machine
+                printProfile.select(nil)
+            case .saved(let profile):
+                standardMachine = nil
+                printProfile.select(profile)
+            case .unavailable:
+                break
+            }
+        }
+    }
+
+    @ViewBuilder private var printProfilePicker: some View {
+        Picker("Print profile", selection: profileChoice) {
+            Text("Portable geometry").tag(PrintChoice.portable)
+            ForEach(StandardMachine.allCases, id: \.self) { machine in
+                Text("\(machine.rawValue) · Standard 0.20 mm").tag(PrintChoice.standard(machine))
+            }
+            if printProfile.needsReview(using: printProfiles) {
+                Text("Select a profile again").tag(PrintChoice.unavailable)
+            }
+            ForEach(printProfiles) { profile in
+                Text(profile.title).tag(PrintChoice.saved(profile))
+            }
+        }
+        .pickerStyle(.menu)
+        if printProfile.needsReview(using: printProfiles) {
+            PhoneProblem(message: PhonePrintProfileSelection.reviewMessage)
+            Button("Refresh print profiles", systemImage: "arrow.clockwise") {
+                Task { await studio.refresh(force: true) }
+            }
         }
     }
 
@@ -707,6 +796,7 @@ private struct PhoneSurfacePlate: View {
         defer { busy = false }
         issue = nil
         let selectedProfile = printProfile.choice
+        let selectedMachine = standardMachine
         do {
             // Older hosts ignore expected_codes. Check that the reviewed samples still match before sharing.
             if studio.usesLegacyHost {
@@ -718,8 +808,13 @@ private struct PhoneSurfacePlate: View {
             }
             var fields = plan.key.input
             fields["expected_codes"] = .array(plan.codes)
-            try printProfile.writeFields(into: &fields, using: printProfiles)
-            let exported = try await studio.download("surfaces/plate", body: fields, fallback: "surface-plate.3mf")
+            if let selectedMachine {
+                fields["standard_machine"] = .string(selectedMachine.rawValue)
+            } else {
+                try printProfile.writeFields(into: &fields, using: printProfiles)
+            }
+            let exported = try await studio.download("surfaces/plate", body: fields,
+                                                     fallback: isSampler ? "surface-sampler.3mf" : "surface-plate.3mf")
             guard studio.connectionID == plan.key.connectionID, studio.studioID == plan.key.studioID,
                   !studio.opening else { return }
             file = exported
@@ -742,10 +837,32 @@ private struct PhoneSurfacePlate: View {
     }
 }
 
+private nonisolated struct PhoneSurfaceApplySelection {
+    let profileID: Int
+    let revision: Int
+    let connectionID: UUID
+    let studioID: String?
+    let origin: URL
+
+    init?(profile: StudioRecord, connectionID: UUID, studioID: String?, origin: URL?) {
+        guard let profileID = profile.recordID, let revision = profile.version,
+              !profile.flag("pending"), let origin else { return nil }
+        self.profileID = profileID
+        self.revision = revision
+        self.connectionID = connectionID
+        self.studioID = studioID
+        self.origin = origin
+    }
+
+    func matches(connectionID: UUID, studioID: String?, origin: URL?) -> Bool {
+        self.connectionID == connectionID && self.studioID == studioID && self.origin == origin
+    }
+}
+
 private struct PhoneSurfaceApply: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
-    let profile: StudioRecord
+    let selection: PhoneSurfaceApplySelection
     @State private var importing = false
     @State private var source: URL?
     @State private var face = "top"
@@ -757,11 +874,16 @@ private struct PhoneSurfaceApply: View {
     @State private var busy = false
     @State private var issue: String?
 
+    private var isSelectedStudio: Bool {
+        selection.matches(connectionID: studio.connectionID, studioID: studio.studioID, origin: studio.api?.origin)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("Part") {
                     Button(source?.lastPathComponent ?? "Choose STL", systemImage: "doc") { importing = true }
+                        .disabled(!isSelectedStudio || studio.opening || busy)
                     Picker("Flat face", selection: $face) {
                         ForEach(["top", "bottom", "front", "back", "left", "right"], id: \.self) { Text($0.capitalized).tag($0) }
                     }
@@ -774,13 +896,18 @@ private struct PhoneSurfaceApply: View {
                 }
                 Section {
                     Button("Share textured STL", systemImage: "square.and.arrow.up") { Task { await export() } }
-                        .disabled(source == nil || !studio.online || busy)
+                        .disabled(source == nil || !isSelectedStudio || !studio.online || studio.opening || busy)
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if !isSelectedStudio {
+                    Section { PhoneProblem(message: "The selected Studio changed. Open Apply to STL again before sharing.") }
+                } else if let issue {
+                    Section { PhoneProblem(message: issue) }
+                }
             }
             .navigationTitle("Apply to STL")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "stl") ?? .data]) { result in
+                guard isSelectedStudio, !studio.opening else { return }
                 switch result {
                 case .success(let url): source = url
                 case .failure(let error): issue = error.localizedDescription
@@ -791,20 +918,26 @@ private struct PhoneSurfaceApply: View {
     }
 
     private func export() async {
-        guard let source, let id = profile.recordID, let revision = profile.version else { return }
+        guard let source, isSelectedStudio, studio.online, !studio.opening, !busy else { return }
+        var settings: StudioFields = [
+            "id": .int(selection.profileID), "revision": .int(selection.revision), "face": .string(face),
+            "width": .double(width), "height": .double(height),
+            "offset_u": .double(across), "offset_v": .double(up),
+        ]
         busy = true
         defer { busy = false }
         issue = nil
         do {
             let data = try await PhoneLocalFile.read(source)
-            let settings: StudioFields = [
-                "id": .int(id), "revision": .int(revision), "face": .string(face),
-                "width": .double(width), "height": .double(height),
-                "offset_u": .double(across), "offset_v": .double(up),
-                "stl_base64": .string(data.base64EncodedString()),
-            ]
-            file = try await studio.download("surfaces/apply", body: settings, fallback: "surfaced-part.stl")
-        } catch { issue = error.localizedDescription }
+            try Task.checkCancellation()
+            guard isSelectedStudio, !studio.opening else { return }
+            settings["stl_base64"] = .string(data.base64EncodedString())
+            let exported = try await studio.download("surfaces/apply", body: settings, fallback: "surfaced-part.stl")
+            guard isSelectedStudio, !studio.opening else { return }
+            file = exported
+        } catch where !Task.isCancelled && isSelectedStudio {
+            issue = error.localizedDescription
+        } catch {}
     }
 }
 
@@ -817,6 +950,8 @@ private struct PhoneSurfaceObservation: View {
     @State private var photo: PhotosPickerItem?
     @State private var saving = false
     @State private var issue: String?
+    @State private var attempt = StudioObservationAttempt()
+    @State private var requiresHistoryReview = false
 
     var body: some View {
         NavigationStack {
@@ -835,7 +970,8 @@ private struct PhoneSurfaceObservation: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(saving || !studio.online || (notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !favorite && photo == nil))
+                        .disabled(saving || !studio.online || requiresHistoryReview ||
+                                  (notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !favorite && photo == nil))
                 }
             }
         }
@@ -843,7 +979,9 @@ private struct PhoneSurfaceObservation: View {
     }
 
     private func save() async {
-        guard let api = studio.api else { return }
+        guard !saving, !requiresHistoryReview, studio.online, !studio.opening else { return }
+        let connection = studio.connectionID
+        let scope = studio.studioID ?? studio.selectedAddress
         saving = true
         defer { saving = false }
         do {
@@ -855,9 +993,13 @@ private struct PhoneSurfaceObservation: View {
                 }
                 body["photo"] = .string("data:image/jpeg;base64," + converted.base64EncodedString())
             }
-            let _: StudioFields = try await api.write("surfaces/tiles/\(code)/results", method: "POST", body: body)
+            let operation = attempt.operation(for: body, studio: scope)
+            try await studio.logSurfaceResult(for: code, fields: body, operation: operation, connectionID: connection)
             dismiss()
-        } catch { issue = error.localizedDescription }
+        } catch {
+            if case StudioObservationIssue.unconfirmed(false) = error { requiresHistoryReview = true }
+            issue = error.localizedDescription
+        }
     }
 
     @concurrent private nonisolated static func jpeg(_ input: Data) async -> Data? {

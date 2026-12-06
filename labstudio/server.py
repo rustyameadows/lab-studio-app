@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import re
 import shutil
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,7 +16,7 @@ from .catalog import CATALOG
 from .printer_links import PrinterLinks
 from .print_profiles import MAX_MODEL
 from .store import KINDS, Conflict, Missing, Store
-from .sync import changes, mutate, snapshot, studio_identity
+from .sync import append_observation, changes, mutate, snapshot, studio_identity
 
 STATIC = Path(__file__).with_name("static")
 def ui_build():
@@ -115,7 +116,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/ui-build":
                 return self.reply(200, {"build": self.server.ui_build})
             if path == "/api/v1/health":
-                return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo})
+                return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo,
+                                        "retry_safe_observations": True})
             if path == "/" or re.fullmatch(
                 r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico|glb)", path
             ):
@@ -151,6 +153,20 @@ class Handler(BaseHTTPRequestHandler):
             if data.get("collection") == "devices" and data.get("method") == "DELETE":
                 self.server.printers.forget(data["record_id"])
             return self.reply(200, result)
+        if len(parts) == 4 and parts[:2] == ["sync", "observations"] and method == "POST":
+            resource, item = parts[2:]
+            if resource == "filament-print" and re.fullmatch(r"[1-9][0-9]{0,17}", item):
+                filament = int(item)
+                return self.reply(201, append_observation(
+                    store, resource, filament, self.body(), partial(store.log_print, filament),
+                ))
+            if resource == "surface-result" and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", item):
+                from .surface_library import observe
+
+                return self.reply(201, append_observation(
+                    store, resource, item, self.body(), partial(observe, store, item),
+                ))
+            raise Missing()
         if parts[:1] == ["surfaces"]:
             from .surface_api import route
             return route(self, parts[1:], method, params)

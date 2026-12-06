@@ -12,6 +12,7 @@ struct PhoneFilamentEditor: View {
     @State private var photo: String?
     @State private var removeSavedPhoto = false
     @State private var labelScan: StudioLabelScan?
+    @State private var choosingCatalog = false
     @State private var issue: String?
     @State private var saving = false
 
@@ -27,9 +28,17 @@ struct PhoneFilamentEditor: View {
     private var lookupCode: String { StudioLabelScan.lookupCode(typed: trimmed("code"), scan: labelScan) }
     private var catalogMatches: [PhoneCatalogMatch] { PhoneCatalogMaterial.matches(lookupCode, in: studio.catalog) }
     private var libraryMatches: [StudioRecord] {
-        let code = PhoneCatalogMaterial.normalized(lookupCode)
-        guard !code.isEmpty else { return [] }
-        return studio.records("filaments").filter { $0.id != record?.id && PhoneCatalogMaterial.normalized($0.text("code")) == code }
+        StudioFilamentCatalogLink.matchingSavedProducts(studio.records("filaments"), excluding: record?.id,
+                                                        code: lookupCode, url: trimmed("url"))
+    }
+    private var linkedCatalogMaterial: PhoneCatalogMaterial? {
+        let id = trimmed("material_id")
+        guard !id.isEmpty else { return nil }
+        return PhoneCatalogMaterial.materials(in: studio.catalog).first { $0.id == id }
+    }
+    private var linkedCatalogName: String {
+        guard let material = linkedCatalogMaterial else { return trimmed("material_id").isEmpty ? "Unspecified" : "Unavailable" }
+        return "\(material.maker) · \(material.title)"
     }
     private var packages: [StudioFields] {
         (studio.catalog["profiles"]?.array ?? []).compactMap(\.object).sorted {
@@ -46,6 +55,12 @@ struct PhoneFilamentEditor: View {
                     TextField("Brand", text: binding("brand"))
                     TextField("Finish", text: binding("finish"))
                     ColorPicker("Display color", selection: $color, supportsOpacity: false)
+                    Button { choosingCatalog = true } label: {
+                        LabeledContent("Catalog material", value: linkedCatalogName)
+                    }
+                    if !trimmed("material_id").isEmpty {
+                        Button("Remove catalog link") { fields["material_id"] = .string("") }
+                    }
                 }
                 Section("Spool and inventory") {
                     Picker("Packaging", selection: binding("profile_id")) {
@@ -79,7 +94,9 @@ struct PhoneFilamentEditor: View {
                     }
                     if !libraryMatches.isEmpty {
                         Menu("Reuse saved filament details") {
-                            ForEach(libraryMatches) { item in Button(item.title) { apply(item.fields) } }
+                            ForEach(libraryMatches) { item in
+                                Button(item.title) { apply(StudioFilamentCatalogLink.savedProductUpdates(item.fields)) }
+                            }
                         }
                     }
                 }
@@ -93,6 +110,15 @@ struct PhoneFilamentEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save).disabled(saving || trimmed("name").isEmpty || trimmed("material").isEmpty)
                 }
+            }
+        }
+        .sheet(isPresented: $choosingCatalog) {
+            NavigationStack {
+                PhoneCatalog(initialQuery: linkedCatalogMaterial?.title ?? "") { updates in
+                    apply(updates)
+                    choosingCatalog = false
+                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosingCatalog = false } } }
             }
         }
     }
@@ -144,7 +170,7 @@ struct PhoneFilamentEditor: View {
             if let value = source[key] { fields[key] = value }
         }
         if let shade = source["color"]?.string { color = PhoneColor.filament(shade) }
-        if let size = source["diameter_mm"]?.number { diameter = size.formatted(.number.grouping(.never)) }
+        if let size = source["diameter_mm"] { diameter = size.number?.formatted(.number.grouping(.never)) ?? "" }
     }
 
     private func save() {

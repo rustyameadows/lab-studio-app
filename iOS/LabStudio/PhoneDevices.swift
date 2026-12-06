@@ -185,7 +185,7 @@ private struct PhonePrinterStatus {
     }
 }
 
-private struct PhonePrinterDetail: View {
+struct PhonePrinterDetail: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let original: StudioRecord

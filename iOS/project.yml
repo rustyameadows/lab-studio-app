@@ -47,6 +47,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: $(LAB_STUDIO_APP_GROUP_ENTITLEMENTS)
         INFOPLIST_FILE: LabStudio/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: io.github.rustyameadows.LabStudio.iphone
+        TARGETED_DEVICE_FAMILY: 1
   StudioWidgets:
     type: app-extension
     platform: iOS
@@ -61,6 +62,7 @@ targets:
         INFOPLIST_FILE: StudioWidgets/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: io.github.rustyameadows.LabStudio.iphone.widgets
         SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: 1
   LabStudioUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -71,6 +73,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: io.github.rustyameadows.LabStudio.iphone.uitests
+        TARGETED_DEVICE_FAMILY: 1
         TEST_TARGET_NAME: LabStudio
 schemes:
   LabStudio:

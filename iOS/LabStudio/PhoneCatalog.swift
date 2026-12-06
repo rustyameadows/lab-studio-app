@@ -2,13 +2,19 @@ import SwiftUI
 
 struct PhoneCatalog: View {
     @Environment(PhoneStudio.self) private var studio
-    @State private var query = ""
+    let linkFilament: ((StudioFields) -> Void)?
+    @State private var query: String
     @State private var material = ""
     @State private var maker = ""
     @State private var gauge = 0.0
     @State private var package = ""
     @State private var display = "Materials"
     @State private var shuffled = 0
+
+    init(initialQuery: String = "", linkFilament: ((StudioFields) -> Void)? = nil) {
+        self.linkFilament = linkFilament
+        _query = State(initialValue: initialQuery)
+    }
 
     private struct Entry: Identifiable {
         let product: PhoneCatalogMaterial
@@ -17,7 +23,9 @@ struct PhoneCatalog: View {
         var id: String { product.id }
     }
 
-    private var materials: [PhoneCatalogMaterial] { PhoneCatalogMaterial.materials(in: studio.catalog) }
+    private var materials: [PhoneCatalogMaterial] {
+        PhoneCatalogMaterial.materials(in: studio.catalog).filter { linkFilament == nil || $0.maker != "Other" }
+    }
     private var matches: [Entry] {
         materials.compactMap { row in
             guard (maker.isEmpty || maker == row.maker), (material.isEmpty || material == row.material) else { return nil }
@@ -59,7 +67,8 @@ struct PhoneCatalog: View {
                     LazyVStack(spacing: 9) {
                         ForEach(entries) { entry in
                             NavigationLink {
-                                PhoneCatalogDetail(product: entry.product, initialOption: entry.option, initialShade: entry.shade)
+                                PhoneCatalogDetail(product: entry.product, initialOption: entry.option, initialShade: entry.shade,
+                                                   linkFilament: linkFilament)
                             } label: { catalogRow(entry) }
                             .buttonStyle(.plain)
                         }
@@ -182,13 +191,17 @@ struct PhoneCatalogMatch: Identifiable {
 private struct PhoneCatalogDetail: View {
     @Environment(PhoneStudio.self) private var studio
     let product: PhoneCatalogMaterial
+    let linkFilament: ((StudioFields) -> Void)?
     @State private var option: Int
     @State private var shade: String
     @State private var custom = PhoneColor.filament("#215c4a")
     @State private var adding = false
+    @State private var linkShade = false
+    @State private var linkPackage = false
 
-    init(product: PhoneCatalogMaterial, initialOption: Int, initialShade: String) {
+    init(product: PhoneCatalogMaterial, initialOption: Int, initialShade: String, linkFilament: ((StudioFields) -> Void)?) {
         self.product = product
+        self.linkFilament = linkFilament
         _option = State(initialValue: initialOption)
         _shade = State(initialValue: initialShade)
     }
@@ -218,17 +231,31 @@ private struct PhoneCatalogDetail: View {
                         ForEach(shades, id: \.self) { Text($0).tag($0) }
                         Text("Custom").tag("Custom")
                     }
-                    if shade == "Custom" { ColorPicker("Custom color", selection: $custom, supportsOpacity: false) }
+                    if shade == "Custom", linkFilament == nil { ColorPicker("Custom color", selection: $custom, supportsOpacity: false) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
-                Button("Use for new filament", systemImage: "plus") { adding = true }
+                if let linkFilament {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Use selected shade and name", isOn: $linkShade).disabled(selectedShade == "Custom")
+                        Toggle("Use selected package and diameter", isOn: $linkPackage)
+                    }
+                    .padding(10).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
+                    Button("Use for this filament", systemImage: "link") {
+                        linkFilament(StudioFilamentCatalogLink.catalogUpdates(material: product.fields, option: variant,
+                                                                              shade: linkShade ? selectedShade : nil, usePackage: linkPackage))
+                    }
                     .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).disabled(variant.isEmpty)
+                } else {
+                    Button("Use for new filament", systemImage: "plus") { adding = true }
+                        .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).disabled(variant.isEmpty)
+                }
                 specification
             }.padding(18)
         }
         .background(PhoneColor.paper.ignoresSafeArea())
         .navigationTitle("Material").navigationBarTitleDisplayMode(.inline)
         .onChange(of: option) { shade = selectedShade }
+        .onChange(of: selectedShade) { if selectedShade == "Custom" { linkShade = false } }
         .sheet(isPresented: $adding) { PhoneFilamentEditor(prefill: draft) }
     }
 

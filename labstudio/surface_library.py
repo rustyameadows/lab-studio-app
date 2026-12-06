@@ -293,13 +293,13 @@ def samples(store, item):
         return tiles
 
 
-def observe(store, code, data):
+def observe(store, code, data, *, connection=None):
     notes = string(data.get("notes", ""), 2000, "Print notes")
     photo = decode_photo(data.get("photo"))
     favorite = data.get("favorite", False)
     if type(favorite) is not bool or not (notes or photo or favorite):
         raise ValueError("Add a print note, photo or favorite.")
-    with closing(store.connect()) as db, db:
+    with store.transaction(connection) as db:
         if not db.execute(
             "SELECT 1 FROM surface_tiles WHERE code=?", (code,)
         ).fetchone():

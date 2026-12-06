@@ -56,3 +56,45 @@ nonisolated struct StudioSwatchDraft: Identifiable, Sendable {
         return library.first { $0.recordID == id }?.fields["color"]?.string
     }
 }
+
+nonisolated struct StudioStandMeasurement: Sendable {
+    let dimensions: [Double]
+    let layout: String
+    let capacity: Int
+    let filled: Int
+    let stacks: Int
+
+    init?(sizeHeader: String?, preview: StudioFields) {
+        guard let sizeHeader, let stand = preview["stand"]?.object,
+              let capacity = stand["capacity"]?.int, capacity > 0,
+              let layout = stand["layout"]?.string else { return nil }
+        let values = sizeHeader.split(separator: ",", omittingEmptySubsequences: false)
+        let dimensions = values.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard values.count == 3, dimensions.count == 3,
+              dimensions.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+
+        let stacks = stand["stacks"]?.int ?? 1
+        guard stacks > 0, capacity.isMultiple(of: stacks) else { return nil }
+        self.dimensions = dimensions
+        self.layout = layout
+        self.capacity = capacity
+        self.stacks = stacks
+        switch preview["fill"]?.string {
+        case "empty": filled = 0
+        case "half": filled = capacity / 2 + capacity % 2
+        default: filled = capacity
+        }
+    }
+
+    var size: String {
+        let labels = dimensions.map { $0.formatted(.number.precision(.fractionLength(0...1))) }
+        return layout == "radial" ? "Ø \(labels[0]) × \(labels[2]) mm" : labels.joined(separator: " × ") + " mm"
+    }
+
+    var occupancy: String {
+        if layout == "stacked" {
+            return "\(filled) of \(capacity) swatches · \(stacks) \(stacks == 1 ? "stack" : "stacks") of \(capacity / stacks)"
+        }
+        return "\(filled) of \(capacity) slots filled"
+    }
+}

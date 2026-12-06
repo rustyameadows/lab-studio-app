@@ -110,18 +110,47 @@ def changes(store, expected_studio, after):
         return {"studio_id": studio_id, "cursor": cursor, "reset": reset, "changes": events}
 
 
-def mutate(store, kinds, data):
-    from .store import Conflict, valid_revision
-    from .surface_library import save as save_surface
-
-    operation_id = data.get("operation_id")
+def canonical_operation_id(operation_id):
     try:
         canonical_id = str(UUID(operation_id))
         if operation_id.lower() != canonical_id:
             raise ValueError
     except (AttributeError, TypeError, ValueError):
         raise ValueError("Use a UUID for the sync operation ID.") from None
+    return canonical_id
 
+
+def append_observation(store, resource, item, data, save):
+    """Insert one print or sample per operation, retaining the receipt in the same transaction."""
+    from .store import Conflict
+
+    operation = canonical_operation_id(data.get("operation_id"))
+    payload = {key: value for key, value in data.items() if key not in ("operation_id", "studio_id")}
+    with store.transaction(begin="BEGIN IMMEDIATE") as db:
+        studio_id = studio_identity(db)
+        if data.get("studio_id") != studio_id:
+            raise Conflict("This recorded result belongs to a different studio.")
+        fingerprint = hashlib.sha256(json.dumps(
+            [resource, item, studio_id, payload], sort_keys=True, allow_nan=False,
+        ).encode()).hexdigest()
+        receipt = db.execute("SELECT fingerprint, record FROM sync_receipts WHERE operation_id=?",
+                             (operation,)).fetchone()
+        if receipt is not None:
+            if receipt["fingerprint"] != fingerprint:
+                raise Conflict("This operation ID was already used for another recorded result.")
+            return json.loads(receipt["record"])
+        recorded = save(payload, connection=db)
+        db.execute("INSERT INTO sync_receipts VALUES (?, ?, ?)",
+                   (operation, fingerprint, json.dumps(recorded, allow_nan=False)))
+        return recorded
+
+
+def mutate(store, kinds, data):
+    from .store import Conflict, valid_revision
+    from .surface_library import save as save_surface
+
+    operation_id = data.get("operation_id")
+    canonical_id = canonical_operation_id(operation_id)
     collection = data.get("collection")
     method = data.get("method")
     surface = collection == "surface-profiles"

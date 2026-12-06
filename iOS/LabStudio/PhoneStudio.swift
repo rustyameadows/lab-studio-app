@@ -2,6 +2,32 @@ import CryptoKit
 import Foundation
 import Observation
 
+nonisolated struct StudioObservationAttempt {
+    private var previousFields: StudioFields?
+    private var previousStudio: String?
+    private var operationID = UUID()
+
+    mutating func operation(for fields: StudioFields, studio: String) -> UUID {
+        if fields != previousFields || studio != previousStudio {
+            previousFields = fields
+            previousStudio = studio
+            operationID = UUID()
+        }
+        return operationID
+    }
+}
+
+nonisolated enum StudioObservationIssue: LocalizedError {
+    case unconfirmed(retrySafe: Bool)
+
+    var errorDescription: String? {
+        switch self {
+        case .unconfirmed(true): "Studio could not confirm the save. Tap Save to retry this record."
+        case .unconfirmed(false): "Studio could not confirm the save. Check the existing history before starting another record."
+        }
+    }
+}
+
 nonisolated enum StudioSlicerKind: String {
     case swatch, stand, comparison, model, palette
 
@@ -67,6 +93,8 @@ final class PhoneStudio {
     @ObservationIgnored private var surfaceSampleReads: [Int: UUID] = [:]
     private var profiles: [String: StudioFields] = [:]
     private var detectedHostSlicer: String?
+    private var retrySafeObservations = false
+    private var unconfirmedObservationStudios: [UUID: String] = [:]
     private var reading = false
     private var sending = false
     private var needsOriginalHost = false
@@ -200,11 +228,48 @@ final class PhoneStudio {
         persist()
     }
 
-    func logPrint(for filament: Int, fields: StudioFields) async throws {
-        guard online, !opening, let api else { throw StudioAPIError.retry }
-        let source = connectionID
-        let _: StudioRecord = try await api.write("filaments/\(filament)/prints", method: "POST", body: fields)
+    func logPrint(for filament: Int, fields: StudioFields, operation: UUID? = nil,
+                  connectionID original: UUID? = nil) async throws {
+        let source = original ?? connectionID
+        try await appendObservation("filaments/\(filament)/prints", retryResource: "filament-print/\(filament)",
+                                    fields: fields, operation: operation, connectionID: source)
         await refreshAfterPrintEdit(for: filament, connectionID: source)
+    }
+
+    func logSurfaceResult(for code: String, fields: StudioFields, operation: UUID, connectionID source: UUID) async throws {
+        try await appendObservation("surfaces/tiles/\(code)/results", retryResource: "surface-result/\(code)",
+                                    fields: fields, operation: operation, connectionID: source)
+    }
+
+    private func appendObservation(_ resource: String, retryResource: String, fields: StudioFields, operation: UUID?,
+                                   connectionID source: UUID) async throws {
+        guard source == connectionID, !opening else { throw StudioAPIError.studioChanged }
+        guard online, let api else { throw StudioAPIError.retry }
+        let previouslySentTo = operation.flatMap { unconfirmedObservationStudios[$0] }
+        guard previouslySentTo == nil || previouslySentTo == studioID else { throw StudioAPIError.studioChanged }
+        var body = fields
+        var target = resource
+        let retrySafe = (retrySafeObservations || previouslySentTo != nil) && operation != nil && studioID != nil
+        if retrySafe, let operation, let studioID {
+            body["operation_id"] = .string(operation.uuidString)
+            body["studio_id"] = .string(studioID)
+            target = "sync/observations/" + retryResource
+            // A later reconnection must never downgrade an already sent operation to a legacy POST.
+            unconfirmedObservationStudios[operation] = studioID
+        }
+        do {
+            let receipt: StudioFields = try await api.write(target, method: "POST", body: body)
+            guard receipt["id"]?.int != nil else { throw StudioAPIError.response }
+            if let operation { unconfirmedObservationStudios.removeValue(forKey: operation) }
+        } catch StudioAPIError.studioChanged {
+            throw StudioAPIError.studioChanged
+        } catch let failure as StudioAPIError where retrySafe && failure.status == 404 {
+            throw StudioObservationIssue.unconfirmed(retrySafe: false)
+        } catch let failure as StudioAPIError where (400..<500).contains(failure.status ?? 0) {
+            throw failure
+        } catch {
+            throw StudioObservationIssue.unconfirmed(retrySafe: retrySafe)
+        }
     }
 
     func removePrint(_ printID: Int, from filament: Int) async throws {
@@ -290,6 +355,7 @@ final class PhoneStudio {
         connectionID = UUID()
         online = true
         demo = identity.demo
+        retrySafeObservations = identity.retrySafeObservations
         conflict = nil
         conflictReason = nil
         problem = nil
@@ -328,6 +394,7 @@ final class PhoneStudio {
                 capturedAt = saved.capturedAt
                 self.api = current
                 demo = identity.demo
+                retrySafeObservations = identity.retrySafeObservations
             } else if let studioID, let snapshot {
                 let query = [URLQueryItem(name: "studio_id", value: studioID),
                              URLQueryItem(name: "after", value: String(snapshot.cursor))]

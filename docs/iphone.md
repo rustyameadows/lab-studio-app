@@ -4,6 +4,8 @@ The iPhone app uses SwiftUI for the workspace and MetalKit for interactive model
 
 Drag a reel to turn it. To record a spool load, touch and hold its Library card and choose **Load filament**. The picker shows each slot’s current assignment before you confirm. In the filament editor, take or choose a label photo to read its barcode and text on the iPhone, then choose which details to use.
 
+Use **Catalog material** to relink a saved spool. Choose whether to apply a verified shade or the package and diameter. An exact product URL also offers saved filament details for reuse. The spool keeps its inventory and print history.
+
 | Workspace | iPhone workflows |
 | --- | --- |
 | Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, and printer loads |
@@ -14,6 +16,8 @@ Drag a reel to turn it. To record a spool load, touch and hold its Library card 
 The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
 
 Use the iPhone Share Sheet to save or send an export. A connected Studio can also offer **Open in slicer on Studio host**. That action opens the prepared project on the host’s desktop using its installed slicer.
+
+Stand Maker shows the measured size and occupied slots for the current preview before export. In **Surface library**, choose **Compare finishes** to select test plate finishes and choose the P1S or P2S standard process, a saved profile, or a portable 3MF.
 
 ## Start an isolated studio for testing
 
@@ -48,6 +52,8 @@ The host owns Studio records and each iPhone keeps its own cached copy. On a hos
 
 If you move the same Studio to a new gateway address, pair it again with a code for that address. The iPhone recognizes the verified Studio ID and keeps the existing offline copy and queued edits.
 
+On an upgraded host, retrying an unconfirmed print or surface sample from the same form can recover the original saved record. On older hosts, check the history before starting another record if the app reports an unconfirmed save.
+
 ### Upgrade an older Studio host
 
 An older host with a working `/api/v1/health` can still use the gateway. If its `/api/v1/sync/changes` returns HTTP 404, the iPhone keeps a readable offline copy of its library and of print histories opened while connected. Pull to refresh an open filament detail to fetch its current history. Saving edits requires a connection until the host is upgraded.
@@ -67,7 +73,7 @@ Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio**
 
 The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts and long-press actions on the Home Screen icon open the library, bench, and devices.
 
-Add the **Lab Studio** overview or **Printer Status** to the Home Screen. Printer Status also has rectangular, circular, and inline Lock Screen layouts. On iOS 18 or later, add the Filament Library, Swatch Bench, or Devices control to Control Center, the Lock Screen, or a supported Action button.
+Add the **Lab Studio** overview or **Printer Status** to the Home Screen. Printer Status also has rectangular, circular, and inline Lock Screen layouts. In the widget settings, choose a specific printer or leave the selection empty to follow the active print. Tap a configured widget to open that printer. On iOS 18 or later, add the Filament Library, Swatch Bench, or Devices control to Control Center, the Lock Screen, or a supported Action button.
 
 The Devices screen can follow an active print in a Live Activity. Opening Lab Studio refreshes printer reports. While iOS suspends the app, widgets and Live Activities mark older reports as stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
 

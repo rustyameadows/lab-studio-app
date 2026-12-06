@@ -103,9 +103,10 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
         do {
             let identity: Identity = try await api.read("sync/changes")
             guard UUID(uuidString: identity.studioID) != nil else { throw StudioConnectionIssue.unexpectedService }
-            return StudioIdentity(demo: demo, studioID: identity.studioID)
+            return StudioIdentity(demo: demo, studioID: identity.studioID,
+                                  retrySafeObservations: health.retrySafeObservations ?? false)
         } catch let error as StudioAPIError where error.status == 404 && origin.scheme == "https" {
-            return StudioIdentity(demo: demo, studioID: nil)
+            return StudioIdentity(demo: demo, studioID: nil, retrySafeObservations: false)
         }
     }
 
@@ -142,6 +143,12 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
         let service: String
         let api: Int
         let demo: Bool?
+        let retrySafeObservations: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case service, api, demo
+            case retrySafeObservations = "retry_safe_observations"
+        }
     }
 
     private struct Identity: Decodable {
@@ -179,6 +186,7 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
 nonisolated struct StudioIdentity: Equatable, Sendable {
     let demo: Bool
     let studioID: String?
+    let retrySafeObservations: Bool
 }
 
 nonisolated struct StudioPairingStore: Sendable {

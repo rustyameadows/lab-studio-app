@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import socket
 import subprocess
 import sys
 from contextlib import ExitStack
@@ -65,10 +66,36 @@ def run(folder):
     release_snapshot = Event()
     address_move = Event()
     address_posts = []
+    lost_replies = set()
+    observations_rolled_back = Event()
+    rollback_refusals = []
+    legacy_observations_during_rollback = []
 
     class Interruptible(Handler):
+        def reply(self, status, *args, **kwargs):
+            path = self.path.partition("?")[0]
+            resource = path.rsplit("/", 1)[-1]
+            if path.startswith("/api/v1/sync/observations/filament-print/"):
+                resource = "prints"
+            if path.startswith("/api/v1/sync/observations/surface-result/"):
+                resource = "results"
+            if status == 201 and resource in lost_replies:
+                lost_replies.remove(resource)
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
+            return super().reply(status, *args, **kwargs)
+
         def route(self):
             resource = self.path.partition("?")[0]
+            if observations_rolled_back.is_set():
+                if resource == "/api/v1/health":
+                    return self.reply(200, {"service": "lab-studio", "api": 1, "demo": False})
+                if self.command == "POST" and resource.startswith("/api/v1/sync/observations/"):
+                    rollback_refusals.append(resource)
+                    return self.reply(404, {"error": "Studio item not found."})
+                if self.command == "POST" and resource.endswith(("/prints", "/results")):
+                    legacy_observations_during_rollback.append(resource)
             if address_move.is_set() and resource == "/api/v1/sync/mutations" and self.command == "POST":
                 address_posts.append(resource)
             if unavailable.is_set():
@@ -159,7 +186,11 @@ def run(folder):
         checkpoints = (
             ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
             ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
-            ("LEGACY_HOST", legacy.set), ("DISCONNECT", unavailable.set),
+            ("LOSE_OBSERVATION_REPLIES", lambda: lost_replies.update(("prints", "results"))),
+            ("ROLL_BACK_OBSERVATION_ENDPOINTS", observations_rolled_back.set),
+            ("RESTORE_OBSERVATION_ENDPOINTS", observations_rolled_back.clear),
+            ("LEGACY_HOST", legacy.set), ("LOSE_LEGACY_OBSERVATION_REPLY", lambda: lost_replies.add("prints")),
+            ("DISCONNECT", unavailable.set),
             ("UPGRADED_HOST", upgrade_host), ("HOLD_SNAPSHOT", hold_next_snapshot.set),
             ("OLD_ADDRESS_OFFLINE", stop_first), ("OLD_ADDRESS_ONLINE", restart_first),
         )
@@ -170,6 +201,8 @@ def run(folder):
             phone.stdin.flush()
         output = line(phone)
         assert phone.wait(timeout=10) == 0, "The Swift phone smoke failed."
+        assert len(rollback_refusals) == 2, "Both retries should reach the old host's missing protected route."
+        assert not legacy_observations_during_rollback, "Protected retries must never fall back to a legacy insert."
         assert len(address_posts) == 1, "A moved draft should make exactly one replay request."
         assert snapshot(other.store, KINDS) == original_foreign, "The foreign Studio must remain untouched."
         print(output)

@@ -120,10 +120,62 @@ struct PhonePairingSmoke {
         precondition(rebased.fields["grams"]?.int == 375 && rebased.text("color") == "#CC1122")
         try await checkOfflineRebase(writer: restored, address: address, cache: cache, vault: vault)
         try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
+        try await checkObservationRetry(studio: restored, filament: id, profile: sample.profile,
+                                        tile: try require(sample.history.first?["code"]?.string))
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
         try await checkLongExport(restored)
         try await checkAddressChange(fixture, cache: cache, vault: vault)
-        print("iPhone transport passed pairing, offline photos and samples, replay, print history, conflict recovery, legacy upgrade, slow export, and Studio address changes.")
+        print("iPhone transport passed pairing, offline photos and samples, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, and Studio address changes.")
+    }
+
+    @MainActor private static func checkObservationRetry(studio: PhoneStudio, filament: Int,
+                                                         profile: Int, tile: String) async throws {
+        try checkpoint("LOSE_OBSERVATION_REPLIES")
+        let name = "Ambiguous print acknowledgment"
+        let fields: StudioFields = ["name": .string(name), "printed_on": .string("2026-12-05")]
+        let id = try require(studio.studioID)
+        var attempt = StudioObservationAttempt()
+        let operation = attempt.operation(for: fields, studio: id)
+        do {
+            try await studio.logPrint(for: filament, fields: fields, operation: operation)
+            throw StudioAPIError.response
+        } catch StudioObservationIssue.unconfirmed(true) {}
+        let retry = attempt.operation(for: fields, studio: id)
+        precondition(retry == operation)
+        try checkpoint("ROLL_BACK_OBSERVATION_ENDPOINTS")
+        do {
+            try await studio.logPrint(for: filament, fields: fields, operation: retry)
+            throw StudioAPIError.response
+        } catch StudioObservationIssue.unconfirmed(false) {}
+        // A fresh negotiation sees the old capability, but the unresolved operation still uses its protected route.
+        _ = try await studio.connect(studio.selectedAddress)
+        precondition(studio.studioID == id)
+        do {
+            try await studio.logPrint(for: filament, fields: fields, operation: retry)
+            throw StudioAPIError.response
+        } catch StudioObservationIssue.unconfirmed(false) {}
+        precondition(studio.printHistory(for: filament)?.filter { $0.title == name }.count == 1)
+        try checkpoint("RESTORE_OBSERVATION_ENDPOINTS")
+        _ = try await studio.connect(studio.selectedAddress)
+        try await studio.logPrint(for: filament, fields: fields, operation: retry)
+        precondition(studio.printHistory(for: filament)?.filter { $0.title == name }.count == 1)
+        var separate = StudioObservationAttempt()
+        let anotherPrint = separate.operation(for: fields, studio: id)
+        try await studio.logPrint(for: filament, fields: fields, operation: anotherPrint)
+        precondition(studio.printHistory(for: filament)?.filter { $0.title == name }.count == 2)
+
+        let observation = "Ambiguous sample acknowledgment"
+        let sample: StudioFields = ["notes": .string(observation), "favorite": .bool(true)]
+        let surfaceOperation = attempt.operation(for: sample, studio: id)
+        let connection = studio.connectionID
+        do {
+            try await studio.logSurfaceResult(for: tile, fields: sample, operation: surfaceOperation, connectionID: connection)
+            throw StudioAPIError.response
+        } catch StudioObservationIssue.unconfirmed(true) {}
+        try await studio.logSurfaceResult(for: tile, fields: sample, operation: surfaceOperation, connectionID: connection)
+        try await studio.refreshSurfaceSamples(for: profile)
+        let results = try require(studio.surfaceSamples(for: profile)?.first { $0["code"]?.string == tile }?["results"]?.array)
+        precondition(results.filter { $0.object?["notes"]?.string == observation }.count == 1)
     }
 
     @MainActor private static func checkAddressChange(_ fixture: Fixture, cache: URL, vault: TestPairings) async throws {
@@ -406,8 +458,16 @@ struct PhonePairingSmoke {
         precondition(legacy.printHistory(for: filament) == nil)
         try await legacy.logPrint(for: filament, fields: ["name": .string("Legacy cached print"),
                                                          "printed_on": .string("2026-12-05")])
+        try checkpoint("LOSE_LEGACY_OBSERVATION_REPLY")
+        do {
+            try await legacy.logPrint(for: filament, fields: ["name": .string("Legacy unconfirmed print"),
+                                                             "printed_on": .string("2026-12-05")], operation: UUID())
+            throw StudioAPIError.response
+        } catch StudioObservationIssue.unconfirmed(false) {}
+        try await legacy.refreshPrintHistory(for: filament)
         let history = try require(legacy.printHistory(for: filament))
         precondition(history.contains { $0.title == "Legacy cached print" })
+        precondition(history.filter { $0.title == "Legacy unconfirmed print" }.count == 1)
         try await legacy.save(collection: "parts", record: nil, fields: ["name": .string("Legacy host test")])
         let part = try require(legacy.records("parts").first { $0.title == "Legacy host test" })
         let lastRead = try require(legacy.lastUpdated)

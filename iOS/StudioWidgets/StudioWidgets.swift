@@ -31,13 +31,14 @@ private struct StudioOverviewWidget: Widget {
 
 private struct StudioPrinterWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "LabStudio.Printer", provider: StudioTimelineProvider()) { entry in
+        AppIntentConfiguration(kind: "LabStudio.Printer", intent: StudioPrinterConfiguration.self,
+                               provider: StudioPrinterTimelineProvider()) { entry in
             StudioPrinterStatus(entry: entry)
                 .containerBackground(.background, for: .widget)
-                .widgetURL(StudioShortcutRoute.devices.url)
+                .widgetURL(entry.printerURL)
         }
         .configurationDisplayName("Printer Status")
-        .description("See the most recent printer report from Lab Studio.")
+        .description("Follow a selected printer or the active print in Lab Studio.")
         .supportedFamilies(families)
     }
 
@@ -58,24 +59,45 @@ private struct StudioTimelineProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<StudioWidgetEntry>) -> Void) {
-        let now = Date.now
-        let studio = StudioWidgetStore.load()
-        var entries = [StudioWidgetEntry(date: now, studio: studio)]
-        if let studio {
-            let deadlines: [Date?] = [studio.staleDate, studio.featuredPrinter?.staleDate]
-            for deadline in Set(deadlines.compactMap { $0 }).sorted() where deadline > now {
-                entries.append(.init(date: deadline, studio: studio))
-            }
-        }
-        completion(Timeline(entries: entries, policy: .never))
+        completion(StudioWidgetEntry.timeline(studio: StudioWidgetStore.load()))
+    }
+}
+
+private struct StudioPrinterTimelineProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> StudioWidgetEntry { .example }
+
+    func snapshot(for configuration: StudioPrinterConfiguration, in context: Context) async -> StudioWidgetEntry {
+        context.isPreview ? .example : .init(date: .now, studio: StudioWidgetStore.load(), printerID: configuration.printer?.id)
+    }
+
+    func timeline(for configuration: StudioPrinterConfiguration, in context: Context) async -> Timeline<StudioWidgetEntry> {
+        StudioWidgetEntry.timeline(studio: StudioWidgetStore.load(), printerID: configuration.printer?.id)
     }
 }
 
 private struct StudioWidgetEntry: TimelineEntry {
     let date: Date
     let studio: StudioWidgetSnapshot?
+    var printerID: String? = nil
 
     var isStale: Bool { studio.map { date >= $0.staleDate } ?? false }
+    var printer: StudioWidgetSnapshot.Printer? { studio?.printer(forWidgetSelection: printerID) }
+    var printerURL: URL {
+        printerID.flatMap(StudioWidgetPrinterSelection.init(id:))?.url ?? StudioShortcutRoute.devices.url
+    }
+
+    static func timeline(studio: StudioWidgetSnapshot?, printerID: String? = nil) -> Timeline<Self> {
+        let now = Date.now
+        let current = Self(date: now, studio: studio, printerID: printerID)
+        var entries = [current]
+        if let studio {
+            let deadlines: [Date?] = [studio.staleDate, current.printer?.staleDate]
+            for deadline in Set(deadlines.compactMap { $0 }).sorted() where deadline > now {
+                entries.append(.init(date: deadline, studio: studio, printerID: printerID))
+            }
+        }
+        return Timeline(entries: entries, policy: .never)
+    }
 
     static var example: Self {
         let now = Date.now
@@ -226,10 +248,11 @@ private struct StudioPrinterStatus: View {
 
     private var emptyStatus: String {
         guard let studio = entry.studio else { return "Open Lab Studio to update." }
+        if entry.printerID != nil { return "Printer unavailable" }
         return studio.deviceCount == 0 ? "No printers" : "Status unavailable"
     }
 
-    private var printer: StudioWidgetSnapshot.Printer? { entry.studio?.featuredPrinter }
+    private var printer: StudioWidgetSnapshot.Printer? { entry.printer }
     private var phase: StudioWidgetSnapshot.Printer.Phase? { printer?.displayPhase(at: entry.date) }
     private var progress: Int? { phase?.hasActiveJob == true ? printer?.progress : nil }
 

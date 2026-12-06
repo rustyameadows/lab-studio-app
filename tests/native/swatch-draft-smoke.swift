@@ -27,6 +27,16 @@ import Foundation
         for key in ["mark_face", "mark_relief", "fields", "label", "sticker", "text_filament"] {
             precondition(comparison[key] == request[key] && stand[key] == request[key])
         }
+        let stacked: StudioFields = ["stand": .object(["layout": .string("stacked"), "capacity": .int(12), "stacks": .int(3)]),
+                                     "fill": .string("half")]
+        let size = StudioStandMeasurement(sizeHeader: "52.34, 81.00, 12.03", preview: stacked)
+        precondition(size?.dimensions == [52.34, 81, 12.03] && size?.filled == 6 && size?.occupancy == "6 of 12 swatches · 3 stacks of 4")
+        precondition(StudioStandMeasurement(sizeHeader: "52,nan,12", preview: stacked) == nil)
+        precondition(StudioStandMeasurement(sizeHeader: "52,,12", preview: stacked) == nil)
+        let radial: StudioFields = ["stand": .object(["layout": .string("radial"), "capacity": .int(13)]),
+                                    "fill": .string("half")]
+        let round = StudioStandMeasurement(sizeHeader: "81,81,14", preview: radial)
+        precondition(round?.filled == 7 && round?.size.hasPrefix("Ø") == true)
         print("Passed swatch draft payloads, saved stand settings, filament order, and draft comparison fields.")
 
         if let address = CommandLine.arguments.dropFirst().first {
@@ -55,6 +65,15 @@ import Foundation
         let stand = draft.standPreview(settings: snapshot.standStyle, samples: StudioSwatchDraft.standSamples(front: selected, library: rows))
         let standMesh = try await connected.transfer("previews/stand", method: "POST", body: JSONEncoder().encode(stand))
         precondition(Set([1, 2, 8]).isSubset(of: stlParts(standMesh.data)))
+        var standReview: StudioFields = ["stand": .object(["layout": .string("radial"), "capacity": .int(12),
+                                                             "spacing_mm": .double(4), "clearance_mm": .double(0.5)]),
+                                         "house_version": .int(revision), "fill": .string("half")]
+        standReview["filament_ids"] = stand["filament_ids"]
+        let standReviewMesh = try await connected.transfer("previews/stand", method: "POST", body: JSONEncoder().encode(standReview))
+        let measurement = StudioStandMeasurement(sizeHeader: standReviewMesh.response.value(forHTTPHeaderField: "X-Stand-Size"),
+                                                 preview: standReview)
+        precondition(measurement?.dimensions.count == 3 && measurement?.occupancy == "6 of 12 slots filled")
+        precondition(stlParts(standReviewMesh.data).contains(1))
 
         let comparison = draft.comparison(shapes: ["tile", "capsule"], filamentID: selectedID)
         let comparisonMesh = try await connected.transfer("previews/comparison", method: "POST", body: JSONEncoder().encode(comparison))

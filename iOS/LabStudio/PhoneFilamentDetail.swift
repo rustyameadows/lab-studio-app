@@ -256,6 +256,8 @@ private struct PhonePrintLog: View {
     @State private var photo: String?
     @State private var issue: String?
     @State private var saving = false
+    @State private var attempt = StudioObservationAttempt()
+    @State private var requiresHistoryReview = false
 
     var body: some View {
         NavigationStack {
@@ -270,23 +272,29 @@ private struct PhonePrintLog: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving || !studio.online)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving ||
+                                  !studio.online || requiresHistoryReview)
                 }
             }
         }
     }
 
     private func save() async {
-        guard let id = filament.recordID else { return }
+        guard !saving, !requiresHistoryReview, let id = filament.recordID else { return }
+        let connection = studio.connectionID
         saving = true
         defer { saving = false }
         let displayed = date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash))
         var values: StudioFields = ["name": .string(name), "printed_on": .string(displayed)]
         if let photo { values["photo"] = .string(photo) }
+        let operation = attempt.operation(for: values, studio: studio.studioID ?? studio.selectedAddress)
         do {
-            try await studio.logPrint(for: id, fields: values)
+            try await studio.logPrint(for: id, fields: values, operation: operation, connectionID: connection)
             dismiss()
-        } catch { issue = error.localizedDescription }
+        } catch {
+            if case StudioObservationIssue.unconfirmed(false) = error { requiresHistoryReview = true }
+            issue = error.localizedDescription
+        }
     }
 }
 

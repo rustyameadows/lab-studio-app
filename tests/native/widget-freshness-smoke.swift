@@ -83,8 +83,30 @@ struct WidgetFreshnessSmoke {
         let scoped = snapshot(readAt, [live], studioKey: "prior-studio")
         let changed = snapshot(reportedAt, [live], studioKey: "new-studio")
         precondition(changed.shouldPublishWidget(replacing: scoped))
-        precondition(changed.widgetPayload.studioKey == "new-studio")
         precondition(!changed.hasSameWidgetContent(as: scoped))
+
+        let active = printer("live", id: "1")
+        let idle = printer("live", state: "IDLE", id: "2")
+        let all = snapshot(readAt, [active, idle], studioKey: "same-studio")
+        let saved = try JSONDecoder().decode(StudioWidgetSnapshot.self, from: JSONEncoder().encode(all))
+        let selected = saved.widgetSelection(for: idle)!
+        precondition(saved.studioKey == "same-studio" && saved.printers == [active, idle])
+        precondition(saved.printer(forWidgetSelection: nil) == active)
+        precondition(saved.printer(forWidgetSelection: selected.id) == idle)
+        precondition(StudioWidgetPrinterSelection(url: selected.url) == selected)
+        precondition(StudioWidgetPrinterSelection(id: "same-studio/02") == nil)
+        precondition(StudioWidgetPrinterSelection(id: "same%2Fstudio/2") == nil)
+        precondition(StudioWidgetPrinterSelection(url: URL(string: selected.url.absoluteString + "?skip=1")!) == nil)
+        precondition(snapshot(readAt, [active], studioKey: "same-studio").printer(forWidgetSelection: selected.id) == nil)
+        precondition(snapshot(readAt, [active, idle], studioKey: "other-studio").printer(forWidgetSelection: selected.id) == nil)
+
+        let refreshedIdle = printer("live", state: "IDLE", seenAt: "2026-12-05T15:10:35+00:00", id: "2")
+        precondition(!snapshot(reportedAt.addingTimeInterval(40), [active, refreshedIdle], studioKey: saved.studioKey)
+            .shouldPublishWidget(replacing: saved))
+        precondition(snapshot(reportedAt.addingTimeInterval(65), [active, refreshedIdle], studioKey: saved.studioKey)
+            .shouldPublishWidget(replacing: saved))
+        let stoppedIdle = printer("offline", id: "2")
+        precondition(snapshot(readAt, [active, stoppedIdle], studioKey: saved.studioKey).shouldPublishWidget(replacing: saved))
 
         let oldJSON = """
         {"observedAt":0,"filamentCount":3,"swatchedCount":1,"deviceCount":1,
@@ -94,6 +116,6 @@ struct WidgetFreshnessSmoke {
         precondition(legacy.studioKey == nil)
         precondition(legacy.featuredPrinter?.reportedAt == nil)
         precondition(legacy.featuredPrinter?.displayPhase(at: legacy.observedAt) == .stale)
-        print("Widget freshness passed live/demo timestamps, stale/offline states, ordered ActivityKit actions, TTL and legacy decoding.")
+        print("Widget freshness passed Live Activity ordering, per-printer freshness, scoped routes and legacy decoding.")
     }
 }

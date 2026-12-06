@@ -81,6 +81,14 @@ nonisolated final class LabStudioUITests: XCTestCase {
         app.open(try XCTUnwrap(URL(string: "labstudio://devices")))
         XCTAssertTrue(app.navigationBars["Devices"].firstMatch.waitForExistence(timeout: 10))
 
+        let printerURL = try XCTUnwrap(ProcessInfo.processInfo.environment["LAB_STUDIO_UI_TEST_PRINTER_URL"])
+        let selectedPrinter = try XCTUnwrap(URL(string: printerURL))
+        app.open(selectedPrinter)
+        XCTAssertTrue(app.navigationBars["P2S"].firstMatch.waitForExistence(timeout: 10))
+        let foreignPrinter = "labstudio://printer/00000000-0000-0000-0000-000000000000/\(selectedPrinter.lastPathComponent)"
+        app.open(try XCTUnwrap(URL(string: foreignPrinter)))
+        XCTAssertTrue(app.staticTexts["Printer unavailable"].firstMatch.waitForExistence(timeout: 10))
+
         app.open(try XCTUnwrap(URL(string: "labstudio://library")))
         XCTAssertTrue(app.staticTexts["Filament library"].firstMatch.waitForExistence(timeout: 10))
     }

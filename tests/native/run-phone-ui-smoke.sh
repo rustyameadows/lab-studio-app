@@ -85,8 +85,21 @@ if [[ "$ready" != 1 ]]; then
     exit 1
 fi
 
+printer_route=$(
+    /usr/bin/curl -fsS --noproxy '*' --max-time 5 "$demo_url/api/v1/sync/snapshot" |
+    "$python" -B -c '
+import json, sys, uuid
+snapshot = json.load(sys.stdin)
+studio = uuid.UUID(snapshot["studio_id"])
+printer = next(device for device in snapshot["collections"]["devices"] if device["name"] == "P2S")
+record_id = int(printer["id"])
+print(f"labstudio://printer/{studio}/{record_id}")
+'
+)
+
 # Xcode removes the TEST_RUNNER_ prefix when starting the XCTest process.
-TEST_RUNNER_LAB_STUDIO_UI_TEST_DEMO_URL="$demo_url" /usr/bin/xcodebuild test \
+TEST_RUNNER_LAB_STUDIO_UI_TEST_DEMO_URL="$demo_url" \
+TEST_RUNNER_LAB_STUDIO_UI_TEST_PRINTER_URL="$printer_route" /usr/bin/xcodebuild test \
     -project iOS/LabStudio.xcodeproj \
     -scheme LabStudio \
     -destination "platform=iOS Simulator,id=$device" \
@@ -108,5 +121,7 @@ if not snapshot.is_file():
 entry = json.loads(snapshot.read_bytes())
 if entry.get("isDemo") is not True or entry.get("filamentCount", 0) < 12:
     sys.exit("The shared widget snapshot did not contain the disposable Studio library.")
+if {printer["name"] for printer in entry.get("printers", [])} != {"P1S", "P2S"}:
+    sys.exit("The shared widget snapshot did not include both selectable demo printers.")
 print("Verified the Studio widget snapshot in the Simulator App Group.")
 ' "$container"

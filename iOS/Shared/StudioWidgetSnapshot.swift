@@ -155,23 +155,22 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
 
     var staleDate: Date { observedAt.addingTimeInterval(15 * 60) }
 
-    var widgetPayload: Self {
-        // The widget needs one report. Keep other printers available to in-app Live Activities only.
-        Self(observedAt: observedAt, filamentCount: filamentCount, swatchedCount: swatchedCount, deviceCount: deviceCount,
-             featuredFilament: featuredFilament, printers: [featuredPrinter].compactMap { $0 }, isDemo: isDemo,
-             studioKey: studioKey)
+    func widgetSelection(for printer: Printer) -> StudioWidgetPrinterSelection? {
+        StudioWidgetPrinterSelection(studioKey: studioKey, recordID: Int(printer.id))
+    }
+
+    func printer(forWidgetSelection identifier: String?) -> Printer? {
+        guard let identifier else { return featuredPrinter }
+        return printers.first { widgetSelection(for: $0)?.id == identifier }
     }
 
     func hasSameWidgetContent(as other: Self) -> Bool {
-        let samePrinter: Bool
-        switch (featuredPrinter, other.featuredPrinter) {
-        case (nil, nil): samePrinter = true
-        case (let printer?, let previous?): samePrinter = printer.hasSameWidgetContent(as: previous, at: observedAt, otherDate: other.observedAt)
-        default: samePrinter = false
+        let samePrinters = printers.elementsEqual(other.printers) { printer, previous in
+            printer.hasSameWidgetContent(as: previous, at: observedAt, otherDate: other.observedAt)
         }
         return filamentCount == other.filamentCount && swatchedCount == other.swatchedCount &&
             deviceCount == other.deviceCount && featuredFilament == other.featuredFilament &&
-            samePrinter && isDemo == other.isDemo && studioKey == other.studioKey
+            samePrinters && isDemo == other.isDemo && studioKey == other.studioKey
     }
 
     func shouldPublishWidget(replacing previous: Self) -> Bool {
@@ -180,10 +179,11 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
         if !hasSameWidgetContent(as: previous) || observedAt >= previous.staleDate.addingTimeInterval(-60) {
             return true
         }
-        guard let printer = featuredPrinter, let prior = previous.featuredPrinter, printer.id == prior.id,
-              let report = printer.freshReportDate(at: observedAt), let priorReport = prior.reportedAt,
-              report > priorReport, let expiry = prior.staleDate else { return false }
-        return observedAt >= expiry.addingTimeInterval(-30)
+        return zip(printers, previous.printers).contains { printer, prior in
+            guard let report = printer.freshReportDate(at: observedAt), let priorReport = prior.reportedAt,
+                  report > priorReport, let expiry = prior.staleDate else { return false }
+            return observedAt >= expiry.addingTimeInterval(-30)
+        }
     }
 
     private static func shortLabel(_ value: String, fallback: String) -> String {
@@ -225,7 +225,7 @@ nonisolated enum StudioWidgetStore {
     static func store(_ snapshot: StudioWidgetSnapshot?) throws -> Bool {
         guard let url = fileURL else { return false }
         if let snapshot {
-            let data = try JSONEncoder().encode(snapshot.widgetPayload)
+            let data = try JSONEncoder().encode(snapshot)
             try data.write(to: url, options: .atomic)
         } else if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
@@ -245,6 +245,41 @@ nonisolated enum StudioWidgetStore {
         guard let identifier = Bundle.main.object(forInfoDictionaryKey: groupInfoKey) as? String,
               identifier.hasPrefix("group."), identifier != "group." else { return nil }
         return identifier
+    }
+}
+
+nonisolated struct StudioWidgetPrinterSelection: Hashable, Sendable {
+    let studioKey: String
+    let recordID: Int
+
+    init?(studioKey: String?, recordID: Int?) {
+        guard let studioKey, (1...96).contains(studioKey.utf8.count),
+              studioKey.utf8.allSatisfy({ $0 == 45 || (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }),
+              let recordID, recordID > 0 else { return nil }
+        self.studioKey = studioKey
+        self.recordID = recordID
+    }
+
+    init?(id: String) {
+        let parts = id.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        self.init(studioKey: String(parts[0]), recordID: Int(parts[1]))
+        guard self.id == id else { return nil }
+    }
+
+    var id: String { "\(studioKey)/\(recordID)" }
+
+    var url: URL {
+        // Both route components have been checked to contain only URL path characters.
+        URL(string: "labstudio://printer/\(id)")!
+    }
+
+    init?(url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "labstudio", parts.host?.lowercased() == "printer",
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.query == nil, parts.fragment == nil,
+              parts.percentEncodedPath.hasPrefix("/") else { return nil }
+        self.init(id: String(parts.percentEncodedPath.dropFirst()))
     }
 }
 

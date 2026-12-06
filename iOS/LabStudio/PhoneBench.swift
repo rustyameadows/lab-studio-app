@@ -547,12 +547,19 @@ private struct PhoneBenchBuilder: View {
     @State private var spacing = 4.0
     @State private var clearance = 0.5
     @State private var fill = "full"
+    @State private var standReview: StandReview?
     @State private var version: Int?
     @State private var busy = false
     @State private var issue: String?
     @State private var file: URL?
     @State private var launchSource: UUID?
     @State private var openedIn: String?
+
+    private struct StandReview {
+        let preview: StudioFields
+        let connection: UUID
+        let measurement: StudioStandMeasurement?
+    }
 
     static let shapes = ["medallion", "viewfinder", "tile", "capsule"]
 
@@ -591,19 +598,27 @@ private struct PhoneBenchBuilder: View {
         payload["filament_id"] = .int(filamentID)
         return payload
     }
-    private var samples: [StudioRecord] { Array(studio.records("filaments").filter { $0.recordID != nil }.prefix(4)) }
+    private var samples: [StudioSwatchDraft.Sample] { StudioSwatchDraft.standSamples(front: nil, library: comparisonFilaments) }
     private var preview: StudioFields? {
         if !stand && selectedShapes.isEmpty { return nil }
         var payload = fields
         if stand {
             payload["fill"] = .string(fill)
-            payload["filament_ids"] = .array(samples.compactMap(\.recordID).map(StudioValue.int))
+            payload["filament_ids"] = .array(fill == "empty" ? [] : samples.map { .int($0.filamentID) })
         }
         return payload
     }
     private var target: String { stand ? "stand" : "comparison" }
+    private var currentStandReview: StandReview? {
+        guard let standReview, standReview.preview == preview, standReview.connection == studio.connectionID else { return nil }
+        return standReview
+    }
+    private var canExport: Bool { preview != nil && (!stand || currentStandReview != nil) }
     private var colors: [String] {
-        if stand { return ["#56544e"] + samples.map { $0.text("color") } }
+        if stand {
+            return StudioSwatchDraft.standColors(samples: samples,
+                accent: StudioSwatchDraft.accentColor(fields: studio.swatchStyle, library: comparisonFilaments))
+        }
         let base = comparisonFilament?.text("color", fallback: "#aba49a") ?? "#aba49a"
         let accent = StudioSwatchDraft.accentColor(fields: fields, library: comparisonFilaments)
         return accent.map { [base, $0] } ?? [base]
@@ -612,12 +627,7 @@ private struct PhoneBenchBuilder: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    PhoneMeshStage(resource: "previews/" + target, bodyFields: preview, subject: target,
-                                   color: colors[0], colors: colors)
-                        .frame(height: 225)
-                        .listRowInsets(EdgeInsets())
-                }
+                meshPreview
                 if stand {
                     Section("Stand setup") {
                         Picker("Layout", selection: $layout) {
@@ -651,26 +661,7 @@ private struct PhoneBenchBuilder: View {
                         }
                     }
                 }
-                Section {
-                    Button(stand ? "Share STL" : "Share 3MF", systemImage: "square.and.arrow.up") {
-                        run {
-                            let fallback = stand ? "swatch-stand.stl" : "swatch-comparison.3mf"
-                            file = try await studio.download("exports/" + target, body: fields, fallback: fallback)
-                        }
-                    }
-                    .disabled(preview == nil)
-                    if studio.hostSlicerName != nil {
-                        Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") {
-                            launchSource = studio.connectionID
-                        }
-                        .disabled(preview == nil)
-                    }
-                    if stand {
-                        Button("Save stand settings") { run { try await saveStand() } }.disabled(version == nil)
-                    }
-                    if let openedIn { Text("Sent to \(openedIn) on the Studio host.").foregroundStyle(.secondary) }
-                }
-                .disabled(!studio.online || busy)
+                exportActions
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
             }
             .navigationTitle(stand ? "Stand Maker" : "Print Comparison")
@@ -680,9 +671,11 @@ private struct PhoneBenchBuilder: View {
                 get: { launchSource != nil }, set: { if !$0 { launchSource = nil } }
             ), titleVisibility: .visible, presenting: launchSource) { source in
                 Button("Open in slicer") {
+                    guard canExport, source == studio.connectionID else { return }
+                    let payload = fields
                     run {
                         let kind: StudioSlicerKind = stand ? .stand : .comparison
-                        openedIn = try await studio.openInHostSlicer(kind, fields: fields, connectionID: source)
+                        openedIn = try await studio.openInHostSlicer(kind, fields: payload, connectionID: source)
                     }
                 }
             } message: { _ in
@@ -704,6 +697,64 @@ private struct PhoneBenchBuilder: View {
         .onChange(of: capacity) { if capacity % stacks != 0 { stacks = 1 } }
     }
 
+    private var meshPreview: some View {
+        Section {
+            PhoneMeshStage(resource: "previews/" + target, bodyFields: preview, subject: target,
+                           color: colors[0], colors: colors, onRendered: { fields, connection, response in
+                               reviewStand(fields, connection, response)
+                           })
+                .frame(height: 225)
+                .listRowInsets(EdgeInsets())
+            if let review = currentStandReview {
+                if let measure = review.measurement {
+                    LabeledContent("Size", value: measure.size)
+                    Text(measure.occupancy).foregroundStyle(.secondary)
+                } else {
+                    Text("Stand dimensions unavailable").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var exportActions: some View {
+        Section {
+            Button(stand ? "Share STL" : "Share 3MF", systemImage: "square.and.arrow.up") {
+                guard canExport else { return }
+                let payload = fields
+                let source = studio.connectionID
+                run {
+                    guard source == studio.connectionID else { throw StudioAPIError.studioChanged }
+                    let fallback = stand ? "swatch-stand.stl" : "swatch-comparison.3mf"
+                    file = try await studio.download("exports/" + target, body: payload, fallback: fallback)
+                }
+            }
+            .disabled(!canExport)
+            if studio.hostSlicerName != nil {
+                Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") {
+                    launchSource = studio.connectionID
+                }
+                .disabled(!canExport)
+            }
+            if stand {
+                Button("Save stand settings") {
+                    guard canExport, let version else { return }
+                    let source = studio.connectionID
+                    var payload = standFields
+                    payload["version"] = .int(version)
+                    run { try await saveStand(payload, connection: source) }
+                }.disabled(version == nil || !canExport)
+            }
+            if let openedIn { Text("Sent to \(openedIn) on the Studio host.").foregroundStyle(.secondary) }
+        }
+        .disabled(!studio.online || busy)
+    }
+
+    private func reviewStand(_ preview: StudioFields, _ connection: UUID, _ response: HTTPURLResponse) {
+        guard stand else { return }
+        standReview = StandReview(preview: preview, connection: connection, measurement: StudioStandMeasurement(
+            sizeHeader: response.value(forHTTPHeaderField: "X-Stand-Size"), preview: preview))
+    }
+
     private func run(_ action: @escaping () async throws -> Void) {
         guard !busy else { return }
         busy = true
@@ -716,11 +767,11 @@ private struct PhoneBenchBuilder: View {
         }
     }
 
-    private func saveStand() async throws {
-        guard let api = studio.api, let expected = version else { throw StudioAPIError.retry }
-        var values = standFields
-        values["version"] = .int(expected)
+    private func saveStand(_ values: StudioFields, connection: UUID) async throws {
+        guard connection == studio.connectionID, !studio.opening else { throw StudioAPIError.studioChanged }
+        guard studio.online, let api = studio.api else { throw StudioAPIError.retry }
         let saved: StudioFields = try await api.write("stand-style", method: "PUT", body: values)
+        guard connection == studio.connectionID else { return }
         version = saved["version"]?.int
         await studio.refresh(force: true)
     }
@@ -735,10 +786,12 @@ struct PhoneMeshStage: View {
     var colors: [String] = []
     var camera: StudioSTLCamera = .orbit
     var onMeshChange: ((Data?) -> Void)? = nil
+    var onRendered: (@MainActor (StudioFields, UUID, HTTPURLResponse) -> Void)? = nil
     @State private var result: ResultMesh?
     @State private var issue: String?
 
     private struct Request: Equatable {
+        let connection: UUID
         let origin: URL?
         let resource: String
         let subject: String
@@ -749,13 +802,17 @@ struct PhoneMeshStage: View {
         let data: Data
     }
     private var request: Request {
-        Request(origin: studio.online ? studio.api?.origin : nil, resource: resource, subject: subject, body: bodyFields)
+        Request(connection: studio.connectionID, origin: studio.online && !studio.opening ? studio.api?.origin : nil,
+                resource: resource, subject: subject, body: bodyFields)
     }
 
     var body: some View {
+        let previous = result.flatMap { mesh in
+            mesh.request.connection == request.connection && mesh.request.subject == subject ? mesh : nil
+        }
         ZStack {
             RoundedRectangle(cornerRadius: 22).fill(PhoneColor.panel)
-            if let result, result.request.subject == subject, bodyFields != nil {
+            if let result = previous, bodyFields != nil {
                 StudioSTLPreview(data: result.data, colorHex: color, partColors: colors, camera: camera)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
                 if issue == nil && request.origin != nil && result.request != request {
@@ -770,7 +827,7 @@ struct PhoneMeshStage: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if result?.request.subject == subject, let issue {
+            if previous != nil, let issue {
                 Text(issue).font(.caption).foregroundStyle(.secondary).padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                     .padding(8)
@@ -778,18 +835,20 @@ struct PhoneMeshStage: View {
         }
         .task(id: request) { [request] in
             issue = nil
-            if request.origin != nil || result?.request.body != request.body {
+            if request.origin != nil || previous?.request.body != request.body {
                 onMeshChange?(nil)
             }
-            guard let api = studio.api, request.origin != nil, let body = request.body else { return }
+            guard request == self.request, let api = studio.api, api.origin == request.origin, let body = request.body else { return }
             do {
                 try await Task.sleep(for: .milliseconds(180))
                 let requestBody = try JSONEncoder().encode(body)
                 let preview = try await api.transfer(request.resource, method: "POST", body: requestBody)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, request == self.request else { return }
+                guard !preview.data.isEmpty else { throw StudioAPIError.response }
                 result = ResultMesh(request: request, data: preview.data)
                 onMeshChange?(preview.data)
-            } catch where !Task.isCancelled {
+                onRendered?(body, request.connection, preview.response)
+            } catch where !Task.isCancelled && request == self.request {
                 issue = error.localizedDescription
             } catch {}
         }
