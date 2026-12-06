@@ -248,10 +248,13 @@ def partition_relief(tile, remainder, boundary):
     material, label = tile["filament"], "Base"
     raised, crest = tile["accents"]["relief"], tile["accents"]["crest"]
     pieces = []
-    for threshold, next_material, next_label in ((0.18, raised, "Relief"), (0.62, crest, "Crests")):
+    from .surface_library import DEFAULT_COLOR_STOPS
+
+    stops = tile["profile"].get("color_stops", DEFAULT_COLOR_STOPS)
+    for percent, next_material, next_label in zip(stops, (raised, crest), ("Relief", "Crests")):
         if material["id"] == next_material["id"]:
             continue
-        inside, remainder = remainder.split(boundary(threshold))
+        inside, remainder = remainder.split(boundary(percent / 100))
         pieces.append((label, material, inside))
         material, label = next_material, next_label
     pieces.append((label, material, remainder))

@@ -201,7 +201,7 @@ export function buildSolid(recipe, noise, template) {
   }
   const groups = warp ? groupRibbons(indices, exposed) : null;
   const mesh = { vertices, indices, sample, groups, solid: true };
-  return levels ? colorContours(mesh, levels) : mesh;
+  return levels ? colorContours(mesh, levels, recipe.color_stops) : mesh;
 }
 
 // A section across the forward face or the front half of the equator, in mm.

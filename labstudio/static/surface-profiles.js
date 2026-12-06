@@ -23,7 +23,7 @@ class SurfaceModel extends HTMLElement {
   show(recipe, color = neutral, interactive = false, tileRequest = null) {
     const shape = tileRequest?.shape || selectedShape();
     recipe = {...recipe,...resolvedSize(recipe,tileRequest ? sizeOf(tileRequest) : sampleSize())};
-    const key = tileRequest?.code || JSON.stringify([shape,recipe.sample_height_mm,recipe.sample_width_mm,recipe.sample_depth_mm,recipe.sample_diameter_mm,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers,recipe.line_paint,Boolean(recipe.colors)]);
+    const key = tileRequest?.code || JSON.stringify([shape,recipe.sample_height_mm,recipe.sample_width_mm,recipe.sample_depth_mm,recipe.sample_diameter_mm,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers,recipe.color_stops,recipe.line_paint,Boolean(recipe.colors)]);
     const colors = usesFilaments(recipe) ? recipe.colors : null;
     const paletteKey = JSON.stringify(colors);
     if (key === this.key && color === this.color && paletteKey === this.paletteKey) return;
@@ -74,7 +74,7 @@ function card(profile) {
     <h2>${esc(profile.name)}</h2><small>${settings(profile)}</small></a>`;
 }
 
-export async function showSurfaces(state, id, openPainter = false) {
+export async function showSurfaces(state, id, mode = "") {
   const main = q("#main");
   const panel = document.createElement("section");
   main.replaceChildren(panel);
@@ -94,7 +94,7 @@ export async function showSurfaces(state, id, openPainter = false) {
     }
     const profile = await json("profiles/"+id);
     if (!panel.isConnected) return;
-    panel.innerHTML = back("surfaces","Surface library") + header(profile.name, '<div class="bench-actions"><surface-shape></surface-shape>'+(isCheck(profile)?'<a class="secondary" href="#surfaces/patterns/from/'+id+'">Open in pattern designer</a>':'<button class="secondary" id="apply-surface">Apply to STL</button>')+'<button class="secondary" id="edit-surface">Edit profile</button></div>') +
+    panel.innerHTML = back("surfaces","Surface library") + header(profile.name, '<div class="bench-actions"><surface-shape></surface-shape>'+(isCheck(profile)?'<a class="secondary" href="#surfaces/patterns/from/'+id+'">Open in pattern designer</a>':'<button class="secondary" id="apply-surface">Apply to STL</button>')+(usesFilaments(profile)?'<button class="secondary" id="edit-surface-colors">Edit colors</button>':'')+'<button class="secondary" id="edit-surface">Edit profile</button></div>') +
       `<div class="surface-detail"><div class="surface-hero"><surface-model></surface-model></div>
       <section class="surface-recipe"><h2>Print recipe</h2><p>${esc(profile.description)}</p>
       <dl>${[["Texture",kinds[profile.kind]],...(isCheck(profile) ? [["Column width",profile.pitch+" mm"],["Layers per band",profile.band_layers],["Each border",`${profile.edge_layers} layers · ${(profile.edge_layers*profile.layer).toFixed(2)} mm`],["Relief","0 mm"]] : profile.kind === "smooth" ? [] : [["Relief",profile.height+" mm"],["Pitch",profile.pitch+" mm"],["Orientation",profile.angle+"°"]]),
@@ -111,7 +111,10 @@ export async function showSurfaces(state, id, openPainter = false) {
     preview();
     if (!isCheck(profile)) q("#apply-surface",panel).onclick = () => applyToPart(profile,state);
     q("#edit-surface",panel).onclick = () => editProfile(profile, () => showSurfaces(state,id),state.filaments);
-    if (openPainter && isCheck(profile)) editProfile(profile, () => showSurfaces(state,id),state.filaments,true);
+    const colorsButton = q("#edit-surface-colors", panel);
+    if (colorsButton) colorsButton.onclick = () => editProfile(profile, () => showSurfaces(state,id), state.filaments, "colors");
+    if ((mode === "paint" && isCheck(profile)) || (mode === "colors" && usesFilaments(profile)))
+      editProfile(profile, () => showSurfaces(state,id), state.filaments, mode);
     const history = () => showHistory(q(".surface-history",panel),id);
     await Promise.all([testPlate(panel,profile,state,history), history()]);
   } catch (error) { if (panel.isConnected) panel.textContent = error.message; }

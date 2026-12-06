@@ -12,6 +12,7 @@ from .store import Conflict, Missing, decode_photo
 
 TYPES = ("smooth", "bumps", "stipple", "ribs", "knurl", "weave", "layered_check")
 RELIEF_TYPES = ("bumps", "ribs", "stipple", "knurl")
+DEFAULT_COLOR_STOPS = (18, 62)
 STARTERS = (
     (
         "Smooth Show Face",
@@ -168,6 +169,14 @@ def validated(data):
     if type(seed) is not int or not 0 <= seed <= 65535:
         raise ValueError("Use a seed from 0 to 65535.")
     weave = {}
+    if kind in RELIEF_TYPES and "color_stops" in data:
+        stops = data["color_stops"]
+        if (not isinstance(stops, list) or len(stops) != 2
+                or any(type(stop) is not int for stop in stops)
+                or not 1 <= stops[0] < stops[1] <= 99):
+            raise ValueError("Set two increasing color boundaries from 1 to 99 percent of relief height.")
+        if tuple(stops) != DEFAULT_COLOR_STOPS:
+            weave["color_stops"] = stops
     if kind == "weave":
         weave["band_width"] = number(
             data.get("band_width", 60), 40, 92, "Ribbon width (%)"
@@ -301,7 +310,7 @@ def save(store, data, item=None):
             )
             if data.get("revision") != previous["revision"]:
                 raise Conflict("This profile changed. Reopen it before saving.")
-            if all(previous.get(k) == v for k, v in body.items()):
+            if {k: v for k, v in previous.items() if k not in ("id", "revision", "starter")} == body:
                 return previous
             revision = previous["revision"] + 1
         db.execute(

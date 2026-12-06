@@ -180,7 +180,7 @@ function render() {
     history.replaceState(null, "", "#" + view);
   }
   const patternPage = /^surfaces\/patterns(?:\/(new|twill|collection\/[a-z][a-z0-9-]*|[1-9]\d*|from\/[1-9]\d*))?$/.exec(view);
-  const surfacePage = /^surfaces(?:\/([1-9]\d*)(\/paint)?)?$/.exec(view);
+  const surfacePage = /^surfaces(?:\/([1-9]\d*)(?:\/(paint|colors))?)?$/.exec(view);
   const spoolPage = view === "library/spool-maker";
   const catalogPage = view === "library/catalog";
   const queuePage = /^queue(?:\/([1-9]\d*))?$/.exec(view);
@@ -207,7 +207,7 @@ function render() {
       view = "surfaces/" + surfacePage[1];
       history.replaceState(null, "", "#" + view);
     }
-    showSurfaces(state, Number(surfacePage[1]) || null, Boolean(surfacePage[2]));
+    showSurfaces(state, Number(surfacePage[1]) || null, surfacePage[2]);
   }
   else if (queuePage) showPrintQueue(state.devices, Number(queuePage[1]) || null);
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);

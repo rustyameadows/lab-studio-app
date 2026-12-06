@@ -225,6 +225,34 @@ class SurfaceProfiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             lib.plan(self.store, dict(request, shape="torus"))
 
+    def test_color_boundaries_move_material_without_changing_the_sample(self):
+        profile = lib.read(self.store, 3)
+        for invalid in ([0, 62], [45, 45], [80, 19], [18, 100], [18.5, 62], [18]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                lib.validated(dict(profile, color_stops=invalid))
+        base, raised, crest = [f["id"] for f in self.store.list("filaments")[:3]]
+        saved = lib.save(self.store, dict(profile, bindings={"relief": raised, "crest": crest}))
+
+        def volumes(recipe):
+            tile, = lib.plan(self.store, dict(id=recipe["id"], revision=recipe["revision"],
+                                              filaments=[base], sample_width_mm=16, sample_depth_mm=16))
+            volumes = [solid.volume() for _, _, solid in geo.material_parts(tile)]
+            # Each revision has a different engraved code on its underside.
+            exact = geo.tile_solid(dict(tile, profile=dict(recipe, _exact=True)))
+            self.assertAlmostEqual(sum(volumes), exact.volume(), places=4)
+            return volumes
+
+        before = volumes(saved)
+        moved = lib.save(self.store, dict(saved, color_stops=[30, 80]), saved["id"])
+        after = volumes(moved)
+        self.assertGreater(after[0], before[0])
+        self.assertLess(after[2], before[2])
+        reverted = lib.save(self.store, dict(moved, color_stops=[18, 62], bindings={}), saved["id"])
+        self.assertNotIn("color_stops", reverted)
+        self.assertNotIn("bindings", reverted)
+        self.assertEqual(reverted["revision"], 3)
+        self.assertEqual(lib.read(self.store, moved["id"], 2)["color_stops"], [30, 80])
+
     def test_relief_colors_follow_the_feature_across_shapes(self):
         base, raised, crest = [f["id"] for f in self.store.list("filaments")[:3]]
         original = lib.read(self.store, 3)

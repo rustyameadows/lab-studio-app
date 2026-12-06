@@ -909,12 +909,15 @@ def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ri
                          profile_id: Id | None = None, revision: Id | None = None,
                          band_width: float = 60, bindings: dict[Literal["ground","warp","weft","relief","crest"], Id] | None = None,
                          band_layers: int = 39, edge_layers: int | None = None,
-                         line_paint: dict[str,list[Literal["ground","warp","weft"]]] | None = None) -> dict[str, Any]:
-    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For ribs, bumps, stipple and knurl, bind ground (base), relief (features) and optionally crest (feature tops) to owned filament IDs. Unassigned features follow the base and unassigned tops follow the features. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs. For layered_check these roles mean ground, column, band. Use height=0, layer for each printed course, and band_layers for courses per row; edge_layers reserves solid band-colored courses at both edges. Between them, the mixed check alternates every course. line_paint maps crossing:1, plain:1, lower:1 or upper:1 (1-based from the bottom of each section) to [left, right] roles. Rim roles must match."""
+                         line_paint: dict[str,list[Literal["ground","warp","weft"]]] | None = None,
+                         color_stops: list[int] | None = None) -> dict[str, Any]:
+    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For ribs, bumps, stipple and knurl, bind ground (base), relief (features) and optionally crest (feature tops) to owned filament IDs. Set color_stops to two increasing integer percentages of relief height (default [18,62]) where feature and top colors begin. Unassigned features follow the base and unassigned tops follow the features. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs. For layered_check these roles mean ground, column, band. Use height=0, layer for each printed course, and band_layers for courses per row; edge_layers reserves solid band-colored courses at both edges. Between them, the mixed check alternates every course. line_paint maps crossing:1, plain:1, lower:1 or upper:1 (1-based from the bottom of each section) to [left, right] roles. Rim roles must match."""
     data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,
                 description=description,notes=notes,nozzle=nozzle,layer=layer,wall=wall,revision=revision)
     if kind in ("ribs","bumps","stipple","knurl"):
         data["bindings"] = bindings or {}
+        if color_stops is not None:
+            data["color_stops"] = color_stops
     if kind == "weave":
         data.update(band_width=band_width, bindings=bindings or {})
     if kind == "layered_check":

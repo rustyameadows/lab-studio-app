@@ -164,7 +164,7 @@ export function buildField(recipe, noise) {
   );
   const groups = warp ? groupRibbons(indices, exposed) : null;
   const mesh = { vertices, indices, count, sample, groups, base };
-  return levels ? colorContours(mesh, levels) : mesh;
+  return levels ? colorContours(mesh, levels, recipe.color_stops) : mesh;
 }
 
 // Match the finished dimensions of the combined printed volumes, including relief.

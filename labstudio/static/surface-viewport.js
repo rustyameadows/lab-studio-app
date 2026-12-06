@@ -1,6 +1,7 @@
+import { pickRegion } from "./surface-pick.js";
 import { extents } from "./sample-dimensions.js";
 import { buildLayeredCheck } from "./layered-check.js";
-import { buildField, fitSample, BASE } from "./surface-field.js";
+import { buildField, fitSample, BASE, TILE } from "./surface-field.js";
 import {
   buildSolid,
   formTemplate,
@@ -70,7 +71,7 @@ function grid(canvas, cam, floor) {
   }
 }
 
-function drawSection(canvas, section, height, probe) {
+function drawSection(canvas, section, recipe, probe) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight;
   if (!w || !h) return;
@@ -79,7 +80,7 @@ function drawSection(canvas, section, height, probe) {
   canvas.height = Math.round(h * ratio);
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  const baseline = h - 4;
+  const baseline = h - 4, height = recipe.height;
   ctx.beginPath();
   ctx.moveTo(0, baseline);
   for (let x = 0; x <= w; x++)
@@ -95,6 +96,26 @@ function drawSection(canvas, section, height, probe) {
   ctx.strokeStyle = "#40403e";
   ctx.lineWidth = 1;
   ctx.stroke();
+  if (recipe.colors && recipe.color_stops) {
+    const inks = recipe.colors.map(color => "rgb(" + color.map(c => Math.round(255*c)).join(",") + ")");
+    let lastY, active = -1;
+    for (let x = 0; x <= w; x++) {
+      const relief = section.relief(section.span*x/w);
+      const y = baseline - (h-8)*height*relief/1.8;
+      const role = relief*100 < recipe.color_stops[0] ? 0 : relief*100 < recipe.color_stops[1] ? 1 : 2;
+      if (role !== active) {
+        if (active !== -1) ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(Math.max(0,x-1),lastY ?? y);
+        ctx.strokeStyle = inks[role];
+        ctx.lineWidth = 3;
+        active = role;
+      }
+      ctx.lineTo(x,y);
+      lastY = y;
+    }
+    ctx.stroke();
+  }
   if (probe !== null) {
     const x = (w * probe) / section.span;
     ctx.beginPath();
@@ -105,7 +126,7 @@ function drawSection(canvas, section, height, probe) {
   }
 }
 
-export function mountSurfaceViewport(form) {
+export function mountSurfaceViewport(form, onPick) {
   const stage = form.querySelector(".cad-stage"),
     plot = form.querySelector(".cad-section canvas");
   const ground = stage.querySelector(".cad-grid"),
@@ -191,6 +212,7 @@ export function mountSurfaceViewport(form) {
     engine = surfaceRenderer(layer, () => {}, true);
     invalidate();
   });
+  let rendered;
   function paint() {
     frame = 0;
     const width = stage.clientWidth,
@@ -226,6 +248,7 @@ export function mountSurfaceViewport(form) {
     if (recipe.kind === "stipple" && noiseSeed !== recipe.seed) return;
     const nextKey = [
       Boolean(recipe.colors),
+      recipe.color_stops?.join(","),
       formKey(recipe),
       recipe.shape,
       recipe.height,
@@ -281,10 +304,13 @@ export function mountSurfaceViewport(form) {
       key = nextKey;
       sectionDirty = true;
     }
-    if (drawModel) engine.draw(mesh, recipe.height, cam, recipe.colors);
+    if (drawModel) {
+      engine.draw(mesh, recipe.height, cam, recipe.colors);
+      rendered = {mesh, cam, height:recipe.height};
+    }
     drawModel = false;
     if (sectionDirty) {
-      if (!layered) drawSection(plot, section, recipe.height, probe);
+      if (!layered) drawSection(plot, section, recipe, probe);
       sectionDirty = false;
     }
     measure(cam);
@@ -382,6 +408,7 @@ export function mountSurfaceViewport(form) {
   stage.querySelector("[data-fit]").onclick = () => magnify(1);
   stage.querySelector("[data-zoom='in']").onclick = () => magnify(zoom * 1.25);
   stage.querySelector("[data-zoom='out']").onclick = () => magnify(zoom / 1.25);
+  let tap;
   const pointers = new Map();
   const span = () => {
     const [a, b] = pointers.values();
@@ -394,6 +421,7 @@ export function mountSurfaceViewport(form) {
       layer.focus({ preventScroll: true });
       layer.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      tap = recipe?.pickRegions && pointers.size === 1 ? {id:e.pointerId, x:e.clientX, y:e.clientY} : null;
       layer.classList.add("dragging");
     },
     options,
@@ -403,6 +431,8 @@ export function mountSurfaceViewport(form) {
     (e) => {
       const old = pointers.get(e.pointerId);
       if (!old) return;
+      if (tap && Math.hypot(e.clientX-tap.x, e.clientY-tap.y) <= 4) return;
+      tap = null;
       const previousSpan = span();
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 1) orbit(e.clientX - old.x, e.clientY - old.y);
@@ -412,6 +442,13 @@ export function mountSurfaceViewport(form) {
     options,
   );
   function release(e) {
+    if (tap?.id === e.pointerId && e.type === "pointerup" && recipe?.pickRegions && rendered &&
+        Math.hypot(e.clientX-tap.x,e.clientY-tap.y) <= 4) {
+      const rect = layer.getBoundingClientRect();
+      const hit = pickRegion(rendered.mesh, rendered.cam, rendered.height, e.clientX-rect.left, e.clientY-rect.top);
+      if (hit !== null) onPick?.(hit);
+    }
+    tap = null;
     pointers.delete(e.pointerId);
     if (!pointers.size) layer.classList.remove("dragging");
   }

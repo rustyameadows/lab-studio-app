@@ -724,6 +724,15 @@ test("surface shapes follow the finish through the gallery, editor, comparison a
   })
 );
 
+async function assignSurfaceColor(form, role, name) {
+  const colors = form.getByRole("region", {name:"Color editor"});
+  if (!await colors.isVisible()) await form.getByRole("button",{name:"Edit colors"}).click();
+  await colors.locator('[data-region="'+role+'"]').click();
+  const spool = colors.locator(".sc-spool").filter({has:form.page().getByText(name,{exact:true})}).first();
+  await spool.click();
+  return spool.getAttribute("data-id");
+}
+
 test("relief profiles preview independent base, bump and top colors and inherit plate overrides", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width:1240,height:840});
@@ -731,10 +740,23 @@ test("relief profiles preview independent base, bump and top colors and inherit 
     await page.getByRole("link",{name:/Porcelain dots/}).click();
     await page.getByRole("button",{name:"Edit profile"}).click();
     const editor=page.locator("#surface-editor");
-    const base=await editor.locator("[name=ground]").inputValue();
+    await editor.getByRole("button",{name:"Edit colors"}).click();
+    const base=await editor.locator(".sc-spool[aria-pressed=true]").getAttribute("data-id");
     const preview=editor.locator(".cad-object");
     const before=await preview.screenshot();
-    await editor.getByLabel("Bump tops",{exact:true}).selectOption(base);
+    await editor.locator("[data-region=crest]").click();
+    await editor.locator('.sc-spool[data-id="'+base+'"]').click();
+    const boundary=editor.getByRole("slider",{name:"Bumps start",exact:true});
+    await boundary.press("ArrowRight");
+    await editor.getByRole("button",{name:"Undo color edit"}).click();
+    assert.equal(await boundary.inputValue(),"18");
+    await editor.getByRole("button",{name:"Redo color edit"}).click();
+    assert.equal(await boundary.inputValue(),"19");
+    await editor.getByLabel("Camera view").selectOption("top");
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    const box=await preview.boundingBox(), scale=Math.min(box.width/74,box.height/56);
+    await preview.click({position:{x:box.width/2,y:box.height/2+18*scale}});
+    assert.equal(await editor.locator("[data-region=ground]").getAttribute("aria-pressed"),"true");
     assert.notDeepEqual(before,await preview.screenshot());
     await editor.getByRole("button",{name:"Save as copy"}).click();
     await page.getByRole("heading",{name:"Porcelain dots copy",exact:true}).waitFor();
@@ -743,6 +765,7 @@ test("relief profiles preview independent base, bump and top colors and inherit 
     const planned=page.waitForResponse(r=>r.url().endsWith("/surfaces/plan") && r.request().postDataJSON().crest_id===0);
     await controls.locator("[name=crest_id]").selectOption("0");
     const [tile]=await (await planned).json();
+    assert.deepEqual(tile.profile.color_stops,[19,62]);
     assert.equal(tile.accents.crest.id,tile.accents.relief.id);
     assert.notEqual(tile.filament.id,tile.accents.relief.id);
   })
@@ -759,14 +782,10 @@ test("basket weave colors follow owned filaments from the editor to the plate", 
     await form.getByLabel("Swatch shape",{exact:true}).selectOption("cylinder");
     await page.waitForFunction(()=>document.querySelector(".cad-reading")?.textContent.includes("31.4"));
     const before=await canvas.screenshot();
-    const pick=async (role,name)=> {
-      const select=form.locator('[name="'+role+'"]');
-      const id=await select.getByRole("option",{name:new RegExp("^"+name+" ·")}).getAttribute("value");
-      await select.selectOption(id);
-      return id;
-    };
+    const pick=(role,name)=>assignSurfaceColor(form,role,name);
     const ground=await pick("ground","Jade White"), warp=await pick("warp","Pumpkin Orange"), weft=await pick("weft","Ice Blue");
     assert.ok(!before.equals(await canvas.screenshot()));
+    await form.locator("[data-color-done]").click();
     await form.getByLabel("Ribbon width (%)",{exact:true}).fill("67");
     await form.getByRole("button",{name:"Save profile"}).click();
     const controls=page.locator(".surface-controls");
@@ -830,13 +849,11 @@ test("painted lines survive filament changes, undo, resize and saving a copy", (
     await page.getByRole("link",{name:/Layered Check/}).click();
     await page.getByRole("button",{name:"Edit profile"}).click();
     const form=page.locator("#surface-editor"), paint=form.locator(".line-painter");
-    const select=async (key,name)=>{
-      const field=form.locator('[name="'+key+'"]');
-      await field.selectOption(await field.getByRole("option",{name:new RegExp("^"+name)}).getAttribute("value"));
-    };
+    const select=(key,name)=>assignSurfaceColor(form,key,name);
     await select("ground","Jade White");
     await select("warp","Pumpkin Orange");
     await select("weft","Ice Blue");
+    await form.locator("[data-color-done]").click();
     await form.locator("[name=crossing_layers]").fill("25");
     await form.locator("[name=edge_layers]").fill("5");
     await form.locator("[name=pitch]").fill("6");

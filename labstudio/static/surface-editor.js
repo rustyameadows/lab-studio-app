@@ -1,7 +1,8 @@
 import { api, esc, modal, q } from "./ui.js";
+import { colorPanel, mountColorEditor } from "./surface-colors.js";
 import { mountSurfaceViewport } from "./surface-viewport.js";
 
-import { roles, rolesFor, isRelief, unassignedLabel, weaveColors } from "./surface-weave.js";
+import { roles, rolesFor, isRelief, weaveColors } from "./surface-weave.js";
 import { mountLinePainter, painterPanel } from "./line-painter.js";
 import { drawRepeat } from "./layered-check.js";
 import { rgb } from "./gallery.js";
@@ -76,7 +77,10 @@ function guidanceField(name, label, value, min, max) {
 }
 
 const viewport = `<section class="cad-drawing" aria-label="Surface preview">
+  <div class="sc-shape" hidden><div class="sc-history"><button type="button" data-undo-color disabled aria-label="Undo color edit" title="Undo color edit">↶</button>
+      <button type="button" data-redo-color disabled aria-label="Redo color edit" title="Redo color edit">↷</button></div></div>
   <div class="cad-stage">
+    <span class="cad-pick-help" hidden>Click a region · Drag to orbit</span>
     <canvas aria-hidden="true" class="cad-grid"></canvas>
     <div class="cad-object" tabindex="0" role="group" aria-label="3D surface. Drag or use the arrow keys to orbit. Scroll, pinch, or use plus and minus to zoom."></div>
     <canvas class="cad-probe" aria-hidden="true"></canvas>
@@ -96,7 +100,7 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
   <figcaption><strong>Print layers</strong><span></span></figcaption><button type="button" class="secondary" data-paint>Paint lines</button></figure>
 </section>`;
 
-export function editProfile(profile, refresh, filaments, startPainting = false) {
+export function editProfile(profile, refresh, filaments, mode = "") {
   const edit = Boolean(profile.id);
   const initial = {
     edge_layers: 4,
@@ -105,17 +109,6 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     band_width: 60,
     ...profile,
     height: profile.height || 0.6,
-  };
-  const filamentLabel = (f) => {
-    const duplicate = filaments.some(
-      (other) =>
-        other.id !== f.id &&
-        other.name === f.name &&
-        other.material === f.material,
-    );
-    return [f.name, f.material, duplicate ? f.brand : ""]
-      .filter(Boolean)
-      .join(" · ");
   };
   modal(
     edit ? "Surface editor" : "New surface profile",
@@ -131,7 +124,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
             `<option value="${k}" ${k === profile.kind ? "selected" : ""}>${v}</option>`,
         )
         .join("")}</select></label>
-      <fieldset class="cad-yarns" hidden><legend>Filaments</legend><div data-filament-fields></div></fieldset>
+      <button type="button" class="secondary sc-entry" data-edit-colors hidden><span aria-hidden="true"><i></i><i></i><i></i></span>Edit colors</button>
       <label class="cad-field check-layer" hidden>Print layer height<select name="check_layer">${[
         0.12,
         0.16,
@@ -159,14 +152,16 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
         <label class="cad-field">Description<textarea name="description" maxlength="800" rows="2">${esc(profile.description)}</textarea></label>
         <label class="cad-field">Notes<textarea name="notes" maxlength="1600" rows="2">${esc(profile.notes)}</textarea></label>
       </details>
-    </section>${painterPanel}</div>
+    </section>${colorPanel}${painterPanel}</div>
     <div class="dialog-foot"><button type="button" class="secondary cancel">Cancel</button>
       <p class="error" role="alert"></p>${edit ? '<button type="button" class="secondary" data-save-copy hidden>Save as copy</button>' : ""}<button class="primary" type="submit">Save profile</button></div></form>`,
   );
   const form = q("#surface-editor"),
     dialog = q("#dialog"),
     fields = form.elements;
-  const scene = mountSurfaceViewport(form);
+  const colorPane = q(".surface-colors",form);
+  const colorEditor = mountColorEditor(colorPane, profile, filaments, update);
+  const scene = mountSurfaceViewport(form, index => colorEditor.select(index));
   const paintPanel = q(".line-painter", form),
     inspector = q(".cad-inspector", form);
   const painter = mountLinePainter(
@@ -174,6 +169,24 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     profile.line_paint || {},
     update,
   );
+  const shapePicker = q("surface-shape",form);
+  const colorEntry = q("[data-edit-colors]",form);
+  function openColors(open) {
+    inspector.hidden = open;
+    colorPane.hidden = !open;
+    const shapeBar = q(".sc-shape",form);
+    shapeBar.hidden = !open;
+    q("#dialog-title").textContent = open ? (fields.name.value || "New surface") + " · Edit colors" :
+      edit ? "Surface editor" : "New surface profile";
+    if (open) shapeBar.prepend(shapePicker);
+    else inspector.prepend(shapePicker);
+    q("[data-paint]",form).hidden = open;
+    q(".cad-pick-help",form).hidden = !open;
+    update();
+    (open ? q('[data-region][aria-pressed="true"]',colorPane) : colorEntry)?.focus({preventScroll:true});
+  }
+  colorEntry.onclick = () => openColors(true);
+  q("[data-color-done]",colorPane).onclick = () => openColors(false);
   function openPaint(open) {
     paintPanel.hidden = !open;
     inspector.hidden = open;
@@ -195,21 +208,6 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     },
     { once: true },
   );
-  const draftBindings = {...profile.bindings};
-  function showFilaments(kind) {
-    const container = q("[data-filament-fields]", form);
-    for (const select of container.querySelectorAll("select"))
-      draftBindings[select.name] = Number(select.value);
-    container.innerHTML = rolesFor({kind}).map(([role, label], i) => {
-      const selected = draftBindings[role];
-      const missing = selected && !filaments.some(f => f.id === selected);
-      return `<label><i aria-hidden="true"></i><span>${label}</span><select name="${role}" aria-label="${label}">
-        <option value="">${unassignedLabel({kind}, i)}</option>
-        ${missing ? `<option selected value="${selected}">Missing filament</option>` : ""}
-        ${filaments.map(f => `<option value="${f.id}" ${selected === f.id ? "selected" : ""}>${esc(filamentLabel(f))}</option>`).join("")}</select></label>`;
-    }).join("");
-    q(".cad-yarns", form).hidden = !container.children.length;
-  }
   function showControls() {
     const smooth = fields.kind.value === "smooth",
       random = fields.kind.value === "stipple";
@@ -220,7 +218,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     }
     const layered = fields.kind.value === "layered_check";
     const woven = fields.kind.value === "weave";
-    if (edit) q("[data-save-copy]", form).hidden = !(layered || isRelief(fields.kind.value));
+    if (edit) q("[data-save-copy]", form).hidden = !rolesFor({kind:fields.kind.value}).length;
     for (const key of ["angle", "height", "crossing_layers", "edge_layers"]) {
       const hidden = key.endsWith("_layers") ? !layered : layered;
       q(`[data-parameter="${key}"]`, form).hidden = hidden;
@@ -229,7 +227,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     q('[for="cad-pitch"]', form).textContent = layered
       ? "Column width"
       : "Pitch";
-    showFilaments(fields.kind.value);
+    colorEntry.hidden = !rolesFor({kind:fields.kind.value}).length;
     q(".check-layer", form).hidden = !layered;
     fields.layer.closest("label").hidden = layered;
     fields.layer.disabled = layered;
@@ -241,11 +239,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     fields.seed.disabled = !random;
   }
   function readBindings() {
-    return Object.fromEntries(
-      rolesFor({kind:fields.kind.value})
-        .filter(([key]) => fields[key].value)
-        .map(([key]) => [key, Number(fields[key].value)]),
-    );
+    return colorEditor.bindingsFor(fields.kind.value);
   }
   function update() {
     if (fields.kind.value === "layered_check") {
@@ -279,7 +273,10 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     if (rolesFor(geometry).length) {
       const bindings = readBindings();
       const colors = weaveColors({ kind: geometry.kind, bindings }, filaments);
-      geometry.colors = colors?.map(rgb);
+      geometry.pickRegions = !colorPane.hidden;
+      geometry.colors = (colors || (geometry.pickRegions ? Array(3).fill("#9C9B97") : null))?.map(rgb);
+      if (isRelief(geometry.kind)) geometry.color_stops = [...colorEditor.stops];
+      if (!colorPane.hidden) colorEditor.update(geometry, colors);
       if (geometry.kind === "layered_check") {
         geometry.band_layers =
           geometry.crossing_layers + 2 * geometry.edge_layers;
@@ -298,7 +295,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
         q("figcaption span", proof).textContent =
           `${inside} crossing lines · ${geometry.edge_layers} layers per edge (${(geometry.edge_layers * geometry.layer).toFixed(2)} mm) · ${geometry.layer.toFixed(2)} mm per line`;
       }
-      q(".cad-yarns", form)
+      colorEntry
         .querySelectorAll("i")
         .forEach((dot, i) => (dot.style.backgroundColor = colors?.[i] || "#9C9B97"));
     }
@@ -370,12 +367,15 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     syncRange(q(`[data-range="${key}"]`, form), initial[key]);
   showControls();
   update();
-  if (startPainting) openPaint(true);
+  if (mode === "paint") openPaint(true);
+  if (mode === "colors") openColors(true);
   q(".cancel", form).onclick = () => dialog.close();
   form.addEventListener(
     "invalid",
     (event) => {
-      if (inspector.hidden && inspector.contains(event.target)) openPaint(false);
+      if (inspector.hidden && inspector.contains(event.target)) {
+        if (!colorPane.hidden) openColors(false); else openPaint(false);
+      }
       const details = event.target.closest("details");
       if (details) details.open = true;
     },
@@ -410,6 +410,8 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
       data[key] = inRange ? v : initial[key];
     }
     data.bindings = readBindings();
+    if (isRelief(data.kind)) data.color_stops = [...colorEditor.stops];
+    else delete data.color_stops;
     if (data.kind === "weave") {
       data.band_width = fields.band_width.valueAsNumber;
     }

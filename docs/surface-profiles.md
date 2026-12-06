@@ -13,11 +13,11 @@ Open **Surface library**. Choose Tile, Cylinder, Cube or Sphere under **Swatch s
 
 ## Multicolor relief
 
-Open a rib, bump, stipple or knurl profile and choose **Edit profile → Filaments**. Choose a base spool and a second spool for the raised features. The tops inherit the feature color until you assign a third filament. **Save as copy** keeps the original finish available. **Test plate** can override each assignment for one export. A 3MF keeps the materials aligned in one object.
+Open a rib, bump, stipple or knurl profile and choose **Edit colors**. Click a region on the 3D model or its named chip, then choose an owned filament. Drag either handle on the color boundary strip to change where the raised feature and its top change material. The readouts show the percentage of peak relief and its height in millimeters. The tops inherit the feature color until you assign a third filament. **Save as copy** keeps the original finish available. **Test plate** can override each assignment for one export. A 3MF keeps the materials aligned in one object.
 
 In the isolated tester, **Porcelain dots** uses white bumps on ice blue. **Signal ribs** uses dark green, ice blue and yellow. To apply your colors to an imported part, open the saved profile and choose **Apply to STL**, then download the textured 3MF.
 
-Agents can save owned filament IDs in `bindings` under `ground`, `relief` and `crest`. For a plate, `filaments` sets the base. Omit `relief_id` or `crest_id` to reuse saved assignments, or pass zero to inherit the preceding color. For a textured part, pass the base as `filament_id` to `apply_surface_to_face`.
+Agents can save owned filament IDs in `bindings` under `ground`, `relief` and `crest`. Pass `color_stops` as two increasing integer percentages from 1 to 99. Existing recipes use 18 and 62. For a plate, `filaments` sets the base. Omit `relief_id` or `crest_id` to reuse saved assignments, or pass zero to inherit the preceding color. For a textured part, pass the base as `filament_id` to `apply_surface_to_face`.
 
 ## Applying a finish to a part
 

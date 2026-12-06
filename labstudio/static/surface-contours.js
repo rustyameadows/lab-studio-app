@@ -1,10 +1,12 @@
 // Clip the exposed triangles at the same two normalized relief heights used by
 // the 3MF cutter. Interpolating on each edge keeps curved color boundaries clean.
-export function colorContours(mesh, levels) {
+export const defaultColorStops = [18, 62];
+
+export function colorContours(mesh, levels, stops = defaultColorStops) {
   const vertices = Array.from(mesh.vertices);
   const heights = Array.from(levels);
   const bands = [[], [], []];
-  const cuts = [0.18, 0.62];
+  const cuts = stops.map(percent => percent / 100);
   function split(polygon, threshold) {
     const low = [], high = [];
     let prev = polygon[polygon.length - 1];
