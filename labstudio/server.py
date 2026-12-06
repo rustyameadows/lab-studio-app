@@ -109,6 +109,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:1] == ["surfaces"]:
             from .surface_api import route
             return route(self, parts[1:], method, params)
+        if len(parts)>=3 and parts[0]=="devices" and parts[2]=="queue" and re.fullmatch(r"[1-9][0-9]{0,17}",parts[1]):
+            from .queue_api import route
+            return route(self,int(parts[1]),parts[3:],method,params)
         if parts == ["printer-status"] and method == "GET":
             return self.reply(200, self.server.printers.all())
         if (len(parts) == 3 and parts[0] == "devices" and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1])):

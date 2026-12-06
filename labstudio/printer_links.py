@@ -5,9 +5,11 @@ import os
 import secrets
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .queue_service import QueueService
 from .printer_lan import LiveSession, credentials
 from .store import Conflict, Missing
 
@@ -18,6 +20,11 @@ class PrinterLinks:
         self.folder = Path(str(store.path) + ".printer-links")
         self.lock = threading.RLock()
         self.sessions, self.pairing, self.samples = {}, {}, {}
+        self.queue = QueueService(store,self)
+        if not demo:
+            for row in self.store.list("devices"):
+                if self.file(row["id"]).is_file():
+                    self.get(row["id"],row)
 
     def device(self, item):
         for row in self.store.list("devices"):
@@ -36,7 +43,9 @@ class PrinterLinks:
                 "token": secrets.token_urlsafe(16),
             }
         sample = self.samples[item]
-        active = sample["state"] != "IDLE"
+        if sample.get("tag") and sample["state"] == "RUNNING" and time.monotonic()-sample["since"] >= 14:
+            sample.update(state="FINISH",token=secrets.token_urlsafe(16))
+        active = sample["state"] in ("RUNNING","PAUSE")
         report = {
             "state": sample["state"],
             "nozzle_c": 216 if active else 24,
@@ -57,8 +66,15 @@ class PrinterLinks:
                     "0:2": {"material": "PLA", "color": "#f5cb54"},
                     "0:3": None,
                 }
+        if row.get("accessory") and "ams_slots" not in report:
+            report["ams_slots"] = {"0:0":{"material":"PLA","color":"#ACEAF4"}, "0:1":None,
+                "0:2":{"material":"PLA","color":"#f5cb54"}, "0:3":None}
+        if sample.get("tag"):
+            progress = min(99,int((sample.get("paused_at",time.monotonic())-sample["since"])*100/14))
+            report.update(job=sample["tag"],progress=100 if sample["state"]=="FINISH" else progress)
         return {
-            "connection": "demo",
+            "connection": "demo", "dispatch": True,
+            "start_token": sample["token"] if not active else None,
             "report": report,
             "seen_at": datetime.now(timezone.utc).isoformat(),
             "controls": active,
@@ -67,6 +83,9 @@ class PrinterLinks:
             "pending": None,
             "message": "",
         }
+
+    def simulate_start(self,item,tag):
+        self.samples[item] = dict(tag=tag,state="RUNNING",since=time.monotonic(),token=secrets.token_urlsafe(16))
 
     def get(self, item, row=None):
         with self.lock:
@@ -78,8 +97,11 @@ class PrinterLinks:
                     cfg = credentials(json.loads(self.file(item).read_text()))
                 except FileNotFoundError:
                     return {"connection": "unpaired"}
+                except (ValueError, OSError, TypeError):
+                    return {"connection":"offline", "message":"The saved printer link could not be read. Pair this printer again."}
                 session = self.factory(cfg)
                 self.sessions[item] = session
+                self.queue.attach(item,session)
                 session.start()
             return self.sessions[item].snapshot()
 
@@ -149,6 +171,8 @@ class PrinterLinks:
                         tmp.unlink(missing_ok=True)
                 old = self.sessions.get(item)
                 self.sessions[item] = candidate
+                self.queue.attach(item,candidate)
+                candidate.on_report(candidate.snapshot().get("report",{}))
                 if old:
                     old.close()
                 return status
@@ -176,11 +200,19 @@ class PrinterLinks:
                 status = self.sample(row)
                 if not token or token != status["token"] or action != status["action"]:
                     raise Conflict("Read the current simulated printer state.")
-                self.samples[item] = {
+                sample = self.samples[item]
+                if sample.get("tag"):
+                    if action == "pause":
+                        sample["paused_at"] = time.monotonic()
+                    else:
+                        sample["since"] += time.monotonic()-sample.pop("paused_at",time.monotonic())
+                self.samples[item] = {**sample,
                     "state": "PAUSE" if action == "pause" else "RUNNING",
                     "token": secrets.token_urlsafe(16),
                 }
-                return self.sample(row)
+                status = self.sample(row)
+                self.queue.observe(row,status["report"])
+                return status
             self.get(item, row)
             if item not in self.sessions:
                 raise Conflict("Pair this printer first.")

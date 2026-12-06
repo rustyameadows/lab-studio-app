@@ -247,6 +247,8 @@ class Store:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, version INTEGER NOT NULL,
                 updated TEXT NOT NULL, body TEXT NOT NULL, photo BLOB)""")
 
+            from .print_jobs import init as init_print_jobs
+            init_print_jobs(db)
             db.execute("""CREATE TABLE IF NOT EXISTS palette_members (
                 palette_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE,
                 position INTEGER NOT NULL,

@@ -18,7 +18,10 @@ def response(path, method="GET", data=None, **params):
     if params:
         url += "?" + urlencode(params)
     req = Request(url, method=method)
-    if data is not None:
+    if isinstance(data,bytes):
+        req.data=data
+        req.add_header("Content-Type","application/octet-stream")
+    elif data is not None:
         req.data = json.dumps(data, allow_nan=False).encode()
         req.add_header("Content-Type", "application/json")
     try:

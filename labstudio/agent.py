@@ -189,6 +189,84 @@ def list_printers(query: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=READ)
+def get_print_queue(printer_id: Id, before: Id | None = None) -> dict[str, Any]:
+    """Get this printer's waiting plates, observed activity, history and material estimates. For older history pass the last history ID as before. External jobs may have unknown usage or only partially observed time."""
+    return request(
+        f"devices/{printer_id}/queue", **({"before": before} if before else {})
+    )
+
+
+@mcp.tool(annotations=CREATE)
+def queue_sliced_plate(printer_id: Id, file_path: str) -> dict[str, Any]:
+    """Queue each sliced plate in the user-selected local .gcode.3mf file. This stages the job without starting hardware."""
+    from .print_plate import MAX_FILE
+
+    path = Path(file_path)
+    if (
+        path.suffix.lower() != ".3mf"
+        or not path.is_file()
+        or path.stat().st_size > MAX_FILE
+    ):
+        raise ValueError("Choose a sliced .3mf file up to 96 MiB.")
+    return request(
+        f"devices/{printer_id}/queue", "POST", path.read_bytes(), name=path.name
+    )
+
+
+@mcp.tool(annotations=CREATE)
+def queue_filament_swatch(
+    printer_id: Id,
+    filament_id: Id,
+    house_version: Id,
+    print_profile_id: Id | None = None,
+) -> dict[str, Any]:
+    """Slice a library swatch for this printer and add it to its queue. Does not start a print."""
+    return request(
+        f"devices/{printer_id}/queue/swatch",
+        "POST",
+        dict(
+            filament_id=filament_id,
+            house_version=house_version,
+            print_profile_id=print_profile_id,
+        ),
+    )
+
+
+@mcp.tool(annotations=EDIT)
+def edit_waiting_plate(
+    printer_id: Id, job_id: Id, version: Id, action: Literal["next", "remove"]
+) -> dict[str, Any]:
+    """Move a waiting plate to the front of its printer's queue or remove it."""
+    return request(
+        f"devices/{printer_id}/queue/{job_id}/{action}", "POST", {"version": version}
+    )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=False,
+        openWorldHint=True,
+    )
+)
+def start_queued_plate(
+    printer_id: Id,
+    job_id: Id,
+    version: Id,
+    token: str,
+    mapping: dict[str, str],
+    bed_clear: bool,
+) -> dict[str, Any]:
+    """Physically start the next plate only on explicit user request and confirmation the bed is clear. Read get_print_queue for a fresh start_token, revision and loaded sources. Map each sliced filament number to rear or ams1–ams4. Verify printer confirmation afterwards."""
+    return request(
+        f"devices/{printer_id}/queue/{job_id}/start",
+        "POST",
+        dict(version=version, token=token, mapping=mapping, bed_clear=bed_clear),
+    )
+
+
+@mcp.tool(annotations=READ)
 def get_printer_status(printer_id: Id) -> dict[str, Any]:
     """Read a paired printer’s MQTT report, last report time and available job action. Unpaired/offline/stale states do not establish its current status. Demo reports are simulated. AMS colors/materials are observations, not owned spool IDs."""
     return request(f"devices/{printer_id}/connection")

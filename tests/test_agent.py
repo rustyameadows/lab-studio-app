@@ -77,6 +77,51 @@ class AgentTest(unittest.TestCase):
             yarns = plate["tiles"][0]["yarns"]
             self.assertEqual([yarns[k]["id"] for k in ("warp","weft")],[second,filament])
 
+    def test_agent_can_stage_and_start_a_simulated_plate(self):
+        asyncio.run(self.queue_sample())
+
+    async def queue_sample(self):
+        from labstudio.demo import seed
+        from tests.test_print_queue import plate_file
+
+        async with self.studio() as (host, client):
+            seed(host.store)
+            printer = next(d for d in host.store.list("devices") if d["model"] == "P1S")
+
+            async def call(tool, **args):
+                response = await client.call_tool(
+                    tool, {"printer_id": printer["id"], **args}
+                )
+                self.assertFalse(response.isError, str(response.content))
+                return response.structuredContent
+
+            view = await call("get_print_queue")
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "Sample.gcode.3mf"
+                path.write_bytes(
+                    plate_file("P1S", material=view["loads"]["rear"]["material"])
+                )
+                (job,) = (await call("queue_sliced_plate", file_path=str(path)))["jobs"]
+            view = await call("get_print_queue")
+            queued = next(j for j in view["queue"] if j["id"] == job)
+            view = await call(
+                "edit_waiting_plate",
+                job_id=job,
+                version=queued["version"],
+                action="next",
+            )
+            head = view["queue"][0]
+            run = await call(
+                "start_queued_plate",
+                job_id=head["id"],
+                version=head["version"],
+                token=view["start_token"],
+                mapping={"1": "rear"},
+                bed_clear=True,
+            )
+            self.assertEqual(run["current"][0]["id"], head["id"])
+            self.assertEqual(run["current"][0]["phase"], "printing")
+
     def test_stdio_client_queries_host_data(self):
         asyncio.run(self.query_host())
 
