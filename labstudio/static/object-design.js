@@ -1,3 +1,11 @@
+import {
+  bandsOf,
+  containingBand,
+  resizeBands,
+  applySequences,
+  writeSequences,
+} from "./design-bands.js";
+import { editColorRepeat } from "./design-repeat.js";
 import { api, esc, icon, q, modal, notice } from "./ui.js";
 import { saveResponse } from "./download.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
@@ -86,7 +94,10 @@ export async function showObjectDesign(state, returnTo) {
     if (!panel) return;
     const open = panelChoices.get(compact.matches) ?? !compact.matches;
     const trigger = q("#design-panel-toggle", panel);
-    if (!open && q("#design-panel-body", panel).contains(document.activeElement))
+    if (
+      !open &&
+      q("#design-panel-body", panel).contains(document.activeElement)
+    )
       trigger.focus({ preventScroll: true });
     trigger.setAttribute("aria-expanded", String(open));
     panel.toggleAttribute("data-open", open);
@@ -129,6 +140,7 @@ export async function showObjectDesign(state, returnTo) {
       doc = newObject(objects[0], filaments, true);
     let active = 0,
       dirty = sessionStorage.getItem(key + "-dirty") === "true";
+    let repeatPreview;
     const undo = [],
       redo = [];
     main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
@@ -156,7 +168,10 @@ export async function showObjectDesign(state, returnTo) {
     syncPanel();
     compact.addEventListener("change", syncPanel);
     q("#design-panel-toggle").onclick = (event) => {
-      panelChoices.set(compact.matches, event.currentTarget.getAttribute("aria-expanded") !== "true");
+      panelChoices.set(
+        compact.matches,
+        event.currentTarget.getAttribute("aria-expanded") !== "true",
+      );
       syncPanel();
     };
     async function readMesh(recipe, signal) {
@@ -172,12 +187,15 @@ export async function showObjectDesign(state, returnTo) {
     canvas = designCanvas(
       q("#design-model"),
       (i) => {
+        if (status.textContent) return;
         active = Math.min(i, doc.regions.length - 1);
         inspector();
       },
-      (i, z) => change(() => (doc.cuts[i] = z)),
+      (i, z) => {
+        if (i < doc.cuts.length) change(() => (doc.cuts[i] = z));
+      },
       (index, value) => {
-        const band = Math.floor(active / doc.sectors);
+        const band = containingBand(bandsOf(doc), active).index;
         const input =
           band === index
             ? q("#band-to", pane)
@@ -206,6 +224,7 @@ export async function showObjectDesign(state, returnTo) {
           const bytes = await readMesh(doc, request.signal);
           if (alive && seq === current) {
             canvas.update(bytes, doc, library);
+            if (repeatPreview) canvas.tint(repeatPreview, library);
             status.textContent = "";
           }
         } catch (e) {
@@ -231,6 +250,7 @@ export async function showObjectDesign(state, returnTo) {
     function change(fn, geometry = true) {
       const before = JSON.stringify(doc);
       fn();
+      applySequences(doc);
       if (before === JSON.stringify(doc)) return;
       undo.push(before);
       if (undo.length > 35) undo.shift();
@@ -254,49 +274,54 @@ export async function showObjectDesign(state, returnTo) {
       q("#dialog").close();
       refresh();
     }
-    function reshape(bands, sectors) {
-      if (bands * sectors > 96 || bands * doc.layer > doc.height) {
+    function reshape(number, allSectors, selectedBand, localSectors) {
+      const old = bandsOf(doc);
+      const cuts =
+        number === old.length
+          ? doc.cuts
+          : Array.from({ length: number - 1 }, (_, i) =>
+              snap(((i + 1) * doc.height) / number, doc.layer),
+            );
+      const sources = [...cuts, doc.height].map((to, i) => {
+        const middle = ((cuts[i - 1] || 0) + to) / 2;
+        return old.find((b) => b.to > middle) || old[old.length - 1];
+      });
+      const counts = sources.map(
+        (source, i) =>
+          allSectors ?? (i === selectedBand ? localSectors : source.count),
+      );
+      if (
+        counts.reduce((sum, n) => sum + n, 0) > 96 ||
+        !validCuts(cuts, doc.height, doc.layer)
+      ) {
         notice("Use up to 96 regions, at least one layer high each.");
         inspector();
         return;
       }
       change(() => {
-        const old = doc.regions,
-          prev = doc.sectors,
-          nb = doc.cuts.length + 1;
-        if (nb !== bands)
-          doc.cuts = Array.from({ length: bands - 1 }, (_, i) =>
-            snap(((i + 1) * doc.height) / bands, doc.layer),
-          );
-        doc.regions = Array.from({ length: bands * sectors }, (_, i) => {
-          const level = Math.floor(i / sectors),
-            slice = i % sectors;
-          return {
-            ...old[
-              Math.floor((level * nb) / bands) * prev +
-                Math.floor((slice * prev) / sectors)
-            ],
-          };
-        });
-        doc.sectors = sectors;
+        active = resizeBands(doc, cuts, sources, counts, active);
       });
     }
     const colorOf = (r) => library.get(r.filament)?.color || "#C4C0B8";
     function inspector() {
+      const bands = bandsOf(doc),
+        current = containingBand(bands, active);
+      const band = current.index,
+        sector = active - current.start;
       const r = doc.regions[active],
-        band = Math.floor(active / doc.sectors),
         obj = objects.find((o) => o.key === doc.form);
       const surf = profiles.find((p) => ref(p) === r.surface);
       const selectedPattern =
         doc.pattern_specs[r.pattern] ||
         patterns.find((p) => ref(p) === r.pattern);
       const swatches = doc.regions
+        .slice(current.start, current.start + current.count)
         .map((item, i) => {
-          const colors = doc.pattern_specs[item.pattern]?.palette.map(
-            (k) => library.get(k)?.color || "#bbb",
-          );
-          const fill = colors?.length ? colors[0] : colorOf(item);
-          return `<button class="region-chip" style="--chip:${esc(fill)}" data-region="${i}" aria-pressed="${active === i}" aria-label="Region ${i + 1}"><i></i>${i + 1}</button>`;
+          const inks = doc.pattern_specs[item.pattern]?.palette;
+          const fill = inks?.length
+            ? library.get(inks[0])?.color || "#bbb"
+            : colorOf(item);
+          return `<button class="region-chip" style="--chip:${esc(fill)}" data-region="${current.start + i}" aria-pressed="${sector === i}" aria-label="Sector ${i + 1}"><i></i>${i + 1}</button>`;
         })
         .join("");
       const savedOptions = patterns
@@ -317,10 +342,12 @@ export async function showObjectDesign(state, returnTo) {
         ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, 5, 150, 0.01)}
         ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div></section>
         <section><h3>Regions<button id="design-repeat" class="text-action">Repeat colors</button></h3><div class="design-pair">
-        ${num("form-bands", "Height bands", doc.cuts.length + 1, 1, 48)}${num("form-sectors", "Radial sectors", doc.sectors, 1, 48)}</div>
-        ${doc.sectors > 1 ? num("form-angle", "Sector rotation · °", doc.rotation, -180, 180, 1) : ""}
-        <div class="region-list" aria-label="Select region">${swatches}</div></section>
-        <section><h3>Region ${String(active + 1).padStart(2, "0")}<span>${doc.sectors > 1 ? "Sector " + ((active % doc.sectors) + 1) : ["Base", "Middle", "Crown"][band] && doc.cuts.length === 2 ? ["Base", "Middle", "Crown"][band] : ""}</span></h3>
+        ${num("form-bands", "Height bands", bands.length, 1, 48)}
+        <label>${bands.length > 1 ? "Sectors · all bands" : "Radial sectors"}<input id="form-sectors" type="number" min="1" max="48" step="1" placeholder="Mixed" value="${doc.band_sectors ? "" : doc.sectors}"></label></div>
+        ${bands.some((b) => b.count > 1) ? num("form-angle", "Sector rotation · °", doc.rotation, -180, 180, 1) : ""}
+        ${bands.length > 1 ? `<div class="design-band-fields design-pair"><label>Height band<select id="design-band">${bands.map((b) => option(b.index, `Band ${b.index + 1} of ${bands.length}`, band)).join("")}</select></label>${num("band-sectors", "Sectors in band", current.count, 1, 48)}</div>` : ""}
+        ${current.count > 1 ? `<div class="region-list" aria-label="Select sector">${swatches}</div>` : ""}</section>
+        <section><h3>${current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span>${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}</span></h3>
         ${doc.cuts.length ? `<div class="design-pair design-boundaries">${band > 0 ? num("band-from", "From · mm", doc.cuts[band - 1], doc.layer, doc.height - doc.layer, doc.layer) : "<label>From · mm<output>0</output></label>"}${band < doc.cuts.length ? num("band-to", "To · mm", doc.cuts[band], doc.layer, doc.height - doc.layer, doc.layer) : `<label>To · mm<output>${doc.height}</output></label>`}</div>` : ""}
         <label>Filament<div class="design-color-input"><i style="--chip:${esc(colorOf(r))}"></i><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></div></label>
         <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !surf ? option(r.surface, "Saved finish", r.surface) : ""}</select></label>
@@ -329,6 +356,19 @@ export async function showObjectDesign(state, returnTo) {
           .map((p) => option("study-" + p.slug, p.name, r.pattern))
           .join("")}</optgroup></select></label>
         ${selectedPattern ? `<div class="design-inks">${selectedPattern.palette.map((k, i) => `<label>Ink ${i + 1}<select data-ink="${i}">${filaments.map((f) => option(f.id, f.name, k)).join("")}</select></label>`).join("")}</div>` : ""}
+        ${
+          current.count > 1 &&
+          doc.regions
+            .slice(current.start, current.start + current.count)
+            .some(
+              (other) =>
+                other.surface !== r.surface ||
+                other.pattern !== r.pattern ||
+                !!other.surface_inks !== !!r.surface_inks,
+            )
+            ? '<button type="button" class="text-action band-finish" id="band-finish">Apply this finish to whole band</button>'
+            : ""
+        }
         </section>`;
       function input(id, apply) {
         const e = q("#" + id, pane);
@@ -355,8 +395,17 @@ export async function showObjectDesign(state, returnTo) {
           doc.height = v;
         });
       });
-      input("form-bands", (v) => reshape(v, doc.sectors));
-      input("form-sectors", (v) => reshape(doc.cuts.length + 1, v));
+      input("form-bands", (v) => reshape(v));
+      input("form-sectors", (v) => reshape(bands.length, v));
+      input("band-sectors", (v) => reshape(bands.length, null, band, v));
+      const bandSelect = q("#design-band", pane);
+      if (bandSelect)
+        bandSelect.onchange = () => {
+          const next = bands[+bandSelect.value];
+          active = next.start + Math.min(sector, next.count - 1);
+          inspector();
+          q("#design-band", pane).focus({ preventScroll: true });
+        };
       input("form-angle", (v) => change(() => (doc.rotation = v)));
       function setCut(index, value) {
         const cuts = doc.cuts.slice();
@@ -390,7 +439,14 @@ export async function showObjectDesign(state, returnTo) {
           }),
       );
       q("#region-filament").onchange = (e) =>
-        change(() => (r.filament = +e.target.value), !!r.surface_inks);
+        change(() => {
+          if (doc.band_repeats?.[band]?.length && !r.surface_inks) {
+            const sequences = doc.band_repeats.slice();
+            sequences[band] = [];
+            writeSequences(doc, sequences);
+          }
+          r.filament = +e.target.value;
+        }, !!r.surface_inks);
       q("#region-surface").onchange = (e) =>
         change(() => {
           r.surface = e.target.value;
@@ -445,6 +501,19 @@ export async function showObjectDesign(state, returnTo) {
             });
           }),
       );
+      const finishBand = q("#band-finish", pane);
+      if (finishBand)
+        finishBand.onclick = () =>
+          change(() => {
+            for (const other of doc.regions.slice(
+              current.start,
+              current.start + current.count,
+            )) {
+              other.surface = r.surface;
+              other.pattern = r.pattern;
+              other.surface_inks = !!r.surface_inks;
+            }
+          });
       q("#design-repeat").onclick = repeatColors;
     }
     function validCuts(cuts, h, layer) {
@@ -452,57 +521,27 @@ export async function showObjectDesign(state, returnTo) {
       return values.slice(1).every((z, i) => z - values[i] >= layer - 0.00001);
     }
     function repeatColors() {
-      let ids = [
-        ...new Set(doc.regions.map((r) => r.filament).filter(Boolean)),
-      ];
-      const draw = () => {
-        modal(
-          "Repeat colors",
-          `<div class="dialog-body design-repeat">
-          ${state.palettes.length ? `<label class="field"><span>Studio palette</span><select id="repeat-palette">${option("", "Choose a palette", "")}${state.palettes.map((p) => option(p.id, p.name, "")).join("")}</select></label>` : ""}
-          <div class="repeat-choices">${filaments.map((f) => `<button data-color="${f.id}" aria-pressed="${ids.includes(f.id)}"><i style="--chip:${esc(f.color)}"></i>${esc(f.name)}<small>${ids.includes(f.id) ? ids.indexOf(f.id) + 1 : ""}</small></button>`).join("")}</div>
-          ${filaments.length ? "" : "<p>Add a filament to your library to assign a print color.</p>"}</div>
-          <div class="dialog-foot"><button class="secondary" data-close>Cancel</button><button class="primary" id="apply-repeat" ${ids.length ? "" : "disabled"}>Apply to ${doc.regions.length} regions</button></div>`,
-        );
-        q("[data-close]").onclick = () => q("#dialog").close();
-        q("#dialog")
-          .querySelectorAll("[data-color]")
-          .forEach(
-            (b) =>
-              (b.onclick = () => {
-                const id = +b.dataset.color;
-                ids = ids.includes(id)
-                  ? ids.filter((k) => k !== id)
-                  : [...ids, id];
-                draw();
-              }),
+      editColorRepeat(
+        doc,
+        active,
+        filaments,
+        state.palettes,
+        (draft) => {
+          repeatPreview = draft;
+          if (alive) canvas.tint(draft || doc, library);
+        },
+        (sequences, regions) => {
+          const rebuild = doc.regions.some(
+            (r, i) =>
+              r.pattern !== regions[i].pattern ||
+              r.surface_inks !== regions[i].surface_inks,
           );
-        const select = q("#repeat-palette");
-        if (select)
-          select.onchange = () => {
-            const p = state.palettes.find((p) => p.id === +select.value);
-            if (p) {
-              ids = p.members
-                .map((m) => m.spool_id)
-                .filter((k) => library.has(k));
-              draw();
-            }
-          };
-        q("#apply-repeat").onclick = () => {
-          const rebuild = doc.regions.some((r) => r.pattern || r.surface_inks);
-          change(
-            () =>
-              doc.regions.forEach((r, i) => {
-                r.filament = ids[i % ids.length];
-                r.pattern = "";
-                r.surface_inks = false;
-              }),
-            rebuild,
-          );
-          q("#dialog").close();
-        };
-      };
-      draw();
+          change(() => {
+            writeSequences(doc, sequences);
+            doc.regions = regions;
+          }, rebuild);
+        },
+      );
     }
     function objectLibrary() {
       const groups = [...new Set(objects.map((o) => o.group))];
@@ -660,7 +699,6 @@ export async function showObjectDesign(state, returnTo) {
     };
     refresh();
   } catch (err) {
-    if (alive)
-      message(`<p class="error" role="alert">${esc(err.message)}</p>`);
+    if (alive) message(`<p class="error" role="alert">${esc(err.message)}</p>`);
   }
 }

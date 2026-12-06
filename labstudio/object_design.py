@@ -110,7 +110,14 @@ def validated(store, data):
     rotation = numeric(data.get("rotation", 0), -180, 180, "Rotation")
     sectors = patterns.integer(data.get("sectors", 1), 1, 48, "Sectors")
     cuts = data.get("cuts", [])
-    if not isinstance(cuts, list) or (len(cuts) + 1) * sectors > 96:
+    if not isinstance(cuts, list) or len(cuts) >= 96:
+        raise ValueError("Use up to 96 regions.")
+    bands = len(cuts) + 1
+    counts = data.get("band_sectors", [sectors] * bands)
+    if not isinstance(counts, list) or len(counts) != bands:
+        raise ValueError("Supply one sector count per height band, from bottom to top.")
+    counts = [patterns.integer(n, 1, 48, "Sectors per band") for n in counts]
+    if sum(counts) > 96:
         raise ValueError("Use up to 96 regions.")
     cuts = [
         round(round(numeric(v, layer, height - layer, "Cut height") / layer) * layer, 5)
@@ -121,17 +128,33 @@ def validated(store, data):
             "Place band boundaries at least one layer apart, in ascending order."
         )
     regions = data.get("regions")
-    if not isinstance(regions, list) or len(regions) != (len(cuts) + 1) * sectors:
+    if not isinstance(regions, list) or len(regions) != sum(counts):
         raise ValueError(
             "Supply one assignment per region, from bottom to top and counterclockwise."
         )
     filaments = {r["id"]: r for r in store.list("filaments")}
+    repeats = data.get("band_repeats", [[] for _ in counts])
+    if not isinstance(repeats, list) or len(repeats) != bands:
+        raise ValueError(
+            "Supply one filament sequence per band, or an empty sequence for manual colors."
+        )
+    repeat_colors = []
+    for count, sequence in zip(counts, repeats):
+        if (
+            not isinstance(sequence, list)
+            or len(sequence) > 48
+            or any(type(key) is not int or key not in filaments for key in sequence)
+        ):
+            raise ValueError("Choose up to 48 owned filaments per color sequence.")
+        repeat_colors.extend(
+            sequence[i % len(sequence)] if sequence else None for i in range(count)
+        )
     filaments[0] = NEUTRAL
     surfaces, prints, assignments = {}, {}, []
     snapshots = data.get("pattern_specs", {})
     if not isinstance(snapshots, dict):
         raise ValueError("Invalid pattern collection.")
-    for r in regions:
+    for r, repeat_color in zip(regions, repeat_colors):
         if not isinstance(r, dict):
             raise ValueError("Invalid region settings.")
         filament, surface, pattern = (
@@ -186,7 +209,9 @@ def validated(store, data):
             raise ValueError("A filament in the surface profile is missing.")
         assignments.append(
             {
-                "filament": filament,
+                "filament": repeat_color
+                if repeat_color and not (inks or pattern)
+                else filament,
                 "surface": surface,
                 "pattern": pattern,
                 "surface_inks": inks,
@@ -199,12 +224,16 @@ def validated(store, data):
         "height": height,
         "layer": layer,
         "waist": waist,
-        "sectors": sectors,
+        "sectors": counts[0],
         "rotation": rotation,
         "cuts": cuts,
         "regions": assignments,
         "pattern_specs": prints,
     }
+    if len(set(counts)) > 1:
+        doc["band_sectors"] = counts
+    if any(repeats):
+        doc["band_repeats"] = repeats
     return doc, solid, surfaces, prints, filaments
 
 

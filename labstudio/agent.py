@@ -1091,10 +1091,15 @@ def save_object_design(name: str, form: str, regions: list[dict[str, Any]], cuts
                        sectors: int = 1, rotation: float = 0, layer: float = .2,
                        width: float | None = None, height: float | None = None, waist: float = 100,
                        design_id: Id | None = None, revision: Id | None = None,
-                       pattern_specs: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Create or revise a Design recipe. Form is an object-library key. Cuts are ascending absolute Z heights in mm, snapped to layer. Sectors divide a turn counterclockwise from rotation in degrees. Supply (len(cuts)+1)*sectors region dictionaries, band first then sector. Each accepts filament (owned ID or 0), surface (relief profile id@revision), pattern (saved pattern id@revision), or surface_inks=true for the surface’s own color bindings. Preserve pattern_specs on edits. Width scales XY uniformly, height scales Z. Supply id and revision to update."""
+                       pattern_specs: dict[str, Any] | None = None, band_sectors: list[int] | None = None,
+                       band_repeats: list[list[int]] | None = None) -> dict[str, Any]:
+    """Create or revise a Design recipe. Form is an object-library key. Cuts are ascending absolute Z heights in mm, snapped to layer. Sectors divide a turn counterclockwise from rotation in degrees. Use sectors for a uniform layout or band_sectors for one count per height band (bottom first). Supply one region per sector, up to 96 total, ordered by band then sector. Optional band_repeats gives an ordered list of owned filament IDs per band, empty for manual coloring. A sequence restarts at each band and leaves pattern and surface inks intact. Each accepts filament (owned ID or 0), surface (relief profile id@revision), pattern (saved pattern id@revision), or surface_inks=true for the surface’s own color bindings. Preserve pattern_specs on edits. Width scales XY uniformly, height scales Z. Supply id and revision to update."""
     data = dict(name=name,form=form,regions=regions,cuts=cuts or [],sectors=sectors,rotation=rotation,layer=layer,waist=waist,
                 pattern_specs=pattern_specs or {},revision=revision)
+    if band_sectors is not None:
+        data["band_sectors"]=band_sectors
+    if band_repeats is not None:
+        data["band_repeats"]=band_repeats
     if width is not None:
         data["width"]=width
     if height is not None:

@@ -117,7 +117,8 @@ def wrap_relief(solid, doc, spec, band, sector):
     if not spec or spec["kind"] == "smooth":
         return solid
     _, np = kernel()
-    divisions, cuts = doc["sectors"], doc["cuts"]
+    divisions = doc["band_sectors"][band] if "band_sectors" in doc else doc["sectors"]
+    cuts = doc["cuts"]
     start = math.radians(doc["rotation"])
     pitch = spec["pitch"]
     step = max(0.23, pitch / 8, max(doc["height"], doc["width"]) / 190)
@@ -245,9 +246,11 @@ def make_parts(solid, doc, profiles, patterns):
         solid = solid.warp_batch(shape_waist)
     start = math.radians(doc["rotation"])
     parts = []
-    for band, slab in enumerate(partition(solid, doc["cuts"])):
-        for sector, volume in enumerate(radial_parts(slab, start, doc["sectors"])):
-            index = band * doc["sectors"] + sector
+    offset = 0
+    counts = doc.get("band_sectors", [doc["sectors"]] * (len(doc["cuts"]) + 1))
+    for band, (slab, count) in enumerate(zip(partition(solid, doc["cuts"]), counts)):
+        for sector, volume in enumerate(radial_parts(slab, start, count)):
+            index = offset + sector
             region = doc["regions"][index]
             if volume.is_empty():
                 continue
@@ -266,6 +269,7 @@ def make_parts(solid, doc, profiles, patterns):
             for filament, piece in pieces:
                 if piece.volume() > 1e-7:
                     parts.append((index, filament, piece))
+        offset += count
     return parts
 
 

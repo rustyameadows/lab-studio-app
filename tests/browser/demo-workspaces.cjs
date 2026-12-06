@@ -1066,7 +1066,8 @@ test("Design keeps layer-snapped bands, sector assignments and a pattern on a sa
     assert.equal(await page.locator("#band-to").inputValue(),"11.4");
     await page.locator("#form-sectors").fill("6");
     await page.locator("#form-sectors").press("Enter");await ready();
-    assert.equal(await page.locator(".region-chip").count(),18);
+    assert.match(await page.locator("#design-measures").innerText(), /18 regions/);
+    assert.equal(await page.locator(".region-chip").count(),6);
     await page.locator('[data-region="1"]').click();
     await page.locator("#region-pattern").selectOption({label:"Herringbone"});await ready();
     assert.equal(await page.locator("[data-ink]").count(),2);
@@ -1126,7 +1127,7 @@ test("a Design boundary tracks the surface during a drag and commits a single la
     assert.equal(await storedHeight(), original);
     assert.ok(await page.getByRole("button", { name: "Undo" }).isDisabled());
 
-    await page.locator('[data-region="1"]').click();
+    await page.locator("#design-band").selectOption("1");
     await page.locator("#region-surface").selectOption({ label: "Ribbed Grip" });
     await ready();
     const exactPreview = page.waitForResponse(response =>
@@ -1206,5 +1207,59 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     await ready();
     await toggle.click();
     assert.equal(await page.locator("#form-width").inputValue(), "29");
+  })
+);
+
+test("the rook keeps independent sector counts and editable repeats when a band is resized", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1280, height: 860});
+    await page.goto(url + "/#design");
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 && document.querySelector("#design-status").textContent === "");
+    const recipe = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    async function number(selector, value) {
+      const field = page.locator(selector);
+      await field.fill(String(value));
+      await field.press("Enter");
+      await ready();
+    }
+    await ready();
+    await page.click("#object-library");
+    await page.getByRole("button", {name:"Eighteen-sector rook",exact:true}).click();
+    await page.waitForFunction(() => document.querySelector("#design-title").textContent === "Eighteen-sector rook");
+    await ready();
+    await number("#form-bands", 5);
+    await page.selectOption("#design-band", "0");
+    await number("#band-sectors", 4);
+    await page.selectOption("#design-band", "4");
+    await number("#band-sectors", 6);
+    const before = await recipe();
+    assert.deepEqual(before.band_sectors, [4,18,18,18,6]);
+    const sequence = before.band_repeats[4].slice();
+    await page.click("#design-repeat");
+    await page.click("#rotate-repeat");
+    await page.keyboard.press("Escape");
+    assert.deepEqual((await recipe()).band_repeats, before.band_repeats);
+    await page.click("#design-repeat");
+    await page.click("#rotate-repeat");
+    sequence.push(sequence.shift());
+    await page.selectOption("#repeat-add", String(sequence[0]));
+    sequence.push(sequence[0]);
+    await page.click("#apply-repeat");
+    let doc = await recipe();
+    assert.deepEqual(doc.band_repeats[4], sequence);
+    assert.deepEqual(doc.regions.slice(0,-6), before.regions.slice(0,-6));
+    await number("#band-sectors", 7);
+    doc = await recipe();
+    assert.deepEqual(doc.regions.slice(-7).map(r => r.filament), Array.from({length:7}, (_,i) => sequence[i%4]));
+    await page.click("#design-undo");
+    await ready();
+    assert.deepEqual((await recipe()).band_sectors,before.band_sectors);
+    await page.reload();await ready();
+    await page.selectOption("#design-band","4");
+    await page.click("#design-repeat");
+    assert.equal(await page.locator("[data-step]").count(),4);
+    await page.selectOption("#repeat-scope","-1");await page.click("#apply-repeat");
+    assert.deepEqual((await recipe()).band_repeats, Array.from({length:5},()=>sequence));
   })
 );

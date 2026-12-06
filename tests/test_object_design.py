@@ -141,6 +141,56 @@ class ObjectDesignTest(unittest.TestCase):
             sum(p.volume() for _, p in middle), base[1][2].volume(), delta=0.002
         )
 
+    def test_mixed_bands_repeat_from_their_own_start_in_preview_and_print(self):
+        counts = [4, 8, 18, 8, 6]
+        data = dict(
+            self.recipe(form="rook"),
+            height=50,
+            cuts=[10, 20, 30, 40],
+            band_sectors=counts,
+            band_repeats=[self.colors, [], self.colors, [], self.colors[::-1]],
+            rotation=19,
+            regions=[{"filament": self.colors[1]} for _ in range(sum(counts))],
+        )
+        saved = design.save(self.store, data)
+        doc, _, parts, library = self.parts(saved)
+        expected = [
+            sequence[i % len(sequence)] if sequence else self.colors[1]
+            for count, sequence in zip(counts, data["band_repeats"])
+            for i in range(count)
+        ]
+        self.assertEqual([p[1] for p in parts], expected)
+        self.assertEqual([p[0] for p in parts], list(range(sum(counts))))
+        for band, count in enumerate(counts):
+            for _, _, piece in parts[sum(counts[:band]) : sum(counts[: band + 1])]:
+                low, high = piece.bounding_box()[2::3]
+                self.assertAlmostEqual(low, band * 10, places=4)
+                self.assertAlmostEqual(high, (band + 1) * 10, places=4)
+        uncut = self.parts(dict(self.recipe(form="rook"), height=50))[2][0][2]
+        self.assertAlmostEqual(
+            sum(s.volume() for _, _, s in parts), uncut.volume(), delta=0.01
+        )
+        meta = geo.preview(parts, 50)
+        (size,) = struct.unpack_from("<I", meta)
+        self.assertEqual(
+            [g["filament"] for g in json.loads(meta[4 : 4 + size])["groups"]], expected
+        )
+        blob, rows = geo.project(parts, doc, library)
+        with ZipFile(io.BytesIO(blob)) as archive:
+            config = ET.fromstring(archive.read("Metadata/model_settings.config"))
+            channels = config.findall(".//part/metadata[@key='extruder']")
+            self.assertEqual(
+                [rows[int(ch.get("value")) - 1]["id"] for ch in channels], expected
+            )
+        for invalid in (
+            dict(band_sectors=[18]),
+            dict(band_sectors=[48] * 5),
+            dict(band_repeats=[[999]] * 5),
+            dict(band_repeats=[]),
+        ):
+            with self.assertRaises(ValueError):
+                design.validated(self.store, dict(data, **invalid))
+
     def test_import_and_save_conflict(self):
         mesh = geo.stock("cube").to_mesh()
         triangles = mesh.vert_properties[mesh.tri_verts].tolist()

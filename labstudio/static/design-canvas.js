@@ -1,3 +1,4 @@
+import { bandsOf } from "./design-bands.js";
 import { surfaceRenderer } from "./surface-renderer.js";
 import { pickRegion } from "./surface-pick.js";
 
@@ -179,10 +180,12 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       e.stopPropagation();
       e.preventDefault();
       button.setPointerCapture(e.pointerId);
-      const start = index * document.sectors;
+      const bands = bandsOf(document);
+      const lower = bands[index],
+        upper = bands[index + 1];
       const regions = document.regions.slice(
-        start,
-        start + 2 * document.sectors,
+        lower.start,
+        upper.start + upper.count,
       );
       draggingCut = {
         index,
@@ -190,7 +193,9 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
         origin: e.clientY,
         start: cuts[index],
         value: cuts[index],
-        detailed: regions.some((r) => r.surface || r.pattern || r.surface_inks),
+        detailed:
+          lower.count !== upper.count ||
+          regions.some((r) => r.surface || r.pattern || r.surface_inks),
       };
       button.classList.add("moving");
       draw();
@@ -254,18 +259,18 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     if (!active || renderedCuts[active.index] == null) return null;
     const { index, value } = active,
       from = renderedCuts[index];
-    const addedBand = value > from ? index : index + 1,
-      removedBand = value > from ? index + 1 : index;
+    const bands = bandsOf(document);
+    const added = bands[value > from ? index : index + 1];
+    const removed = bands[value > from ? index + 1 : index];
     const tints = mesh.groups.map((g) => {
-      if (
-        value === from ||
-        Math.floor(g.region / document.sectors) !== removedBand
-      )
-        return null;
-      const r =
-        document.regions[
-          addedBand * document.sectors + (g.region % document.sectors)
-        ];
+      const sector = g.region - removed.start;
+      if (value === from || sector < 0 || sector >= removed.count) return null;
+      const first = Math.floor((sector * added.count) / removed.count);
+      const last = Math.ceil(((sector + 1) * added.count) / removed.count) - 1;
+      // A swept wedge can span several colors. The exact live mesh resolves
+      // those intersections while the cut contour continues to track the drag.
+      if (first !== last) return null;
+      const r = document.regions[added.start + first];
       return r && !r.pattern && !r.surface_inks
         ? filamentColor(r.filament)
         : null;
@@ -389,6 +394,15 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   function tint(doc, filaments) {
     if (!mesh) return;
     library = filaments;
+    if (
+      doc !== document &&
+      document &&
+      doc.regions.length === document.regions.length
+    ) {
+      document.regions = doc.regions.map((r) => ({ ...r }));
+      document.band_repeats = doc.band_repeats;
+      document.pattern_specs = doc.pattern_specs;
+    }
     colors = mesh.groups.map((g) => {
       const r = doc.regions[g.region];
       return filamentColor(
@@ -414,7 +428,8 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       mesh = decode(bytes);
       renderedCuts = doc.cuts.slice();
       committed = { mesh, cuts: renderedCuts };
-      document = doc;
+      // Keep the visible topology stable while the inspector requests its successor.
+      document = { ...doc, cuts: renderedCuts };
       setCuts(doc);
       tint(doc, filaments);
     },

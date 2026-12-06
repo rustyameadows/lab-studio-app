@@ -92,6 +92,7 @@ def seed_object_designs(store):
         region("Dark Green"),region("Jade White",rib_ref),region("Mint Green")]))
     sequence = ("Ice Blue","Mint Green","Lemon Yellow")
     save(store, dict(name="Eighteen-sector rook", form="rook", sectors=18, rotation=10,
+        band_repeats=[[spools[c] for c in sequence]],
         regions=[region(sequence[i%3]) for i in range(18)]))
     study = dict(get_study("herringbone"),palette=[spools["Sakura Pink"],spools["Lavender Purple"]])
     save(store, dict(name="Herringbone knight", form="knight", cuts=[8.4],
