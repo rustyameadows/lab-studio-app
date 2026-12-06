@@ -493,6 +493,8 @@ private struct PhoneSurfacePlate: View {
     @State private var printProfile = PhonePrintProfileSelection()
     @State private var variant: String?
     @State private var plan: Plan?
+    @State private var previewAttempt = 0
+    @State private var previewIssue: String?
     @State private var busy = false
     @State private var issue: String?
     @State private var file: URL?
@@ -509,8 +511,18 @@ private struct PhoneSurfacePlate: View {
         }
     }
     private struct Plan {
-        let input: StudioFields
+        let key: PreviewKey
         let samples: [StudioFields]
+
+        var codes: [StudioValue] { samples.compactMap { $0["code"] } }
+    }
+
+    private struct PreviewKey: Equatable {
+        let connectionID: UUID
+        let studioID: String?
+        let input: StudioFields
+        let filamentRevisions: [Int]
+        let attempt: Int
     }
 
     private var filaments: [StudioRecord] { studio.records("filaments").filter { $0.recordID != nil } }
@@ -518,11 +530,21 @@ private struct PhoneSurfacePlate: View {
     private var alternatives: [StudioRecord] {
         studio.records("surface-profiles").filter { $0.id != profile.id && $0.recordID != nil && $0.version != nil }
     }
-    private var input: StudioFields? {
-        guard let primary, let profileID = profile.recordID, let revision = profile.version else { return nil }
-        var input: StudioFields = ["id": .int(profileID), "revision": .int(revision), "mode": .string(mode.rawValue)]
+    private var selectedFilaments: [Int] {
+        guard let primary else { return [] }
         let extra = mode == .filaments ? nextFilaments.subtracting([primary]).sorted() : []
-        input["filaments"] = .array(([primary] + extra).map(StudioValue.int))
+        return [primary] + extra
+    }
+    private var previewKey: PreviewKey? {
+        guard studio.online, !studio.opening, let profileID = profile.recordID, let revision = profile.version else { return nil }
+        let selected = selectedFilaments
+        let rows = filaments
+        let revisions = selected.compactMap { id in
+            rows.first { $0.recordID == id && !$0.flag("pending") }?.version
+        }
+        guard !selected.isEmpty, revisions.count == selected.count else { return nil }
+        var input: StudioFields = ["id": .int(profileID), "revision": .int(revision), "mode": .string(mode.rawValue),
+                                   "filaments": .array(selected.map(StudioValue.int))]
         if mode == .profiles {
             let selected = alternatives.filter { nextFinishes.contains($0.id) }
             input["profiles"] = .array(([profile] + selected).compactMap { row in
@@ -530,13 +552,11 @@ private struct PhoneSurfacePlate: View {
                 return .object(["id": .int(id), "revision": .int(revision)])
             })
         }
-        return input
-    }
-    private var selectedTile: StudioFields? {
-        plan?.samples.first(where: { $0["code"]?.string == variant }) ?? plan?.samples.first
+        return PreviewKey(connectionID: studio.connectionID, studioID: studio.studioID, input: input,
+                          filamentRevisions: revisions, attempt: previewAttempt)
     }
     private var currentPlan: Plan? {
-        guard let plan, plan.input == input else { return nil }
+        guard let plan, plan.key == previewKey else { return nil }
         return plan
     }
 
@@ -573,12 +593,18 @@ private struct PhoneSurfacePlate: View {
                     }
                     if !printProfiles.isEmpty || printProfile.choice != nil {
                         PhonePrintProfilePicker(selection: $printProfile, profiles: printProfiles)
-                            .disabled(busy)
                     }
                 }
+                .disabled(busy)
                 Section {
                     Button("Share 3MF", systemImage: "square.and.arrow.up") { Task { await export() } }
                         .disabled(currentPlan == nil || !studio.online || busy || printProfile.needsReview(using: printProfiles))
+                }
+                if let previewIssue, previewKey != nil {
+                    Section {
+                        Text(previewIssue).foregroundStyle(.red)
+                        Button("Refresh preview") { previewAttempt &+= 1 }
+                    }
                 }
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
             }
@@ -586,22 +612,22 @@ private struct PhoneSurfacePlate: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .modifier(PhoneShare(url: $file))
         }
-        .onAppear { primary = filaments.first?.recordID }
+        .onChange(of: filaments.compactMap(\.recordID), initial: true) { _, ids in
+            if primary.map(ids.contains) != true { primary = ids.first }
+            nextFilaments.formIntersection(ids)
+        }
         .onChange(of: primary) { if let primary { nextFilaments.remove(primary) } }
-        .task(id: PreviewKey(body: input, origin: studio.online ? studio.api?.origin : nil)) {
-            await prepare()
+        .task(id: previewKey) { [previewKey] in
+            await prepare(previewKey)
         }
     }
 
-    private struct PreviewKey: Equatable {
-        let body: StudioFields?
-        let origin: URL?
-    }
-
     @ViewBuilder private var previewSection: some View {
-        if let plan = currentPlan, let tile = selectedTile, let code = tile["code"]?.string {
+        if let plan = currentPlan,
+           let tile = plan.samples.first(where: { $0["code"]?.string == variant }) ?? plan.samples.first,
+           let code = tile["code"]?.string {
             Section {
-                var request = plan.input
+                var request = plan.key.input
                 let _ = request.updateValue(.string(code), forKey: "code")
                 PhoneSurfaceViewport(resource: "surfaces/tile-preview", bodyFields: request, subject: code,
                                      color: tile["filament"]?.object?["color"]?.string ?? "#aea392", modelHeight: 210,
@@ -616,8 +642,12 @@ private struct PhoneSurfacePlate: View {
                     }
                 }
             }
-        } else if input != nil && studio.online && issue == nil {
+        } else if previewKey != nil && previewIssue == nil {
             Section { ProgressView("Preparing samples") }
+        } else if studio.online && filaments.contains(where: { spool in
+            spool.flag("pending") && spool.recordID.map(selectedFilaments.contains) == true
+        }) {
+            Section { Text("Waiting for the selected filament changes to sync.").foregroundStyle(.secondary) }
         }
     }
 
@@ -633,34 +663,58 @@ private struct PhoneSurfacePlate: View {
         }
     }
 
-    private func prepare() async {
-        guard let input, let api = studio.api, studio.online else { return }
-        issue = nil
+    private func prepare(_ key: PreviewKey?) async {
+        guard !Task.isCancelled, key == previewKey else { return }
+        previewIssue = nil
+        guard let key, let api = studio.api else {
+            plan = nil
+            return
+        }
         do {
             try await Task.sleep(for: .milliseconds(180))
-            let rows: [StudioFields] = try await api.write("surfaces/plan", method: "POST", body: input)
-            guard !Task.isCancelled else { return }
-            plan = Plan(input: input, samples: rows)
+            guard key == previewKey else { return }
+            let rows: [StudioFields] = try await api.write("surfaces/plan", method: "POST", body: key.input)
+            guard !Task.isCancelled, key == previewKey else { return }
+            plan = Plan(key: key, samples: rows)
             variant = rows.first?["code"]?.string
-        } catch where !Task.isCancelled { issue = error.localizedDescription }
+        } catch where !Task.isCancelled && key == previewKey { previewIssue = error.localizedDescription }
         catch {}
     }
 
     private func export() async {
-        guard !busy, let plan = currentPlan else { return }
+        guard !busy, let plan = currentPlan, let api = studio.api else { return }
         busy = true
         defer { busy = false }
         issue = nil
         let selectedProfile = printProfile.choice
         do {
-            var fields = plan.input
-            fields["expected_codes"] = .array(plan.samples.compactMap { $0["code"] })
+            // Older hosts ignore expected_codes. Check that the reviewed samples still match before sharing.
+            if studio.usesLegacyHost {
+                let rows: [StudioFields] = try await api.write("surfaces/plan", method: "POST", body: plan.key.input)
+                guard !Task.isCancelled, plan.key == previewKey else { return }
+                if rows.compactMap({ $0["code"] }) != plan.codes {
+                    throw StudioAPIError.http(409, "A selected filament changed. Refresh the preview before exporting.")
+                }
+            }
+            var fields = plan.key.input
+            fields["expected_codes"] = .array(plan.codes)
             try printProfile.writeFields(into: &fields, using: printProfiles)
-            file = try await studio.download("surfaces/plate", body: fields, fallback: "surface-plate.3mf")
+            let exported = try await studio.download("surfaces/plate", body: fields, fallback: "surface-plate.3mf")
+            guard studio.connectionID == plan.key.connectionID, studio.studioID == plan.key.studioID,
+                  !studio.opening else { return }
+            file = exported
         } catch {
+            guard studio.connectionID == plan.key.connectionID, studio.studioID == plan.key.studioID,
+                  !studio.opening else { return }
             if printProfile.invalidate(after: error, submitted: selectedProfile) {
                 await studio.refresh(force: true)
                 issue = PhonePrintProfileSelection.reviewMessage
+            } else if let failure = error as? StudioAPIError, case .http(409, let message) = failure,
+                      message.localizedCaseInsensitiveContains("selected filament changed") {
+                if self.plan?.key == plan.key { self.plan = nil }
+                issue = "The selected filament changed. Review the refreshed preview before sharing."
+                await studio.refreshAfterWrite(connectionID: plan.key.connectionID)
+                if previewKey == plan.key { previewAttempt &+= 1 }
             } else {
                 issue = error.localizedDescription
             }

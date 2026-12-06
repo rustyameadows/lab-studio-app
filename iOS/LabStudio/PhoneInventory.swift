@@ -17,10 +17,16 @@ struct PhoneInventory: View {
 
     private var rows: [StudioRecord] { studio.records(section.rawValue) }
     private var visible: [StudioRecord] {
-        rows.filter { row in
-            (category.isEmpty || row.text("category") == category) && (query.isEmpty ||
-             [row.title, row.text("category"), row.text("specification"), row.text("material"), row.text("kit"), row.text("location"), row.text("printer"), row.text("notes")]
-                .joined(separator: " ").localizedStandardContains(query))
+        if section == .parts {
+            let search = StudioPartSearch(query)
+            return rows.filter { row in
+                (category.isEmpty || row.text("category") == category) && search.matches(row)
+            }
+        }
+        return rows.filter { row in
+            query.isEmpty || [row.title, row.text("category"), row.text("specification"), row.text("material"),
+                              row.text("kit"), row.text("location"), row.text("printer"), row.text("notes")]
+                .joined(separator: " ").localizedStandardContains(query)
         }
     }
     private var byCategory: [String: [StudioRecord]] { Dictionary(grouping: visible) { $0.text("category", fallback: "Other") } }
@@ -230,9 +236,22 @@ private struct PhoneInventoryEditor: View {
     @State private var hasProfile: Bool
     @State private var profile: StudioFields
     @State private var height: String
-    @State private var presets: [String: StudioValue] = [:]
+    @State private var presets = PresetAvailability.loading
+    @State private var presetAttempt = 0
     @State private var issue: String?
     @State private var saving = false
+
+    private enum PresetAvailability {
+        case loading, offline, failed
+        case available(StudioProcessPresets, connection: UUID)
+    }
+
+    private struct PresetRequest: Equatable {
+        let enabled: Bool
+        let online: Bool
+        let connection: UUID
+        let attempt: Int
+    }
 
     init(section: PhoneInventorySection, record: StudioRecord? = nil) {
         self.section = section
@@ -242,9 +261,22 @@ private struct PhoneInventoryEditor: View {
         _fields = State(initialValue: record?.fields ?? initial)
         _count = State(initialValue: record?.fields["quantity"]?.int.map(String.init) ?? "")
         _hasProfile = State(initialValue: profile != nil)
-        _profile = State(initialValue: profile ?? ["machine": .string("P1S"), "supports": .string("preset"), "plate": .string("Textured PEI Plate")])
+        _profile = State(initialValue: profile ?? ["supports": .string("preset")])
         _height = State(initialValue: profile?["layer_height"]?.number.map { $0.formatted(.number.grouping(.never)) } ?? "")
     }
+
+    private var savedProfile: StudioFields? { record?.fields["print_profile"]?.object }
+    private var printerModel: String { profile["machine"]?.string ?? StudioProcessPresets.defaultModel }
+    private var presetRequest: PresetRequest {
+        PresetRequest(enabled: section == .preferences && hasProfile, online: studio.online,
+                      connection: studio.connectionID, attempt: presetAttempt)
+    }
+    private var catalog: StudioProcessPresets? {
+        guard studio.online, case .available(let catalog, let connection) = presets,
+              connection == studio.connectionID else { return nil }
+        return catalog
+    }
+    private var canSaveProfile: Bool { StudioProcessPresets.canSave(profile, saved: savedProfile, installed: catalog) }
 
     var body: some View {
         NavigationStack {
@@ -259,7 +291,7 @@ private struct PhoneInventoryEditor: View {
                         TextField("Storage location", text: field("location"))
                         TextField("Quantity", text: $count, prompt: Text("Leave blank if uncounted")).keyboardType(.numberPad)
                     } else {
-                        Toggle("Include a print profile", isOn: $hasProfile)
+                        Toggle("Include a print profile", isOn: Binding(get: { hasProfile }, set: setProfileEnabled))
                         TextField("Material scope", text: field("material"), prompt: Text("Any material"))
                         if !hasProfile {
                             Picker("Category", selection: field("category")) {
@@ -275,14 +307,13 @@ private struct PhoneInventoryEditor: View {
             }
             .navigationTitle(record == nil ? "Add \(section.singular)" : "Edit \(section.singular)")
             .navigationBarTitleDisplayMode(.inline)
-            .task {
-                if section == .preferences, studio.online, let api = studio.api,
-                   let available: StudioFields = try? await api.read("process-presets") { presets = available["machines"]?.object ?? [:] }
-            }
+            .task(id: presetRequest) { [presetRequest] in await loadPresets(presetRequest) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save).disabled(saving || (fields["name"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Save", action: save)
+                        .disabled(saving || (fields["name"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || (section == .preferences && hasProfile && !canSaveProfile))
                 }
             }
         }
@@ -290,23 +321,76 @@ private struct PhoneInventoryEditor: View {
 
     private var printSettings: some View {
         Section("Print profile") {
-            Picker("Printer model", selection: profileField("machine")) {
-                Text("P1S").tag("P1S"); Text("P2S").tag("P2S")
+            Picker("Printer model", selection: Binding(get: { printerModel }, set: changePrinterModel)) {
+                ForEach(StudioProcessPresets.printerModels, id: \.self) { Text($0).tag($0) }
             }
-            TextField("Process preset", text: profileField("preset"))
-            if let options = presets[profile["machine"]?.string ?? ""]?.array?.compactMap(\.string), !options.isEmpty {
-                Menu("Choose installed preset") {
-                    ForEach(options, id: \.self) { value in Button(value) { profile["preset"] = .string(value) } }
-                }
-            }
-            Picker("Build plate", selection: profileField("plate")) {
-                ForEach(["Textured PEI Plate", "High Temp Plate", "Cool Plate", "Engineering Plate", "Cool Plate SuperTack"], id: \.self) { Text($0).tag($0) }
-            }
+            presetPicker("Bambu Studio process · 0.4 mm nozzle", field: "preset", choices: catalog?.processes(for: printerModel) ?? [])
+            presetPicker("Build plate", field: "plate", choices: catalog?.plates ?? [])
             TextField("Layer height (mm)", text: $height, prompt: Text("Use preset")).keyboardType(.decimalPad)
             Picker("Supports", selection: profileField("supports")) {
                 Text("Use preset").tag("preset"); Text("Off").tag("off"); Text("Normal").tag("normal"); Text("Tree").tag("tree")
             }
+            presetFeedback
         }
+    }
+
+    @ViewBuilder private func presetPicker(_ title: LocalizedStringKey, field key: String, choices: [String]) -> some View {
+        let selected = profile[key]?.string ?? ""
+        if choices.isEmpty {
+            LabeledContent { Text(selected.isEmpty ? "Unavailable" : selected) } label: { Text(title) }
+        } else {
+            Picker(title, selection: profileField(key)) {
+                if !choices.contains(selected) {
+                    Text(selected.isEmpty ? "Choose an option" : "\(selected) (unavailable)").tag(selected)
+                }
+                ForEach(choices, id: \.self) { Text($0).tag($0) }
+            }
+        }
+    }
+
+    @ViewBuilder private var presetFeedback: some View {
+        switch presets {
+        case .loading:
+            ProgressView("Checking installed Bambu Studio presets")
+        case .offline:
+            Text("Reconnect to check installed processes and build plates.").foregroundStyle(.secondary)
+        case .failed:
+            PhoneProblem(message: "Lab Studio could not load the host’s installed Bambu Studio presets.")
+            Button("Retry") { presetAttempt += 1 }
+        case .available:
+            if let catalog, catalog.processes(for: printerModel).isEmpty {
+                Text("No Bambu Studio process presets for \(printerModel) are installed on the host.").foregroundStyle(.secondary)
+            } else if let catalog, catalog.plates.isEmpty {
+                Text("The Studio host did not supply a build plate list.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func setProfileEnabled(_ enabled: Bool) {
+        if enabled, profile["machine"] == nil {
+            let model = StudioProcessPresets.preferredModel(scope: fields["printer"]?.string ?? "", printers: studio.records("devices"))
+            changePrinterModel(model)
+        }
+        hasProfile = enabled
+    }
+
+    private func changePrinterModel(_ model: String) {
+        profile = StudioProcessPresets.selectingModel(model, in: profile, saved: savedProfile, installed: catalog)
+    }
+
+    private func loadPresets(_ request: PresetRequest) async {
+        guard request.enabled else { return }
+        guard request.online, let api = studio.api else { presets = .offline; return }
+        presets = .loading
+        do {
+            let choices: StudioProcessPresets = try await api.read("process-presets")
+            guard !Task.isCancelled, request == presetRequest else { return }
+            presets = .available(choices, connection: request.connection)
+            if profile["preset"] == nil { profile["preset"] = choices.preferredProcess(for: printerModel).map(StudioValue.string) }
+            if profile["plate"] == nil { profile["plate"] = choices.preferredPlate.map(StudioValue.string) }
+        } catch where !Task.isCancelled && request == presetRequest {
+            presets = .failed
+        } catch {}
     }
 
     private func field(_ key: String) -> Binding<String> {
@@ -325,9 +409,8 @@ private struct PhoneInventoryEditor: View {
             else if let value = Int(input), (0...((1 << 53) - 1)).contains(value) { data["quantity"] = .int(value) }
             else { issue = "Enter a nonnegative whole quantity."; return }
         } else if hasProfile {
-            let preset = profile["preset"]?.string ?? ""
-            guard !preset.isEmpty, preset.count <= 120, !preset.contains("/"), !preset.contains("\\") else {
-                issue = "Choose or enter the process preset name."; return
+            guard canSaveProfile else {
+                issue = "Choose an installed process and build plate."; return
             }
             var settings = profile
             if height.isEmpty { settings.removeValue(forKey: "layer_height") }

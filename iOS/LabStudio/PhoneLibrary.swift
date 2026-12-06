@@ -232,11 +232,15 @@ struct PhoneReel: View {
     @Environment(PhoneStudio.self) private var studio
     let row: StudioRecord
     var interactive = true
+    var thumbnailRoll: Float? = nil
 
     var body: some View {
+        let profileID = row.text("profile_id")
         StudioSpoolPreview(colorHex: row.text("color", fallback: "#878f88"), finish: row.text("finish"),
                            fill: nil, interactive: interactive, filamentDiameter: row.fields["diameter_mm"]?.number,
-                           profileJSON: studio.profileData(row.text("profile_id")), remainingGrams: row.fields["grams"]?.number)
+                           profileJSON: studio.profileData(profileID), remainingGrams: row.fields["grams"]?.number,
+                           profileID: profileID, thumbnailRoll: thumbnailRoll,
+                           modelLabel: String(localized: "\(row.title) model"))
     }
 }
 
@@ -276,56 +280,85 @@ private struct PhoneReelHero: View {
 struct PhoneColorWheel: View {
     let rows: [StudioRecord]
     @Binding var selected: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let names = ["Red", "Orange", "Yellow", "Lime", "Green", "Mint", "Cyan", "Sky blue", "Blue", "Violet", "Magenta", "Pink"]
 
     private var groups: [Int: [StudioRecord]] { Dictionary(grouping: rows, by: hueGroup) }
     private var selection: StudioRecord? { rows.first { $0.id == selected } ?? rows.first }
-    private var chosen: [StudioRecord] { selection.flatMap { groups[hueGroup($0)] } ?? [] }
 
     var body: some View {
+        let groups = groups
+        let selection = selection
+        let activeHue = selection.map(hueGroup)
         VStack(spacing: 12) {
             GeometryReader { geometry in
                 let diameter = min(geometry.size.width, geometry.size.height)
                 let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                let radius = max(44, diameter * 0.42 - 6)
+                let radius = max(44, min(diameter * 0.40, diameter / 2 - 30))
+                let size = max(44, min(62, radius * 0.45))
                 ZStack {
                     Circle().strokeBorder(PhoneColor.ink.opacity(0.08), lineWidth: 1)
                         .frame(width: radius * 2, height: radius * 2)
                     if let selection {
                         PhoneReel(row: selection)
                             .frame(width: diameter * 0.60, height: diameter * 0.60)
-                            .accessibilityLabel("\(selection.title) model")
                             .id(selection.id)
                     }
                     ForEach(names.indices, id: \.self) { index in
-                        let angle = CGFloat(index) / CGFloat(names.count) * .pi * 2 - .pi / 2
+                        let roll = CGFloat(index) / CGFloat(names.count) * .pi * 2
+                        let angle = roll - .pi / 2
                         if let group = groups[index], let first = group.first {
+                            let isActive = activeHue == index
                             Button { selected = first.id } label: {
-                                Circle().fill(PhoneColor.filament(first.text("color")))
-                                    .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 2))
-                                    .overlay(Circle().strokeBorder(PhoneColor.ink, lineWidth: selection.map(hueGroup) == index ? 2 : 0))
-                                    .frame(width: 33, height: 33)
-                                    .frame(width: 44, height: 44)
+                                miniature(first, roll: Float(roll), isSelected: isActive)
+                                    .frame(width: size, height: size)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .position(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
-                            .accessibilityLabel("\(names[index]), \(group.count) spools")
-                            .accessibilityAddTraits(selection.map(hueGroup) == index ? .isSelected : [])
+                            .accessibilityLabel("\(names[index]), \(first.title), \(group.count) \(group.count == 1 ? "spool" : "spools")")
+                            .accessibilityAddTraits(isActive ? .isSelected : [])
+                            .accessibilityIdentifier("spool-color-sector-\(index)")
                         }
                     }
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            if groups[-1] != nil || chosen.count > 1 {
+
+            if let activeHue, activeHue >= 0, let chosen = groups[activeHue], chosen.count > 1 {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(chosen.filter { hueGroup($0) != -1 } + (groups[-1] ?? [])) { row in
+                    LazyHStack(spacing: 8) {
+                        ForEach(chosen) { row in
                             Button { selected = row.id } label: {
                                 Text(row.title).font(.caption.weight(.semibold))
                                     .padding(.horizontal, 12).frame(minHeight: 44)
                                     .background(selection?.id == row.id ? PhoneColor.mint : PhoneColor.paper, in: Capsule())
-                            }.buttonStyle(.plain)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selection?.id == row.id ? .isSelected : [])
+                        }
+                    }.padding(.horizontal, 12)
+                }.scrollIndicators(.hidden)
+            }
+
+            if let neutrals = groups[-1] {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 8) {
+                        ForEach(neutrals) { row in
+                            let isSelected = selection?.id == row.id
+                            Button { selected = row.id } label: {
+                                VStack(spacing: 3) {
+                                    miniature(row, roll: 0, isSelected: isSelected)
+                                        .frame(width: 50, height: 50)
+                                    Text(row.title).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+                                }
+                                .frame(width: 76)
+                                .frame(minHeight: 64)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(row.title + ", neutral spool")
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }.padding(.horizontal, 12)
                 }.scrollIndicators(.hidden)
@@ -338,6 +371,18 @@ struct PhoneColorWheel: View {
         }
         .background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 24))
         .sensoryFeedback(.selection, trigger: selected)
+    }
+
+    private func miniature(_ row: StudioRecord, roll: Float, isSelected: Bool) -> some View {
+        let color = PhoneColor.filament(row.text("color"))
+        return ZStack {
+            Circle().fill(color.opacity(0.13))
+            Circle().strokeBorder(isSelected ? PhoneColor.ink : color.opacity(0.28), lineWidth: isSelected ? 2 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
+            PhoneReel(row: row, interactive: false, thumbnailRoll: roll)
+                .padding(2)
+        }
+        .accessibilityHidden(true)
     }
 
     private func hueGroup(_ row: StudioRecord) -> Int {

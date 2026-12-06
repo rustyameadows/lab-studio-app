@@ -19,10 +19,10 @@ struct PhoneFilamentDetail: View {
     @State private var removing = false
     @State private var removingPrint: StudioRecord?
     @State private var swatch: Data?
-    @State private var prints: [StudioRecord] = []
     @State private var fullPhoto: PhonePrintPhoto?
     @State private var issue: String?
     @State private var previewIssue: String?
+    @State private var historyIssue: String?
 
     init(row: StudioRecord, initialMode: PhoneFilamentMode = .spool) {
         self.row = row
@@ -69,7 +69,7 @@ struct PhoneFilamentDetail: View {
         }
         .sheet(isPresented: $editing) { PhoneFilamentEditor(record: record) }
         .sheet(isPresented: $assigning) { PhoneFilamentAssignment(filament: record) }
-        .sheet(isPresented: $logging) { PhonePrintLog(filament: record) { prints.append($0) } }
+        .sheet(isPresented: $logging) { PhonePrintLog(filament: record) }
         .sheet(item: $fullPhoto) { photo in
             NavigationStack { studioPhoto(photo.resource).navigationTitle(photo.title).navigationBarTitleDisplayMode(.inline) }
         }
@@ -85,10 +85,17 @@ struct PhoneFilamentDetail: View {
             Button("Remove", role: .destructive) { removePrint(item) }
             Button("Cancel", role: .cancel) {}
         }
-        .task(id: PreviewRequest(mode: mode, online: studio.online, version: studio.swatchStyle["version"]?.int)) {
+        .task(id: PreviewRequest(mode: mode, connection: studio.connectionID, online: studio.online,
+                                 filamentVersion: record.version, styleVersion: studio.swatchStyle["version"]?.int)) {
             await loadPreview()
         }
-        .task(id: studio.online) { await loadPrints() }
+        .task(id: HistoryRequest(filament: record.recordID, connection: studio.connectionID, online: studio.online)) {
+            await loadPrints()
+        }
+        .refreshable {
+            await studio.refresh(force: true)
+            await loadPrints()
+        }
     }
 
     @ViewBuilder private var preview: some View {
@@ -103,7 +110,7 @@ struct PhoneFilamentDetail: View {
             } else if let previewIssue { ContentUnavailableView("Swatch unavailable", systemImage: "cube", description: Text(previewIssue)) }
             else { ProgressView("Preparing swatch") }
         case .label:
-            if let id = record.recordID { studioPhoto("filaments/\(id)/photo") }
+            if let id = record.recordID { studioPhoto("filaments/\(id)/photo").id(record.version) }
         }
     }
 
@@ -132,24 +139,36 @@ struct PhoneFilamentDetail: View {
                 Button("Log a print", systemImage: "plus") { logging = true }
                     .disabled(!studio.online || record.recordID == nil)
             }
-            if prints.isEmpty { Text("No prints logged yet.").font(.subheadline).foregroundStyle(.secondary) }
-            ForEach(prints.sorted(by: { $0.text("printed_on") > $1.text("printed_on") })) { entry in
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.title)
-                        Text(entry.text("printed_on")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if entry.flag("has_photo"), let id = entry.recordID, let spool = record.recordID {
-                        Button("Print photo", systemImage: "photo") {
-                            fullPhoto = PhonePrintPhoto(title: entry.title, resource: "filaments/\(spool)/prints/\(id)/photo")
-                        }.labelStyle(.iconOnly).disabled(!studio.online)
-                    }
-                    Button("Remove \(entry.title)", systemImage: "trash", role: .destructive) { removingPrint = entry }
-                        .labelStyle(.iconOnly).disabled(!studio.online)
-                }.frame(minHeight: 44)
-                Divider()
+            if let filament = record.recordID {
+                if let entries = studio.printHistory(for: filament) {
+                    if entries.isEmpty { Text("No prints logged yet.").font(.subheadline).foregroundStyle(.secondary) }
+                    ForEach(entries) { entry in printHistoryRow(entry, filament: filament) }
+                } else if historyIssue == nil {
+                    Text(studio.online ? "Loading print history…" : "Print history unavailable offline.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let historyIssue { PhoneProblem(message: historyIssue) }
             }
+        }
+    }
+
+    private func printHistoryRow(_ entry: StudioRecord, filament: Int) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.title)
+                    Text(entry.text("printed_on")).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if entry.flag("has_photo"), let id = entry.recordID {
+                    Button("Print photo", systemImage: "photo") {
+                        fullPhoto = PhonePrintPhoto(title: entry.title, resource: "filaments/\(filament)/prints/\(id)/photo")
+                    }.labelStyle(.iconOnly).disabled(!studio.online)
+                }
+                Button("Remove \(entry.title)", systemImage: "trash", role: .destructive) { removingPrint = entry }
+                    .labelStyle(.iconOnly).disabled(!studio.online)
+            }.frame(minHeight: 44)
+            Divider()
         }
     }
 
@@ -168,8 +187,16 @@ struct PhoneFilamentDetail: View {
 
     private struct PreviewRequest: Equatable {
         let mode: PhoneFilamentMode
+        let connection: UUID
         let online: Bool
-        let version: Int?
+        let filamentVersion: Int?
+        let styleVersion: Int?
+    }
+
+    private struct HistoryRequest: Equatable {
+        let filament: Int?
+        let connection: UUID
+        let online: Bool
     }
 
     private func loadPreview() async {
@@ -189,19 +216,18 @@ struct PhoneFilamentDetail: View {
     }
 
     private func loadPrints() async {
-        if let cached = studio.printHistory(record.id) { prints = cached; return }
-        guard studio.online, let api = studio.api, let id = record.recordID else { return }
-        if let items: [StudioRecord] = try? await api.read("filaments/\(id)/prints"), !Task.isCancelled { prints = items }
+        historyIssue = nil
+        guard studio.online, let id = record.recordID else { return }
+        do { try await studio.refreshPrintHistory(for: id) }
+        catch where !Task.isCancelled { historyIssue = error.localizedDescription }
+        catch {}
     }
 
     private func removePrint(_ entry: StudioRecord) {
-        guard studio.online, let api = studio.api, let id = record.recordID, let printID = entry.recordID else { return }
+        guard let id = record.recordID, let printID = entry.recordID else { return }
         Task {
-            do {
-                _ = try await api.transfer("filaments/\(id)/prints/\(printID)", method: "DELETE")
-                prints.removeAll { $0.id == entry.id }
-                await studio.refresh(force: true)
-            } catch { issue = error.localizedDescription }
+            do { try await studio.removePrint(printID, from: id) }
+            catch { issue = error.localizedDescription }
         }
     }
 }
@@ -216,7 +242,6 @@ private struct PhonePrintLog: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let filament: StudioRecord
-    let didSave: (StudioRecord) -> Void
     @State private var name = ""
     @State private var date = Date.now
     @State private var photo: String?
@@ -235,23 +260,22 @@ private struct PhonePrintLog: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
+                    Button("Save") { Task { await save() } }
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving || !studio.online)
                 }
             }
         }
     }
 
     private func save() async {
-        guard let id = filament.recordID, studio.online, let api = studio.api else { return }
+        guard let id = filament.recordID else { return }
         saving = true
         defer { saving = false }
         let displayed = date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash))
         var values: StudioFields = ["name": .string(name), "printed_on": .string(displayed)]
         if let photo { values["photo"] = .string(photo) }
         do {
-            let entry: StudioRecord = try await api.write("filaments/\(id)/prints", method: "POST", body: values)
-            didSave(entry)
-            await studio.refresh(force: true)
+            try await studio.logPrint(for: id, fields: values)
             dismiss()
         } catch { issue = error.localizedDescription }
     }

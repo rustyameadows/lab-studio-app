@@ -37,7 +37,7 @@ nonisolated final class LabStudioUITests: XCTestCase {
         XCTAssertTrue(wheel.waitForExistence(timeout: 4))
         wheel.tap()
 
-        let colors = app.buttons.matching(NSPredicate(format: "label MATCHES %@", ".+, [0-9]+ spools"))
+        let colors = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spool-color-sector-"))
         XCTAssertTrue(colors.firstMatch.waitForExistence(timeout: 6), "Expected the native color wheel controls.")
         let sector = try XCTUnwrap(colors.allElementsBoundByIndex.first { $0.isHittable && !$0.isSelected })
         sector.tap()

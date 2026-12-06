@@ -29,6 +29,7 @@ private struct PhoneHome: View {
         Group {
             if studio.hasStudio {
                 tabs
+                    .id(studio.studioID ?? studio.connectionID.uuidString)
             } else {
                 PhoneConnectionView(initialAddress: address) { selected in
                     address = selected

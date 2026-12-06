@@ -17,24 +17,65 @@ struct StudioSpoolPreview: View {
     var previewPose: SIMD3<Float>? = nil
     var motion = StudioReelPreviewMotion()
     var profileID: String? = nil
+    var thumbnailRoll: Float? = nil
+    var modelLabel = String(localized: "3D filament reel")
 
     var body: some View {
         let amount = fill.flatMap { $0.isFinite ? $0 : nil }
-        let reel = (profileJSON ?? StudioReelCatalog.profile(profileID)).flatMap { StudioCatalogReel(json: $0, diameter: filamentDiameter, grams: remainingGrams) }
+        let reel = profileJSON.flatMap(profileReel)
+            ?? StudioReelCatalog.profile(profileID).flatMap(profileReel)
             ?? StudioCatalogReel.loose(diameter: filamentDiameter, grams: remainingGrams)
         let weighted = reel.withFillFraction(amount)
-        let model = StudioRenderModel.catalogSpool(weighted, colorHex, finish)
-        if (weighted.grams ?? amount ?? 1) <= 0, reel.profile.format == "refill", reel.profile.appearance.core == "none" {
+        let empty = (weighted.grams ?? amount ?? 1) <= 0 && reel.profile.format == "refill" && reel.profile.appearance.core == "none"
+        if let thumbnailRoll {
+            if empty {
+                Image(systemName: "circle.dashed").foregroundStyle(.secondary)
+            } else {
+                StudioSpoolThumbnail(key: .init(reel: weighted, color: colorHex, finish: finish, roll: thumbnailRoll))
+            }
+        } else if empty {
             Label("Empty refill", systemImage: "circle.dashed")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            StudioModelSurface(model: model, interactive: interactive, label: "3D filament reel",
+            StudioModelSurface(model: .catalogSpool(weighted, colorHex, finish), interactive: interactive, label: modelLabel,
                                previewPose: previewPose, motion: motion)
         }
     }
 
+    private func profileReel(_ data: Data) -> StudioCatalogReel? {
+        StudioCatalogReel(json: data, diameter: filamentDiameter, grams: remainingGrams)
+    }
+}
+
+private struct StudioSpoolThumbnailKey: Hashable {
+    let reel: StudioCatalogReel
+    let color: String
+    let finish: String
+    let roll: Float
+}
+
+private struct StudioSpoolThumbnail: View {
+    let key: StudioSpoolThumbnailKey
+    @State private var snapshot: (key: StudioSpoolThumbnailKey, image: CGImage)?
+
+    var body: some View {
+        Group {
+            if let snapshot, snapshot.key == key {
+                Image(decorative: snapshot.image, scale: 3).resizable().scaledToFit()
+            } else {
+                Image(systemName: "circle.dashed")
+                    .foregroundStyle(PhoneColor.filament(key.color))
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: key) {
+            guard let image = await StudioMetalResources.shared?.thumbnail(for: key),
+                  !Task.isCancelled else { return }
+            snapshot = (key, image)
+        }
+    }
 }
 
 nonisolated enum StudioSTLCamera: String, CaseIterable, Identifiable {
@@ -219,6 +260,14 @@ private final class StudioMetalViewport: MTKView {
     private var resetRequest = 0
     private var sceneTask: Task<Void, Never>?
     private var isCoasting = false
+    private lazy var modelAccessibilityActions = [
+        accessibilityCommand(String(localized: "Rotate left")) { $0.rotate([-0.28, 0]) },
+        accessibilityCommand(String(localized: "Rotate right")) { $0.rotate([0.28, 0]) },
+        accessibilityCommand(String(localized: "Tilt up")) { $0.rotate([0, -0.21]) },
+        accessibilityCommand(String(localized: "Tilt down")) { $0.rotate([0, 0.21]) },
+        accessibilityCommand(String(localized: "Zoom in")) { $0.setZoom($0.zoom * 1.2) },
+        accessibilityCommand(String(localized: "Zoom out")) { $0.setZoom($0.zoom / 1.2) },
+    ]
 
     init(resources: StudioMetalResources) {
         self.resources = resources
@@ -256,14 +305,17 @@ private final class StudioMetalViewport: MTKView {
         let interactionChanged = self.interactive != interactive
         self.active = active
         self.interactive = interactive
-        if interactionChanged { resizeDrawable() }
+        if interactionChanged {
+            resizeDrawable()
+            accessibilityCustomActions = interactive ? modelAccessibilityActions : nil
+        }
         self.reduceMotion = reduceMotion
         self.motion = motion
         isUserInteractionEnabled = interactive
         isAccessibilityElement = interactive
         accessibilityTraits = .image
         accessibilityLabel = label
-        accessibilityHint = interactive ? "Drag to rotate and pinch to zoom." : nil
+        accessibilityHint = interactive ? String(localized: "Use accessibility actions to rotate and zoom.") : nil
         if reduceMotion || !interactive || motion.suspended || !active { stopCoasting() }
         let poseChanged = self.previewPose != previewPose
         if poseChanged, isCoasting { stopCoasting() }
@@ -374,6 +426,15 @@ private final class StudioMetalViewport: MTKView {
         }
     }
 
+    private func accessibilityCommand(_ name: String, perform: @escaping (StudioMetalViewport) -> Void) -> UIAccessibilityCustomAction {
+        UIAccessibilityCustomAction(name: name) { [weak self] _ in
+            guard let self, interactive, active else { return false }
+            beginInteraction()
+            perform(self)
+            return true
+        }
+    }
+
     private func beginInteraction() {
         motion.onInteraction?()
         if let turn { pose = turn.pose(at: CACurrentMediaTime()) }
@@ -458,40 +519,8 @@ private final class StudioMetalViewport: MTKView {
               let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
               let command = resources.queue.makeCommandBuffer(),
               let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
-        let aspect = Float(drawableSize.width / drawableSize.height)
-        let yaw = simd_quatf(angle: pose.x, axis: [0, 1, 0])
-        let pitch = simd_quatf(angle: pose.y, axis: [1, 0, 0])
-        let roll = simd_quatf(angle: -pose.z, axis: [0, 0, 1])
-        let rotation = simd_float4x4(roll * pitch * yaw)
-        let distance: Float = 4.8
-        let tangent: Float = 0.29 / zoom
-        let near: Float = 0.1
-        let far: Float = 20
-        let depth = far / (far - near)
-        let projection = simd_float4x4(columns: (
-            [1 / (tangent * max(aspect, 1)), 0, 0, 0],
-            [0, 1 / (tangent * max(1 / aspect, 1)), 0, 0],
-            [0, 0, -depth, -1],
-            [0, 0, distance * depth - near * depth, distance]
-        ))
-        var transforms = StudioTransforms(projection: projection * rotation, rotation: rotation)
-        encoder.setRenderPipelineState(resources.pipeline)
-        encoder.setVertexBytes(&transforms, length: MemoryLayout<StudioTransforms>.stride, index: 1)
-        for draw in scene {
-            var material = draw.material
-            let transparent = material.properties.z < 1
-            encoder.setDepthStencilState(transparent ? resources.transparentDepth : resources.depth)
-            encoder.setCullMode(transparent && material.catalog.w == 0 ? .back : .none)
-            let face = draw.faceMapID.flatMap { resources.faceMap(for: $0) }
-            if face == nil {
-                material.catalog.y = 0
-                material.catalog.z = 0
-            }
-            encoder.setFragmentTexture(face ?? resources.whiteMap, index: 0)
-            encoder.setVertexBuffer(draw.mesh.vertices, offset: 0, index: 0)
-            encoder.setFragmentBytes(&material, length: MemoryLayout<StudioMaterial>.stride, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: draw.mesh.count)
-        }
+        resources.encode(scene, in: encoder, aspect: Float(drawableSize.width / drawableSize.height),
+                         pose: pose, zoom: zoom)
         encoder.endEncoding()
         command.present(drawable)
         command.commit()
@@ -583,9 +612,11 @@ private final class StudioMetalResources {
     private var catalogMeshes: [StudioCatalogReel: [(Int, StudioGPUBuffer)]] = [:]
     private var catalogMeshBytes = 0
     private let catalogMeshBudget = 48 * 1024 * 1024
+    private var thumbnails: [StudioSpoolThumbnailKey: CGImage] = [:]
     private var faceMaps: [String: MTLTexture] = [:]
     private var pendingFaceMaps: Set<String> = []
     private var unavailableFaceMaps: Set<String> = []
+    private var faceMapWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private let viewports = NSHashTable<StudioMetalViewport>.weakObjects()
     private var printerMeshes: [StudioPrinterAssets: [StudioPrinterDraw]] = [:]
 
@@ -628,6 +659,113 @@ private final class StudioMetalResources {
         self.transparentDepth = transparentDepth
         self.samples = samples
         self.whiteMap = whiteMap
+    }
+
+    func encode(_ draws: [StudioDraw], in encoder: MTLRenderCommandEncoder, aspect: Float, pose: SIMD3<Float>, zoom: Float) {
+        let yaw = simd_quatf(angle: pose.x, axis: [0, 1, 0])
+        let pitch = simd_quatf(angle: pose.y, axis: [1, 0, 0])
+        let roll = simd_quatf(angle: -pose.z, axis: [0, 0, 1])
+        let rotation = simd_float4x4(roll * pitch * yaw)
+        let distance: Float = 4.8
+        let tangent: Float = 0.29 / zoom
+        let near: Float = 0.1
+        let far: Float = 20
+        let projectionDepth = far / (far - near)
+        let projection = simd_float4x4(columns: (
+            [1 / (tangent * max(aspect, 1)), 0, 0, 0],
+            [0, 1 / (tangent * max(1 / aspect, 1)), 0, 0],
+            [0, 0, -projectionDepth, -1],
+            [0, 0, distance * projectionDepth - near * projectionDepth, distance]
+        ))
+        var transforms = StudioTransforms(projection: projection * rotation, rotation: rotation)
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBytes(&transforms, length: MemoryLayout<StudioTransforms>.stride, index: 1)
+        for draw in draws {
+            var material = draw.material
+            let transparent = material.properties.z < 1
+            encoder.setDepthStencilState(transparent ? transparentDepth : depth)
+            encoder.setCullMode(transparent && material.catalog.w == 0 ? .back : .none)
+            let face = draw.faceMapID.flatMap { faceMap(for: $0) }
+            if face == nil {
+                material.catalog.y = 0
+                material.catalog.z = 0
+            }
+            encoder.setFragmentTexture(face ?? whiteMap, index: 0)
+            encoder.setVertexBuffer(draw.mesh.vertices, offset: 0, index: 0)
+            encoder.setFragmentBytes(&material, length: MemoryLayout<StudioMaterial>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: draw.mesh.count)
+        }
+    }
+
+    func thumbnail(for key: StudioSpoolThumbnailKey) async -> CGImage? {
+        if let cached = thumbnails[key] { return cached }
+        let draws = await catalogScene(key.reel, color: key.color, finish: key.finish)
+        guard !draws.isEmpty, !Task.isCancelled else { return nil }
+        if let faceMapID = draws.compactMap(\.faceMapID).first {
+            _ = faceMap(for: faceMapID)
+            if pendingFaceMaps.contains(faceMapID) {
+                await withCheckedContinuation { faceMapWaiters[faceMapID, default: []].append($0) }
+            }
+        }
+        if let cached = thumbnails[key] { return cached }
+        guard !Task.isCancelled,
+              let image = await rasterizeThumbnail(draws, roll: key.roll) else { return nil }
+        if thumbnails.count >= 48, let first = thumbnails.keys.first { thumbnails.removeValue(forKey: first) }
+        thumbnails[key] = image
+        return image
+    }
+
+    private func rasterizeThumbnail(_ draws: [StudioDraw], roll: Float) async -> CGImage? {
+        let size = 144
+        func descriptor(_ format: MTLPixelFormat, samples: Int, storage: MTLStorageMode) -> MTLTextureDescriptor {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size, height: size, mipmapped: false)
+            descriptor.usage = .renderTarget
+            descriptor.storageMode = storage
+            if samples > 1 {
+                descriptor.textureType = .type2DMultisample
+                descriptor.sampleCount = samples
+            }
+            return descriptor
+        }
+        guard let raster = device.makeTexture(descriptor: descriptor(.bgra8Unorm_srgb, samples: 1, storage: .shared)),
+              let depthBuffer = device.makeTexture(descriptor: descriptor(.depth32Float, samples: samples, storage: .private)),
+              let command = queue.makeCommandBuffer() else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        let color = pass.colorAttachments[0]!
+        if samples > 1 {
+            guard let multisample = device.makeTexture(descriptor: descriptor(.bgra8Unorm_srgb, samples: samples, storage: .private)) else { return nil }
+            color.texture = multisample
+            color.resolveTexture = raster
+            color.storeAction = .multisampleResolve
+        } else {
+            color.texture = raster
+            color.storeAction = .store
+        }
+        color.loadAction = .clear
+        color.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.depthAttachment.texture = depthBuffer
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        encode(draws, in: encoder, aspect: 1, pose: [-1.22, -0.09, roll], zoom: 1.07)
+        encoder.endEncoding()
+        let completed = await withCheckedContinuation { continuation in
+            command.addCompletedHandler { continuation.resume(returning: $0.status == .completed) }
+            command.commit()
+        }
+        guard completed, !Task.isCancelled else { return nil }
+        let rowBytes = size * 4
+        var data = Data(count: size * rowBytes)
+        data.withUnsafeMutableBytes { bytes in
+            guard let address = bytes.baseAddress else { return }
+            raster.getBytes(address, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
+        }
+        guard let provider = CGDataProvider(data: data as CFData),
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
+        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                       space: colorSpace, bitmapInfo: bitmap, provider: provider, decode: nil,
+                       shouldInterpolate: true, intent: .defaultIntent)
     }
 
     private func catalogScene(_ reel: StudioCatalogReel, color: String, finish: String) async -> [StudioDraw] {
@@ -710,6 +848,9 @@ private final class StudioMetalResources {
             Task { @MainActor in
                 guard let self else { return }
                 self.pendingFaceMaps.remove(id)
+                defer {
+                    for waiter in self.faceMapWaiters.removeValue(forKey: id) ?? [] { waiter.resume() }
+                }
                 guard let loaded else {
                     self.unavailableFaceMaps.insert(id)
                     return

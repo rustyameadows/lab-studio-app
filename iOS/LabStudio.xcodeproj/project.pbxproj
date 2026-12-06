@@ -23,6 +23,8 @@
 		717E250D2EBB22C671D733DF /* PhoneFilamentDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25FE10B2CEA456D741BCB824 /* PhoneFilamentDetail.swift */; };
 		778DAD16779BB74A15002A88 /* PhonePalettes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A922B6423B5A595F6B0DC995 /* PhonePalettes.swift */; };
 		77B668EF5DE5A953AD34DB19 /* ReelFaces in Resources */ = {isa = PBXBuildFile; fileRef = 452BC01E42C79D344273E7B9 /* ReelFaces */; };
+		7D575AA5423E0A323210C326 /* StudioPartSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BA912859FCA98F8665EB61 /* StudioPartSearch.swift */; };
+		7E3396FD93546BD24E9BD960 /* StudioProcessPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0651B3A14EE77E490D953DB3 /* StudioProcessPresets.swift */; };
 		8082ADA87AA4558F804B157B /* StudioAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F289127EC0D7C28E0D6B36ED /* StudioAPI.swift */; };
 		866B6B935D9CF5B21F3573EA /* PhoneStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C14E070D2B08A048061E954 /* PhoneStyle.swift */; };
 		88A15B009D11E392ED1C36B1 /* PhoneDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFCE627456EB53D0589DA2C7 /* PhoneDevices.swift */; };
@@ -75,6 +77,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0651B3A14EE77E490D953DB3 /* StudioProcessPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioProcessPresets.swift; sourceTree = "<group>"; };
 		10740F131CBAAB698B883252 /* StudioEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioEndpoint.swift; sourceTree = "<group>"; };
 		1217D2C72FADF3B0B7037FE3 /* PhoneBench.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneBench.swift; sourceTree = "<group>"; };
 		16EB2566BF5D0B04D0594BDE /* LabStudioUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LabStudioUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -110,6 +113,7 @@
 		EF2A19E22CFBD69A8F512787 /* LabStudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabStudioApp.swift; sourceTree = "<group>"; };
 		F289127EC0D7C28E0D6B36ED /* StudioAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioAPI.swift; sourceTree = "<group>"; };
 		F7C6276AE2BE3372261CD7BD /* StudioPaletteLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioPaletteLoad.swift; sourceTree = "<group>"; };
+		F8BA912859FCA98F8665EB61 /* StudioPartSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioPartSearch.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -134,6 +138,8 @@
 				10740F131CBAAB698B883252 /* StudioEndpoint.swift */,
 				540105A259AD843E92E78082 /* StudioModels3D.swift */,
 				F7C6276AE2BE3372261CD7BD /* StudioPaletteLoad.swift */,
+				F8BA912859FCA98F8665EB61 /* StudioPartSearch.swift */,
+				0651B3A14EE77E490D953DB3 /* StudioProcessPresets.swift */,
 				1CE8F1549A7E427C1C9A7221 /* StudioSurfaceSection.swift */,
 				48F75CCCAA888A79202770F6 /* StudioSystemIntegration.swift */,
 			);
@@ -380,6 +386,8 @@
 				63C18107DE7C914F04C6B5D1 /* StudioEndpoint.swift in Sources */,
 				9162EE5471CE36DD8F992805 /* StudioModels3D.swift in Sources */,
 				0329A84452DCAA23EF086028 /* StudioPaletteLoad.swift in Sources */,
+				7D575AA5423E0A323210C326 /* StudioPartSearch.swift in Sources */,
+				7E3396FD93546BD24E9BD960 /* StudioProcessPresets.swift in Sources */,
 				43872FEB52C424B9F2ABACF3 /* StudioSurfaceSection.swift in Sources */,
 				D1F760CB1B866966219E325E /* StudioSystemIntegration.swift in Sources */,
 				2897091A0E440ADE8FC9B00C /* StudioWidgetSnapshot.swift in Sources */,

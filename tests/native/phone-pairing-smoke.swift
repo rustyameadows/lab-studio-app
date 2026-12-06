@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Synchronization
 
 @main
@@ -90,8 +91,33 @@ struct PhonePairingSmoke {
         try await restored.resolveConflict(keepEdit: true)
         precondition(restored.pending.isEmpty)
         precondition(restored.records("filaments").first { $0.recordID == id }?.fields["grams"]?.int == 375)
+        try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault)
-        print("iPhone transport passed TLS pairing, offline replay, conflict resolution, and legacy host recovery and upgrade.")
+        print("iPhone transport passed pairing, offline replay, print history updates, conflict resolution, and legacy upgrade.")
+    }
+
+    @MainActor private static func checkPrintHistory(filament: Int, writer: PhoneStudio, address: String,
+                                                     cache: URL, vault: TestPairings) async throws {
+        let observer = PhoneStudio(cacheDirectory: cache.appending(path: "observer"), pairingStore: vault.store)
+        await observer.restore(address)
+        let changed = Mutex(false)
+        let initial = withObservationTracking {
+            observer.printHistory(for: filament)
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        precondition(initial == [], "An empty authoritative history is already loaded.")
+
+        try await writer.logPrint(for: filament, fields: ["name": .string("Print on second client"),
+                                                         "printed_on": .string("2026-12-05")])
+        await observer.refresh()
+        precondition(changed.withLock { $0 }, "An open detail view must observe snapshot updates.")
+        let entry = try require(observer.printHistory(for: filament)?.first)
+        precondition(entry.title == "Print on second client")
+
+        try await observer.removePrint(try require(entry.recordID), from: filament)
+        await writer.refresh()
+        precondition(observer.printHistory(for: filament) == [] && writer.printHistory(for: filament) == [])
     }
 
     @MainActor private static func checkLegacyUpgrade(address: String, studioID: String, cache: URL,
@@ -106,6 +132,12 @@ struct PhonePairingSmoke {
         let legacy = PhoneStudio(cacheDirectory: legacyCache, pairingStore: vault.store)
         _ = try await legacy.connect(address)
         precondition(legacy.online && legacy.usesLegacyHost)
+        let filament = try require(legacy.records("filaments").first?.recordID)
+        precondition(legacy.printHistory(for: filament) == nil)
+        try await legacy.logPrint(for: filament, fields: ["name": .string("Legacy cached print"),
+                                                         "printed_on": .string("2026-12-05")])
+        let history = try require(legacy.printHistory(for: filament))
+        precondition(history.contains { $0.title == "Legacy cached print" })
         try await legacy.save(collection: "parts", record: nil, fields: ["name": .string("Legacy host test")])
         let part = try require(legacy.records("parts").first { $0.title == "Legacy host test" })
         let lastRead = try require(legacy.lastUpdated)
@@ -116,6 +148,7 @@ struct PhonePairingSmoke {
         precondition(offline.hasStudio && offline.usesLegacyHost && !offline.online)
         precondition(offline.lastUpdated == lastRead && offline.pending.isEmpty)
         precondition(offline.records("parts").contains(part))
+        precondition(offline.printHistory(for: filament) == history)
         do {
             try await offline.save(collection: "parts", record: nil, fields: ["name": .string("Requires upgrade")])
             throw StudioAPIError.response
@@ -127,6 +160,7 @@ struct PhonePairingSmoke {
         await offline.refresh(force: true)
         precondition(offline.online && !offline.usesLegacyHost && offline.studioID == studioID)
         precondition(offline.records("parts").contains(part))
+        precondition(offline.printHistory(for: filament) == history)
         precondition(offline.pending.isEmpty)
         try await checkRefreshAfterWrite(offline)
     }

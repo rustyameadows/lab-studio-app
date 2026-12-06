@@ -12,6 +12,7 @@ final class PhoneStudio {
         let pending: [StudioMutation]
         let rejections: [UUID: Rejection]?
         let capturedAt: Date?
+        let separatelyLoadedPrints: [Int: [StudioRecord]]?
     }
 
     private struct Rejection: Codable {
@@ -29,6 +30,8 @@ final class PhoneStudio {
     private let pairingStore: StudioPairingStore
     private var endpoint: StudioEndpoint?
     private var snapshot: StudioSnapshot?
+    private var separatelyLoadedPrints: [Int: [StudioRecord]] = [:]
+    @ObservationIgnored private var printHistoryReads: [Int: UUID] = [:]
     private var profiles: [String: StudioFields] = [:]
     private var reading = false
     private var sending = false
@@ -99,7 +102,50 @@ final class PhoneStudio {
         return try? JSONEncoder().encode(profile)
     }
 
-    func printHistory(_ id: String) -> [StudioRecord]? { snapshot?.printHistory?[id] }
+    func printHistory(for filament: Int) -> [StudioRecord]? {
+        if let history = snapshot?.printHistory { return history[String(filament)] ?? [] }
+        return separatelyLoadedPrints[filament]
+    }
+
+    func refreshPrintHistory(for filament: Int) async throws {
+        guard online, !opening, snapshot?.printHistory == nil, let api else { return }
+        let source = generation
+        let request = UUID()
+        printHistoryReads[filament] = request
+        defer {
+            if printHistoryReads[filament] == request { printHistoryReads[filament] = nil }
+        }
+        let entries: [StudioRecord] = try await api.read("filaments/\(filament)/prints")
+        guard generation == source, printHistoryReads[filament] == request, online, !Task.isCancelled,
+              snapshot?.printHistory == nil,
+              snapshot?.collections["filaments"]?.contains(where: { $0.recordID == filament }) == true,
+              separatelyLoadedPrints[filament] != entries else { return }
+        separatelyLoadedPrints[filament] = entries
+        persist()
+    }
+
+    func logPrint(for filament: Int, fields: StudioFields) async throws {
+        guard online, !opening, let api else { throw StudioAPIError.retry }
+        let source = connectionID
+        let _: StudioRecord = try await api.write("filaments/\(filament)/prints", method: "POST", body: fields)
+        await refreshAfterPrintEdit(for: filament, connectionID: source)
+    }
+
+    func removePrint(_ printID: Int, from filament: Int) async throws {
+        guard online, !opening, let api else { throw StudioAPIError.retry }
+        let source = connectionID
+        _ = try await api.transfer("filaments/\(filament)/prints/\(printID)", method: "DELETE")
+        await refreshAfterPrintEdit(for: filament, connectionID: source)
+    }
+
+    private func refreshAfterPrintEdit(for filament: Int, connectionID source: UUID) async {
+        guard connectionID == source else { return }
+        if snapshot?.printHistory != nil {
+            await refreshAfterWrite(connectionID: source)
+        } else {
+            try? await refreshPrintHistory(for: filament)
+        }
+    }
 
     func restore(_ address: String) async {
         guard !address.isEmpty else { return }
@@ -109,6 +155,7 @@ final class PhoneStudio {
             pending = saved.pending
             rejections = saved.rejections ?? [:]
             lastUpdated = saved.capturedAt
+            separatelyLoadedPrints = saved.separatelyLoadedPrints ?? [:]
             do {
                 let restored = try selectTransport(for: candidate)
                 endpoint = restored
@@ -153,6 +200,7 @@ final class PhoneStudio {
         if let pairing = input.pairing { try pairingStore.write(input.origin, pairing) }
         endpoint = selected
         snapshot = next
+        separatelyLoadedPrints = [:]
         api = connection
         connectionID = UUID()
         online = true
@@ -192,6 +240,8 @@ final class PhoneStudio {
                 guard generation == request, !Task.isCancelled else { return }
                 self.api = current
                 snapshot = next
+                let filamentIDs = Set(next.collections["filaments", default: []].compactMap(\.recordID))
+                separatelyLoadedPrints = next.printHistory == nil ? separatelyLoadedPrints.filter { filamentIDs.contains($0.key) } : [:]
                 demo = identity.demo
                 updatedSnapshot = true
             } else if let studioID, let snapshot {
@@ -437,7 +487,8 @@ final class PhoneStudio {
         guard !demo, let snapshot, let endpoint, endpoint.origin.scheme == "https" else { return }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending,
-                                                       rejections: rejections, capturedAt: lastUpdated))
+                                                       rejections: rejections, capturedAt: lastUpdated,
+                                                       separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints))
         try bytes.write(to: cacheURL(for: endpoint), options: .atomic)
     }
 

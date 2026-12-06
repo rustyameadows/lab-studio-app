@@ -4,10 +4,10 @@ The iPhone app uses SwiftUI for the workspace and MetalKit for interactive model
 
 | Workspace | iPhone workflows |
 | --- | --- |
-| Library | Reel gallery, shelf, color wheel, inventory search, catalog and package selection, label scans, print history, and printer loads |
+| Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, catalog and package selection, label scans, print history, and printer loads |
 | Palettes | Color proportions and filament roles, recorded and matched printer slots, joined or separate Metal previews, and 3MF plate export |
 | Bench | Print queue, editable swatch lettering with exact text preview, batch STL imports with marking guides, stands, comparison plates, and batch exports |
-| Studio | Parts inventory, surface recipes and printed samples, printer monitoring and AMS confirmation, print profiles, and backups |
+| Studio | Parts inventory with size and kit search, surface recipes and printed samples, printer monitoring and AMS confirmation, print profiles, and backups |
 
 The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
 
@@ -40,11 +40,11 @@ Enter the Studio's address if it already has trusted HTTPS. If Studio runs on lo
 
 Port `18765` is the Mac tunnel in this example. Use `8765` when running the gateway directly alongside the Linux Studio on its default port. Omitting `--listen` binds only to loopback. The gateway prints a pairing code. Select **Pairing code** on the iPhone's connection screen and paste it there privately. To open this screen from an existing workspace, use **Studio → Connections**. The iPhone stores the credential in its device Keychain and pins the gateway's TLS certificate. Use the same private address, port, and state folder on restart to keep the pairing valid. Run the gateway on the private LAN.
 
-The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Print and printer actions that need the host show their connection requirement.
+The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Print history updates within an open filament detail when another client adds or removes an entry. Print and printer actions that need the host show their connection requirement.
 
 ### Upgrade an older Studio host
 
-An older host with a working `/api/v1/health` can still use the gateway. If its `/api/v1/sync/changes` returns HTTP 404, the iPhone keeps a readable offline copy of its library. Saving edits requires a connection until the host is upgraded.
+An older host with a working `/api/v1/health` can still use the gateway. If its `/api/v1/sync/changes` returns HTTP 404, the iPhone keeps a readable offline copy of its library and of print histories opened while connected. Pull to refresh an open filament detail to fetch its current history. Saving edits requires a connection until the host is upgraded.
 
 Use the updated source to rehearse the upgrade on a copy before restarting the live host. Run these from the updated checkout with the engine dependencies installed. Substitute the live database path and a new location in a private directory.
 
@@ -85,7 +85,7 @@ swiftc -swift-version 6 -default-isolation MainActor \
 /tmp/lab-studio-phone-smoke 127.0.0.1:18777
 ```
 
-To check private HTTPS pairing, offline replay, conflict recovery, and older-host compatibility against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
+To check private HTTPS pairing, offline replay, two-client print history, conflict recovery, and older-host compatibility against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
 
 ```sh
 .venv/bin/python tests/native/run-phone-pairing-smoke.py
