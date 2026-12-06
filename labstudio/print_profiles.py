@@ -180,7 +180,7 @@ def project_file(action, data, store, *, surface_tiles=None):
     if profile["layer_height"] is not None:
         process["layer_height"] = str(profile["layer_height"])
     if action == "surface":
-        check = next((t["profile"] for t in surface_tiles if t["profile"]["kind"]=="layered_check"),None)
+        check = next((t["profile"] for t in surface_tiles if t["profile"]["kind"] in ("layered_check", "pattern")),None)
         if check:
             process["layer_height"] = process["initial_layer_print_height"] = str(check["layer"])
     if profile["supports"] != "preset":

@@ -63,6 +63,8 @@ STARTERS = (
 
 
 def initialize(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS pattern_designs (
+        id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS surface_revisions (
         profile_id INTEGER, revision INTEGER, body TEXT NOT NULL,
         PRIMARY KEY(profile_id, revision))""")

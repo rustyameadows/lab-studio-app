@@ -293,7 +293,12 @@ def plate(tiles):
         if "shape" in tile:
             name = f"{tile['shape'].title()} · {name}"
         multicolor = any(y["id"] != f["id"] for y in tile.get("yarns", {}).values())
-        pieces = material_parts(tile) if multicolor else [(name, f, tile_solid(tile))]
+        if tile["profile"]["kind"] == "pattern":
+            from .patterns import material_parts as pattern_parts
+            name = tile["profile"]["name"]
+            pieces = pattern_parts(tile)
+        else:
+            pieces = material_parts(tile) if multicolor else [(name, f, tile_solid(tile))]
         if tile["profile"]["kind"] == "layered_check" and multicolor:
             pieces = [
                 part
@@ -324,7 +329,7 @@ def plate(tiles):
         origin = (
             8
             if tile.get("shape", "tile") == "tile"
-            and tile["profile"]["kind"] != "layered_check"
+            and tile["profile"]["kind"] not in ("layered_check", "pattern")
             else 26
         )
         ET.SubElement(

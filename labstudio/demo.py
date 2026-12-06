@@ -36,6 +36,25 @@ def seed_surfaces(store):
         observe(store, tiles[1]["code"], dict(notes="Demo example · Preferred rib height for a drawer pull.", favorite=True))
 
 
+def seed_pattern(store):
+    """A four-filament draft the tester can open and edit immediately."""
+    from .patterns import list_designs, save
+    if any(p["name"] == "Signal stripe" for p in list_designs(store)):
+        return
+    owned = {row["name"]: row["id"] for row in store.list("filaments")}
+    colors = ("Ice Blue", "Jade White", "Pumpkin Orange", "Lavender Purple")
+    if all(name in owned for name in colors):
+        rows = [[1] * 4 if i < 6 else [0] * 4 for i in range(16)]
+        for i in range(2, 6):
+            rows[i][1] = 2
+        for i in range(10, 14):
+            rows[i][3] = 2
+        for i in (3, 6, 8, 10, 12):
+            rows[i][2] = 3
+        save(store, dict(name="Signal stripe", palette=[owned[c] for c in colors],
+                         rows=rows, shape="spindle", repeats=5, stretch=2))
+
+
 def seed(store):
     sample = Path(__file__).resolve().parents[1] / "examples/switchback/Switchback.stl"
     store.register_custom_swatch({"name": sample.stem, "stl_base64": base64.b64encode(sample.read_bytes()).decode(),
@@ -98,6 +117,7 @@ def seed(store):
         store.log_print(spools[color], dict(name=name, printed_on=day))
     seed_parts(store)
     seed_surfaces(store)
+    seed_pattern(store)
 
 
 def serve_demo(port):

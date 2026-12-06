@@ -857,6 +857,31 @@ def prepare_surface_sampler(profiles: list[dict[str, int]], filament_id: Id,
 
 
 @mcp.tool(annotations=READ)
+def list_pattern_designs() -> list[dict[str, Any]]:
+    """Read editable filament patterns, their saved forms, palette IDs and bottom-up repeat rows."""
+    return request("surfaces/patterns")
+
+
+@mcp.tool(annotations=EDIT)
+def save_pattern_design(name: str, palette: list[Id], rows: list[list[int]],
+                        shape: Literal["tile","cube","cylinder","sphere","spindle"]="tile",
+                        repeats: int=4, stretch: int=1, layer: float=0.2, phase: int=0,
+                        design_id: Id | None=None, revision: Id | None=None) -> dict[str, Any]:
+    """Save a pattern. Palette holds 1–8 distinct owned filament IDs. Each bottom-up course has 1–8 zero-based palette indices; use 1–192 courses. Repeats is 1–12 per wrap or flat face; stretch is 1–8 print layers per course; phase is a zero-based starting course. Supply the current revision when editing."""
+    data=dict(name=name,palette=palette,rows=rows,shape=shape,repeats=repeats,stretch=stretch,
+              layer=layer,phase=phase,revision=revision)
+    return request("surfaces/patterns"+(f"/{design_id}" if design_id else ""),
+                   "PUT" if design_id else "POST",data)
+
+
+@mcp.tool(annotations=CREATE)
+def prepare_pattern_sample(design_id: Id, standard_machine: Literal["P1S","P2S"] | None=None) -> dict[str, Any]:
+    """Export the saved patterned form as a multipart 3MF. A machine project includes filament mappings and the authored print layer height."""
+    data=request(f"surfaces/patterns/{design_id}")
+    return download("surfaces/patterns/export","POST",dict(data,standard_machine=standard_machine),"pattern.3mf")
+
+
+@mcp.tool(annotations=READ)
 def get_surface_samples(profile_id: Id) -> list[dict[str, Any]]:
     """Read prepared tile codes, historical settings and filament snapshots, and actual printed observations."""
     return request(f"surfaces/profiles/{profile_id}/samples")

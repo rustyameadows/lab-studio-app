@@ -10,6 +10,29 @@ from .custom_swatches import import_stl
 
 def route(handler, parts, method, params):
     store, reply = handler.server.store, handler.reply
+    if parts[:1] == ["patterns"]:
+        from . import patterns
+        if parts == ["patterns"] and method == "GET":
+            return reply(200, patterns.list_designs(store))
+        if parts == ["patterns"] and method == "POST":
+            return reply(201, patterns.save(store, handler.body()))
+        if len(parts) == 2 and parts[1].isdigit():
+            if method == "GET":
+                return reply(200, patterns.read(store, int(parts[1])))
+            if method == "PUT":
+                return reply(200, patterns.save(store, handler.body(), int(parts[1])))
+        if parts == ["patterns", "form"] and method == "POST":
+            data = handler.body()
+            return reply(200, patterns.template(data.get("shape"), data.get("columns"), data.get("repeats")))
+        if parts == ["patterns", "export"] and method == "POST":
+            data = handler.body()
+            tile = patterns.tile_for(store, data)
+            if data.get("standard_machine") or data.get("print_profile_id"):
+                from .print_profiles import project_file
+                blob, _, _ = project_file("surface", data, store, surface_tiles=[tile])
+            else:
+                blob = geometry.plate([tile])
+            return reply(200, blob, "model/3mf", f"pattern-{tile['code']}.3mf")
     if len(parts) == 2 and parts[0] == "forms" and parts[1] in SHAPES[1:] and method == "GET":
         return reply(200, template_bytes(parts[1]), "application/octet-stream")
     if parts == ["stipple-noise"] and method == "GET":
