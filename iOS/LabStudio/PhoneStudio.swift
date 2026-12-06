@@ -36,9 +36,15 @@ final class PhoneStudio {
         let separatelyLoadedPrints: [Int: [StudioRecord]]?
         let surfaceSamples: [Int: [StudioFields]]?
         let legacyPhotoScope: UUID?
+
+        var studioID: String? { snapshot.studioID.isEmpty ? nil : snapshot.studioID }
     }
 
-    private struct Rejection: Codable {
+    private struct CacheAlias: Codable {
+        let studioID: String?
+    }
+
+    private struct Rejection: Codable, Equatable {
         let status: Int
         let message: String
     }
@@ -237,30 +243,18 @@ final class PhoneStudio {
 
     func restore(_ address: String) async {
         guard !address.isEmpty else { return }
-        if let candidate = try? StudioEndpoint(address), let saved = loadCopy(for: candidate) {
-            endpoint = candidate
-            snapshot = saved.snapshot
-            pending = saved.pending
-            mutationBaselines = saved.mutationBaselines ?? [:]
-            rejections = saved.rejections ?? [:]
-            lastUpdated = saved.capturedAt
-            separatelyLoadedPrints = saved.separatelyLoadedPrints ?? [:]
-            surfaceSampleHistory = saved.surfaceSamples ?? [:]
-            legacyPhotoScope = saved.legacyPhotoScope ?? UUID()
-            do {
+        do {
+            if let candidate = try? StudioEndpoint(address), let saved = try loadCopy(for: candidate) {
+                endpoint = candidate
+                apply(saved)
                 let restored = try selectTransport(for: candidate)
                 endpoint = restored
                 api = restored.makeAPI().pinned(to: studioID)
                 await refresh(force: true)
-            } catch {
-                if !Task.isCancelled { problem = error.localizedDescription }
+            } else {
+                _ = try await connect(address)
             }
-            return
-        }
-        do {
-            _ = try await connect(address)
-        }
-        catch where !Task.isCancelled { problem = error.localizedDescription }
+        } catch where !Task.isCancelled { problem = error.localizedDescription }
         catch {}
     }
 
@@ -279,39 +273,29 @@ final class PhoneStudio {
         let unpinned = selected.makeAPI()
         let identity = try await selected.probe(using: unpinned)
         let connection = unpinned.pinned(to: identity.studioID)
-        let retainedConnection = selected.origin == endpoint?.origin
-        let cached = retainedConnection ? nil : loadCopy(for: selected)
-        let saved = retainedConnection ? pending : cached?.pending ?? []
-        let savedBaselines = retainedConnection ? mutationBaselines : cached?.mutationBaselines ?? [:]
-        let savedRejections = retainedConnection ? rejections : cached?.rejections ?? [:]
-        guard saved.allSatisfy({ $0.studioID == identity.studioID }) else {
+        let addressCopy = try loadCopy(for: selected)
+        let addressDrafts = selected.origin == endpoint?.origin ? pending : addressCopy?.pending ?? []
+        let sameDemo = demo && selected.origin == endpoint?.origin && studioID == identity.studioID
+        guard addressDrafts.allSatisfy({ (!identity.demo || sameDemo) && $0.studioID == identity.studioID }) else {
             throw StudioConnectionIssue.changedStudio
         }
         let next = try await Self.readSnapshot(connection, identity: identity.studioID)
         try Task.checkCancellation()
+        let saved = try updatedCopy(next, identity: identity, at: selected, addressCopy: addressCopy)
         if let pairing = input.pairing { try pairingStore.write(input.origin, pairing) }
-        if identity.studioID == nil || identity.studioID != studioID {
-            surfaceSampleHistory = cached?.snapshot.studioID == identity.studioID ? cached?.surfaceSamples ?? [:] : [:]
-        }
+        if !identity.demo { try write(saved, for: selected) }
         endpoint = selected
-        snapshot = next
-        separatelyLoadedPrints = [:]
-        legacyPhotoScope = UUID()
+        apply(saved)
         api = connection
         connectionID = UUID()
         online = true
         demo = identity.demo
-        pending = saved
-        mutationBaselines = savedBaselines
-        rejections = savedRejections
         conflict = nil
         conflictReason = nil
         problem = nil
         needsOriginalHost = false
-        lastUpdated = .now
         printerStatus = [:]
         detectedHostSlicer = nil
-        persist()
         await refreshAuxiliary(connection, request: generation, includeCatalog: true, checkSlicer: true)
         await sendPending()
         return selected.origin.absoluteString
@@ -328,6 +312,7 @@ final class PhoneStudio {
         }
         do {
             var updatedSnapshot = false
+            var capturedAt: Date?
             if !online || studioID == nil {
                 let identity = try await endpoint.probe(using: api)
                 guard generation == request else { return }
@@ -336,12 +321,13 @@ final class PhoneStudio {
                 let current = api.pinned(to: identity.studioID)
                 let next = try await Self.readSnapshot(current, identity: identity.studioID)
                 guard generation == request, !Task.isCancelled else { return }
+                let saved = try updatedCopy(next, identity: identity, at: endpoint, addressCopy: currentCopy(),
+                                            retainLegacyData: true)
+                if !identity.demo { try write(saved, for: endpoint) }
+                apply(saved)
+                capturedAt = saved.capturedAt
                 self.api = current
-                snapshot = next
-                let filamentIDs = Set(next.collections["filaments", default: []].compactMap(\.recordID))
-                separatelyLoadedPrints = next.printHistory == nil ? separatelyLoadedPrints.filter { filamentIDs.contains($0.key) } : [:]
                 demo = identity.demo
-                updatedSnapshot = true
             } else if let studioID, let snapshot {
                 let query = [URLQueryItem(name: "studio_id", value: studioID),
                              URLQueryItem(name: "after", value: String(snapshot.cursor))]
@@ -360,7 +346,7 @@ final class PhoneStudio {
             online = true
             needsOriginalHost = false
             problem = nil
-            lastUpdated = .now
+            lastUpdated = capturedAt ?? .now
             if updatedSnapshot { persist() }
             if let api = self.api {
                 await refreshAuxiliary(api, request: request, includeCatalog: reconnecting, checkSlicer: force || reconnecting)
@@ -690,21 +676,151 @@ final class PhoneStudio {
         return cacheDirectory.appending(path: key + ".json")
     }
 
-    private func loadCopy(for endpoint: StudioEndpoint) -> LocalCopy? {
-        guard let data = try? Data(contentsOf: cacheURL(for: endpoint)) else { return nil }
-        return try? JSONDecoder().decode(LocalCopy.self, from: data)
+    private func aliasURL(for endpoint: StudioEndpoint) -> URL {
+        cacheURL(for: endpoint).deletingPathExtension().appendingPathExtension("alias")
+    }
+
+    private func canonicalURL(for studioID: String) throws -> URL {
+        guard let id = UUID(uuidString: studioID) else { throw StudioConnectionIssue.unexpectedService }
+        return cacheDirectory.appending(path: "studio-" + id.uuidString.lowercased() + ".json")
+    }
+
+    private func readCache<Value: Decodable>(_ type: Value.Type, at url: URL) throws -> Value? {
+        do { return try JSONDecoder().decode(type, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) { return nil }
+    }
+
+    private func canonicalCopy(for studioID: String) throws -> LocalCopy? {
+        guard let copy = try readCache(LocalCopy.self, at: canonicalURL(for: studioID)) else { return nil }
+        guard copy.studioID == studioID, copy.pending.allSatisfy({ $0.studioID == studioID }) else {
+            throw StudioConnectionIssue.changedStudio
+        }
+        return copy
+    }
+
+    private func loadCopy(for endpoint: StudioEndpoint) throws -> LocalCopy? {
+        guard endpoint.origin.scheme == "https" else { return nil }
+        if let alias = try readCache(CacheAlias.self, at: aliasURL(for: endpoint)), let id = alias.studioID {
+            guard let copy = try canonicalCopy(for: id) else { throw Self.missingCanonicalCopy }
+            return copy
+        }
+        // Before an origin has a sidecar, its old cache can still point to a migrated Studio.
+        let older = try readCache(LocalCopy.self, at: cacheURL(for: endpoint))
+        if let id = older?.studioID {
+            if let canonical = try canonicalCopy(for: id) { return canonical }
+            try requireUnmigrated(id, among: cacheFiles())
+        }
+        return older
+    }
+
+    private nonisolated static var missingCanonicalCopy: StudioAPIError {
+        .http(0, "The saved Studio copy is missing. Open another Studio or recover the saved copy before reconnecting.")
+    }
+
+    private func cacheFiles() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    private func requireUnmigrated(_ studioID: String, among files: [URL]) throws {
+        // An alias means this Studio was already migrated. Reimporting old queues would revive
+        // drafts that a client may already have replayed, discarded or replaced.
+        for file in files where file.pathExtension == "alias" {
+            if (try? readCache(CacheAlias.self, at: file))?.studioID == studioID { throw Self.missingCanonicalCopy }
+        }
+    }
+
+    private func migrationSources(for studioID: String) throws -> [LocalCopy] {
+        let files = cacheFiles()
+        try requireUnmigrated(studioID, among: files)
+        return files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { file in
+            let name = file.deletingPathExtension().lastPathComponent
+            guard file.pathExtension == "json", name.utf8.count == 64, name.allSatisfy(\.isHexDigit),
+                  let older = try? readCache(LocalCopy.self, at: file), older.studioID == studioID else { return nil }
+            return older
+        }
+    }
+
+    private func updatedCopy(_ next: StudioSnapshot, identity: StudioIdentity, at endpoint: StudioEndpoint,
+                             addressCopy: LocalCopy?, retainLegacyData: Bool = false) throws -> LocalCopy {
+        var sources: [LocalCopy] = []
+        if identity.demo {
+            if demo, self.endpoint?.origin == endpoint.origin, self.studioID == identity.studioID,
+               let liveDemo = currentCopy() { sources = [liveDemo] }
+        } else if let studioID = identity.studioID {
+            if let canonical = try canonicalCopy(for: studioID) {
+                sources = [canonical]
+            } else {
+                if self.studioID == studioID, !demo, let active = currentCopy() { sources.append(active) }
+                if addressCopy?.studioID == studioID, let addressCopy { sources.append(addressCopy) }
+                sources += try migrationSources(for: studioID)
+            }
+        } else if retainLegacyData, addressCopy?.studioID == nil, let addressCopy {
+            sources = [addressCopy]
+        }
+
+        var queue: [StudioMutation] = []
+        var operations: [UUID: StudioMutation] = [:]
+        var baselines: [UUID: StudioFields] = [:]
+        var rejected: [UUID: Rejection] = [:]
+        var samples: [Int: [StudioFields]] = [:]
+        for source in sources {
+            for draft in source.pending {
+                guard draft.studioID == identity.studioID,
+                      operations[draft.id].map({ $0 == draft }) ?? true else { throw StudioConnectionIssue.changedStudio }
+                if operations.updateValue(draft, forKey: draft.id) == nil { queue.append(draft) }
+                if let values = source.mutationBaselines?[draft.id] {
+                    guard baselines[draft.id].map({ $0 == values }) ?? true else { throw StudioConnectionIssue.changedStudio }
+                    baselines[draft.id] = values
+                }
+                if let failure = source.rejections?[draft.id] {
+                    guard rejected[draft.id].map({ $0 == failure }) ?? true else { throw StudioConnectionIssue.changedStudio }
+                    rejected[draft.id] = failure
+                }
+            }
+            samples.merge(source.surfaceSamples ?? [:]) { preferred, _ in preferred }
+        }
+        let filamentIDs = Set(next.collections["filaments", default: []].compactMap(\.recordID))
+        let localPrints = next.printHistory == nil ? sources.first?.separatelyLoadedPrints?.filter { filamentIDs.contains($0.key) } : nil
+        let legacyScope = retainLegacyData ? sources.first?.legacyPhotoScope ?? UUID() : UUID()
+        return LocalCopy(snapshot: next, pending: queue, mutationBaselines: baselines, rejections: rejected, capturedAt: .now,
+                         separatelyLoadedPrints: localPrints, surfaceSamples: samples,
+                         legacyPhotoScope: identity.studioID == nil ? legacyScope : nil)
+    }
+
+    private func apply(_ saved: LocalCopy) {
+        snapshot = saved.snapshot
+        pending = saved.pending
+        mutationBaselines = saved.mutationBaselines ?? [:]
+        rejections = saved.rejections ?? [:]
+        lastUpdated = saved.capturedAt
+        separatelyLoadedPrints = saved.separatelyLoadedPrints ?? [:]
+        surfaceSampleHistory = saved.surfaceSamples ?? [:]
+        legacyPhotoScope = saved.legacyPhotoScope ?? UUID()
+    }
+
+    private func currentCopy() -> LocalCopy? {
+        guard let snapshot else { return nil }
+        return LocalCopy(snapshot: snapshot, pending: pending, mutationBaselines: mutationBaselines.isEmpty ? nil : mutationBaselines,
+                         rejections: rejections, capturedAt: lastUpdated,
+                         separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints,
+                         surfaceSamples: surfaceSampleHistory.isEmpty ? nil : surfaceSampleHistory,
+                         legacyPhotoScope: studioID == nil ? legacyPhotoScope : nil)
+    }
+
+    private func write(_ copy: LocalCopy, for endpoint: StudioEndpoint) throws {
+        guard endpoint.origin.scheme == "https" else { return }
+        try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        let destination = try copy.studioID.map { try canonicalURL(for: $0) } ?? cacheURL(for: endpoint)
+        try JSONEncoder().encode(copy).write(to: destination, options: .atomic)
+        let alias = aliasURL(for: endpoint)
+        if (try? readCache(CacheAlias.self, at: alias))?.studioID != copy.studioID {
+            try JSONEncoder().encode(CacheAlias(studioID: copy.studioID)).write(to: alias, options: .atomic)
+        }
     }
 
     private func writeCopy() throws {
-        guard !demo, let snapshot, let endpoint, endpoint.origin.scheme == "https" else { return }
-        try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-        let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending,
-                                                       mutationBaselines: mutationBaselines.isEmpty ? nil : mutationBaselines,
-                                                       rejections: rejections, capturedAt: lastUpdated,
-                                                       separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints,
-                                                       surfaceSamples: surfaceSampleHistory.isEmpty ? nil : surfaceSampleHistory,
-                                                       legacyPhotoScope: snapshot.studioID.isEmpty ? legacyPhotoScope : nil))
-        try bytes.write(to: cacheURL(for: endpoint), options: .atomic)
+        guard !demo, let copy = currentCopy(), let endpoint else { return }
+        try write(copy, for: endpoint)
     }
 
     private func persist() { try? writeCopy() }

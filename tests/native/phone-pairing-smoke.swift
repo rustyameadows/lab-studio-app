@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import Observation
@@ -12,6 +13,8 @@ struct PhonePairingSmoke {
         let wrongFingerprint: String
         let wrongToken: String
         let studioID: String
+        let secondaryPairing: String
+        let foreignPairing: String
     }
 
     private final class TestPairings: Sendable {
@@ -119,7 +122,71 @@ struct PhonePairingSmoke {
         try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
         try await checkLongExport(restored)
-        print("iPhone transport passed pairing, offline photos and samples, replay, print history, conflict recovery, legacy upgrade, and a slow export.")
+        try await checkAddressChange(fixture, cache: cache, vault: vault)
+        print("iPhone transport passed pairing, offline photos and samples, replay, print history, conflict recovery, legacy upgrade, slow export, and Studio address changes.")
+    }
+
+    @MainActor private static func checkAddressChange(_ fixture: Fixture, cache: URL, vault: TestPairings) async throws {
+        let workspace = cache.appending(path: "address-change")
+        let original = PhoneStudio(cacheDirectory: workspace, pairingStore: vault.store)
+        let address = try await original.connect(fixture.origin)
+        let part = try require(original.records("parts").first)
+        let revision = try require(part.version)
+        let before = part.text("notes")
+        let note = "Queued on the original Studio address"
+        let addressKey = SHA256.hash(data: Data(address.utf8)).map { String(format: "%02x", $0) }.joined()
+        let identity = try require(UUID(uuidString: fixture.studioID))
+        let canonical = workspace.appending(path: "studio-" + identity.uuidString.lowercased() + ".json")
+        let oldCopy = workspace.appending(path: addressKey + ".json")
+        let oldAlias = workspace.appending(path: addressKey + ".alias")
+
+        try checkpoint("OLD_ADDRESS_OFFLINE")
+        await original.refresh(force: true)
+        precondition(!original.online)
+        var fields = part.fields
+        fields["notes"] = .string(note)
+        try await original.save(collection: "parts", record: part, fields: fields)
+        let draft = try require(original.pending.first)
+
+        // Leave the exact pending queue in the pre-upgrade origin-file layout.
+        try FileManager.default.moveItem(at: canonical, to: oldCopy)
+        try FileManager.default.removeItem(at: oldAlias)
+        let reopened = PhoneStudio(cacheDirectory: workspace, pairingStore: vault.store)
+        await reopened.restore(address)
+        precondition(!reopened.online && reopened.pending == [draft] && reopened.studioID == fixture.studioID)
+
+        _ = try await reopened.connect(fixture.foreignPairing)
+        let foreignPart = try require(reopened.records("parts").first { $0.recordID == part.recordID })
+        precondition(reopened.studioID != fixture.studioID && reopened.pending.isEmpty)
+        precondition(foreignPart.text("notes") == before && foreignPart.version == revision)
+
+        // A fresh instance pairing to another address must discover the older same-UUID file.
+        let moved = PhoneStudio(cacheDirectory: workspace, pairingStore: vault.store)
+        let newAddress = try await moved.connect(fixture.secondaryPairing)
+        precondition(newAddress != address && moved.studioID == fixture.studioID && moved.pending.isEmpty)
+        let updated = try require(moved.records("parts").first { $0.recordID == part.recordID })
+        precondition(updated.text("notes") == note && updated.version == revision + 1)
+        let api = try require(moved.api)
+        let receipt: StudioFields = try await api.read("fixture/address-operation")
+        precondition(receipt["operation_id"]?.string.flatMap(UUID.init(uuidString:)) == draft.id)
+        precondition(FileManager.default.fileExists(atPath: oldCopy.path), "The older full copy was kept for recovery.")
+
+        let former = PhoneStudio(cacheDirectory: workspace, pairingStore: vault.store)
+        await former.restore(address)
+        precondition(!former.online && former.pending.isEmpty && former.records("parts").contains(updated))
+
+        try checkpoint("OLD_ADDRESS_ONLINE")
+        await former.refresh(force: true)
+        precondition(former.online && former.pending.isEmpty && former.records("parts").contains(updated))
+
+        // Losing the authoritative file must not turn the retained old queue back into drafts.
+        let held = workspace.appending(path: "held-canonical")
+        try FileManager.default.moveItem(at: canonical, to: held)
+        defer { try? FileManager.default.moveItem(at: held, to: canonical) }
+        try FileManager.default.removeItem(at: oldAlias)
+        let unavailable = PhoneStudio(cacheDirectory: workspace, pairingStore: vault.store)
+        await unavailable.restore(address)
+        precondition(!unavailable.hasStudio && unavailable.pending.isEmpty && unavailable.problem != nil)
     }
 
     @MainActor private static func checkOfflineRebase(writer: PhoneStudio, address: String,

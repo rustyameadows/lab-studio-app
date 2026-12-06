@@ -46,6 +46,8 @@ Port `18765` is the Mac tunnel in this example. Use `8765` when running the gate
 
 The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. **Use my edit** applies the fields you changed to the current record and preserves unrelated edits from other clients. Open filament and finish details update when another client records print results. Recently viewed label photos, print histories, and surface samples are available offline, including their downloaded photos. Print and printer actions that need the host show their connection requirement.
 
+If you move the same Studio to a new gateway address, pair it again with a code for that address. The iPhone recognizes the verified Studio ID and keeps the existing offline copy and queued edits.
+
 ### Upgrade an older Studio host
 
 An older host with a working `/api/v1/health` can still use the gateway. If its `/api/v1/sync/changes` returns HTTP 404, the iPhone keeps a readable offline copy of its library and of print histories opened while connected. Pull to refresh an open filament detail to fetch its current history. Saving edits requires a connection until the host is upgraded.

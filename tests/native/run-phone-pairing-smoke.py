@@ -9,15 +9,17 @@ import select
 import signal
 import subprocess
 import sys
+from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import sleep
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from labstudio.demo import seed
-from labstudio.phone_gateway import PAIR_PREFIX
+from labstudio.phone_gateway import Gateway, PAIR_PREFIX, create_identity
 from labstudio.server import Handler, make_server
 from labstudio.sync import snapshot
 from labstudio.store import KINDS
@@ -61,10 +63,14 @@ def run(folder):
     hold_next_snapshot = Event()
     snapshot_held = Event()
     release_snapshot = Event()
+    address_move = Event()
+    address_posts = []
 
     class Interruptible(Handler):
         def route(self):
             resource = self.path.partition("?")[0]
+            if address_move.is_set() and resource == "/api/v1/sync/mutations" and self.command == "POST":
+                address_posts.append(resource)
             if unavailable.is_set():
                 return self.reply(503, {"error": "Fixture temporarily offline."})
             if legacy.is_set() and resource.startswith("/api/v1/sync/"):
@@ -86,59 +92,87 @@ def run(folder):
             if resource == "/api/v1/fixture/slow-export":
                 sleep(10.5)
                 return self.reply(200, b"completed export", "model/stl")
+            if resource == "/api/v1/fixture/address-operation":
+                with self.server.store.transaction() as database:
+                    receipt = database.execute("SELECT operation_id FROM sync_receipts ORDER BY rowid DESC LIMIT 1").fetchone()
+                return self.reply(200, {"operation_id": receipt[0]})
             return super().route()
 
     def upgrade_host():
         legacy.clear()
         unavailable.clear()
 
-    with make_server(folder / "test.sqlite3", 0) as upstream:
+    with ExitStack() as stack:
+        upstream = stack.enter_context(make_server(folder / "test.sqlite3", 0))
+        other = stack.enter_context(make_server(folder / "foreign.sqlite3", 0))
         seed(upstream.store)
+        seed(other.store)
+        original_foreign = snapshot(other.store, KINDS)
         identity = snapshot(upstream.store, KINDS)["studio_id"]
         upstream.RequestHandlerClass = Interruptible
-        worker = Thread(target=upstream.serve_forever, daemon=True)
-        worker.start()
-        try:
-            with subprocess.Popen([sys.executable, "-B", "-m", "labstudio.phone_gateway", "--port", "0",
-                                   "--upstream-port", str(upstream.server_port)], cwd=ROOT, stdout=subprocess.PIPE,
-                                  text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}) as gateway:
-                try:
-                    code = line(gateway)
-                    assert code.startswith(PAIR_PREFIX), "The gateway did not emit a pairing envelope."
-                    encoded = code.removeprefix(PAIR_PREFIX)
-                    payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
-                    assert payload["origin"].startswith("https://127.0.0.1:"), "Expected a loopback gateway."
-                    wrong_pin = ("1" if payload["fingerprint"][0] == "0" else "0") + payload["fingerprint"][1:]
-                    wrong_token = ("B" if payload["token"][0] == "A" else "A") + payload["token"][1:]
-                    descriptor = {"origin": payload["origin"], "pairing": code, "studioID": identity,
-                                  "wrongFingerprint": envelope({**payload, "fingerprint": wrong_pin}),
-                                  "wrongToken": envelope({**payload, "token": wrong_token})}
-                    with subprocess.Popen([executable], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                          text=True) as phone:
-                        try:
-                            phone.stdin.write(json.dumps(descriptor) + "\n")
-                            phone.stdin.flush()
-                            checkpoints = (
-                                ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
-                                ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
-                                ("LEGACY_HOST", legacy.set), ("DISCONNECT", unavailable.set),
-                                ("UPGRADED_HOST", upgrade_host), ("HOLD_SNAPSHOT", hold_next_snapshot.set),
-                            )
-                            for expected, transition in checkpoints:
-                                assert line(phone) == expected, f"The phone missed the {expected} checkpoint."
-                                transition()
-                                phone.stdin.write("OK\n")
-                                phone.stdin.flush()
-                            output = line(phone)
-                            assert phone.wait(timeout=10) == 0, "The Swift phone smoke failed."
-                            print(output)
-                        finally:
-                            stop(phone)
-                finally:
-                    stop(gateway)
-        finally:
-            upstream.shutdown()
-            worker.join()
+        second_identity = create_identity("127.0.0.1")
+        foreign_identity = create_identity("127.0.0.1")
+        second = stack.enter_context(Gateway("127.0.0.1", 0, upstream.server_port, second_identity))
+        foreign = stack.enter_context(Gateway("127.0.0.1", 0, other.server_port, foreign_identity))
+        for server in (upstream, other, second, foreign):
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            stack.callback(worker.join)
+            stack.callback(server.shutdown)
+        state = folder / "first-gateway-state"
+
+        def gateway_process(port):
+            process = stack.enter_context(subprocess.Popen([
+                sys.executable, "-B", "-m", "labstudio.phone_gateway", "--port", str(port),
+                "--upstream-port", str(upstream.server_port), "--state", str(state),
+            ], cwd=ROOT, stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}))
+            stack.callback(stop, process)
+            return process
+
+        gateway = gateway_process(0)
+        code = line(gateway)
+        assert code.startswith(PAIR_PREFIX), "The gateway did not emit a pairing envelope."
+        encoded = code.removeprefix(PAIR_PREFIX)
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        assert payload["origin"].startswith("https://127.0.0.1:"), "Expected a loopback gateway."
+        first_port = urlsplit(payload["origin"]).port
+        wrong_pin = ("1" if payload["fingerprint"][0] == "0" else "0") + payload["fingerprint"][1:]
+        wrong_token = ("B" if payload["token"][0] == "A" else "A") + payload["token"][1:]
+        descriptor = {"origin": payload["origin"], "pairing": code, "studioID": identity,
+                      "wrongFingerprint": envelope({**payload, "fingerprint": wrong_pin}),
+                      "wrongToken": envelope({**payload, "token": wrong_token}),
+                      "secondaryPairing": second_identity.pairing_code(second.authority),
+                      "foreignPairing": foreign_identity.pairing_code(foreign.authority)}
+
+        def stop_first():
+            address_move.set()
+            stop(gateway)
+
+        def restart_first():
+            assert line(gateway_process(first_port)) == code, "Restarted gateway changed its pairing."
+
+        phone = stack.enter_context(subprocess.Popen([executable], cwd=ROOT, stdin=subprocess.PIPE,
+                                                      stdout=subprocess.PIPE, text=True))
+        stack.callback(stop, phone)
+        phone.stdin.write(json.dumps(descriptor) + "\n")
+        phone.stdin.flush()
+        checkpoints = (
+            ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
+            ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
+            ("LEGACY_HOST", legacy.set), ("DISCONNECT", unavailable.set),
+            ("UPGRADED_HOST", upgrade_host), ("HOLD_SNAPSHOT", hold_next_snapshot.set),
+            ("OLD_ADDRESS_OFFLINE", stop_first), ("OLD_ADDRESS_ONLINE", restart_first),
+        )
+        for expected, transition in checkpoints:
+            assert line(phone) == expected, f"The phone missed the {expected} checkpoint."
+            transition()
+            phone.stdin.write("OK\n")
+            phone.stdin.flush()
+        output = line(phone)
+        assert phone.wait(timeout=10) == 0, "The Swift phone smoke failed."
+        assert len(address_posts) == 1, "A moved draft should make exactly one replay request."
+        assert snapshot(other.store, KINDS) == original_foreign, "The foreign Studio must remain untouched."
+        print(output)
 
 
 if __name__ == "__main__":
