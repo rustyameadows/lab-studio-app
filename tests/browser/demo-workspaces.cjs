@@ -844,3 +844,32 @@ test("painted lines survive filament changes, undo, resize and saving a copy", (
     assert.ok((await fs.stat(await result.path())).size > 10000);
   })
 );
+
+test("a solid draft can be painted, scaled, saved and reopened independently of its starter", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#surfaces/patterns");
+    await page.getByRole("link", {name: /Build from one filament/}).click();
+    await page.getByLabel("Pattern name").fill("Ink stripe");
+    await page.getByRole("button", {name: "Add filament"}).click();
+    await page.locator("[name=brush-tool]").selectOption("band");
+    await page.locator(".pattern-draft").press("Space");
+    await page.getByRole("button", {name: "Undo", exact: true}).click();
+    await page.getByRole("button", {name: "Redo", exact: true}).click();
+    await page.getByLabel("Sample form").selectOption("sphere");
+    await page.locator("[name=stretch]").fill("3");
+    await page.getByRole("button", {name: "Save pattern", exact: true}).click();
+    await page.waitForURL(/patterns\/\d+$/);
+    const savedURL=page.url();
+    const fetchDesign = async href => (await page.request.get(url+"/api/v1/surfaces/patterns/"+href.split("/").pop())).json();
+    const saved=await fetchDesign(savedURL);
+    assert.deepEqual(saved.rows[0],[1,1,1,1]);
+    assert.deepEqual(saved.rows[1],[0,0,0,0]);
+    assert.equal(saved.stretch,3);
+    assert.equal(saved.shape,"sphere");
+    await page.reload();
+    await page.getByRole("button",{name:"Save a copy"}).click();
+    await page.waitForURL(href=>href.toString()!==savedURL);
+    assert.equal((await fetchDesign(page.url())).name,"Ink stripe copy");
+    assert.equal((await fetchDesign(savedURL)).name,"Ink stripe");
+  })
+);

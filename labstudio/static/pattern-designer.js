@@ -38,22 +38,25 @@ function solid(filaments) {
   };
 }
 function colorMatch(filaments, hex) {
-  // Hue keeps a blue starter blue even when a lavender spool is closer in raw RGB.
-  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const target = rgb(hex);
+  // Compare hue separately from chroma so pastel oranges still match orange.
+  const components = (color) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+    const x = r - (g + b) / 2,
+      y = ((g - b) * Math.sqrt(3)) / 2;
+    return { light: (r + g + b) / 3, x, y, chroma: Math.hypot(x, y) };
+  };
+  const target = components(hex);
   const score = (f) => {
-    const v = rgb(f.color),
-      distance = v.reduce((sum, n, i) => sum + (n - target[i]) ** 2, 0);
-    const chroma = (c) => [c[0] - c[1], c[1] - c[2], c[2] - c[0]];
-    const a = chroma(v),
-      b = chroma(target),
-      length = Math.hypot(...a) * Math.hypot(...b);
-    return (
-      distance +
-      (length && Math.hypot(...b) > 45
-        ? 22000 * (1 - a.reduce((sum, n, i) => sum + n * b[i], 0) / length)
-        : 0)
-    );
+    const sample = components(f.color);
+    const distance =
+      (sample.light - target.light) ** 2 +
+      0.5 * (sample.chroma - target.chroma) ** 2;
+    if (target.chroma <= 20) return distance;
+    if (sample.chroma <= 10) return distance + 10000;
+    const cosine =
+      (sample.x * target.x + sample.y * target.y) /
+      (sample.chroma * target.chroma);
+    return distance + 55000 * (1 - cosine);
   };
   return filaments.reduce((best, f) => (score(f) < score(best) ? f : best));
 }
