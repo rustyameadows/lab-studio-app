@@ -53,13 +53,14 @@ export function textureField(recipe, noise) {
 
 export function surfaceField(recipe, noise) {
   const field = textureField(recipe, noise);
+  const w = recipe.sample_width_mm ?? TILE, d = recipe.sample_depth_mm ?? TILE;
   return (x, y) => {
     const rim = Math.min(
       1,
       x / 0.85,
-      (TILE - x) / 0.85,
-      (y - 6) / 0.85,
-      (TILE - y) / 0.85,
+      (w - x) / 0.85,
+      (y - Math.min(6,d/7)) / 0.85,
+      (d - y) / 0.85,
     );
     return rim > 0 ? rim * field(x, y) : 0;
   };
@@ -68,6 +69,8 @@ export function surfaceField(recipe, noise) {
 // The ground, rim and section keep their real dimensions as relief changes.
 // Six millimeters of flat material at the front edge fits the swatch stand.
 export function buildField(recipe, noise) {
+  const base = Math.max(1.2, recipe.sample_height_mm ?? BASE);
+  const w = recipe.sample_width_mm ?? TILE, d = recipe.sample_depth_mm ?? TILE;
   const sample = surfaceField(recipe, noise);
   const warp =
     recipe.kind === "weave" &&
@@ -77,10 +80,10 @@ export function buildField(recipe, noise) {
       ? 7
       : Math.min(
           224,
-          Math.max(56, (warp ? 20 : recipe.colors ? 12 : 7) * Math.ceil(TILE / recipe.pitch)),
+          Math.max(56, (warp ? 20 : recipe.colors ? 12 : 7) * Math.ceil(Math.max(w,d) / recipe.pitch)),
         );
   const stride = n + 1,
-    step = TILE / n;
+    dx = w / n, dy = d / n;
   const count = stride * stride;
   const vertices = new Float32Array((count + 20) * 6);
   const indices = new Uint16Array(n * n * 6 + 30);
@@ -91,14 +94,14 @@ export function buildField(recipe, noise) {
     for (let i = 0; i <= n; i++) {
       const v = j * stride + i,
         k = v * 6;
-      vertices[k] = i * step - TILE / 2;
-      vertices[k + 1] = j * step - TILE / 2;
-      vertices[k + 2] = sample(i * step, j * step);
+      vertices[k] = i * dx - w / 2;
+      vertices[k + 1] = j * dy - d / 2;
+      vertices[k + 2] = sample(i * dx, j * dy);
       if (levels) levels[v] = vertices[k + 2];
       if (warp) {
         const top = vertices[k + 2];
         exposed[v] =
-          top < 0.0001 ? 0 : top - warp(i * step, j * step) > 0.0001 ? 2 : 1;
+          top < 0.0001 ? 0 : top - warp(i * dx, j * dy) > 0.0001 ? 2 : 1;
       }
       vertices[k + 5] = 1;
       if (i < n && j < n) {
@@ -120,17 +123,17 @@ export function buildField(recipe, noise) {
         back = j < n ? k + 6 * stride : k;
       vertices[k + 3] =
         -(vertices[right + 2] - vertices[left + 2]) /
-        ((i > 0 && i < n ? 2 : 1) * step);
+        ((i > 0 && i < n ? 2 : 1) * dx);
       vertices[k + 4] =
         -(vertices[back + 2] - vertices[front + 2]) /
-        ((j > 0 && j < n ? 2 : 1) * step);
+        ((j > 0 && j < n ? 2 : 1) * dy);
     }
-  const edge = TILE / 2;
+  const x = w / 2, y = d / 2;
   const corners = [
-    [-edge, -edge],
-    [edge, -edge],
-    [edge, edge],
-    [-edge, edge],
+    [-x,-y],
+    [x,-y],
+    [x,y],
+    [-x,y],
   ];
   let next = count;
   function quad(points, normal) {
@@ -149,10 +152,10 @@ export function buildField(recipe, noise) {
       [
         [...p, 0],
         [...q, 0],
-        [...q, BASE],
-        [...p, BASE],
+        [...q, base],
+        [...p, base],
       ],
-      [(q[1] - p[1]) / TILE, (p[0] - q[0]) / TILE, 0],
+      [Math.sign(q[1] - p[1]), Math.sign(p[0] - q[0]), 0],
     );
   }
   quad(
@@ -160,6 +163,43 @@ export function buildField(recipe, noise) {
     [0, 0, -1],
   );
   const groups = warp ? groupRibbons(indices, exposed) : null;
-  const mesh = { vertices, indices, count, sample, groups };
+  const mesh = { vertices, indices, count, sample, groups, base };
   return levels ? colorContours(mesh, levels) : mesh;
+}
+
+// Match the finished dimensions of the combined printed volumes, including relief.
+export function fitSample(mesh, recipe) {
+  const target = [
+    recipe.sample_diameter_mm ?? recipe.sample_width_mm,
+    recipe.sample_diameter_mm ?? recipe.sample_depth_mm,
+    recipe.sample_height_mm,
+  ];
+  if (!target.some(Boolean)) return mesh;
+  const v = mesh.vertices;
+  const low = [Infinity, Infinity, Infinity], high = low.map(() => -Infinity);
+  for (let i = 0; i < v.length; i += 6) {
+    if (!mesh.solid) {
+      const top = v[i + 5] > 0.5;
+      v[i + 2] = (top ? mesh.base + v[i + 2] * recipe.height : v[i + 2]) - mesh.base / 2;
+      if (top) {
+        v[i + 3] *= recipe.height;
+        v[i + 4] *= recipe.height;
+      }
+    }
+    for (let axis = 0; axis < 3; axis++) {
+      low[axis] = Math.min(low[axis], v[i + axis]);
+      high[axis] = Math.max(high[axis], v[i + axis]);
+    }
+  }
+  const scale = target.map((n, a) => n ? n / (high[a] - low[a]) : 1);
+  const center = high.map((n, a) => (n + low[a]) / 2);
+  for (let i = 0; i < v.length; i += 6) {
+    for (let axis = 0; axis < 3; axis++) {
+      v[i + axis] = (v[i + axis] - center[axis]) * scale[axis];
+      v[i + 3 + axis] /= scale[axis];
+    }
+    const norm = Math.hypot(v[i + 3], v[i + 4], v[i + 5]) || 1;
+    for (let axis = 3; axis < 6; axis++) v[i + axis] /= norm;
+  }
+  return {...mesh, solid: true, transformPoint: p => p.map((n,a) => (n-center[a])*scale[a])};
 }

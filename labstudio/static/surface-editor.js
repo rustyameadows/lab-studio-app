@@ -5,7 +5,7 @@ import { roles, rolesFor, isRelief, unassignedLabel, weaveColors } from "./surfa
 import { mountLinePainter, painterPanel } from "./line-painter.js";
 import { drawRepeat } from "./layered-check.js";
 import { rgb } from "./gallery.js";
-import { selectedShape, shapes } from "./surface-shapes.js";
+import { selectedShape, sampleSize, dimensions, resolvedSize } from "./surface-shapes.js";
 
 export const kinds = {
   smooth: "Smooth",
@@ -264,6 +264,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     const smooth = fields.kind.value === "smooth";
     const geometry = {
       shape: selectedShape(),
+      ...sampleSize(),
       kind: fields.kind.value,
       seed: initial.seed,
     };
@@ -306,12 +307,10 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
       if (!fields.seed.validity.valid) return;
       geometry.seed = fields.seed.valueAsNumber;
     }
-    q(".cad-size", form).textContent =
-      geometry.kind === "layered_check" && geometry.shape === "tile"
-        ? "Upright · 42 × 4 × 16 mm"
-        : geometry.shape === "tile"
-          ? `42 × 42 × ${Number((2.4 + geometry.height).toFixed(3))} mm`
-          : "Base · " + shapes[geometry.shape].dimensions;
+    geometry.layer = geometry.kind==="layered_check" ? geometry.layer : Number(fields.layer.value)||initial.layer;
+    Object.assign(geometry, resolvedSize(geometry));
+    q("surface-shape",form).setProfile(geometry);
+    q(".cad-size",form).textContent = dimensions(geometry.shape, geometry);
     scene.setRecipe(geometry);
   }
   q("surface-shape", form).addEventListener("shapechange", update);
@@ -361,6 +360,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
     } else if (
       input.name !== "seed" &&
       input.name !== "check_layer" &&
+      input.name !== "layer" &&
       !rolesFor({kind:fields.kind.value}).some(([key]) => key === input.name)
     )
       return;

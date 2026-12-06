@@ -1,6 +1,7 @@
 import { api, esc, header, modal, notice, q } from "./ui.js";
 import { canvasFor, mountModels, paintedPose, rgb } from "./gallery.js";
-import { selectedShape, shapes, gallerySolid } from "./surface-shapes.js";
+import { sizeOf } from "./sample-dimensions.js";
+import { selectedShape, shapes, gallerySolid, previewRadius, dimensions, sampleSize, resolvedSize } from "./surface-shapes.js";
 import { roles, rolesFor, isRelief, unassignedLabel, weaveColors, nearestFilament } from "./surface-weave.js";
 import { swatchMesh } from "./models.js";
 import { editProfile, kinds } from "./surface-editor.js";
@@ -21,7 +22,8 @@ const settings = p => isCheck(p) ? `Flush · ${p.band_layers} layers per band` :
 class SurfaceModel extends HTMLElement {
   show(recipe, color = neutral, interactive = false, tileRequest = null) {
     const shape = tileRequest?.shape || selectedShape();
-    const key = tileRequest?.code || JSON.stringify([shape,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers,recipe.line_paint,Boolean(recipe.colors)]);
+    recipe = {...recipe,...resolvedSize(recipe,tileRequest ? sizeOf(tileRequest) : sampleSize())};
+    const key = tileRequest?.code || JSON.stringify([shape,recipe.sample_height_mm,recipe.sample_width_mm,recipe.sample_depth_mm,recipe.sample_diameter_mm,recipe.kind, recipe.height, recipe.pitch, recipe.angle, recipe.seed, recipe.band_width,recipe.layer,recipe.band_layers,recipe.edge_layers,recipe.line_paint,Boolean(recipe.colors)]);
     const colors = usesFilaments(recipe) ? recipe.colors : null;
     const paletteKey = JSON.stringify(colors);
     if (key === this.key && color === this.color && paletteKey === this.paletteKey) return;
@@ -37,10 +39,10 @@ class SurfaceModel extends HTMLElement {
     const loadMesh = async () => {
       if (!cache.has(key)) {
         if (cache.size >= 12) cache.delete(cache.keys().next().value);
-        const pending = !tileRequest && (colors || shape !== "tile") ? gallerySolid(recipe, shape)
+        const pending = !tileRequest && (colors || shape !== "tile" || Object.keys(sampleSize()).length) ? gallerySolid(recipe, shape)
           : api(root+(tileRequest ? "tile-preview" : "preview"), "POST", tileRequest || recipe)
             .then(r => r.arrayBuffer()).then(buffer => {
-              const mesh = swatchMesh(buffer, false, shapes[shape].radius);
+              const mesh = swatchMesh(buffer, false, previewRadius(shape,recipe));
               if (shape !== "tile" || isCheck(recipe)) {
                 // Printed solids stand on Z; gallery canvases use Y as vertical.
                 for (let i=0; i<mesh.length; i+=7) {
@@ -102,6 +104,7 @@ export async function showSurfaces(state, id, openPainter = false) {
       ${profile.notes ? `<p>${esc(profile.notes)}</p>` : ""}</section></div>
       <section class="surface-plate"><h2>Test plate</h2><div class="surface-controls"></div><div class="surface-variants"></div>
       <div class="surface-export"></div></section><section class="surface-history"></section>`;
+    q("surface-shape",panel).setProfile(profile);
     const colors = weaveColors(profile,state.filaments);
     const preview = () => q("surface-model",panel).show({...profile,colors}, neutral, true);
     q("surface-shape", panel).addEventListener("shapechange", preview);
@@ -164,13 +167,13 @@ async function testPlate(panel, p, state, history) {
     current=null; exportButton.disabled=true;
     const ids=[Number(first.value),...Array.from(extras.querySelectorAll("select")).map(s=>Number(s.value)).filter(Boolean)];
     const shape=selectedShape();
-    const data={id:p.id,revision:p.revision,mode:mode.value,filaments:ids,shape};
+    const data={id:p.id,revision:p.revision,mode:mode.value,filaments:ids,shape,...sampleSize()};
     for (const [role] of rolesFor(p).slice(1)) {
       const key = role + "_id", value = q(`[name="${key}"]`,controls).value;
       data[key] = value === "" ? null : Number(value);
     }
-    q("small",actions).textContent = isCheck(p) ? `${shape==="tile"?"42 × 4 × 16 mm upright coupon":shapes[shape].dimensions} · Print with ${p.layer} mm first and subsequent layers` : shape === "tile" ? "42 × 42 mm per tile · Identification engraved on the back"
-      : "Base " + shapes[shape].dimensions + " · Sample code engraved underneath";
+    q("small",actions).textContent = isCheck(p) ? `${dimensions(shape,p,data)} · Print with ${p.layer} mm first and subsequent layers` : shape === "tile" ? dimensions(shape,p,data)+" · Identification engraved on the back"
+      : dimensions(shape,p,data) + " · Sample code engraved underneath";
     variants.replaceChildren();
     try {
       const tiles=await json("plan","POST",data);
@@ -195,7 +198,7 @@ async function testPlate(panel, p, state, history) {
   q("surface-shape", panel).addEventListener("shapechange", update);
   controls.onchange=e=>{if(e.target.name==="project_profile") return; if(e.target===mode || e.target===first) extraChoices(); update();};
   exportButton.onclick=async()=> {
-    if (!current) return;
+    if (!current || !q("sample-dimensions",panel).valid()) return;
     const file={...current,...profileRequest(controls,state.preferences)}; exportButton.disabled=true; exportButton.textContent="Preparing…";
     try {
       await saveResponse(await api(root+"plate","POST",file),"surface-plate.3mf");
@@ -210,7 +213,7 @@ async function showHistory(el, id) {
   const tiles = await json("profiles/"+id+"/samples");
   if (!el.isConnected || !tiles.length) return;
   el.innerHTML="<h2>Prepared samples</h2>"+tiles.map(t=>`<article><div><strong>${esc(t.filament.name)} · ${isCheck(t.profile)?t.profile.layer+" mm layers":t.height+" mm"}</strong>
-    <small>${t.accents ? rolesFor(t.profile).slice(1).map(([key,label])=>esc(label)+" · "+esc(t.accents[key].name)).join(" · ")+" · " : ""}${t.yarns ? esc(t.yarns.warp.name)+(isCheck(t.profile)?" column · ":" warp · ")+esc(t.yarns.weft.name)+(isCheck(t.profile)?" band · ":" weft · ") : ""}${shapes[t.shape || "tile"].name} · ${t.code} · Revision ${t.profile.revision}</small></div><button class="secondary" data-code="${t.code}">Record print</button>
+    <small>${t.accents ? rolesFor(t.profile).slice(1).map(([key,label])=>esc(label)+" · "+esc(t.accents[key].name)).join(" · ")+" · " : ""}${t.yarns ? esc(t.yarns.warp.name)+(isCheck(t.profile)?" column · ":" warp · ")+esc(t.yarns.weft.name)+(isCheck(t.profile)?" band · ":" weft · ") : ""}${shapes[t.shape || "tile"].name}${Object.keys(t).some(k=>k.startsWith("sample_")) ? " · "+dimensions(t.shape || "tile",t.profile,t) : ""} · ${t.code} · Revision ${t.profile.revision}</small></div><button class="secondary" data-code="${t.code}">Record print</button>
     ${t.results.map(r=>`<div class="surface-result">${r.has_photo?`<img src="/api/v1/surfaces/results/${r.id}/photo" alt="Printed surface sample">`:""}
     <div><small>${esc(r.created.slice(0,10))}${r.favorite?" · Favorite":""}</small><p>${esc(r.notes)}</p></div></div>`).join("")}</article>`).join("");
   for (const button of el.querySelectorAll("button")) button.onclick=()=>recordPrint(button.dataset.code,()=>showHistory(el,id));
@@ -300,7 +303,7 @@ function compareFinishes(profiles,state) {
   form.onsubmit=async event=>{
     event.preventDefault(); button.disabled=true;button.textContent="Preparing…";
     try {
-      const data={mode:"profiles",shape:selectedShape(),profiles:selected().map(({id,revision})=>({id,revision})),
+      const data={mode:"profiles",shape:selectedShape(),...sampleSize(),profiles:selected().map(({id,revision})=>({id,revision})),
         filaments:[Number(form.elements.filament.value)],...profileRequest(form,state.preferences)};
       await saveResponse(await api(root+"plate","POST",data),"surface-sampler.3mf");
       q("#dialog").close();

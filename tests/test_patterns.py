@@ -110,3 +110,37 @@ class PrintPatterns(unittest.TestCase):
             [f["id"] for f in plate_materials([tile])], [self.spec["palette"][3]]
         )
         self.assertEqual(len(patterns.material_parts(tile)), 1)
+
+    def test_custom_samples_preserve_physical_dimensions_and_material_courses(self):
+        for shape in patterns.FORMS:
+            round_form = shape not in ("cube", "tile")
+            axes = (
+                dict(sample_diameter_mm=18.75)
+                if round_form
+                else dict(sample_width_mm=31.4, sample_depth_mm=19.7)
+            )
+            with self.subTest(shape=shape):
+                design = patterns.save(
+                    self.store, dict(self.spec, shape=shape, sample_layers=23, **axes)
+                )
+                tile = patterns.tile_for(
+                    self.store, patterns.read(self.store, design["id"])
+                )
+                parts = patterns.material_parts(tile)
+                boxes = [solid.bounding_box() for _, _, solid in parts]
+                actual = [
+                    max(b[i + 3] for b in boxes) - min(b[i] for b in boxes)
+                    for i in range(3)
+                ]
+                expected = (18.75, 18.75, 4.6) if round_form else (31.4, 19.7, 4.6)
+                for value, target in zip(actual, expected):
+                    self.assertAlmostEqual(value, target, places=5)
+                self.assertEqual(len(parts), 4)
+        for invalid in (
+            dict(sample_layers=2.5),
+            dict(sample_height_mm=3, sample_layers=15),
+            dict(sample_diameter_mm=10),
+            dict(sample_width_mm=-1),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                patterns.validate(dict(self.spec, shape="cube", **invalid))

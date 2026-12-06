@@ -6,6 +6,7 @@ import math
 from contextlib import closing
 from datetime import datetime, timezone
 
+from .sample_size import size_options
 from .surface_forms import shape_name
 from .store import Conflict, Missing, decode_photo
 
@@ -350,9 +351,9 @@ def plan(store, data):
         if len(heights) < 3:
             heights.add(centre)
         variants = [(recipe, h) for h in sorted(heights)]
-    if len({p["layer"] for p in recipes if p["kind"] == "layered_check"}) > 1:
+    if len({p["layer"] for p in recipes if data.get("sample_layers") or p["kind"] == "layered_check"}) > 1:
         raise ValueError(
-            "Use one print layer height for the layered checks on a plate."
+            "Use matching print layer heights for one plate when the samples specify a layer count."
         )
     tiles = []
 
@@ -401,6 +402,10 @@ def plan(store, data):
                 crest = crest or raised
                 if raised != key or crest != key:
                     tile["accents"] = {"relief": snapshot(raised), "crest": snapshot(crest)}
+            size = size_options(data, shape, recipe["layer"], minimum_height=.05)
+            if "sample_layers" in size:
+                size["sample_height_mm"] = round(size["sample_layers"] * recipe["layer"], 6)
+            tile.update(size)
             if shape != "tile":  # Preserve the identity of existing flat samples.
                 tile["shape"] = shape
             signature = json.dumps(tile, sort_keys=True, separators=(",", ":")).encode()

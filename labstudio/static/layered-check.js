@@ -104,7 +104,10 @@ function panels(shape, w, d, pitch) {
 }
 
 export function buildLayeredCheck(recipe, shape) {
-  const [w, d, h] = checkDimensions[shape],
+  const [width, depth, fullHeight] = checkDimensions[shape],
+    w=recipe.sample_diameter_mm ?? recipe.sample_width_mm ?? width,
+    d=recipe.sample_diameter_mm ?? recipe.sample_depth_mm ?? depth,
+    h = recipe.sample_height_mm ?? fullHeight,
     sphere = shape === "sphere";
   const height = recipe.layer,
     count = Math.ceil(Number((h / height).toFixed(8)));
@@ -127,7 +130,7 @@ export function buildLayeredCheck(recipe, shape) {
     return i;
   }
   function scale(z) {
-    return sphere ? Math.sqrt(Math.max(0, 1 - ((z - 14) / 16) ** 2)) : 1;
+    return sphere ? Math.sqrt(Math.max(0, 1 - ((z * 30/h - 14) / 16) ** 2)) : 1;
   }
   for (const { points, columns } of panels(shape, w, d, recipe.pitch)) {
     const sideStart = vertices.length / 6,
@@ -136,7 +139,7 @@ export function buildLayeredCheck(recipe, shape) {
       const z = Math.min(h, j * height),
         r = scale(z);
       for (const [x, y, nx, ny] of points)
-        vertex(x * r, y * r, z, nx * r, ny * r, sphere ? (z - 14) / 16 : 0);
+        vertex(x * r, y * r, z, nx * r, ny * r, sphere ? (z*30/h - 14)/16 * (w/32)/(h/30) : 0);
       if (j === count) break;
       for (let i = 0; i < columns.length; i++) {
         const a = sideStart + j * stride + i,
@@ -176,7 +179,7 @@ export function buildLayeredCheck(recipe, shape) {
   return {
     solid: true,
     vertices: Float32Array.from(vertices),
-    indices: Uint16Array.from(groups.flat()),
+    indices: (vertices.length / 6 > 65535 ? Uint32Array : Uint16Array).from(groups.flat()),
     groups: groups.map((g, role) => {
       const start = offset;
       offset += g.length;

@@ -1,8 +1,9 @@
+import { sizeOf, extents, formSizes } from "./sample-dimensions.js";
 import { colorContours } from "./surface-contours.js";
 import { buildLayeredCheck } from "./layered-check.js";
 import { api } from "./ui.js";
 import { groupRibbons, isRelief } from "./surface-weave.js";
-import { BASE, buildField, textureField } from "./surface-field.js";
+import { BASE, buildField, fitSample, textureField } from "./surface-field.js";
 
 export const shapes = {
   tile: { name: "Tile", dimensions: "42 × 42 mm" },
@@ -34,47 +35,66 @@ try {
   /* Session selection still works. */
 }
 export const selectedShape = () => selected;
-
+let choices = {};
+try {choices = JSON.parse(localStorage.getItem(pref+".dimensions")) || {};} catch {}
+export const sampleSize = () => sizeOf(choices[selected] || {});
+export const resolvedSize = (recipe,size=sampleSize()) => size.sample_layers
+  ? {...size,sample_height_mm:Number((size.sample_layers*(recipe.layer || .16)).toFixed(6))} : size;
+export function defaults(shape, recipe) {
+  return shape==="tile" && recipe.kind!=="layered_check" ? [42,42,Number((BASE+(recipe.height || 0)).toFixed(6))] : formSizes[shape];
+}
+export function dimensions(shape, recipe, size=sampleSize()) {
+  const [w,d,h]=extents(shape,{...recipe,...size},defaults(shape,recipe));
+  return shape==="cylinder" || shape==="sphere" ? `Ø${w} × ${h} mm` : `${w} × ${d} × ${h} mm`;
+}
 class SurfaceShape extends HTMLElement {
   connectedCallback() {
-    this.innerHTML =
-      '<label>Swatch shape<select aria-label="Swatch shape">' +
-      Object.entries(shapes)
-        .map(([id, s]) => '<option value="' + id + '">' + s.name + "</option>")
-        .join("") +
-      "</select></label>";
-    const select = this.querySelector("select");
-    select.value = selected;
-    this.syncShape = () => {
-      if (!this.isConnected) return;
-      select.value = selected;
+    this.innerHTML='<label>Swatch shape<select aria-label="Swatch shape">'+
+      Object.entries(shapes).map(([id,s])=>`<option value="${id}">${s.name}</option>`).join("")+
+      '</select></label><details class="sample-options"><summary>Sample dimensions</summary><sample-dimensions></sample-dimensions></details>';
+    const select=this.querySelector("select");
+    this.sizes=this.querySelector("sample-dimensions");
+    this.recipe={layer:.16};
+    this.syncShape=()=>{
+      if(!this.isConnected)return;
+      select.value=selected;
+      this.setProfile(this.recipe);
       this.dispatchEvent(new Event("shapechange"));
     };
-    select.onchange = (event) => {
-      event.stopPropagation();
-      selected = select.value;
-      try {
-        localStorage.setItem(pref, selected);
-      } catch {
-        /* Session only. */
-      }
-      const dialog = this.closest("dialog[open]");
-      for (const control of document.querySelectorAll("surface-shape")) {
-        if (dialog && !dialog.contains(control)) {
-          dialog.addEventListener("close", control.syncShape, { once: true });
-        } else {
-          control.syncShape();
-        }
+    const notify=()=>{
+      const dialog=this.closest("dialog[open]");
+      for(const control of document.querySelectorAll("surface-shape")){
+        if(dialog && !dialog.contains(control)) dialog.addEventListener("close",control.syncShape,{once:true});
+        else control.syncShape();
       }
     };
+    select.value=selected;
+    this.setProfile(this.recipe);
+    select.onchange=e=>{
+      e.stopPropagation();selected=select.value;
+      try{localStorage.setItem(pref,selected);}catch{}
+      notify();
+    };
+    this.sizes.addEventListener("sizechange",e=>{
+      choices[selected]=e.detail;
+      try{localStorage.setItem(pref+".dimensions",JSON.stringify(choices));}catch{}
+      notify();
+    });
+  }
+  setProfile(recipe) {
+    this.recipe=recipe;
+    this.sizes.configure(selected, recipe.layer || .16,sampleSize(),defaults(selected,recipe),.05);
   }
 }
 customElements.define("surface-shape", SurfaceShape);
 
 const templates = new Map();
-export function formTemplate(shape) {
-  if (!templates.has(shape)) {
-    const pending = api("surfaces/forms/" + shape)
+export function formTemplate(shape, size={}) {
+  const query = new URLSearchParams();
+  for(const axis of ["height","width","depth","diameter"]) if(size["sample_"+axis+"_mm"]) query.set(axis,size["sample_"+axis+"_mm"]);
+  const key = shape + (query.size ? "?"+query : "");
+  if (!templates.has(key)) {
+    const pending = api("surfaces/forms/" + key)
       .then((r) => r.arrayBuffer())
       .then((buffer) => {
         const header = new DataView(buffer);
@@ -83,13 +103,14 @@ export function formTemplate(shape) {
         return {
           shape,
           points: new Float32Array(buffer, 8, count * 10),
-          indices: new Uint16Array(buffer, 8 + count * 40, length),
+          indices: count>65535 ? new Uint32Array(buffer,8+count*40,length) : new Uint16Array(buffer, 8 + count * 40, length),
         };
       });
-    templates.set(shape, pending);
-    pending.catch(() => templates.delete(shape));
+    if (templates.size >= 12) templates.delete(templates.keys().next().value);
+    templates.set(key, pending);
+    pending.catch(() => templates.delete(key));
   }
-  return templates.get(shape);
+  return templates.get(key);
 }
 
 export function buildSolid(recipe, noise, template) {
@@ -184,32 +205,30 @@ export function buildSolid(recipe, noise, template) {
 }
 
 // A section across the forward face or the front half of the equator, in mm.
-export function solidSection(shape, sample) {
-  const radius = shape === "sphere" ? 16 : 10;
-  const span = shape === "cube" ? 28 : Math.PI * radius;
-  const label =
-    shape === "cube"
-      ? "Front face"
-      : shape === "cylinder"
-        ? "Barrel"
-        : "Equator";
+export function solidSection(shape, sample, recipe) {
+  const [w,d,h] = extents(shape,recipe);
+  const half = Math.max(1.2,h) / 2, radius=w/2, sphere=shape==="sphere";
+  const span = shape==="cube" ? w : Math.PI*radius;
+  const label = shape==="cube" ? "Front face" : sphere ? "Equator" : "Barrel";
   function relief(x) {
-    if (shape === "cube")
-      return sample(x, 14, Math.min(1, x / 0.85, (28 - x) / 0.85), 0);
-    const v = shape === "sphere" ? -16 * Math.asin(-14 / 16) : 26;
-    return sample(span + x, v, 1, 2 * span);
+    if(shape==="cube") return sample(x,half,Math.min(1,x/.85,(w-x)/.85,half/.85),0);
+    const v=sphere ? -Math.asin(-14/16)*radius : half;
+    return sample(span+x,v,sphere ? Math.min(1,half*14/15/2.6) : Math.min(1,half/.85),2*span);
   }
-  function point(x, height) {
-    const h = height * relief(x);
-    if (shape === "cube") return [x - 14, -14 - h, 0];
-    const angle = Math.PI + x / radius;
-    return [
-      (radius + h) * Math.cos(angle),
-      (radius + h) * Math.sin(angle),
-      shape === "sphere" ? -1 : 0,
-    ];
+  function point(x,height) {
+    const displacement=height*relief(x);
+    if(shape==="cube") return [x-w/2,-d/2-displacement,0];
+    const theta=Math.PI+x/radius;
+    return [(radius+displacement)*Math.cos(theta),(radius+displacement)*Math.sin(theta),sphere ? -half/15 : 0];
   }
-  return { span, label, relief, point };
+  return {span,label,relief,point};
+}
+
+export function previewRadius(shape,recipe) {
+  const original=shapes[shape].radius || 21;
+  if (!Object.keys(sizeOf(recipe)).length) return original;
+  const [w,d,h]=extents(shape,recipe,defaults(shape,recipe));
+  return Math.max(w,d,h,shape==="cube" ? Math.hypot(w,d)*.9 : 0)/2;
 }
 
 const noises = new Map();
@@ -227,18 +246,20 @@ export async function gallerySolid(recipe, shape) {
   const [template, noise] = await Promise.all([
     shape === "tile" || recipe.kind === "layered_check"
       ? null
-      : formTemplate(shape),
+      : formTemplate(shape, recipe),
     noises.get(recipe.seed),
   ]);
   const tile = shape === "tile" && recipe.kind !== "layered_check";
-  const { vertices, indices, groups } =
+  const mesh = fitSample(
     recipe.kind === "layered_check"
       ? buildLayeredCheck(recipe, shape)
       : tile
         ? buildField(recipe, noise)
-        : buildSolid(recipe, noise, template);
+        : buildSolid(recipe, noise, template),recipe);
+  const {vertices, indices, groups} = mesh;
+  const base = recipe.sample_height_mm ?? BASE;
   const data = new Float32Array(indices.length * 7),
-    radius = shape === "tile" ? 21 : shapes[shape].radius;
+    radius = previewRadius(shape,recipe);
   let g = 0;
   for (let i = 0; i < indices.length; i++) {
     const v = indices[i] * 6,
@@ -250,11 +271,10 @@ export async function gallerySolid(recipe, shape) {
     data[k + 4] = vertices[v + 5];
     data[k + 5] = -vertices[v + 4];
     if (tile) {
-      const top = vertices[v + 5] > 0.5;
+      const top = !mesh.solid && vertices[v + 5] > 0.5;
       data[k + 1] = vertices[v + 1] / radius;
       data[k + 2] =
-        ((top ? BASE + vertices[v + 2] * recipe.height : vertices[v + 2]) -
-          BASE / 2) /
+        (mesh.solid ? vertices[v+2] : (top ? base + vertices[v + 2] * recipe.height : vertices[v + 2]) - base / 2) /
         radius;
       const dx = vertices[v + 3] * (top ? recipe.height : 1),
         dy = vertices[v + 4] * (top ? recipe.height : 1),

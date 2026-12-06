@@ -1,3 +1,4 @@
+import { extents, sizeOf } from "./sample-dimensions.js";
 // The host supplies the same perimeter, column boundaries and profile used by the 3MF.
 import { surfaceRenderer } from "./surface-renderer.js";
 import { api } from "./ui.js";
@@ -9,6 +10,8 @@ export const forms = {
   sphere: "Sphere",
   spindle: "Waisted drum",
 };
+export const sampleHeight = spec => extents(spec.shape,spec)[2];
+
 const templates = new Map();
 const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 
@@ -51,9 +54,9 @@ function skin(spec, form) {
         ny = (x - ex) / len;
       const slope =
         spec.shape === "sphere"
-          ? (z - 14) / 16
+          ? ((30*z/h - 14) / 16) * (w/32)/(h/30)
           : spec.shape === "spindle"
-            ? (Math.PI / 6) * Math.sin((z * Math.PI) / 18)
+            ? (Math.PI / 6)*(w/32)/(h/36)*Math.sin(2*z*Math.PI/h)
             : 0;
       const xy = spec.shape === "sphere" ? r : 1;
       return round
@@ -175,6 +178,8 @@ export function mountForm(el, readout, onError, interactive = true) {
         shape: spec.shape,
         columns: spec.rows[0].length,
         repeats: spec.repeats,
+        ...sizeOf(spec),
+        sample_height_mm: sampleHeight(spec),
       };
     const key = JSON.stringify(args);
     try {

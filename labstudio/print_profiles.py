@@ -198,7 +198,10 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None):
     if profile["layer_height"] is not None:
         process["layer_height"] = str(profile["layer_height"])
     if action == "surface":
-        check = next((t["profile"] for t in surface_tiles if t["profile"]["kind"] in ("layered_check", "pattern")),None)
+        authored = [t["profile"] for t in surface_tiles if t.get("sample_layers") or t["profile"]["kind"] in ("layered_check", "pattern")]
+        if len({p["layer"] for p in authored}) > 1:
+            raise ValueError("These samples require different layer heights. Prepare separate plates.")
+        check = next(iter(authored), None)
         if check:
             process["layer_height"] = process["initial_layer_print_height"] = str(check["layer"])
             if check["kind"] == "pattern" and len(surface_tiles) == 1 and len(rows) > 1:

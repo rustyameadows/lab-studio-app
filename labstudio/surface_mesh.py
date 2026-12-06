@@ -7,6 +7,7 @@ from xml.etree import ElementTree as ET
 
 from .marking_mesh import kernel, oriented_solid, rectangle
 from .markings import Inscription
+from .sample_size import fit_parts, size_fields
 from .swatch_3mf import indexed_mesh_object, metadata, package_model
 from .swatches import glyph_patches
 
@@ -139,18 +140,20 @@ def slab(spec, width=SIZE, length=SIZE, base=BASE, foot=0):
 
 def sample_solid(shape, spec):
     if shape == "tile":
-        return slab(spec, foot=6)
+        width = spec.get("sample_width_mm") or SIZE
+        length = spec.get("sample_depth_mm") or SIZE
+        return slab(spec, width, length, foot=min(6,length/7), base=max(1.2,spec.get("sample_height_mm") or BASE))
     from .surface_forms import solid_sample
 
     return solid_sample(shape, spec)
 
 
 def tile_solid(tile, *, backing=False):
-    spec = dict(tile["profile"], height=tile["height"])
+    spec = dict(tile["profile"], height=tile["height"], **size_fields(tile))
     if spec["kind"] == "layered_check":
         from .layered_check import body
 
-        solid = body(tile.get("shape", "tile"))
+        solid = body(tile.get("shape", "tile"), tile)
         # A compact, single-line code fits the 4 mm bed edge of the upright tile.
         mark = Inscription((tile["code"],), 0.43, -8.4, -1.4)
         return solid - inscription_cutter(mark)
@@ -162,7 +165,7 @@ def tile_solid(tile, *, backing=False):
         code = tile["code"]
         mark = Inscription((code[:5], code[5:]), 0.48, -4.56, -3)
         return solid - inscription_cutter(mark)
-    solid = slab(spec, foot=6)
+    solid = sample_solid("tile", spec)
     from .markings import printable
 
     label = printable(spec["name"])[:13]
@@ -174,7 +177,7 @@ def tile_solid(tile, *, backing=False):
         tile["code"],
     )
     mark = Inscription(lines, 0.65, 5, 8)
-    return solid - inscription_cutter(mark).translate((SIZE, 0, 0))
+    return solid - inscription_cutter(mark).translate((spec.get("sample_width_mm") or SIZE, 0, 0))
 
 
 def inscription_cutter(mark):
@@ -232,7 +235,7 @@ def material_parts(tile):
 
 
 def relief_parts(tile):
-    spec = dict(tile["profile"], height=tile["height"], _exact=True)
+    spec = dict(tile["profile"], height=tile["height"], **size_fields(tile), _exact=True)
     shape = tile.get("shape", "tile")
     return partition_relief(
         tile, tile_solid({**tile, "profile": spec}),
@@ -256,7 +259,7 @@ def partition_relief(tile, remainder, boundary):
 
 
 def weave_parts(tile):
-    spec = dict(tile["profile"], height=tile["height"])
+    spec = dict(tile["profile"], height=tile["height"], **size_fields(tile))
     shape = tile.get("shape", "tile")
     base = sample_solid(shape, dict(spec, kind="smooth", _exact=True))
     warp = sample_solid(shape, dict(spec, _warp_only=True))
@@ -268,15 +271,24 @@ def weave_parts(tile):
     ]
 
 
+def printable_parts(tile):
+    colored = any(f["id"] != tile["filament"]["id"] for f in tile.get("yarns", {}).values())
+    if colored or tile.get("accents"):
+        parts = material_parts(tile)
+    else:
+        parts = [(tile["profile"]["name"], tile["filament"], tile_solid(tile))]
+    return fit_parts(parts, tile)
+
+
 def tile_preview(tile):
     if not tile.get("yarns") and not tile.get("accents"):
-        return stl(tile_solid(tile))
+        return stl(printable_parts(tile)[0][2])
     # The gallery reads the 16-bit facet attribute as a palette index.
     import struct
 
     _, np = kernel()
     packets = []
-    for material, (_, filament, solid) in enumerate(material_parts(tile), 1):
+    for material, (_, filament, solid) in enumerate(printable_parts(tile), 1):
         if "accents" in tile:
             channels = [tile["filament"]["id"], tile["accents"]["relief"]["id"], tile["accents"]["crest"]["id"]]
             material = channels.index(filament["id"]) + 1
@@ -325,6 +337,7 @@ def plate(tiles, *, applied_parts=None):
     for row in rows:
         ET.SubElement(materials, "base", name=row["name"], displaycolor=row["color"])
     next_id = 2
+    boxes = []
     for i, tile in enumerate(tiles):
         f = tile["filament"]
         slot = slots[f["id"]]
@@ -343,7 +356,7 @@ def plate(tiles, *, applied_parts=None):
             name = tile["profile"]["name"]
             pieces = pattern_parts(tile)
         else:
-            pieces = material_parts(tile) if multicolor else [(name, f, tile_solid(tile))]
+            pieces = printable_parts(tile)
         if tile["profile"]["kind"] == "layered_check" and multicolor:
             pieces = [
                 part
@@ -371,6 +384,9 @@ def plate(tiles, *, applied_parts=None):
             for pid in range(next_id, oid):
                 ET.SubElement(components, "component", objectid=str(pid))
         next_id = oid + 1
+        bounds = [part.bounding_box() for _, _, part in pieces if not part.is_empty()]
+        boxes.append((min(b[0] for b in bounds), min(b[1] for b in bounds),
+                      max(b[3] for b in bounds), max(b[4] for b in bounds)))
         origin = (
             8
             if tile.get("shape", "tile") == "tile"
@@ -384,6 +400,19 @@ def plate(tiles, *, applied_parts=None):
             objectid=str(oid),
             transform=f"1 0 0 0 1 0 0 0 1 {x} {y} 0",
         )
+    if applied_parts is None and any(size_fields(t) or size_fields(t["profile"]) for t in tiles):
+        # Pack actual footprints, including relief, with clearance on a 256 mm bed.
+        x = y = 5
+        row_depth = 0
+        for item, (left, front, right, back) in zip(build, boxes):
+            width, depth = right-left, back-front
+            if x + width > 251:
+                x, y, row_depth = 5, y + row_depth + 5, 0
+            if y + depth > 251:
+                raise ValueError("These sample dimensions exceed one plate. Reduce the size or sample count.")
+            item.set("transform", f"1 0 0 0 1 0 0 0 1 {x-left:g} {y-front:g} 0")
+            x += width + 5
+            row_depth = max(row_depth, depth)
     layout = ET.SubElement(config, "plate")
     metadata(layout, "plater_id", 1)
     for obj in build:

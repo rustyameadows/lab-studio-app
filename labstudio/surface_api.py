@@ -4,6 +4,7 @@ import re
 
 from . import surface_library as library
 from . import surface_mesh as geometry
+from .sample_size import size_options, fit_parts
 from .surface_forms import SHAPES, template_bytes, shape_name, solid_sample
 from .custom_swatches import import_stl
 
@@ -29,7 +30,8 @@ def route(handler, parts, method, params):
                 return reply(200, patterns.save(store, handler.body(), int(parts[1])))
         if parts == ["patterns", "form"] and method == "POST":
             data = handler.body()
-            return reply(200, patterns.template(data.get("shape"), data.get("columns"), data.get("repeats")))
+            return reply(200, patterns.template(data.get("shape"), data.get("columns"), data.get("repeats"), data.get("sample_height_mm"),
+                                                 data.get("sample_width_mm"), data.get("sample_depth_mm"), data.get("sample_diameter_mm")))
         if parts == ["patterns", "export"] and method == "POST":
             data = handler.body()
             tile = patterns.tile_for(store, data)
@@ -40,7 +42,8 @@ def route(handler, parts, method, params):
                 blob = geometry.plate([tile])
             return reply(200, blob, "model/3mf", f"pattern-{tile['code']}.3mf")
     if len(parts) == 2 and parts[0] == "forms" and parts[1] in SHAPES[1:] and method == "GET":
-        return reply(200, template_bytes(parts[1]), "application/octet-stream")
+        sizes = [float(params[k][0]) if k in params else None for k in ("height","width","depth","diameter")]
+        return reply(200, template_bytes(parts[1], *sizes), "application/octet-stream")
     if parts == ["stipple-noise"] and method == "GET":
         seed = params.get("seed", [""])[0]
         if not re.fullmatch(r"[0-9]{1,5}", seed) or int(seed) > 65535:
@@ -70,11 +73,18 @@ def route(handler, parts, method, params):
         data = handler.body()
         spec = library.validated(data)
         shape = shape_name(data.get("shape", "tile"))
+        spec.update(size_options(data, shape, spec["layer"], minimum_height=.05))
+        if spec.get("sample_layers"):
+            spec["sample_height_mm"] = round(spec["sample_layers"]*spec["layer"],6)
         if spec["kind"] == "layered_check":
             from .layered_check import body
-            return reply(200, geometry.stl(body(shape)), "model/stl")
-        if shape != "tile":
-            return reply(200, geometry.stl(solid_sample(shape, spec)), "model/stl")
+            solid = body(shape, spec)
+        elif shape != "tile" or any(key.startswith("sample_") for key in spec):
+            solid = geometry.sample_solid(shape, spec)
+        else:
+            solid = None
+        if solid is not None:
+            return reply(200, geometry.stl(fit_parts([("", None, solid)], spec)[0][2]), "model/stl")
         body = geometry.preview(
             *(spec[k] for k in ("kind", "height", "pitch", "angle", "seed")), spec.get("band_width", 60)
         )

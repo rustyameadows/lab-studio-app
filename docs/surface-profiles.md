@@ -23,7 +23,7 @@ Agents can save owned filament IDs in `bindings` under `ground`, `relief` and `c
 
 **Apply to STL** adds the revision's relief to a rectangular patch on a closed STL in millimeters, preserving source coordinates. Choose an outer flat face and enter patch dimensions and offsets from its bounding-box center as seen looking at that face. The suggested minimum wall is checked across the whole patch, including interior holes. Width and height are 2–80 mm and input files can be up to 2 MiB. The smooth profile returns the original shape. Curved and oblique face selection are outside this version.
 
-Height is peak relief in millimeters; pitch is repeat spacing in millimeters. Orientation rotates the texture coordinates in degrees. At zero degrees ribs extend along the patch's vertical axis. Stipple uses a repeatable seed. Nozzle and layer settings on the recipe are suggestions. The chosen slicer profile controls the actual print.
+Height is peak relief in millimeters; pitch is repeat spacing in millimeters. Orientation rotates the texture coordinates in degrees. At zero degrees ribs extend along the patch's vertical axis. Stipple uses a repeatable seed. Nozzle and layer settings on the recipe are suggestions. The chosen slicer profile controls the print unless the sample specifies physical layers.
 
 ## Agent use
 
@@ -60,6 +60,10 @@ Browse **Pattern collection** to open a built-in repeat as an editable draft. Ea
 Each column is one division across the repeat. Each course is one row read upwards from the build plate. Add library filaments, select a brush color and drag in the draft. Paint individual cells, full rows, columns, connected regions or alternating courses. **Magnify courses** lets you paint twelve rows at a time. Arrow keys move the draft cursor, Space paints, and Undo reverses a stroke. Changing a brush filament recolors every cell assigned to that palette position.
 
 Choose a form and adjust the wrap count, layers per course, starting course and physical layer height. Flat forms repeat across each face. Round forms close a whole number of repeats at the seam. The waisted drum narrows the same pattern through its middle. Drag the form to orbit or scroll to zoom.
+
+Enter sample dimensions beneath the Pattern designer preview, or open **Sample dimensions** beside the shape in the Surface library and editor. Rectangular forms accept independent width, depth and height. Round forms accept diameter and height. Enter decimal millimeters or change the height unit to **layers** to use the recipe’s layer height. Changing the height stops or extends the pattern at its authored layer spacing. Pattern dimensions are saved with the design. Surface dimensions follow the selected shape on this computer and are recorded with each prepared sample.
+
+The MCP surface and pattern tools accept `sample_width_mm` and `sample_depth_mm` for rectangular forms or `sample_diameter_mm` for round ones. Supply one of `sample_height_mm` and `sample_layers`. A machine project sets its first and subsequent layer heights for a layer-count sample. With portable geometry, use the same layer height in your slicer.
 
 Save the design to reopen it from **Saved patterns**. **Export 3MF** prepares the current design with separate material volumes. P1S and P2S project exports set both the initial and subsequent print layer heights to the authored value. For portable geometry, set that layer height in your slicer. The palette supports up to eight filaments. Choose a filament setup your printer can feed.
 

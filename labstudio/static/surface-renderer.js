@@ -4,19 +4,19 @@ import { BASE } from "./surface-field.js";
 const vertexShader = `attribute vec3 point, gradient;
 uniform vec3 right, up, eye;
 uniform vec2 scale;
-uniform float height;
+uniform float height, base;
 uniform bool solid;
 varying float shade;
 void main() {
   bool top = gradient.z > 0.5;
-  vec3 p = solid ? point : vec3(point.xy, (top ? 2.4 + point.z * height : point.z) - 1.2);
+  vec3 p = solid ? point : vec3(point.xy, (top ? base + point.z * height : point.z) - base * .5);
   vec3 normal = normalize(solid ? gradient : top ? vec3(gradient.xy * height, 1.) : gradient);
   float light = max(0., dot(normal, vec3(-.87,-.28,.406)));
   vec3 halfVector = normalize(eye + vec3(-.87,-.28,.406));
   shade = .38 + .53 * light + .10 * pow(max(0.,dot(normal,halfVector)),14.);
   if (solid) shade = .29 + .53*light + .25*max(0.,dot(normal,vec3(.74,-.48,.47)))
                          + .08*pow(max(0.,dot(normal,halfVector)),14.);
-  gl_Position = vec4(dot(p,right)*scale.x, dot(p,up)*scale.y, -dot(p,eye)/128., 1.);
+  gl_Position = vec4(dot(p,right)*scale.x, dot(p,up)*scale.y, -dot(p,eye)/256., 1.);
 }`;
 const fragmentShader = `precision mediump float;
 varying float shade;
@@ -63,7 +63,7 @@ function gpu(canvas) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, faces);
     gl.enable(gl.DEPTH_TEST);
     const u = Object.fromEntries(
-      ["right", "up", "eye", "height", "scale", "solid", "tint"].map((k) => [
+      ["right", "up", "eye", "height", "base", "scale", "solid", "tint"].map((k) => [
         k,
         gl.getUniformLocation(program, k),
       ]),
@@ -87,6 +87,7 @@ function gpu(canvas) {
         );
         gl.uniform1i(u.solid, mesh.solid ? 1 : 0);
         gl.uniform1f(u.height, height);
+        gl.uniform1f(u.base, mesh.base ?? BASE);
         if (mesh.groups) {
           for (const { role, offset, count } of mesh.groups) {
             gl.uniform3fv(
@@ -101,7 +102,7 @@ function gpu(canvas) {
           gl.drawElements(
             gl.TRIANGLES,
             mesh.indices.length,
-            gl.UNSIGNED_SHORT,
+            mesh.indices.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
             0,
           );
         }
@@ -126,6 +127,7 @@ function software(canvas) {
   let image, depth, projected;
   return {
     draw(mesh, height, cam, colors) {
+      const base = mesh.base ?? BASE;
       const w = canvas.width,
         h = canvas.height,
         v = mesh.vertices;
@@ -150,7 +152,7 @@ function software(canvas) {
           y = v[i + 1],
           z = mesh.solid
             ? v[i + 2]
-            : (top ? BASE + v[i + 2] * height : v[i + 2]) - BASE / 2;
+            : (top ? base + v[i + 2] * height : v[i + 2]) - base / 2;
         projected[k] = w / 2 + scale * (right[0] * x + right[1] * y);
         projected[k + 1] = h / 2 - scale * (up[0] * x + up[1] * y + up[2] * z);
         projected[k + 2] = eye[0] * x + eye[1] * y + eye[2] * z;

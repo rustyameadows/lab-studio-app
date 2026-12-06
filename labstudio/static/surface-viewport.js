@@ -1,9 +1,10 @@
-import { buildLayeredCheck, checkDimensions } from "./layered-check.js";
-import { buildField, TILE, BASE } from "./surface-field.js";
+import { extents } from "./sample-dimensions.js";
+import { buildLayeredCheck } from "./layered-check.js";
+import { buildField, fitSample, BASE } from "./surface-field.js";
 import {
   buildSolid,
   formTemplate,
-  shapes,
+  defaults,
   solidSection,
 } from "./surface-shapes.js";
 import { surfaceRenderer } from "./surface-renderer.js";
@@ -152,7 +153,8 @@ export function mountSurfaceViewport(form) {
     plot.setAttribute("aria-valuenow", String(Number(probe.toFixed(1))));
     plot.setAttribute("aria-valuetext", measurement);
     const project = (x) => {
-      const [px, py, pz] = section.point(x, recipe.height);
+      const p=section.point(x, recipe.height);
+      const [px, py, pz] = mesh.transformPoint ? mesh.transformPoint(p) : p;
       return [
         cam.width / 2 + cam.scale * (cam.right[0] * px + cam.right[1] * py),
         cam.height / 2 -
@@ -200,11 +202,12 @@ export function mountSurfaceViewport(form) {
       sa = Math.sin(az),
       ce = Math.cos(el),
       se = Math.sin(el);
+    const [w,d,h] = extents(recipe.shape,recipe,defaults(recipe.shape, recipe));
     const cam = {
       width,
       height,
       scale:
-        Math.min(width / 74, height / (recipe.shape === "cylinder" ? 72 : 56)) *
+        Math.min(width / Math.max(74, 1.24*Math.hypot(w,d)), height / Math.max(recipe.shape==="cylinder" ? 72 : 56,1.30*Math.max(w,d,h))) *
         zoom,
       right: [ca, sa, 0],
       up: [-sa * se, ca * se, ce],
@@ -212,22 +215,20 @@ export function mountSurfaceViewport(form) {
     };
     const layered = recipe.kind === "layered_check";
     const solid = layered || recipe.shape !== "tile";
+    const bodyHeight = solid ? h : Math.max(1.2,recipe.sample_height_mm ?? BASE);
     if (drawModel)
       grid(
         ground,
         cam,
-        layered
-          ? -checkDimensions[recipe.shape][2] / 2
-          : solid
-            ? -shapes[recipe.shape].halfHeight
-            : -BASE / 2,
+        -bodyHeight / 2,
       );
-    if (solid && !layered && templateShape !== recipe.shape) return;
+    if (solid && !layered && templateShape !== formKey(recipe)) return;
     if (recipe.kind === "stipple" && noiseSeed !== recipe.seed) return;
     const nextKey = [
       Boolean(recipe.colors),
+      formKey(recipe),
       recipe.shape,
-      solid ? recipe.height : "",
+      recipe.height,
       recipe.kind,
       recipe.pitch,
       recipe.band_width,
@@ -239,11 +240,11 @@ export function mountSurfaceViewport(form) {
       recipe.kind === "stipple" ? recipe.seed : "",
     ].join("/");
     if (nextKey !== key) {
-      mesh = layered
+      mesh = fitSample(layered
         ? buildLayeredCheck(recipe, recipe.shape)
         : solid
           ? buildSolid(recipe, noise, template)
-          : buildField(recipe, noise);
+          : buildField(recipe, noise), recipe);
       section = layered
         ? {
             label: "Band",
@@ -252,15 +253,15 @@ export function mountSurfaceViewport(form) {
             point: () => [0, 0, 0],
           }
         : solid
-          ? solidSection(recipe.shape, mesh.sample)
+          ? solidSection(recipe.shape, mesh.sample, recipe)
           : {
               label: "X",
-              span: TILE,
-              relief: (x) => mesh.sample(x, TILE / 2),
+              span: w,
+              relief: (x) => mesh.sample(x, d / 2),
               point: (x, h) => [
-                x - TILE / 2,
+                x - w / 2,
                 0,
-                BASE / 2 + h * mesh.sample(x, TILE / 2),
+                bodyHeight / 2 + h * mesh.sample(x, d / 2),
               ],
             };
       plot.setAttribute(
@@ -318,6 +319,7 @@ export function mountSurfaceViewport(form) {
       }
     }
   }
+  const formKey = r => [r.shape,r.sample_height_mm,r.sample_width_mm,r.sample_depth_mm,r.sample_diameter_mm].join("/");
   function setRecipe(next) {
     sectionDirty = true;
     if (recipe?.shape !== next.shape) {
@@ -330,20 +332,20 @@ export function mountSurfaceViewport(form) {
     if (
       next.kind !== "layered_check" &&
       next.shape !== "tile" &&
-      templateShape !== next.shape &&
-      loadingShape !== next.shape
+      templateShape !== formKey(next) &&
+      loadingShape !== formKey(next)
     ) {
-      const requested = next.shape;
+      const requested = formKey(next);
       loadingShape = requested;
-      formTemplate(requested)
+      formTemplate(next.shape,next)
         .then((value) => {
-          if (dead || recipe.shape !== requested) return;
+          if (dead || formKey(recipe) !== requested) return;
           template = value;
           templateShape = requested;
           invalidate();
         })
         .catch((error) => {
-          if (!dead && recipe.shape === requested)
+          if (!dead && formKey(recipe) === requested)
             status.textContent = error.message;
         })
         .finally(() => {

@@ -14,6 +14,7 @@ from mcp.types import ToolAnnotations
 
 from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, StandOptions, TextFilament
 from .custom_swatches import MAX_FILE
+from .sample_size import size_fields
 from .agent_io import current, download, records, request, response
 
 mcp = FastMCP(
@@ -930,9 +931,13 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
                           print_profile_id: Id | None = None, print_profile_version: Id | None = None,
                           shape: Literal["tile","cylinder","cube","sphere"] = "tile",
                           warp_id: Id | None = None, weft_id: Id | None = None,
-                          relief_id: int | None = None, crest_id: int | None = None) -> dict[str, Any]:
+                          relief_id: int | None = None, crest_id: int | None = None,
+                          sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                          sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                          sample_layers: Id | None = None) -> dict[str, Any]:
     """Prepare a labeled 3MF in mm. Choose a tile, cylinder, cube or sphere. Use one owned filament for one sample or three relief levels, or choose up to three distinct filaments for a material comparison. For weave, filaments sets the ground and optional warp_id and weft_id override saved ribbon filaments. Unassigned ribbons use the ground. For textured relief, filaments sets the base. Override relief_id or crest_id with an owned filament, or 0 to inherit the preceding color. Omit overrides to use the saved bindings. No print is started."""
     data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode,shape=shape)
+    data.update(size_fields(locals()))
     if relief_id is not None:
         data["relief_id"] = relief_id
     if crest_id is not None:
@@ -955,9 +960,13 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
 @mcp.tool(annotations=CREATE)
 def prepare_surface_sampler(profiles: list[dict[str, int]], filament_id: Id,
                             standard_machine: Literal["P1S","P2S"] | None = None,
-                            shape: Literal["tile","cylinder","cube","sphere"] = "tile") -> dict[str, Any]:
+                            shape: Literal["tile","cylinder","cube","sphere"] = "tile",
+                            sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                            sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                            sample_layers: Id | None = None) -> dict[str, Any]:
     """Compare one to six distinct finishes on the same sample shape in one owned filament. Each profile needs id and revision. Returns a 3MF plate and the tile identities."""
     data = dict(mode="profiles",profiles=profiles,filaments=[filament_id],standard_machine=standard_machine,shape=shape)
+    data.update(size_fields(locals()))
     tiles = request("surfaces/plan","POST",data)
     data["expected_codes"] = [t["code"] for t in tiles]
     return dict(download("surfaces/plate","POST",data,"surface-sampler.3mf"),tiles=tiles)
@@ -986,18 +995,29 @@ def get_pattern_collection(slug: str | None = None) -> dict[str, Any]:
 def save_pattern_design(name: str, palette: list[Id], rows: list[list[int]],
                         shape: Literal["tile","cube","cylinder","sphere","spindle"]="tile",
                         repeats: int=4, stretch: int=1, layer: float=0.2, phase: int=0,
-                        design_id: Id | None=None, revision: Id | None=None) -> dict[str, Any]:
-    """Save a pattern. Palette holds 1–8 distinct owned filament IDs. Each bottom-up course has 1–8 zero-based palette indices; use 1–192 courses. Repeats is 1–12 per wrap or flat face; stretch is 1–8 print layers per course; phase is a zero-based starting course. Supply the current revision when editing."""
+                        design_id: Id | None=None, revision: Id | None=None,
+                        sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                        sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                        sample_layers: Id | None = None) -> dict[str, Any]:
+    """Save a pattern. Palette holds 1–8 distinct owned filament IDs. Each bottom-up course has 1–8 zero-based palette indices; use 1–192 courses. Repeats is 1–12 per wrap or flat face; stretch is 1–8 print layers per course; phase is a zero-based starting course. Specify width and depth or a diameter in mm. Set height in mm or whole layers at the authored layer height. Supply the current revision when editing."""
     data=dict(name=name,palette=palette,rows=rows,shape=shape,repeats=repeats,stretch=stretch,
               layer=layer,phase=phase,revision=revision)
+    data.update(size_fields(locals()))
     return request("surfaces/patterns"+(f"/{design_id}" if design_id else ""),
                    "PUT" if design_id else "POST",data)
 
 
 @mcp.tool(annotations=CREATE)
-def prepare_pattern_sample(design_id: Id, standard_machine: Literal["P1S","P2S"] | None=None) -> dict[str, Any]:
+def prepare_pattern_sample(design_id: Id, standard_machine: Literal["P1S","P2S"] | None=None,
+                           sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                           sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                           sample_layers: Id | None = None) -> dict[str, Any]:
     """Export the saved patterned form as a multipart 3MF. A machine project includes filament mappings and the authored print layer height."""
     data=request(f"surfaces/patterns/{design_id}")
+    if sample_height_mm is not None or sample_layers is not None:
+        data.pop("sample_layers", None)
+        data.pop("sample_height_mm", None)
+    data.update(size_fields(locals()))
     return download("surfaces/patterns/export","POST",dict(data,standard_machine=standard_machine),"pattern.3mf")
 
 

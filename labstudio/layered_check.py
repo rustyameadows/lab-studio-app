@@ -3,37 +3,41 @@
 import math
 
 from .marking_mesh import kernel
+from .sample_size import FORMS
 
 
-def dimensions(shape):
-    return {
-        "tile": (42, 4, 16),
-        "cube": (28, 28, 28),
-        "cylinder": (20, 20, 52),
-        "sphere": (32, 32, 30),
-    }[shape]
+def dimensions(shape, size=None):
+    size = size or {}
+    w, d, h = FORMS[shape]
+    diameter = size.get("sample_diameter_mm")
+    return (
+        diameter or size.get("sample_width_mm", w),
+        diameter or size.get("sample_depth_mm", d),
+        size.get("sample_height_mm", h),
+    )
 
 
 def even_count(span, pitch):
     return 2 * max(1, math.floor(span / (2 * pitch) + 0.5))
 
 
-def body(shape):
+def body(shape, size=None):
     m, _ = kernel()
-    w, d, h = dimensions(shape)
+    w, d, h = dimensions(shape, size)
     if shape == "sphere":
-        return (
+        sphere = (
             m.Manifold.sphere(16, 120).translate((0, 0, 14)).trim_by_plane((0, 0, 1), 0)
         )
+        return sphere.scale((w / 32, d / 32, h / 30))
     if shape == "cylinder":
-        return m.Manifold.cylinder(h, 10, 10, 120)
+        return m.Manifold.cylinder(h, w / 2, w / 2, 120)
     return m.Manifold.cube((w, d, h)).translate((-w / 2, -d / 2, 0))
 
 
-def column_mask(shape, pitch):
+def column_mask(shape, pitch, size=None):
     """Alternate columns. On round forms they meet around a complete circumference."""
     m, _ = kernel()
-    w, d, h = dimensions(shape)
+    w, d, h = dimensions(shape, size)
     strips = []
     if shape == "tile":
         n = even_count(w, pitch)
@@ -45,10 +49,10 @@ def column_mask(shape, pitch):
             )
     else:
         if shape == "cube":
-            n = even_count(w, pitch)
             corners = [(-w, -d), (w, -d), (w, d), (-w, d)]
             rays = []
             for a, b in zip(corners, corners[1:] + corners[:1]):
+                n = even_count(math.dist(a, b) / 2, pitch)
                 rays.extend(
                     [
                         (a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)
@@ -122,11 +126,11 @@ def material_parts(tile):
     m, _ = kernel()
     spec = tile["profile"]
     shape = tile.get("shape", "tile")
-    w, d, h = dimensions(shape)
+    w, d, h = dimensions(shape, tile)
     whole = tile_solid(tile)
     # Use the unmarked body for the inner boundary so the mark stays on the exterior.
-    inner = body(shape).scale(((w - 2.4) / w, (d - 2.4) / d, 1))
-    column_tool = column_mask(shape, spec["pitch"]) - inner
+    inner = body(shape, tile).scale(((w - 2.4) / w, (d - 2.4) / d, 1))
+    column_tool = column_mask(shape, spec["pitch"], tile) - inner
     version = tile.get("generator", 2)
     # Center the crossing on a short coupon with less than three rows. Earlier
     # generators keep their phase when a stored sample is regenerated.

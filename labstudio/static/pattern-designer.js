@@ -1,3 +1,4 @@
+import { sizeKeys, isRound, extents } from "./sample-dimensions.js";
 import { api, esc, header, notice, q } from "./ui.js";
 import { nearestFilament, rolesFor } from "./surface-weave.js";
 import { paintedPair, lineRoles } from "./layered-check.js";
@@ -322,6 +323,7 @@ function editor(root, state, initial, storageKey, dirty) {
     <div class="pattern-desk"><section class="pattern-visual"><header><h2>Form preview</h2><select name="shape" aria-label="Sample form">${opts(Object.entries(forms))}</select></header>
       <div class="pattern-stage" tabindex="0" role="group" aria-label="3D form. Drag or use arrow keys to rotate, and scroll to zoom."></div>
       <div class="pattern-dim"><span>Drag to orbit</span><span data-size></span><span data-repeat-height></span></div>
+      <sample-dimensions class="pattern-dimensions"></sample-dimensions>
       <div class="pattern-transform"><label><span data-wrap-label>Wrap repeats</span><input type="range" name="repeats" min="1" max="12"><output data-wrap></output></label>
         <label>Layers per course<input type="range" name="stretch" min="1" max="8"><output data-stretch></output></label></div></section>
     <section class="pattern-inspector"><div class="pattern-section-head"><h2>Repeat draft</h2><div class="pattern-history"><button data-undo>Undo</button><button data-redo>Redo</button></div></div>
@@ -431,7 +433,13 @@ function editor(root, state, initial, storageKey, dirty) {
     get("[data-add]").disabled =
       spec.palette.length >= Math.min(8, filaments.length);
   }
+  const sizes = get("sample-dimensions");
+  sizes.addEventListener("sizechange", event => mutate(() => {
+    for (const key of sizeKeys) delete spec[key];
+    Object.assign(spec, event.detail);
+  }));
   function redraw() {
+    sizes.configure(spec.shape, spec.layer, spec);
     field("pattern-name").value = spec.name;
     field("columns").value = spec.rows[0].length;
     field("courses").value = spec.rows.length;
@@ -537,9 +545,27 @@ function editor(root, state, initial, storageKey, dirty) {
         return;
       }
       const value = Number(e.target.value);
+      if (n === "layer" && (spec.sample_layers * value > 200 || spec.sample_height_mm < value)) {
+        e.target.value = String(spec.layer);
+        msg("That print layer does not fit the sample height. Adjust the height first.");
+        return;
+      }
       mutate(() => {
-        if (n === "shape") spec.shape = e.target.value;
-        else if (n === "phase") spec.phase = value - 1;
+        if (n === "shape") {
+          const shape = e.target.value;
+          if (isRound(shape) !== isRound(spec.shape)) {
+            if (isRound(shape)) {
+              const diameter = spec.sample_width_mm ?? spec.sample_depth_mm;
+              if (diameter != null) spec.sample_diameter_mm = diameter;
+              delete spec.sample_width_mm;
+              delete spec.sample_depth_mm;
+            } else if (spec.sample_diameter_mm) {
+              spec.sample_width_mm = spec.sample_depth_mm = spec.sample_diameter_mm;
+              delete spec.sample_diameter_mm;
+            }
+          }
+          spec.shape = shape;
+        } else if (n === "phase") spec.phase = value - 1;
         else if (n === "columns")
           spec.rows = spec.rows.map((r) =>
             Array.from({ length: value }, (_, i) => r[i % r.length]),
@@ -565,7 +591,7 @@ function editor(root, state, initial, storageKey, dirty) {
     };
   }
   async function save(copy = false) {
-    if (saving) return;
+    if (saving || !sizes.valid()) return;
     saving = true;
     status();
     msg("");
@@ -605,11 +631,14 @@ function editor(root, state, initial, storageKey, dirty) {
   get("[data-save]").onclick = () => save();
   get("[data-copy]").onclick = () => save(true);
   get("[data-export]").onclick = () => {
-    if (exporting) return;
+    if (exporting || !sizes.valid()) return;
     const btn = get("[data-export]"),
       dialog = q("#dialog"),
       content = q("#dialog-content");
-    content.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">Export pattern</h2><button class="icon-btn" aria-label="Close">×</button></div><form><div class="dialog-body"><p>${esc(spec.name)} · ${forms[spec.shape]} · ${spec.layer} mm layers</p>${profileChoice(state.preferences, "", ["P1S", "P2S"])}<p role="alert"></p></div><div class="dialog-foot"><button type="button" class="secondary" data-cancel>Cancel</button><button class="primary">Download 3MF</button></div></form>`;
+    const layerInfo = spec.sample_layers
+      ? `${spec.sample_layers} layers at ${spec.layer} mm`
+      : `${spec.layer} mm print layers`;
+    content.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">Export pattern</h2><button class="icon-btn" aria-label="Close">×</button></div><form><div class="dialog-body"><p>${esc(spec.name)} · ${forms[spec.shape]} · ${extents(spec.shape,spec).join(" × ")} mm · ${layerInfo}</p>${profileChoice(state.preferences, "", ["P1S", "P2S"])}<p role="alert"></p></div><div class="dialog-foot"><button type="button" class="secondary" data-cancel>Cancel</button><button class="primary">Download 3MF</button></div></form>`;
     const close = () => dialog.close();
     q(".icon-btn", content).onclick = q("[data-cancel]", content).onclick =
       close;

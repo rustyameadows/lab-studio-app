@@ -2210,3 +2210,19 @@ surface-shape.cad-field label { display:grid; gap:6px }
   .spool-model { height:clamp(200px,36vh,325px); }
   .spool-spec { max-width:none; padding:0; }
 }
+
+sample-dimensions { display:flex; align-items:end; flex-wrap:wrap; gap:8px 12px; }
+sample-dimensions label, surface-shape sample-dimensions label { display:grid; gap:4px; font-size:12px; font-weight:550; }
+sample-dimensions label[hidden] { display:none !important; }
+sample-dimensions .dimension-value { display:inline-flex; border:1px solid #888; background:white; align-items:center; }
+sample-dimensions .dimension-value:focus-within {outline:2px solid #111; outline-offset:1px;}
+sample-dimensions .dimension-value input[type="number"], sample-dimensions .dimension-value select { width:10ch; min-width:0; font-variant-numeric:tabular-nums; padding:4px 6px; min-height:32px; border:0; background:transparent; color:inherit; font:inherit; }
+sample-dimensions .dimension-value select {width:auto; border-left:1px solid #ddd;}
+sample-dimensions input[type="number"] {appearance:textfield;}
+sample-dimensions input::-webkit-inner-spin-button {appearance:none;}
+sample-dimensions .dimension-value input::placeholder {color:#666;}
+sample-dimensions .dimension-value :focus {outline:0;}
+surface-shape sample-dimensions {margin-top:8px;}
+surface-shape .sample-options {position:relative;}
+surface-shape .sample-options summary {cursor:pointer; font-size:13px; text-decoration:underline; padding:5px 0;}
+surface-shape.cad-field .sample-options {margin-top:4px;}

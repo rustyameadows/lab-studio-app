@@ -5,6 +5,7 @@ import struct
 from functools import lru_cache
 
 from .marking_mesh import kernel
+from .sample_size import FORMS, dimension, size_options
 
 SHAPES = ("tile", "cylinder", "cube", "sphere")
 STEP = 0.30
@@ -16,8 +17,14 @@ def shape_name(value):
     return value
 
 
-@lru_cache(maxsize=3)
-def template(shape):
+@lru_cache(maxsize=12)
+def template(
+    shape,
+    sample_height_mm=None,
+    sample_width_mm=None,
+    sample_depth_mm=None,
+    sample_diameter_mm=None,
+):
     """Position, displacement normal, UV in mm, edge fade, circumference; triangle indices."""
     _, np = kernel()
     vertices, faces = [], []
@@ -42,46 +49,76 @@ def template(shape):
         )
         return grid
 
+    if shape not in SHAPES[1:]:
+        raise ValueError("Choose a solid sample shape.")
+    size_options(
+        dict(
+            sample_width_mm=sample_width_mm,
+            sample_depth_mm=sample_depth_mm,
+            sample_diameter_mm=sample_diameter_mm,
+        ),
+        shape,
+        0.12,
+    )
+    h = (
+        FORMS[shape][2]
+        if sample_height_mm is None
+        else max(1.2, dimension(sample_height_mm, 0.05, "Sample height"))
+    )
+
+    def steps(span):
+        return np.linspace(0, span, min(280, math.ceil(span / STEP)) + 1)
+
     if shape == "cube":
-        side = 28
-        steps = np.linspace(0, side, math.ceil(side / STEP) + 1)
-        u, v = np.meshgrid(steps, steps)
-        a, b = u - side / 2, v - side / 2
-        rim = np.clip(np.minimum.reduce((u, side - u, v, side - v)) / 0.85, 0, 1)
-        for pos, normal in (
-            ((a, -14, b), (0, -1, 0)),
-            ((14, a, b), (1, 0, 0)),
-            ((-a, 14, b), (0, 1, 0)),
-            ((-14, -a, b), (-1, 0, 0)),
-            ((a, b, 14), (0, 0, 1)),
-            ((a, -b, -14), (0, 0, -1)),
+        w, d = sample_width_mm or 28, sample_depth_mm or 28
+        for face, normal in enumerate(
+            ((0, -1, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1))
         ):
-            patch(pos, normal, u, v, rim if normal[2] != -1 else 0)
+            width, length = (w if face in (0, 2, 4, 5) else d), (d if face >= 4 else h)
+            u, v = np.meshgrid(steps(width), steps(length))
+            a, b = u - width / 2, v - length / 2
+            rim = np.clip(np.minimum.reduce((u, width - u, v, length - v)) / 0.85, 0, 1)
+            pos = (
+                (a, -d / 2, b),
+                (w / 2, a, b),
+                (-a, d / 2, b),
+                (-w / 2, -a, b),
+                (a, b, h / 2),
+                (a, -b, -h / 2),
+            )[face]
+            patch(pos, normal, u, v, rim if face != 5 else 0)
     elif shape in ("cylinder", "sphere"):
         sphere = shape == "sphere"
-        radius = 16 if sphere else 10
-        # The sphere sits on a 15.5 mm flat. The final vertex closes its north pole.
-        low = math.asin(-14 / radius) if sphere else -26
-        high = math.pi / 2 if sphere else 26
-        rows = math.ceil((high - low) * (radius if sphere else 1) / STEP)
-        n = math.ceil(2 * math.pi * radius / STEP)
+        radius = (sample_diameter_mm or (32 if sphere else 20)) / 2
+        low = math.asin(-14 / 16) if sphere else -h / 2
+        high = math.pi / 2 if sphere else h / 2
+        polar_radius = 16 * h / 30
+        rows = min(
+            320,
+            math.ceil(
+                (high - low) * (max(radius, polar_radius) if sphere else 1) / STEP
+            ),
+        )
+        n = min(600, math.ceil(2 * math.pi * radius / STEP))
         meridian = np.linspace(low, high, rows + 1)
         theta, v = np.meshgrid(
             np.arange(n) * (2 * math.pi / n), meridian[:-1] if sphere else meridian
         )
         cos, sin = np.cos(theta), np.sin(theta)
         rad = radius * np.cos(v) if sphere else radius
-        z = radius * np.sin(v) - 1 if sphere else v
-        normal = (
-            (cos * np.cos(v), sin * np.cos(v), np.sin(v)) if sphere else (cos, sin, 0)
-        )
-        distance = (v - low) * (radius if sphere else 1)
-        rim = np.clip(
-            np.minimum(distance, (high - v) * (radius if sphere else 1)) / 0.85, 0, 1
-        )
+        z = (16 * np.sin(v) - 1) * h / 30 if sphere else v
         if sphere:
-            # Ease the relief in above the bed, even at the maximum depth.
-            rim = np.clip((z + 15) / 2.6, 0, 1)
+            nz = np.sin(v) * radius / polar_radius
+            norm = np.hypot(np.cos(v), nz)
+            normal = (cos * np.cos(v) / norm, sin * np.cos(v) / norm, nz / norm)
+        else:
+            normal = (cos, sin, 0)
+        distance = (v - low) * (radius if sphere else 1)
+        rim = (
+            np.clip((z + h / 2) / 2.6, 0, 1)
+            if sphere
+            else np.clip(np.minimum(distance, high - v) / 0.85, 0, 1)
+        )
         grid = patch(
             (rad * cos, rad * sin, z),
             normal,
@@ -100,7 +137,7 @@ def template(shape):
                 vertices.append(edge)
                 ring = np.arange(count, count + n)
                 count += n
-            cap_z = (15 if sphere else 26) * (1 if top else -1)
+            cap_z = h / 2 * (1 if top else -1)
             vertices.append(
                 [[0, 0, cap_z, 0, 0, 1 if top else -1, 0, 0, int(sphere and top), 0]]
             )
@@ -117,13 +154,13 @@ def template(shape):
             count += 1
     else:
         raise ValueError("Choose a solid sample shape.")
-    if count > 65535:
-        raise ValueError("Sample exceeds preview index capacity.")
-    return np.vstack(vertices).astype("<f4"), np.vstack(faces).astype("<u2")
+    return np.vstack(vertices).astype("<f4"), np.vstack(faces).astype(
+        "<u4" if count > 65535 else "<u2"
+    )
 
 
-def template_bytes(shape):
-    points, indices = template(shape)
+def template_bytes(shape, *sizes):
+    points, indices = template(shape, *sizes)
     return (
         struct.pack("<II", len(points), indices.size)
         + points.tobytes()
@@ -176,7 +213,18 @@ def displaced_points(shape, points, spec):
 
 def solid_sample(shape, spec):
     m, np = kernel()
-    points, indices = template(shape)
+    points, indices = template(
+        shape,
+        *(
+            spec.get(k)
+            for k in (
+                "sample_height_mm",
+                "sample_width_mm",
+                "sample_depth_mm",
+                "sample_diameter_mm",
+            )
+        ),
+    )
     xyz = displaced_points(shape, points, spec)
     # Cube panels and caps retain separate lighting normals in the preview but
     # share indexed edges in the printable solid.

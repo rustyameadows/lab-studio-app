@@ -7,16 +7,9 @@ from contextlib import closing
 from functools import lru_cache
 
 from .marking_mesh import kernel
+from .sample_size import FORMS, size_options, pattern_height
 from .store import Conflict, Missing
 from .surface_library import number, string
-
-FORMS = {
-    "tile": (42, 4, 16),
-    "cube": (28, 28, 28),
-    "cylinder": (20, 20, 52),
-    "sphere": (32, 32, 30),
-    "spindle": (32, 32, 36),
-}
 
 
 def integer(value, low, high, label):
@@ -52,7 +45,9 @@ def validate(data):
     layer = number(data.get("layer", 0.2), 0.12, 0.28, "Layer height")
     if layer not in (0.12, 0.16, 0.2, 0.24, 0.28):
         raise ValueError("Choose a supported layer height.")
+    size = size_options(data, shape, layer)
     return dict(
+        **size,
         name=name,
         shape=shape,
         palette=palette,
@@ -119,13 +114,36 @@ def save(store, data, item=None):
 
 
 @lru_cache(maxsize=128)
-def template(shape, columns, repeats):
+def template(
+    shape,
+    columns,
+    repeats,
+    sample_height_mm=None,
+    sample_width_mm=None,
+    sample_depth_mm=None,
+    sample_diameter_mm=None,
+):
     """One common perimeter and height profile for both the preview and exported solid."""
     if not isinstance(shape, str) or shape not in FORMS:
         raise ValueError("Unknown sample form.")
     integer(columns, 1, 8, "Columns")
     integer(repeats, 1, 12, "Repeats")
+    size_options(
+        dict(
+            sample_height_mm=sample_height_mm,
+            sample_width_mm=sample_width_mm,
+            sample_depth_mm=sample_depth_mm,
+            sample_diameter_mm=sample_diameter_mm,
+        ),
+        shape,
+        0.12,
+    )
     w, d, h = FORMS[shape]
+    w, d = (
+        sample_width_mm or sample_diameter_mm or w,
+        sample_depth_mm or sample_diameter_mm or d,
+    )
+    h = sample_height_mm or h
     n = columns * repeats
     points, roles = [], []
     if shape in ("cube", "tile"):
@@ -142,6 +160,9 @@ def template(shape, columns, repeats):
                 roles.append(role)
     else:
         per = max(1, round(96 / n))
+        if sample_diameter_mm:
+            multiple = 4 // math.gcd(4, n)
+            per = multiple * math.ceil(per / multiple)
         for i in range(n * per):
             a = 2 * math.pi * i / (n * per)
             points.append([w * math.cos(a) / 2, d * math.sin(a) / 2])
@@ -156,7 +177,9 @@ def template(shape, columns, repeats):
         # Latitude spacing retains a round crown and a flat foot on the build plate.
         start = math.asin(-14 / 16)
         angles = [start + (math.pi / 2 - start) * i / 40 for i in range(41)]
-        rings = [[14 + 16 * math.sin(a), math.cos(a)] for a in angles]
+        if sample_diameter_mm and 0 not in angles:
+            angles = sorted([*angles, 0])
+        rings = [[(14 + 16 * math.sin(a)) * h / 30, math.cos(a)] for a in angles]
         rings[0][0], rings[-1] = 0, [h, 0]
     return dict(dimensions=[w, d, h], points=points, columns=roles, rings=rings)
 
@@ -165,7 +188,7 @@ def tile_for(store, data):
     spec = validate(data)
     library = {row["id"]: row for row in store.list("filaments")}
     count = math.ceil(
-        round(FORMS[spec["shape"]][2] / (spec["layer"] * spec["stretch"]), 8)
+        round(pattern_height(spec) / (spec["layer"] * spec["stretch"]), 8)
     )
     rows = spec["rows"]
     used = sorted(
@@ -249,7 +272,15 @@ def material_parts(tile):
     m, _ = kernel()
     spec = tile["profile"]
     rows = spec["rows"]
-    mesh = template(spec["shape"], len(rows[0]), spec["repeats"])
+    mesh = template(
+        spec["shape"],
+        len(rows[0]),
+        spec["repeats"],
+        pattern_height(spec),
+        spec.get("sample_width_mm"),
+        spec.get("sample_depth_mm"),
+        spec.get("sample_diameter_mm"),
+    )
     whole = solid_for(mesh)
     materials = {f["id"]: f for f in (tile["filament"], *tile["yarns"].values())}
     if len(materials) == 1:

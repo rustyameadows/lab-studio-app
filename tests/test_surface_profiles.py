@@ -30,6 +30,40 @@ class SurfaceProfiles(unittest.TestCase):
             "mode": "relief",
         }
 
+    def test_sized_relief_volumes_share_one_finished_envelope(self):
+        for shape, axes in [
+            ("tile", dict(sample_width_mm=16.3, sample_depth_mm=12.7)),
+            ("cube", dict(sample_width_mm=16.3, sample_depth_mm=12.7)),
+            ("cylinder", dict(sample_diameter_mm=18.75)),
+            ("sphere", dict(sample_diameter_mm=18.75)),
+        ]:
+            with self.subTest(shape=shape):
+                (tile,) = lib.plan(
+                    self.store,
+                    dict(
+                        self.data,
+                        mode="single",
+                        shape=shape,
+                        sample_layers=23,
+                        relief_id=self.second,
+                        **axes,
+                    ),
+                )
+                pieces = geo.printable_parts(tile)
+                self.assertEqual(len(pieces), 2)
+                boxes = [solid.bounding_box() for _, _, solid in pieces]
+                expected = [
+                    axes.get("sample_width_mm", 18.75),
+                    axes.get("sample_depth_mm", 18.75),
+                    23 * tile["profile"]["layer"],
+                ]
+                for axis, value in enumerate(expected):
+                    self.assertAlmostEqual(
+                        max(b[axis + 3] for b in boxes) - min(b[axis] for b in boxes),
+                        value,
+                        places=5,
+                    )
+
     def test_revisions_and_actual_results(self):
         original = lib.read(self.store, 5)
         tiles = lib.plan(self.store, self.data)
