@@ -183,6 +183,10 @@ def project_file(action, data, store, *, surface_tiles=None):
         check = next((t["profile"] for t in surface_tiles if t["profile"]["kind"] in ("layered_check", "pattern")),None)
         if check:
             process["layer_height"] = process["initial_layer_print_height"] = str(check["layer"])
+            if check["kind"] == "pattern" and len(surface_tiles) == 1 and len(rows) > 1:
+                # Single samples sit at bed center. Leave room for the purge tower
+                # to grow in depth on courses containing several material changes.
+                process["wipe_tower_x"], process["wipe_tower_y"] = ["35"], ["145"]
     if profile["supports"] != "preset":
         process["enable_support"] = "0" if profile["supports"] == "off" else "1"
         if profile["supports"] != "off":
