@@ -936,7 +936,7 @@ test("an empty library can see and edit the collection in its original colors", 
     await card.scrollIntoViewIfNeeded();
     await card.locator("canvas[data-drawn]").waitFor();
     await card.click();
-    await page.getByRole("button", { name: "Ink · Unassigned" }).click();
+    await page.getByRole("button", { name: "Chalk · Unassigned" }).click();
     await page.locator(".pattern-draft").press("Space");
     assert.ok(await page.getByRole("button", { name: "Undo", exact: true }).isEnabled());
     assert.ok(await page.getByRole("button", { name: "Save pattern" }).isDisabled());
