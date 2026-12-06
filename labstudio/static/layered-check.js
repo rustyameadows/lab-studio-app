@@ -110,7 +110,7 @@ export function buildLayeredCheck(recipe, shape) {
     count = Math.ceil(Number((h / height).toFixed(8)));
   const n = recipe.band_layers;
   const phase =
-    n <= count && count < 2 * n
+    n <= count && count < (shape === "tile" ? 3 : 2) * n
       ? n - Math.floor((count - n) / 2)
       : Math.max(0, n - Math.floor(count / 2));
   const courses = Array.from({ length: count }, (_, index) =>

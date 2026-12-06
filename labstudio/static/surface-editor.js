@@ -99,9 +99,9 @@ const viewport = `<section class="cad-drawing" aria-label="Surface preview">
 export function editProfile(profile, refresh, filaments, startPainting = false) {
   const edit = Boolean(profile.id);
   const initial = {
-    edge_layers: 8,
+    edge_layers: 4,
     crossing_layers:
-      (profile.band_layers ?? 47) - 2 * (profile.edge_layers ?? 8),
+      (profile.band_layers ?? 39) - 2 * (profile.edge_layers ?? 4),
     band_width: 60,
     ...profile,
     height: profile.height || 0.6,
@@ -303,7 +303,7 @@ export function editProfile(profile, refresh, filaments, startPainting = false) 
         drawRepeat(q(".check-repeat", proof), geometry, colors);
         const inside = geometry.band_layers - 2 * geometry.edge_layers;
         q("figcaption span", proof).textContent =
-          `${inside} crossing lines · ${geometry.edge_layers} layers per edge · ${geometry.layer.toFixed(2)} mm per line`;
+          `${inside} crossing lines · ${geometry.edge_layers} layers per edge (${(geometry.edge_layers * geometry.layer).toFixed(2)} mm) · ${geometry.layer.toFixed(2)} mm per line`;
       }
       q(".cad-yarns", form)
         .querySelectorAll("i")

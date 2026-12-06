@@ -761,8 +761,15 @@ test("Layered Check edits the continuous borders and exports a flush multicolor 
     const form=page.locator("#surface-editor");
     const proof=form.locator(".check-proof");
     await proof.waitFor({state:"visible"});
-    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"8");
+    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"4");
     assert.equal(await form.locator("[name=height]").isVisible(),false);
+    assert.match(await proof.innerText(), /4 layers per edge \(0\.80 mm\)/);
+    const swatch=await proof.locator("canvas").evaluate(canvas=>{
+      const ctx=canvas.getContext("2d");
+      const color=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data).join(",");
+      return Array.from({length:canvas.height/2},(_,y)=>color(1,y)===color(0,y)?"B":"C").join("");
+    });
+    assert.equal(swatch,"BBBB"+"CB".repeat(15)+"C"+"BBBB");
     const before=await proof.screenshot();
     await form.locator("[name=edge_layers]").fill("5");
     assert.ok(!before.equals(await proof.screenshot()));

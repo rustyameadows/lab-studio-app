@@ -251,7 +251,7 @@ class SurfaceProfiles(unittest.TestCase):
 
         m, _ = kernel()
         p = next(r for r in lib.profiles(self.store) if r["kind"] == "layered_check")
-        self.assertEqual((p["height"], p["band_layers"], p["edge_layers"]), (0, 47, 8))
+        self.assertEqual((p["height"], p["band_layers"], p["edge_layers"]), (0, 39, 4))
         saved = lib.save(
             self.store, dict(p, band_layers=11, edge_layers=3, layer=0.16), p["id"]
         )
@@ -280,8 +280,8 @@ class SurfaceProfiles(unittest.TestCase):
                 sum(s.volume() for s in solids), whole.volume(), delta=0.01
             )
             # Both edges occupy the complete section, including the circumference.
-            start = 16 if shape == "tile" else 47
-            for offset in [*range(8), *range(39, 47)]:
+            start = 20 if shape == "tile" else 39
+            for offset in [*range(4), *range(35, 39)]:
                 course = start + offset
                 z = (course + 0.5) * 0.20
                 self.assertAlmostEqual(
@@ -301,7 +301,7 @@ class SurfaceProfiles(unittest.TestCase):
                         ]
                         expect = (
                             column
-                            if not 16 <= n < 63
+                            if not 20 <= n < 59
                             else int(1 if column and 24 <= n < 55 and n % 2 == 0 else 2)
                         )
                         self.assertEqual(hits, [expect], (n, column))
@@ -371,6 +371,47 @@ class SurfaceProfiles(unittest.TestCase):
                     ],
                     ["2"],
                 )
+
+    def test_thinner_stock_borders_migrate_once_and_preserve_user_revisions(self):
+        starter = next(
+            p for p in lib.profiles(self.store) if p["kind"] == "layered_check"
+        )
+        item = starter["id"]
+        with self.store.connect() as db:
+            db.execute(
+                """UPDATE surface_revisions SET body=json_set(body, '$.band_layers', 47,
+                          '$.edge_layers', 8) WHERE profile_id=?""",
+                (item,),
+            )
+            # Simulate an existing user variation with the same original dimensions.
+            old = json.loads(
+                db.execute(
+                    "SELECT body FROM surface_revisions WHERE profile_id=?", (item,)
+                ).fetchone()[0]
+            )
+            db.execute(
+                "INSERT INTO surface_revisions VALUES (?,1,?)",
+                (item + 1, json.dumps(old)),
+            )
+            changed = dict(
+                old, name="Paint study", line_paint={"crossing:3": ["weft", "ground"]}
+            )
+            changed.pop("starter")
+            db.execute(
+                "INSERT INTO surface_revisions VALUES (?,2,?)",
+                (item + 1, json.dumps(changed)),
+            )
+            lib.initialize(db)
+            lib.initialize(db)
+        updated = lib.read(self.store, item)
+        self.assertEqual(
+            (updated["edge_layers"], updated["band_layers"], updated["revision"]),
+            (4, 39, 2),
+        )
+        self.assertEqual(lib.read(self.store, item, 1)["edge_layers"], 8)
+        self.assertEqual(
+            lib.read(self.store, item + 1), dict(changed, id=item + 1, revision=2)
+        )
 
     def test_weave_starter_upgrades_an_occupied_library(self):
         p = next(p for p in lib.profiles(self.store) if p["kind"] == "weave")

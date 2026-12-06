@@ -807,7 +807,7 @@ def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ri
                          layer: float = .16, wall: float = 1.2,
                          profile_id: Id | None = None, revision: Id | None = None,
                          band_width: float = 60, bindings: dict[Literal["ground","warp","weft"], Id] | None = None,
-                         band_layers: int = 47, edge_layers: int | None = None,
+                         band_layers: int = 39, edge_layers: int | None = None,
                          line_paint: dict[str,list[Literal["ground","warp","weft"]]] | None = None) -> dict[str, Any]:
     """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs. For layered_check these roles mean ground, column, band. Use height=0, layer for each printed course, and band_layers for courses per row; edge_layers reserves solid band-colored courses at both edges. Between them, the mixed check alternates every course. line_paint maps crossing:1, plain:1, lower:1 or upper:1 (1-based from the bottom of each section) to [left, right] roles. Rim roles must match."""
     data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,

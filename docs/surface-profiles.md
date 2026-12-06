@@ -33,7 +33,7 @@ For MCP, pass `kind="weave"`, `band_width` (40–92), and `bindings` with owned 
 
 This finish divides a smooth upright wall between three filaments. In a plain row the columns alternate between ground and column colors. A band row uses the band color across both of its edges and in every other square. Inside each remaining square the column and band filaments alternate on successive Z layers. The editor shows a magnified repeat beside the layer readout.
 
-**Column width** sets the target width in millimeters. Columns fit in pairs around the sample. **Crossing lines** sets the number of courses inside a band. **Layers per edge** independently sets the thickness of each continuous border. The starter uses 47 layers per row, with eight solid layers above and below the 31 alternating interior layers (16 column, 15 band). At 0.20 mm this gives a 9.4 mm row and 1.6 mm edges.
+**Column width** sets the target width in millimeters. Columns fit in pairs around the sample. **Crossing lines** sets the number of courses inside a band. **Layers per edge** independently sets the thickness of each continuous border. The starter uses 39 layers per row, with four solid layers above and below the 31 alternating interior layers (16 column, 15 band). At 0.20 mm this gives a 7.8 mm row and 0.8 mm edges.
 
 The tile prints upright as a 42 × 4 × 16 mm coupon. The cylinder, cube and sphere keep their usual envelopes. A Bambu project sets both the first and subsequent layer heights from the recipe. For portable 3MF, set the same fixed layer height in your slicer. Choose the three physical filaments when mapping project colors to the printer.
 

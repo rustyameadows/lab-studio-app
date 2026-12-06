@@ -84,11 +84,11 @@ def course(zone, line):
     return ("weft", "weft")
 
 
-def intervals(height, layer, band_layers, edge_layers, paint=None, *, center=True):
+def intervals(height, layer, band_layers, edge_layers, paint=None, *, center_limit=2):
     runs = []
     count = math.ceil(round(height / layer, 8))
     phase = max(0, band_layers - count // 2)
-    if center and band_layers <= count < 2 * band_layers:
+    if band_layers <= count < center_limit * band_layers:
         phase = band_layers - (count - band_layers) // 2
     paint = paint or {}
     for index in range(count):
@@ -127,13 +127,17 @@ def material_parts(tile):
     # Use the unmarked body for the inner boundary so the mark stays on the exterior.
     inner = body(shape).scale(((w - 2.4) / w, (d - 2.4) / d, 1))
     column_tool = column_mask(shape, spec["pitch"]) - inner
+    version = tile.get("generator", 2)
+    # Center the crossing on a short coupon with less than three rows. Earlier
+    # generators keep their phase when a stored sample is regenerated.
+    center_limit = 3 if shape == "tile" and version >= 3 else min(version, 2)
     runs = intervals(
         h,
         spec["layer"],
         spec["band_layers"],
         spec["edge_layers"],
         spec.get("line_paint"),
-        center=tile.get("generator", 2) >= 2,
+        center_limit=center_limit,
     )
     slabs = {}
     for lo, hi, pair in runs:
