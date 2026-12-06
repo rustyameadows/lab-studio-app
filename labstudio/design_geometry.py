@@ -9,7 +9,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from .marking_mesh import kernel
-from .surface_library import DEFAULT_COLOR_STOPS
+from .surface_library import DEFAULT_COLOR_STOPS, applied_profile
 from .surface_mesh import relief, relief_offset
 from .swatch_3mf import indexed_mesh_object, metadata, package_model
 
@@ -151,7 +151,15 @@ def wrap_relief(solid, doc, spec, band, sector):
             # coordinates produced when a vertex lies directly on a cut plane.
             dist = np.minimum(np.minimum(arc, math.tau - arc), abs(end - arc))
             fade = np.minimum(fade, dist * radius)
-        delta = relief_offset(amount, 1, spec) * np.clip(fade / 0.65, 0, 1)
+        if "_boundary" in spec:
+            # On upright walls the slicer needs space across XY for a perimeter.
+            # Steep inlay sides keep the crossing at the chosen contour while
+            # giving the exposed color up to 1.2 mm of material behind it.
+            inset = np.clip(8 * (amount - spec["_boundary"]), -0.25, 1.2)
+            offset = np.maximum(spec["height"] * amount - inset, -0.45 * radius)
+        else:
+            offset = relief_offset(amount, 1, spec)
+        delta = offset * np.clip(fade / 0.65, 0, 1)
         pts[:, :2] *= (1 + delta / np.maximum(radius, 1e-6))[:, None]
         return pts
 
@@ -202,7 +210,10 @@ def patterned(solid, pattern, layer, rotation):
 
 def surface_colors(original, finished, doc, region, spec, band, sector):
     bindings = spec.get("bindings", {})
-    ground = region["filament"]
+    ground = (
+        region.get("surface_settings", {}).get("bindings", {}).get("ground")
+        or region["filament"]
+    )
     if spec["kind"] == "weave":
         inside, yarns = finished.split(original)
         warp = wrap_relief(original, doc, dict(spec, _warp_only=True), band, sector)
@@ -255,6 +266,8 @@ def make_parts(solid, doc, profiles, patterns):
             if volume.is_empty():
                 continue
             profile = profiles.get(region["surface"])
+            if region.get("surface_settings"):
+                profile = applied_profile(profile, region["surface_settings"])
             finished = wrap_relief(volume, doc, profile, band, sector)
             if region["pattern"]:
                 pieces = patterned(

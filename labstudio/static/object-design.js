@@ -5,6 +5,7 @@ import {
   applySequences,
   writeSequences,
 } from "./design-bands.js";
+import { editRegionSurface } from "./design-surface.js";
 import { editColorRepeat } from "./design-repeat.js";
 import { api, esc, icon, q, modal, notice } from "./ui.js";
 import { saveResponse } from "./download.js";
@@ -129,9 +130,10 @@ export async function showObjectDesign(state, returnTo) {
             spec: fromCheck(p, filaments),
           }))
       : [];
-    const finishes = profiles.filter(
-      (p) => p.kind !== "layered_check" && p.kind !== "smooth",
-    );
+    const finishes = profiles.filter((p) => p.kind !== "layered_check");
+    const revisions = new Map(profiles.map(p => [ref(p), p]));
+    const loadingRevisions = new Set();
+    let editingSurface = false, lastEditGroup;
     let doc;
     try {
       doc = JSON.parse(sessionStorage.getItem(key));
@@ -212,28 +214,37 @@ export async function showObjectDesign(state, returnTo) {
         sessionStorage.setItem(key + "-dirty", String(dirty));
       } catch {}
     }
-    function preview() {
-      const current = ++seq;
-      clearTimeout(timer);
-      controller?.abort();
-      status.textContent = "Updating model…";
-      timer = setTimeout(async () => {
-        const request = new AbortController();
-        controller = request;
-        try {
-          const bytes = await readMesh(doc, request.signal);
-          if (alive && seq === current) {
-            canvas.update(bytes, doc, library);
-            if (repeatPreview) canvas.tint(repeatPreview, library);
-            status.textContent = "";
-          }
-        } catch (e) {
-          if (alive && seq === current && e.name !== "AbortError")
-            status.textContent = e.message;
+    let queuedMesh, meshReady = false;
+    // A slider can change faster than an exact multicolor solid can be split.
+    // Keep one rebuild running and collapse intervening values to the latest.
+    async function buildPreview() {
+      if (!alive || controller || !meshReady || !queuedMesh) return;
+      const job = queuedMesh;
+      queuedMesh = null;
+      meshReady = false;
+      controller = new AbortController();
+      try {
+        const bytes = await readMesh(job.recipe, controller.signal);
+        if (alive && seq === job.id) {
+          canvas.update(bytes, job.recipe, library);
+          canvas.tint(repeatPreview || doc, library);
+          status.textContent = "";
         }
-      }, 80);
+      } catch (e) {
+        if (alive && seq === job.id && e.name !== "AbortError") status.textContent = e.message;
+      } finally {
+        controller = null;
+        if (alive && meshReady) buildPreview();
+      }
     }
-    function refresh(rebuild = true) {
+    function preview() {
+      queuedMesh = {id: ++seq, recipe: structuredClone(doc)};
+      meshReady = false;
+      clearTimeout(timer);
+      status.textContent = "Updating model…";
+      timer = setTimeout(() => { meshReady = true; buildPreview(); }, 80);
+    }
+    function refresh(rebuild = true, rebuildInspector = true) {
       const obj = objects.find((o) => o.key === doc.form);
       q("#design-collection").textContent = obj.group.replace(" / ", "  /  ");
       q("#design-title").textContent = doc.name;
@@ -242,24 +253,26 @@ export async function showObjectDesign(state, returnTo) {
       q("#design-undo").disabled = !undo.length;
       q("#design-redo").disabled = !redo.length;
       active = Math.max(0, Math.min(active, doc.regions.length - 1));
-      inspector();
+      if (rebuildInspector) inspector();
       persist();
       if (rebuild) preview();
       else canvas.tint(doc, library);
     }
-    function change(fn, geometry = true) {
+    function change(fn, geometry = true, rebuildInspector = true, group) {
       const before = JSON.stringify(doc);
       fn();
       applySequences(doc);
       if (before === JSON.stringify(doc)) return;
-      undo.push(before);
+      if (!group || lastEditGroup !== group) undo.push(before);
+      lastEditGroup = group;
       if (undo.length > 35) undo.shift();
       redo.length = 0;
       dirty = true;
-      refresh(geometry);
+      refresh(geometry, rebuildInspector);
     }
     function historyStep(from, to) {
       if (!from.length) return;
+      lastEditGroup = null;
       to.push(JSON.stringify(doc));
       doc = JSON.parse(from.pop());
       dirty = true;
@@ -269,6 +282,7 @@ export async function showObjectDesign(state, returnTo) {
       undo.length = redo.length = 0;
       dirty = false;
       active = 0;
+      editingSurface = false;
       doc = next;
       canvas.reset();
       q("#dialog").close();
@@ -302,7 +316,7 @@ export async function showObjectDesign(state, returnTo) {
         active = resizeBands(doc, cuts, sources, counts, active);
       });
     }
-    const colorOf = (r) => library.get(r.filament)?.color || "#C4C0B8";
+    const colorOf = (r) => library.get((r.surface_inks && r.surface_settings?.bindings?.ground) || r.filament)?.color || "#C4C0B8";
     function inspector() {
       const bands = bandsOf(doc),
         current = containingBand(bands, active);
@@ -310,7 +324,34 @@ export async function showObjectDesign(state, returnTo) {
         sector = active - current.start;
       const r = doc.regions[active],
         obj = objects.find((o) => o.key === doc.form);
-      const surf = profiles.find((p) => ref(p) === r.surface);
+      const surf = revisions.get(r.surface);
+      if (r.surface && !surf && !loadingRevisions.has(r.surface)) {
+        const requested = r.surface;
+        const [id, revision] = requested.split("@");
+        loadingRevisions.add(requested);
+        json("surfaces/profiles/" + id + "?revision=" + revision).then(profile => {
+          revisions.set(requested, profile);
+          if (alive && doc.regions[active]?.surface === requested) inspector();
+        }).catch(e => { if (alive) notice(e.message); }).finally(() => loadingRevisions.delete(requested));
+      }
+      const editable = surf && surf.kind !== "smooth";
+      if (editingSurface && editable) {
+        const focused = pane.contains(document.activeElement) ? document.activeElement.id : "";
+        const scroll = pane.scrollTop;
+        editRegionSurface(pane, surf, r, filaments,
+          current.count === 1 ? "Band " + (band + 1) : "Band " + (band + 1) + " · Sector " + (sector + 1), {
+          commit: (next, keepControls = false, group) => change(() => { doc.regions[active] = next; }, true, !keepControls, group),
+          back: () => {
+            editingSurface = false;
+            inspector();
+            q("#adjust-region-surface", pane)?.focus({preventScroll:true});
+          },
+        });
+        if (focused) document.getElementById(focused)?.focus({preventScroll:true});
+        pane.scrollTop = scroll;
+        return;
+      }
+      editingSurface = false;
       const selectedPattern =
         doc.pattern_specs[r.pattern] ||
         patterns.find((p) => ref(p) === r.pattern);
@@ -349,9 +390,10 @@ export async function showObjectDesign(state, returnTo) {
         ${current.count > 1 ? `<div class="region-list" aria-label="Select sector">${swatches}</div>` : ""}</section>
         <section><h3>${current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span>${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}</span></h3>
         ${doc.cuts.length ? `<div class="design-pair design-boundaries">${band > 0 ? num("band-from", "From · mm", doc.cuts[band - 1], doc.layer, doc.height - doc.layer, doc.layer) : "<label>From · mm<output>0</output></label>"}${band < doc.cuts.length ? num("band-to", "To · mm", doc.cuts[band], doc.layer, doc.height - doc.layer, doc.layer) : `<label>To · mm<output>${doc.height}</output></label>`}</div>` : ""}
-        <label>Filament<div class="design-color-input"><i style="--chip:${esc(colorOf(r))}"></i><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></div></label>
-        <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !surf ? option(r.surface, "Saved finish", r.surface) : ""}</select></label>
-        <label>Print pattern<select id="region-pattern">${option("", "Solid filament", r.surface_inks ? "finish" : r.pattern)}${Object.keys(surf?.bindings || {}).length ? option("finish", "Surface filaments", r.surface_inks ? "finish" : r.pattern) : ""}${oldOption}${checks.length ? `<optgroup label="Layered surfaces">${checks.map((p) => option(p.key, p.spec.name, r.pattern)).join("")}</optgroup>` : ""}${savedOptions ? `<optgroup label="Saved patterns">${savedOptions}</optgroup>` : ""}<optgroup label="Pattern collection">${studies
+        <label>Filament<div class="design-color-input"><i style="--chip:${esc(library.get(r.filament)?.color || "#C4C0B8")}"></i><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></div></label>
+        <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !finishes.some(p => ref(p) === r.surface) ? option(r.surface, surf ? surf.name + " · rev " + surf.revision : "Saved finish", r.surface) : ""}</select></label>
+        ${editable ? `<div class="design-adjust-row"><small>${r.surface_settings?.pitch ?? surf.pitch} mm spacing</small><button class="text-action" id="adjust-region-surface">Adjust surface</button></div>` : ""}
+        <label>Print pattern<select id="region-pattern">${option("", "Solid filament", r.surface_inks ? "finish" : r.pattern)}${editable ? option("finish", "Surface filaments", r.surface_inks ? "finish" : r.pattern) : ""}${oldOption}${checks.length ? `<optgroup label="Layered surfaces">${checks.map((p) => option(p.key, p.spec.name, r.pattern)).join("")}</optgroup>` : ""}${savedOptions ? `<optgroup label="Saved patterns">${savedOptions}</optgroup>` : ""}<optgroup label="Pattern collection">${studies
           .filter((p) => p.inks.length <= filaments.length)
           .map((p) => option("study-" + p.slug, p.name, r.pattern))
           .join("")}</optgroup></select></label>
@@ -363,6 +405,7 @@ export async function showObjectDesign(state, returnTo) {
             .some(
               (other) =>
                 other.surface !== r.surface ||
+                JSON.stringify(other.surface_settings || {}) !== JSON.stringify(r.surface_settings || {}) ||
                 other.pattern !== r.pattern ||
                 !!other.surface_inks !== !!r.surface_inks,
             )
@@ -447,9 +490,17 @@ export async function showObjectDesign(state, returnTo) {
           }
           r.filament = +e.target.value;
         }, !!r.surface_inks);
+      const adjust = q("#adjust-region-surface", pane);
+      if (adjust) adjust.onclick = () => {
+        editingSurface = true;
+        inspector();
+        pane.scrollTop = 0;
+        q("#design-surface-back", pane).focus({preventScroll:true});
+      };
       q("#region-surface").onchange = (e) =>
         change(() => {
           r.surface = e.target.value;
+          delete r.surface_settings;
           const finish = finishes.find((p) => ref(p) === r.surface);
           r.surface_inks =
             !r.pattern && !!Object.keys(finish?.bindings || {}).length;
@@ -510,6 +561,8 @@ export async function showObjectDesign(state, returnTo) {
               current.start + current.count,
             )) {
               other.surface = r.surface;
+              if (r.surface_settings) other.surface_settings = structuredClone(r.surface_settings);
+              else delete other.surface_settings;
               other.pattern = r.pattern;
               other.surface_inks = !!r.surface_inks;
             }

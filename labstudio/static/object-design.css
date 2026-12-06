@@ -648,3 +648,58 @@ body:has(#dialog[open] .design-repeat) .design-panel {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
 }
+
+.design-adjust-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 14px;
+}
+.design-adjust-row small, .design-surface-control small {
+  color: #555;
+  font-size: 11px;
+}
+.design-panel .text-action { cursor: pointer; }
+#design-inspector .design-surface-head h3 {
+  margin: 12px 0 0;
+  font-size: 22px;
+}
+.design-surface-control {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+.design-surface-control + .design-surface-control,
+.design-surface-shape .design-seed { margin-top: 13px; }
+.design-surface-control > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#design-inspector .design-surface-control input[type=number] {
+  width: 64px;
+  height: 28px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.design-surface-control small { width: 18px; }
+#design-inspector .design-surface-control input[type=range] {
+  grid-column: 1 / -1;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  accent-color: #171717;
+  cursor: pointer;
+}
+#design-inspector .design-ink-row {
+  display: grid;
+  grid-template-columns: minmax(66px, .43fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+#design-inspector .design-color-input { min-width: 0; }
+.design-surface-inks p { font-size: 13px; }
+.design-surface-reset { justify-self: start; }

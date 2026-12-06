@@ -1263,3 +1263,57 @@ test("the rook keeps independent sector counts and editable repeats when a band 
     assert.deepEqual((await recipe()).band_repeats, Array.from({length:5},()=>sequence));
   })
 );
+
+test("surface adjustments stay on the selected design region and survive a library revision", () =>
+  withDemo(async (page, url) => {
+    const api = url + "/api/v1/";
+    const get = async path => (await page.request.get(api + path)).json();
+    const [base, accent] = await get("filaments");
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const source = (await get("surfaces/profiles")).find(p => p.name === "Coarse Bump");
+    const created = await (await page.request.post(api + "surfaces/profiles", {
+      data: {...source, name:"Pebble study", pitch:3, bindings:{ground:base.id}},
+    })).json();
+    const recipe = {name:"Two finishes", form:"cylinder", width:12, height:10, cuts:[], sectors:2,
+      regions:[0,1].map(() => ({filament:base.id, surface:created.id+"@1", surface_inks:true}))};
+    const design = await (await page.request.post(api + "design/documents", {data:recipe})).json();
+    const revision = await (await page.request.put(api+"surfaces/profiles/"+created.id, {
+      data:{...created, pitch:6},
+    })).json();
+    assert.equal(revision.revision, 2);
+    await page.setViewportSize({width:1280,height:900});
+    await page.goto(url + "/#design"); await page.click("#object-library");
+    await page.getByRole("button",{name:"Two finishes",exact:true}).click();
+    const ready = () => page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "");
+    const region = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")).regions);
+    await page.click("#adjust-region-surface"); await ready();
+    assert.equal(await page.locator("#design-surf-pitch").inputValue(), "3");
+    await page.locator("#design-surf-pitch-range").press("ArrowRight");
+    await ready();
+    assert.equal((await region())[0].surface_settings.pitch, 3.05);
+    assert.equal((await region())[1].surface_settings, undefined);
+    await page.locator("#design-surf-height").fill("1.15");
+    await page.locator("#design-ink-relief").selectOption(String(accent.id));
+    await ready();
+    assert.equal((await region())[0].surface_settings.height, 1.15);
+    assert.deepEqual((await region())[0].surface_settings.bindings, {relief:accent.id});
+    await page.locator("#design-surf-stop0").fill("34"); await page.locator("#design-surf-stop0").press("Tab");
+    await ready();
+    assert.deepEqual((await region())[0].surface_settings.color_stops, [34,62]);
+    await page.click("#design-reset-surface"); await ready();
+    assert.equal((await region())[0].surface_settings, undefined);
+    await page.click("#design-undo"); await ready();
+    assert.equal((await region())[0].surface_settings.height, 1.15);
+    await page.click("#design-surface-back"); await page.click("#band-finish"); await ready();
+    const applied = (await region())[0].surface_settings;
+    assert.deepEqual((await region())[1].surface_settings, applied);
+    await page.click("#design-save"); await page.locator("#object-save-form .primary").click();
+    await page.waitForFunction(() => !document.querySelector("dialog").open);
+    const reopened = await get("design/documents/"+design.id);
+    assert.deepEqual(reopened.regions.map(r => r.surface_settings), [applied,applied]);
+    assert.equal((await get("surfaces/profiles/"+created.id)).pitch,6);
+    assert.equal((await get("surfaces/profiles/"+created.id+"?revision=1")).pitch,3);
+    assert.deepEqual(errors, []);
+  })
+);

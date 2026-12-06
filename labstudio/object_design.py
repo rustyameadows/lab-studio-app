@@ -197,6 +197,10 @@ def validated(store, data):
                 prints[pattern] = patterns.validate(p)
             if any(key not in filaments for key in prints[pattern]["palette"]):
                 raise ValueError("A pattern filament is missing from the library.")
+        profile = surfaces.get(surface)
+        settings = surface_library.application_settings(
+            profile, r.get("surface_settings", {}), filaments
+        )
         inks = r.get("surface_inks", False)
         if type(inks) is not bool:
             raise ValueError("Choose whether to use the surface filaments.")
@@ -204,7 +208,9 @@ def validated(store, data):
             raise ValueError("Choose a surface with its own colors or a print pattern.")
         if inks and any(
             f and f not in filaments
-            for f in surfaces[surface].get("bindings", {}).values()
+            for f in surface_library.applied_profile(profile, settings)[
+                "bindings"
+            ].values()
         ):
             raise ValueError("A filament in the surface profile is missing.")
         assignments.append(
@@ -215,6 +221,7 @@ def validated(store, data):
                 "surface": surface,
                 "pattern": pattern,
                 "surface_inks": inks,
+                **({"surface_settings": settings} if settings else {}),
             }
         )
     doc = {

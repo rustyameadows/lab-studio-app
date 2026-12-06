@@ -258,6 +258,46 @@ def validated(data):
     }
 
 
+def applied_profile(profile, settings):
+    """Resolve one object's local settings against its immutable library revision."""
+    bindings = {**profile.get("bindings", {}), **settings.get("bindings", {})}
+    return {**profile, **settings, "bindings": {k: v for k, v in bindings.items() if v}}
+
+
+def application_settings(profile, data, filaments):
+    if not isinstance(data, dict):
+        raise ValueError("Use an object for local surface settings.")
+    if not data:
+        return {}
+    kind = profile["kind"] if profile else "smooth"
+    if kind not in (*RELIEF_TYPES, "weave"):
+        raise ValueError("Select a relief surface before adjusting its settings.")
+    keys = {"height", "pitch", "angle", "bindings"}
+    keys.add("band_width" if kind == "weave" else "color_stops")
+    if kind == "stipple":
+        keys.add("seed")
+    if data.keys() - keys:
+        raise ValueError("These controls do not apply to the selected surface.")
+    bindings = data.get("bindings", {})
+    roles = (
+        ("ground", "warp", "weft") if kind == "weave" else ("ground", "relief", "crest")
+    )
+    if not isinstance(bindings, dict) or any(
+        role not in roles or type(key) is not int or (key != 0 and key not in filaments)
+        for role, key in bindings.items()
+    ):
+        raise ValueError(
+            "Choose an owned filament or inherit the color for each surface role."
+        )
+    resolved = validated(applied_profile(profile, data))
+    settings = {k: resolved[k] for k in data if k not in ("bindings", "color_stops")}
+    if "color_stops" in data:
+        settings["color_stops"] = list(resolved.get("color_stops", DEFAULT_COLOR_STOPS))
+    if bindings:
+        settings["bindings"] = dict(bindings)
+    return settings
+
+
 def profile(row):
     if not row:
         raise Missing()

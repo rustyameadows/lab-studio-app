@@ -1,6 +1,8 @@
 import base64
 import io
 import json
+import re
+import shutil
 import struct
 import tempfile
 import unittest
@@ -8,6 +10,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
+from labstudio import surface_library
 from labstudio import design_geometry as geo
 from labstudio import object_design as design
 from labstudio.marking_mesh import kernel
@@ -115,8 +118,6 @@ class ObjectDesignTest(unittest.TestCase):
         self.assertEqual(saved["pattern_specs"]["study-check"]["rows"], p["rows"])
 
     def test_saved_surface_inks_fill_the_same_relief(self):
-        from labstudio import surface_library
-
         profile = surface_library.save(
             self.store,
             dict(
@@ -139,6 +140,123 @@ class ObjectDesignTest(unittest.TestCase):
         self.assertEqual({f for f, p in middle}, set(self.colors))
         self.assertAlmostEqual(
             sum(p.volume() for _, p in middle), base[1][2].volume(), delta=0.002
+        )
+
+    def test_region_surface_edits_use_pinned_profile_and_match_print_channels(self):
+        profile = surface_library.read(self.store, 3)
+        data = self.recipe(form="cylinder", cuts=[8])
+        data.update(width=14, height=16)
+        base, bump, peak = self.colors
+        for r in data["regions"]:
+            r.update(surface="3@1", filament=base)
+        _, _, plain, _ = self.parts(data)
+        delta = dict(
+            height=1.1,
+            pitch=5,
+            angle=30,
+            color_stops=[24, 76],
+            bindings=dict(ground=bump, relief=peak, crest=base),
+        )
+        data["regions"][0].update(surface_settings=delta, surface_inks=True)
+        saved = design.save(self.store, data)
+        self.assertEqual(saved["regions"][0]["surface_settings"], delta)
+        self.assertNotIn("surface_settings", saved["regions"][1])
+        doc, _, colored, library = self.parts(saved)
+        self.assertEqual([f for _, f, part in colored], [bump, peak, base, base])
+        self.assertGreater(
+            abs(
+                sum(v.volume() for i, _, v in colored if i == 0) - plain[0][2].volume()
+            ),
+            0.5,
+        )
+        self.assertAlmostEqual(colored[-1][2].volume(), plain[-1][2].volume(), places=6)
+        preview = geo.preview(colored, doc["height"])
+        header = json.loads(preview[4 : 4 + struct.unpack_from("<I", preview)[0]])
+        blob, rows = geo.project(colored, doc, library)
+        with ZipFile(io.BytesIO(blob)) as archive:
+            config = ET.fromstring(archive.read("Metadata/model_settings.config"))
+        channels = config.findall(".//part/metadata[@key='extruder']")
+        self.assertEqual(
+            [g["filament"] for g in header["groups"]],
+            [rows[int(c.get("value")) - 1]["id"] for c in channels],
+        )
+        self.assertEqual(surface_library.read(self.store, 3), profile)
+        for changes in [
+            dict(angle=181),
+            dict(pitch=0),
+            dict(seed=12),
+            dict(_boundary=0.5),
+            dict(color_stops=[75, 20]),
+            dict(bindings=dict(warp=base)),
+            dict(bindings=dict(relief=998)),
+            dict(bindings=dict(crest=False)),
+        ]:
+            data["regions"][0]["surface_settings"] = changes
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                design.validated(self.store, data)
+
+    @unittest.skipUnless(
+        shutil.which("bambu-studio"), "requires the Bambu Studio slicer"
+    )
+    def test_three_sidewall_colors_produce_three_printed_toolpaths(self):
+        from labstudio.print_plate import slice_project
+        from labstudio.print_profiles import project_file
+
+        ground, relief, crest = self.colors
+        data = dict(self.recipe(form="rook", cuts=[6, 23]), width=22, height=30)
+        for region in data["regions"]:
+            region["filament"] = ground
+        data["regions"][1].update(
+            surface="3@1",
+            surface_inks=True,
+            surface_settings=dict(
+                height=0.95,
+                pitch=4,
+                angle=15,
+                color_stops=[28, 66],
+                bindings=dict(relief=relief, crest=crest),
+            ),
+        )
+        doc, _, parts, library = self.parts(data)
+        model, rows = geo.project(parts, doc, library)
+        project, _, filename = project_file(
+            "design",
+            {"standard_machine": "P2S"},
+            self.store,
+            design_project=(model, "rook.3mf", rows, 0.2),
+        )
+        _, sliced, usage = slice_project(project, filename)
+        with ZipFile(io.BytesIO(sliced)) as archive:
+            gcode = archive.read("Metadata/plate_1.gcode").decode()
+        self.assertEqual(
+            set(re.findall(r"^T(\d+)\s*$", gcode, re.M)) & {"0", "1", "2"},
+            {"0", "1", "2"},
+        )
+        self.assertEqual(set(usage[1]), {1, 2, 3})
+        self.assertGreater(min(usage[1].values()), 0)
+
+    def test_local_weave_width_and_clearing_saved_accent(self):
+        base, a, b = self.colors
+        ref = surface_library.save(
+            self.store,
+            {
+                **surface_library.read(self.store, 7),
+                "name": "Custom weave",
+                "bindings": {"warp": a, "weft": b},
+            },
+        )
+        data = self.recipe(form="cylinder")
+        data.update(width=12, height=8)
+        data["regions"][0].update(
+            surface=f"{ref['id']}@1",
+            filament=base,
+            surface_inks=True,
+            surface_settings=dict(band_width=75, bindings=dict(warp=0)),
+        )
+        _, _, parts, _ = self.parts(data)
+        self.assertEqual({f for _, f, _ in parts}, {base, b})
+        self.assertEqual(
+            surface_library.read(self.store, ref["id"])["bindings"]["warp"], a
         )
 
     def test_mixed_bands_repeat_from_their_own_start_in_preview_and_print(self):
