@@ -90,7 +90,65 @@ struct PhonePairingSmoke {
         try await restored.resolveConflict(keepEdit: true)
         precondition(restored.pending.isEmpty)
         precondition(restored.records("filaments").first { $0.recordID == id }?.fields["grams"]?.int == 375)
-        print("iPhone transport passed TLS pairing, pin and token rejection, offline relaunch, validation isolation, and revision conflict replay.")
+        try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault)
+        print("iPhone transport passed TLS pairing, offline replay, conflict resolution, and legacy host recovery and upgrade.")
+    }
+
+    @MainActor private static func checkLegacyUpgrade(address: String, studioID: String, cache: URL,
+                                                       vault: TestPairings) async throws {
+        try checkpoint("LEGACY_HOST")
+        let protected = PhoneStudio(cacheDirectory: cache, pairingStore: vault.store)
+        await protected.restore(address)
+        precondition(protected.studioID == studioID && !protected.online && protected.problem != nil)
+        precondition(protected.records("filaments").contains { $0.title == "Paired phone test" })
+
+        let legacyCache = cache.appending(path: "legacy", directoryHint: .isDirectory)
+        let legacy = PhoneStudio(cacheDirectory: legacyCache, pairingStore: vault.store)
+        _ = try await legacy.connect(address)
+        precondition(legacy.online && legacy.usesLegacyHost)
+        try await legacy.save(collection: "parts", record: nil, fields: ["name": .string("Legacy host test")])
+        let part = try require(legacy.records("parts").first { $0.title == "Legacy host test" })
+        let lastRead = try require(legacy.lastUpdated)
+
+        try checkpoint("DISCONNECT")
+        let offline = PhoneStudio(cacheDirectory: legacyCache, pairingStore: vault.store)
+        await offline.restore(address)
+        precondition(offline.hasStudio && offline.usesLegacyHost && !offline.online)
+        precondition(offline.lastUpdated == lastRead && offline.pending.isEmpty)
+        precondition(offline.records("parts").contains(part))
+        do {
+            try await offline.save(collection: "parts", record: nil, fields: ["name": .string("Requires upgrade")])
+            throw StudioAPIError.response
+        } catch StudioConnectionIssue.legacyEditRequiresConnection {
+            precondition(offline.pending.isEmpty)
+        }
+
+        try checkpoint("UPGRADED_HOST")
+        await offline.refresh(force: true)
+        precondition(offline.online && !offline.usesLegacyHost && offline.studioID == studioID)
+        precondition(offline.records("parts").contains(part))
+        precondition(offline.pending.isEmpty)
+        try await checkRefreshAfterWrite(offline)
+    }
+
+    @MainActor private static func checkRefreshAfterWrite(_ studio: PhoneStudio) async throws {
+        try checkpoint("HOLD_SNAPSHOT")
+        let api = try require(studio.api)
+        let existing = Task { await studio.refresh(force: true) }
+        let _: StudioFields = try await api.read("fixture/snapshot-held")
+        let _: StudioRecord = try await api.write("parts", method: "POST",
+                                                  body: ["name": StudioValue.string("Refresh after write")])
+        var finished = false
+        let followup = Task {
+            await studio.refreshAfterWrite(connectionID: studio.connectionID)
+            finished = true
+        }
+        try await Task.sleep(for: .milliseconds(75))
+        precondition(!finished, "The write refresh must wait while an earlier snapshot is in flight.")
+        let _: StudioFields = try await api.write("fixture/snapshot-release", method: "POST", body: StudioFields())
+        await existing.value
+        await followup.value
+        precondition(studio.records("parts").contains { $0.title == "Refresh after write" })
     }
 
     private static func expectTransportFailure(_ value: String) async throws {

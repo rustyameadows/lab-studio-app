@@ -11,6 +11,7 @@ final class PhoneStudio {
         let snapshot: StudioSnapshot
         let pending: [StudioMutation]
         let rejections: [UUID: Rejection]?
+        let capturedAt: Date?
     }
 
     private struct Rejection: Codable {
@@ -34,6 +35,7 @@ final class PhoneStudio {
     private var needsOriginalHost = false
     private var generation = UUID()
     private var rejections: [UUID: Rejection] = [:]
+    @ObservationIgnored private var networkIdleWaiters: [CheckedContinuation<Void, Never>] = []
 
     private(set) var api: StudioAPI?
     private(set) var connectionID = UUID()
@@ -63,6 +65,7 @@ final class PhoneStudio {
     var standStyle: StudioFields { snapshot?.standStyle ?? [:] }
     var selectedAddress: String { endpoint?.origin.absoluteString ?? "" }
     var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
+    var usesLegacyHost: Bool { hasStudio && studioID == nil }
     var rejectedEdits: [RejectedEdit] {
         pending.compactMap { change in rejections[change.id].map { RejectedEdit(change: change, message: $0.message) } }
     }
@@ -105,13 +108,18 @@ final class PhoneStudio {
             snapshot = saved.snapshot
             pending = saved.pending
             rejections = saved.rejections ?? [:]
-        }
-        do {
-            if let cached = endpoint {
-                let restored = try selectTransport(for: cached)
+            lastUpdated = saved.capturedAt
+            do {
+                let restored = try selectTransport(for: candidate)
                 endpoint = restored
                 api = restored.makeAPI().pinned(to: studioID)
+                await refresh(force: true)
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
             }
+            return
+        }
+        do {
             _ = try await connect(address)
         }
         catch where !Task.isCancelled { problem = error.localizedDescription }
@@ -124,7 +132,10 @@ final class PhoneStudio {
         opening = true
         generation = UUID()
         reading = false
-        defer { opening = false }
+        defer {
+            opening = false
+            resumeNetworkIdleWaiters()
+        }
         let input = try StudioEndpoint(address)
         let selected = try selectTransport(for: input)
         let unpinned = selected.makeAPI()
@@ -164,14 +175,18 @@ final class PhoneStudio {
         guard let api, let endpoint, !reading, !sending, !opening, !needsOriginalHost || force else { return }
         reading = true
         let request = generation
-        defer { if generation == request { reading = false } }
+        let reconnecting = !online
+        defer {
+            if generation == request { reading = false }
+            resumeNetworkIdleWaiters()
+        }
         do {
             var updatedSnapshot = false
             if !online || studioID == nil {
                 let identity = try await endpoint.probe(using: api)
                 guard generation == request else { return }
                 if let studioID, studioID != identity.studioID { throw StudioConnectionIssue.changedStudio }
-                if identity.demo != demo && lastUpdated != nil { throw StudioConnectionIssue.changedStudio }
+                if hasStudio && identity.demo != demo { throw StudioConnectionIssue.changedStudio }
                 let current = api.pinned(to: identity.studioID)
                 let next = try await Self.readSnapshot(current, identity: identity.studioID)
                 guard generation == request, !Task.isCancelled else { return }
@@ -182,7 +197,9 @@ final class PhoneStudio {
             } else if let studioID, let snapshot {
                 let query = [URLQueryItem(name: "studio_id", value: studioID),
                              URLQueryItem(name: "after", value: String(snapshot.cursor))]
-                let changes: StudioChanges = try await api.read("sync/changes", query: query)
+                let changes: StudioChanges
+                do { changes = try await api.read("sync/changes", query: query) }
+                catch let error as StudioAPIError where error.status == 404 { throw StudioConnectionIssue.changedStudio }
                 guard changes.studioID == studioID else { throw StudioConnectionIssue.changedStudio }
                 if force || changes.reset || changes.cursor != snapshot.cursor {
                     let next = try await Self.readSnapshot(api, identity: studioID)
@@ -197,7 +214,7 @@ final class PhoneStudio {
             problem = nil
             lastUpdated = .now
             if updatedSnapshot { persist() }
-            if let api = self.api { await refreshAuxiliary(api, request: request, includeCatalog: false) }
+            if let api = self.api { await refreshAuxiliary(api, request: request, includeCatalog: reconnecting) }
             guard generation == request else { return }
             reading = false
             await sendPending()
@@ -205,6 +222,21 @@ final class PhoneStudio {
             guard generation == request else { return }
             markUnavailable(error)
         } catch {}
+    }
+
+    func refreshAfterWrite(connectionID source: UUID) async {
+        while connectionID == source && !Task.isCancelled && (reading || sending || opening) {
+            await withCheckedContinuation { networkIdleWaiters.append($0) }
+        }
+        guard connectionID == source, !Task.isCancelled else { return }
+        await refresh(force: true)
+    }
+
+    private func resumeNetworkIdleWaiters() {
+        guard !reading, !sending, !opening else { return }
+        let waiting = networkIdleWaiters
+        networkIdleWaiters.removeAll()
+        for continuation in waiting { continuation.resume() }
     }
 
     func save(collection: String, record: StudioRecord?, fields: StudioFields?, deleting: Bool = false) async throws {
@@ -227,7 +259,11 @@ final class PhoneStudio {
             }
             return
         }
-        guard online, let api else { throw StudioAPIError.retry }
+        guard online, let api else {
+            if usesLegacyHost { throw StudioConnectionIssue.legacyEditRequiresConnection }
+            throw StudioAPIError.retry
+        }
+        let source = connectionID
         let path = collection == "surface-profiles" ? "surfaces/profiles" : collection
         let resource = record?.recordID.map { "\(path)/\($0)" } ?? path
         if deleting {
@@ -239,7 +275,7 @@ final class PhoneStudio {
             }
             let _: StudioRecord = try await api.write(resource, method: method, body: body)
         }
-        await refresh(force: true)
+        await refreshAfterWrite(connectionID: source)
     }
 
     func resolveConflict(keepEdit: Bool) async throws {
@@ -314,7 +350,10 @@ final class PhoneStudio {
     private func sendPending() async {
         guard !reading, !sending, online, conflict == nil, let api, let studioID else { return }
         sending = true
-        defer { sending = false }
+        defer {
+            sending = false
+            resumeNetworkIdleWaiters()
+        }
         while let next = pending.first(where: { $0.studioID == studioID && rejections[$0.id] == nil }) {
             do {
                 let receipt: StudioMutationReceipt = try await api.write("sync/mutations", method: "POST", body: next)
@@ -395,9 +434,10 @@ final class PhoneStudio {
     }
 
     private func writeCopy() throws {
-        guard !demo, let snapshot, !snapshot.studioID.isEmpty, let endpoint else { return }
+        guard !demo, let snapshot, let endpoint, endpoint.origin.scheme == "https" else { return }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-        let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending, rejections: rejections))
+        let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending,
+                                                       rejections: rejections, capturedAt: lastUpdated))
         try bytes.write(to: cacheURL(for: endpoint), options: .atomic)
     }
 

@@ -252,6 +252,14 @@ struct PhoneStudioHub: View {
                 }
                 .padding(.vertical, 8)
                 Button("Connections", systemImage: "link", action: showConnections)
+                if studio.usesLegacyHost {
+                    Label("Update the Studio host to edit offline and share backups from iPhone.", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if !studio.online, let lastUpdated = studio.lastUpdated {
+                    LabeledContent("Copy saved") { Text(lastUpdated, style: .relative) }
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if let problem = studio.problem { PhoneProblem(message: problem) }
                 if !studio.pending.isEmpty {
                     Label("\(studio.pending.count) pending edits", systemImage: "arrow.triangle.2.circlepath")
@@ -291,8 +299,12 @@ struct PhoneStudioHub: View {
                         catch { issue = error.localizedDescription }
                     }
                 }
-                .disabled(!studio.online || studio.demo)
+                .disabled(!studio.online || studio.demo || studio.usesLegacyHost)
                 if let issue { PhoneProblem(message: issue) }
+            }
+            Section("Widgets") {
+                let studioKey = StudioWidgetSnapshot.scope(studioID: studio.studioID, origin: studio.api?.origin)
+                PhoneWidgetStatus(studioKey: studioKey, online: studio.online).id(studioKey)
             }
         }
         .scrollContentBackground(.hidden)
@@ -316,5 +328,46 @@ struct PhoneStudioHub: View {
             do { try await studio.resolveConflict(keepEdit: keep) }
             catch { issue = error.localizedDescription }
         }
+    }
+}
+
+private struct PhoneWidgetStatus: View {
+    let studioKey: String?
+    let online: Bool
+    @State private var status: StudioWidgetStore.Status?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            switch status {
+            case .missingAppGroup:
+                Label("App Group not configured", systemImage: "exclamationmark.circle")
+                explanation("Choose the same App Group for Lab Studio and StudioWidgets in Xcode, then reinstall.")
+            case .groupUnavailable:
+                Label("App Group unavailable", systemImage: "lock")
+                explanation("Check the App Group and signing for both targets in Xcode, then reinstall.")
+            case .awaitingSnapshot:
+                Label("Waiting for widget data", systemImage: "clock")
+                if online {
+                    explanation("Keep Lab Studio open while it refreshes.")
+                } else {
+                    explanation("Connect to your Studio to send data to widgets.")
+                }
+            case .published(let date):
+                Label("Widget data saved", systemImage: "checkmark.circle")
+                LabeledContent("Last saved") { Text(date, format: .dateTime.month(.abbreviated).day().hour().minute()) }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            case nil:
+                ProgressView("Checking widget setup")
+            }
+        }
+        .task { status = StudioWidgetStore.status(for: studioKey) }
+        .onReceive(NotificationCenter.default.publisher(for: StudioSystemIntegration.widgetSnapshotDidChange)) { _ in
+            status = StudioWidgetStore.status(for: studioKey)
+        }
+    }
+
+    private func explanation(_ message: LocalizedStringKey) -> some View {
+        Text(message).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

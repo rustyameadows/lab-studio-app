@@ -7,6 +7,7 @@ struct PhoneBench: View {
     @State private var selected: String?
     @State private var viewingBack = false
     @State private var tool: Tool?
+    @State private var importedShape: String?
     @State private var profile = PhonePrintProfileSelection()
     @State private var showImporter = false
     @State private var file: URL?
@@ -84,16 +85,16 @@ struct PhoneBench: View {
                     Button(Tool.style.rawValue, systemImage: "slider.horizontal.3") { tool = .style }
                     Button(Tool.stand.rawValue, systemImage: "rectangle.split.3x1") { tool = .stand }
                     Button(Tool.comparison.rawValue, systemImage: "square.grid.2x2") { tool = .comparison }
-                    Button("Import custom shape", systemImage: "square.and.arrow.down") { showImporter = true }
+                    Button("Import custom shapes", systemImage: "square.and.arrow.down") { showImporter = true }
                 } label: {
                     Label("Bench tools", systemImage: "ellipsis.circle")
                 }
                 .disabled(!studio.online || busy)
             }
         }
-        .sheet(item: $tool) { next in
+        .sheet(item: $tool, onDismiss: { importedShape = nil }) { next in
             if next == .style {
-                PhoneSwatchStyle(filament: spool)
+                PhoneSwatchStyle(filament: spool, initialShape: importedShape)
             } else {
                 PhoneBenchBuilder(stand: next == .stand, filament: spool)
             }
@@ -102,13 +103,7 @@ struct PhoneBench: View {
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: [UTType(filenameExtension: "stl") ?? .data, .json],
                       allowsMultipleSelection: true) { result in
-            run {
-                let fields = try await PhoneSwatchImport.read(result.get())
-                guard let api = studio.api else { throw StudioAPIError.retry }
-                let _: StudioRecord = try await api.write("custom-swatches", method: "POST", body: fields)
-                await studio.refresh(force: true)
-                tool = .style
-            }
+            run { try await importSwatches(result.get()) }
         }
         .alert("Swatch Bench", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) { issue = nil }
@@ -203,6 +198,24 @@ struct PhoneBench: View {
             do { try await action() }
             catch { issue = error.localizedDescription }
         }
+    }
+
+    private func importSwatches(_ urls: [URL]) async throws {
+        guard studio.online, !studio.opening, let api = studio.api else { throw StudioAPIError.retry }
+        let connectionID = studio.connectionID
+        let result = await PhoneSwatchImport(urls).upload { fields in
+            guard studio.connectionID == connectionID, !studio.opening else { throw StudioAPIError.studioChanged }
+            return try await api.write("custom-swatches", method: "POST", body: fields)
+        }
+        if result.importedCount > 0 {
+            await studio.refreshAfterWrite(connectionID: connectionID)
+        }
+        guard studio.connectionID == connectionID else { return }
+        if let last = result.lastImportedID, result.message == nil {
+            importedShape = last
+            tool = .style
+        }
+        issue = result.message
     }
 
     private func export(_ action: String, waitingOnly: Bool = false, fallback: String) async throws {
@@ -333,6 +346,7 @@ private struct PhoneSwatchStyle: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let filament: StudioRecord?
+    var initialShape: String? = nil
     @State private var shape = "medallion"
     @State private var face = "front"
     @State private var relief = "raised"
@@ -430,7 +444,11 @@ private struct PhoneSwatchStyle: View {
         }
         .onAppear {
             let style = studio.swatchStyle
-            shape = style["style"]?.string ?? "medallion"
+            if let initialShape, studio.records("custom-swatches").contains(where: { $0.id == initialShape }) {
+                shape = initialShape
+            } else {
+                shape = style["style"]?.string ?? "medallion"
+            }
             face = style["mark_face"]?.string ?? "front"
             relief = style["mark_relief"]?.string ?? "raised"
             markings = Set(style["fields"]?.array?.compactMap(\.string) ?? [])
@@ -721,39 +739,5 @@ struct PhoneNumberField: View {
             }
             .frame(maxWidth: 120)
         }
-    }
-}
-
-private enum PhoneSwatchImport {
-    static func read(_ urls: [URL]) async throws -> StudioFields {
-        let meshes = urls.filter { $0.pathExtension.lowercased() == "stl" }
-        guard meshes.count == 1, let mesh = meshes.first else {
-            throw StudioAPIError.http(400, "Select one STL and its optional matching .swatch.json.")
-        }
-        let name = mesh.deletingPathExtension().lastPathComponent
-        var fields: StudioFields = ["name": .string(name)]
-        fields["stl_base64"] = .string(try await PhoneLocalFile.read(mesh).base64EncodedString())
-        if let guide = urls.first(where: { $0 != mesh }) {
-            guard urls.count == 2, guide.lastPathComponent.caseInsensitiveCompare(name + ".swatch.json") == .orderedSame else {
-                throw StudioAPIError.http(400, "The marking guide must have the same base name as the STL.")
-            }
-            fields["template"] = try await JSONDecoder().decode(StudioValue.self, from: PhoneLocalFile.read(guide))
-        }
-        return fields
-    }
-}
-
-nonisolated enum PhoneLocalFile {
-    @concurrent static func read(_ url: URL) async throws -> Data {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        if let count = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, count > 2 * 1024 * 1024 {
-            throw StudioAPIError.http(400, "Choose a file up to 2 MB.")
-        }
-        let data = try Data(contentsOf: url)
-        guard data.count <= 2 * 1024 * 1024 else {
-            throw StudioAPIError.http(400, "Choose a file up to 2 MB.")
-        }
-        return data
     }
 }

@@ -7,6 +7,8 @@ import ActivityKit
 
 @MainActor
 enum StudioSystemIntegration {
+    static let widgetSnapshotDidChange = Notification.Name("LabStudio.WidgetSnapshotDidChange")
+
     private static var pendingSnapshot: StudioWidgetSnapshot?
     private static var isPublishing = false
 
@@ -108,6 +110,7 @@ enum StudioSystemIntegration {
     private static func writeWidget(_ snapshot: StudioWidgetSnapshot?) {
         if (try? StudioWidgetStore.store(snapshot)) == true {
             WidgetCenter.shared.reloadAllTimelines()
+            NotificationCenter.default.post(name: widgetSnapshotDidChange, object: nil)
         }
     }
 

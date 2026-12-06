@@ -106,17 +106,28 @@ private struct PhonePaletteDetails: View {
     private var members: [PhonePaletteMember] { PhonePaletteMember.read(record) }
     private var partColors: [String] { members.map(\.color) }
     private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PhoneHeading(title: record.title, detail: record.text("focus"))
                 PhonePaletteStrip(members: members)
                 if !record.text("notes").isEmpty { Text(record.text("notes")).textSelection(.enabled) }
+                let devices = studio.records("devices").filter { $0.recordID != nil }
+                let reports = studio.online ? studio.printerStatus : [:]
+                let loads = StudioPaletteLoad.assignments(devices: devices, reports: reports)
+                let statusAvailable = devices.isEmpty || !reports.isEmpty
                 ForEach(members, id: \.spool) { member in
                     HStack {
                         Circle().fill(PhoneColor.filament(member.color)).frame(width: 20, height: 20)
-                        VStack(alignment: .leading) { Text(member.name); if !member.role.isEmpty { Text(member.role).font(.caption).foregroundStyle(.secondary) } }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(member.name)
+                            if !member.role.isEmpty {
+                                Text(member.role).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(loadSummary(loads[member.spool], statusAvailable: statusAvailable))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Spacer()
                         Text("\(member.parts) parts").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
@@ -168,6 +179,11 @@ private struct PhonePaletteDetails: View {
                 }
             }
         }
+    }
+
+    private func loadSummary(_ placements: [StudioPaletteLoad]?, statusAvailable: Bool) -> String {
+        guard let placements else { return statusAvailable ? "No known load" : "Load status unavailable" }
+        return placements.map(\.title).joined(separator: ", ")
     }
 
     private func preview() async {

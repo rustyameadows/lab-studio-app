@@ -9,6 +9,7 @@ nonisolated enum StudioConnectionIssue: LocalizedError {
     case changedStudio
     case pairingCode
     case savePairing
+    case legacyEditRequiresConnection
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +27,8 @@ nonisolated enum StudioConnectionIssue: LocalizedError {
             "Paste the complete pairing code from your Lab Studio gateway."
         case .savePairing:
             "The iPhone could not access the studio pairing in Keychain."
+        case .legacyEditRequiresConnection:
+            "Reconnect to this Studio to save edits. Offline editing requires a Studio host update."
         }
     }
 }

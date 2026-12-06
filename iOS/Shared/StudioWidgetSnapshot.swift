@@ -193,10 +193,31 @@ nonisolated struct StudioWidgetSnapshot: Codable, Equatable, Sendable {
 }
 
 nonisolated enum StudioWidgetStore {
+    enum Status {
+        case missingAppGroup
+        case groupUnavailable
+        case awaitingSnapshot
+        case published(Date)
+    }
+
     static let groupInfoKey = "LabStudioAppGroupIdentifier"
 
+    static func status(for studioKey: String?) -> Status {
+        guard groupIdentifier != nil else { return .missingAppGroup }
+        guard let fileURL else { return .groupUnavailable }
+        guard let snapshot = load(from: fileURL), snapshot.studioKey == studioKey else {
+            return .awaitingSnapshot
+        }
+        return .published(snapshot.observedAt)
+    }
+
     static func load() -> StudioWidgetSnapshot? {
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        guard let fileURL else { return nil }
+        return load(from: fileURL)
+    }
+
+    private static func load(from url: URL) -> StudioWidgetSnapshot? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(StudioWidgetSnapshot.self, from: data)
     }
 
@@ -215,10 +236,15 @@ nonisolated enum StudioWidgetStore {
     }
 
     private static var fileURL: URL? {
-        guard let identifier = Bundle.main.object(forInfoDictionaryKey: groupInfoKey) as? String,
-              identifier.hasPrefix("group.") else { return nil }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)?
+        guard let groupIdentifier else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)?
             .appendingPathComponent("studio-widget-snapshot.json")
+    }
+
+    private static var groupIdentifier: String? {
+        guard let identifier = Bundle.main.object(forInfoDictionaryKey: groupInfoKey) as? String,
+              identifier.hasPrefix("group."), identifier != "group." else { return nil }
+        return identifier
     }
 }
 

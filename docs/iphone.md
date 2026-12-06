@@ -5,8 +5,8 @@ The iPhone app uses SwiftUI for the workspace and MetalKit for interactive model
 | Workspace | iPhone workflows |
 | --- | --- |
 | Library | Reel gallery, shelf, color wheel, inventory search, catalog and package selection, label scans, print history, and printer loads |
-| Palettes | Color proportions and filament roles, joined or separate Metal previews, and 3MF plate export |
-| Bench | Print queue, editable swatch lettering with exact text preview, custom STL imports, stands, comparison plates, and batch exports |
+| Palettes | Color proportions and filament roles, recorded and matched printer slots, joined or separate Metal previews, and 3MF plate export |
+| Bench | Print queue, editable swatch lettering with exact text preview, batch STL imports with marking guides, stands, comparison plates, and batch exports |
 | Studio | Parts inventory, surface recipes and printed samples, printer monitoring and AMS confirmation, print profiles, and backups |
 
 The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
@@ -40,13 +40,26 @@ Enter the Studio's address if it already has trusted HTTPS. If Studio runs on lo
 
 Port `18765` is the Mac tunnel in this example. Use `8765` when running the gateway directly alongside the Linux Studio on its default port. Omitting `--listen` binds only to loopback. The gateway prints a pairing code. Select **Pairing code** on the iPhone's connection screen and paste it there privately. To open this screen from an existing workspace, use **Studio → Connections**. The iPhone stores the credential in its device Keychain and pins the gateway's TLS certificate. Use the same private address, port, and state folder on restart to keep the pairing valid. Run the gateway on the private LAN.
 
-The host owns Studio records and each iPhone keeps its own cached copy. Supported edits made offline replay when the iPhone reconnects. The sync screen shows edits needing conflict resolution and rejected drafts. Print and printer actions that need the host show their connection requirement.
+The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Print and printer actions that need the host show their connection requirement.
+
+### Upgrade an older Studio host
+
+An older host with a working `/api/v1/health` can still use the gateway. If its `/api/v1/sync/changes` returns HTTP 404, the iPhone keeps a readable offline copy of its library. Saving edits requires a connection until the host is upgraded.
+
+Use the updated source to rehearse the upgrade on a copy before restarting the live host. Run these from the updated checkout with the engine dependencies installed. Substitute the live database path and a new location in a private directory.
+
+```sh
+.venv/bin/python -m labstudio.backup export /path/to/studio.sqlite3 /path/to/rehearsal.sqlite3
+.venv/bin/python -m labstudio serve --database /path/to/rehearsal.sqlite3 --port 18779
+```
+
+In another terminal, check that `http://127.0.0.1:18779/api/v1/sync/changes` responds and inspect the library in the rehearsal Studio. To upgrade the live host, keep a fresh backup, quit the existing Studio, and start the updated Studio with the original database path. Keeping that path retains its adjacent printer pairing files. The first start initializes sync tables alongside the existing records, and the iPhone can keep using the same gateway address.
 
 ## Install with Xcode
 
 Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio** scheme. The target supports iOS 17 and later. Select an iPhone simulator or a connected iPhone. For a connected phone, use your Apple development team for **LabStudio** and **StudioWidgets**, choose compatible bundle identifiers, and run the app. Allow Local Network access if iOS asks when connecting to a Studio on your Wi-Fi.
 
-The simulator uses a local App Group for widget data. On a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. The widget extension is embedded in the app. Open the connected app once so it can publish a dated snapshot for Home Screen and Lock Screen widgets. Shortcuts can open the library, bench, and devices.
+The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts can open the library, bench, and devices.
 
 The Devices screen can follow an active print in a Live Activity. Widgets and Live Activities use the printer's report timestamp to show when its status becomes stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
 
@@ -72,7 +85,7 @@ swiftc -swift-version 6 -default-isolation MainActor \
 /tmp/lab-studio-phone-smoke 127.0.0.1:18777
 ```
 
-To check private HTTPS pairing, offline replay, and conflict recovery against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
+To check private HTTPS pairing, offline replay, conflict recovery, and older-host compatibility against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
 
 ```sh
 .venv/bin/python tests/native/run-phone-pairing-smoke.py

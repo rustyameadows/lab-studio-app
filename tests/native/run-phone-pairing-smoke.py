@@ -55,12 +55,37 @@ def run(folder):
                     "-module-cache-path", folder / "modules",
                     *sources, "-o", executable], cwd=ROOT, check=True)
     unavailable = Event()
+    legacy = Event()
+    hold_next_snapshot = Event()
+    snapshot_held = Event()
+    release_snapshot = Event()
 
     class Interruptible(Handler):
         def route(self):
+            resource = self.path.partition("?")[0]
             if unavailable.is_set():
                 return self.reply(503, {"error": "Fixture temporarily offline."})
+            if legacy.is_set() and resource.startswith("/api/v1/sync/"):
+                return self.reply(404, {"error": "Route not found."})
+            if resource == "/api/v1/sync/snapshot" and hold_next_snapshot.is_set():
+                hold_next_snapshot.clear()
+                previous = snapshot(self.server.store, KINDS)
+                snapshot_held.set()
+                if not release_snapshot.wait(timeout=8):
+                    return self.reply(503, {"error": "The snapshot fixture timed out."})
+                return self.reply(200, previous)
+            if resource == "/api/v1/fixture/snapshot-held":
+                if not snapshot_held.wait(timeout=4):
+                    return self.reply(503, {"error": "The snapshot did not start."})
+                return self.reply(200, {})
+            if resource == "/api/v1/fixture/snapshot-release":
+                release_snapshot.set()
+                return self.reply(200, {})
             return super().route()
+
+    def upgrade_host():
+        legacy.clear()
+        unavailable.clear()
 
     with make_server(folder / "test.sqlite3", 0) as upstream:
         seed(upstream.store)
@@ -88,14 +113,16 @@ def run(folder):
                         try:
                             phone.stdin.write(json.dumps(descriptor) + "\n")
                             phone.stdin.flush()
-                            assert line(phone) == "DISCONNECT", "The phone did not reach the outage checkpoint."
-                            unavailable.set()
-                            phone.stdin.write("OK\n")
-                            phone.stdin.flush()
-                            assert line(phone) == "RECONNECT", "The phone did not persist pending edits."
-                            unavailable.clear()
-                            phone.stdin.write("OK\n")
-                            phone.stdin.flush()
+                            checkpoints = (
+                                ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
+                                ("LEGACY_HOST", legacy.set), ("DISCONNECT", unavailable.set),
+                                ("UPGRADED_HOST", upgrade_host), ("HOLD_SNAPSHOT", hold_next_snapshot.set),
+                            )
+                            for expected, transition in checkpoints:
+                                assert line(phone) == expected, f"The phone missed the {expected} checkpoint."
+                                transition()
+                                phone.stdin.write("OK\n")
+                                phone.stdin.flush()
                             output = line(phone)
                             assert phone.wait(timeout=10) == 0, "The Swift phone smoke failed."
                             print(output)
