@@ -2,7 +2,7 @@
 
 The iPhone app uses SwiftUI for the workspace and MetalKit for interactive models. The catalog supplies the same original reel geometry and artwork. The printer views use the P1S, P2S, and AMS models. Swatch, palette, and finish previews render the studio engine’s geometry, and the iPhone Share Sheet handles supported model exports.
 
-Drag a reel to turn it. To record a spool load, touch and hold its Library card and choose **Load filament**. The picker shows each slot’s current assignment before you confirm. In the filament editor, take or choose a label photo to read its barcode and text on the iPhone, then choose which details to use.
+Drag a reel to turn it. To record a spool load, touch and hold its Library card and choose **Load filament**. The picker shows each slot’s current assignment before you confirm. In the filament editor, take or choose a label photo to read its barcode and text on the iPhone. Review the attachment and choose which recognized details to use before saving.
 
 Use **Catalog material** to relink a saved spool. Choose whether to apply a verified shade or the package and diameter. An exact product URL also offers saved filament details for reuse. The spool keeps its inventory and print history.
 
@@ -20,6 +20,8 @@ Use the iPhone Share Sheet to save or send an export. A connected Studio can als
 Stand Maker shows the measured size and occupied slots for the current preview before export. In **Surface library**, choose **Compare finishes** to select test plate finishes and choose the P1S or P2S standard process, a saved profile, or a portable 3MF.
 
 **Print Comparison** previews the actual lettering for each selected shape, including shortened or missing fields. In the Swatch Bench queue, **Mark as printed** moves to the next waiting spool.
+
+Swatch and print queue exports become available when their relevant filament edits have synced. An updated Studio also checks the displayed filament revisions when preparing a palette plate.
 
 ## Start an isolated studio for testing
 

@@ -30,13 +30,23 @@ struct PhoneBench: View {
 
     private var spools: [StudioRecord] { studio.records("filaments") }
     private var visible: [StudioRecord] { spools.filter { $0.flag("swatched") == (queue == .printed) } }
-    private var spool: StudioRecord? { visible.first(where: { $0.id == selected }) ?? visible.first }
-    private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
-    private var recipe: StudioFields {
-        var body: StudioFields = ["filament_id": .int(spool?.recordID ?? 0)]
-        body["house_version"] = studio.swatchStyle["version"]
-        return body
+    private var selectedSpool: StudioRecord? {
+        guard let selected else { return nil }
+        let id = studio.swatchBenchFilamentID(for: selected)
+        return visible.first { $0.id == id }
     }
+    private var needsFilamentSelection: Bool {
+        selected != nil && selectedSpool == nil
+    }
+    private var spool: StudioRecord? { needsFilamentSelection ? nil : (selectedSpool ?? visible.first) }
+    private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
+    private var previewRecipe: StudioFields? { needsFilamentSelection ? nil : studio.swatchBenchRecipe(for: spool) }
+    private var exportRecipe: StudioFields? {
+        guard !needsFilamentSelection else { return nil }
+        return studio.swatchBenchRecipe(for: spool, usingPrintProfile: profile.choice != nil)
+    }
+    private var queueRecipe: StudioFields? { studio.swatchBenchLibraryRecipe(waitingOnly: true) }
+    private var libraryRecipe: StudioFields? { studio.swatchBenchLibraryRecipe(waitingOnly: false) }
     private var colors: [String] {
         let base = spool?.text("color", fallback: "#aba49a") ?? "#aba49a"
         let accent = studio.swatchStyle["text_filament"]?.int.flatMap { id in
@@ -50,21 +60,31 @@ struct PhoneBench: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(spool?.title ?? "Sample swatch").font(.title2.weight(.semibold))
+                        Text(spool?.title ?? (needsFilamentSelection ? "Choose a filament" : "Sample swatch"))
+                            .font(.title2.weight(.semibold))
                         let shape = studio.swatchStyle["style"]?.string ?? "medallion"
                         Text(studio.records("custom-swatches").first(where: { $0.id == shape })?.title
                             ?? shape.capitalized).foregroundStyle(.secondary)
                     }
-                    PhoneMeshStage(resource: "previews/swatch", bodyFields: recipe,
-                                   subject: spool?.id ?? "sample", color: colors[0], colors: colors,
-                                   camera: viewingBack ? .bottom : .orbit)
-                        .frame(height: 260)
-                        .overlay(alignment: .topLeading) {
-                            Button(viewingBack ? "View front" : "View back", systemImage: "arrow.triangle.2.circlepath") {
-                                viewingBack.toggle()
+                    if let previewRecipe {
+                        PhoneMeshStage(resource: "previews/swatch", bodyFields: previewRecipe,
+                                       subject: spool?.id ?? "sample", color: colors[0], colors: colors,
+                                       camera: viewingBack ? .bottom : .orbit)
+                            .frame(height: 260)
+                            .overlay(alignment: .topLeading) {
+                                Button(viewingBack ? "View front" : "View back", systemImage: "arrow.triangle.2.circlepath") {
+                                    viewingBack.toggle()
+                                }
+                                .buttonStyle(.bordered).padding(10)
                             }
-                            .buttonStyle(.bordered).padding(10)
-                        }
+                    } else if needsFilamentSelection {
+                        Text("The selected filament is no longer in this queue. Choose another filament to preview.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ContentUnavailableView("Swatch waiting to sync", systemImage: "arrow.triangle.2.circlepath",
+                                               description: Text("Resolve pending filament edits in Studio to preview this swatch."))
+                            .frame(minHeight: 160)
+                    }
                 }
 
                 exportActions
@@ -131,7 +151,11 @@ struct PhoneBench: View {
             if studio.hostSlicerName != nil {
                 Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") { launchSource = studio.connectionID }
                     .buttonStyle(.bordered)
-                    .disabled(profile.needsReview(using: profiles))
+                    .disabled(exportRecipe == nil || profile.needsReview(using: profiles))
+            }
+            if (exportRecipe == nil && !needsFilamentSelection) || queueRecipe == nil || libraryRecipe == nil {
+                Text("Some exports are waiting for filament edits to sync.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             if let openedIn { Text("Sent to \(openedIn) on the Studio host.").foregroundStyle(.secondary) }
         }
@@ -144,16 +168,18 @@ struct PhoneBench: View {
         }
         .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill)
         .controlSize(.large)
-        .disabled(profile.needsReview(using: profiles))
+        .disabled(exportRecipe == nil || profile.needsReview(using: profiles))
         Menu {
             Button("Share print queue") { run { try await exportLibrary(waitingOnly: true) } }
+                .disabled(queueRecipe == nil)
             Button("Share full library") { run { try await exportLibrary(waitingOnly: false) } }
+                .disabled(libraryRecipe == nil)
         } label: {
             Label("Batch exports", systemImage: "tray.full")
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
-        .disabled(spools.isEmpty)
+        .disabled(spools.isEmpty || (queueRecipe == nil && libraryRecipe == nil))
     }
 
     private var queueContent: some View {
@@ -232,15 +258,19 @@ struct PhoneBench: View {
     }
 
     private func exportLibrary(waitingOnly: Bool) async throws {
-        var fields = recipe
-        if waitingOnly { fields["pending_only"] = .bool(true) }
+        guard let fields = studio.swatchBenchLibraryRecipe(waitingOnly: waitingOnly) else {
+            throw StudioAPIError.http(409, "Sync pending filament edits before sharing this batch.")
+        }
         file = try await studio.download("exports/library", body: fields,
                                          fallback: waitingOnly ? "print-queue.zip" : "lab-studio-swatches.zip")
     }
 
     private func exportSwatch(onHost source: UUID? = nil) async throws {
-        var fields = recipe
         let selectedProfile = profile.choice
+        guard !needsFilamentSelection else { throw StudioAPIError.http(409, "Choose a filament to export its swatch.") }
+        guard var fields = exportRecipe else {
+            throw StudioAPIError.http(409, "Sync pending filament edits before exporting this swatch.")
+        }
         try profile.writeFields(into: &fields, using: profiles)
         do {
             if let source {
@@ -632,7 +662,10 @@ private struct PhoneBenchBuilder: View {
               standReview.scope == studio.previewScope(for: "previews/stand") else { return nil }
         return standReview
     }
-    private var canExport: Bool { preview != nil && (!stand || currentStandReview != nil) }
+    private var canExport: Bool {
+        guard let preview, !studio.previewWaitsForFilamentSync("previews/" + target, body: preview) else { return false }
+        return !stand || currentStandReview != nil
+    }
     private var colors: [String] {
         if stand {
             return StudioSwatchDraft.standColors(samples: samples,
@@ -810,6 +843,7 @@ private struct PhoneMarkingProof: View {
     private struct Request: Equatable {
         let connection: UUID
         let online: Bool
+        let waitsForSync: Bool
         let fields: StudioFields
         let shapes: [StudioMarkingProof.Shape]
         let filamentRevision: Int?
@@ -832,6 +866,7 @@ private struct PhoneMarkingProof: View {
         let filament = studio.records("filaments").first { $0.recordID == filamentID && filamentID != nil }
         let customShapes = studio.records("custom-swatches")
         return Request(connection: studio.connectionID, online: studio.online && !studio.opening,
+                       waitsForSync: studio.previewWaitsForFilamentSync("previews/markings", body: payload),
                        fields: payload, shapes: shapes, filamentRevision: filament?.version,
                        shapeRevisions: shapes.map { shape in customShapes.first { $0.id == shape.id }?.version }, attempt: attempt)
     }
@@ -839,7 +874,9 @@ private struct PhoneMarkingProof: View {
     var body: some View {
         if let request {
             Section("Printed lettering") {
-                if let result, result.request == request {
+                if request.waitsForSync {
+                    Text("Waiting for the selected filament changes to sync.").foregroundStyle(.secondary)
+                } else if let result, result.request == request {
                     switch result.content {
                     case .ready(let groups):
                         ForEach(groups) { group in
@@ -884,7 +921,7 @@ private struct PhoneMarkingProof: View {
     private func load(_ request: Request) async {
         guard !Task.isCancelled, request == self.request else { return }
         result = nil
-        guard request.online, let api = studio.api else { return }
+        guard request.online, !request.waitsForSync, let api = studio.api else { return }
         do {
             try await Task.sleep(for: .milliseconds(170))
             guard request == self.request else { return }
@@ -913,6 +950,7 @@ struct PhoneMeshStage: View {
     private struct Request: Equatable {
         let connection: UUID
         let online: Bool
+        let waitsForSync: Bool
         let scope: PhonePreviewScope?
         let resource: String
         let subject: String
@@ -924,20 +962,25 @@ struct PhoneMeshStage: View {
         let isSaved: Bool
     }
     private var request: Request {
-        Request(connection: studio.connectionID, online: studio.online && !studio.opening, scope: studio.previewScope(for: resource),
+        Request(connection: studio.connectionID, online: studio.online && !studio.opening,
+                waitsForSync: bodyFields.map { studio.previewWaitsForFilamentSync(resource, body: $0) } ?? false,
+                scope: studio.previewScope(for: resource),
                 resource: resource, subject: subject, body: bodyFields)
     }
 
     var body: some View {
         let previous = result.flatMap { mesh -> ResultMesh? in
-            guard mesh.request.connection == request.connection, mesh.request.subject == subject,
+            guard !request.waitsForSync, mesh.request.connection == request.connection, mesh.request.subject == subject,
                   mesh.request.resource == request.resource else { return nil }
             let exact = mesh.request.body == request.body && mesh.request.scope == request.scope
             return request.online || (request.scope != nil && exact) ? mesh : nil
         }
         ZStack {
             RoundedRectangle(cornerRadius: 22).fill(PhoneColor.panel)
-            if let result = previous, bodyFields != nil {
+            if request.waitsForSync {
+                ContentUnavailableView("Preview waiting to sync", systemImage: "arrow.triangle.2.circlepath",
+                                       description: Text("Waiting for the selected filament changes to sync."))
+            } else if let result = previous, bodyFields != nil {
                 StudioSTLPreview(data: result.data, colorHex: color, partColors: colors, camera: camera)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
                 if issue == nil && request.online && result.request != request {
@@ -967,7 +1010,7 @@ struct PhoneMeshStage: View {
             issue = nil
             if !request.online, previous != nil { return }
             onMeshChange?(nil)
-            guard request == self.request, !studio.opening, let body = request.body else { return }
+            guard request == self.request, !studio.opening, !request.waitsForSync, let body = request.body else { return }
             do {
                 if request.online { try await Task.sleep(for: .milliseconds(180)) }
                 let preview = try await studio.geometryPreview(request.resource, body: body, scope: request.scope,

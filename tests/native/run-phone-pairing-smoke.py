@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 from labstudio.demo import seed
 from labstudio.phone_gateway import Gateway, PAIR_PREFIX, create_identity
 from labstudio.server import Handler, make_server
+from labstudio.slicer import single_swatch
 from labstudio.sync import snapshot
 from labstudio.store import KINDS
 
@@ -71,6 +72,7 @@ def run(folder):
     observations_rolled_back = Event()
     rollback_refusals = []
     legacy_observations_during_rollback = []
+    swatch_handoffs = []
 
     class Interruptible(Handler):
         def reply(self, status, *args, **kwargs):
@@ -120,6 +122,13 @@ def run(folder):
             if resource == "/api/v1/fixture/slow-export":
                 sleep(10.5)
                 return self.reply(200, b"completed export", "model/stl")
+            if resource == "/api/v1/slicer":
+                if self.command == "GET":
+                    return self.reply(200, {"name": "Fixture slicer"})
+                if self.command == "POST":
+                    _, filename = single_swatch(self.server.store, self.body())
+                    swatch_handoffs.append(filename)
+                    return self.reply(200, {"name": f"Fixture slicer: {filename}"})
             if resource == "/api/v1/fixture/address-operation":
                 with self.server.store.transaction() as database:
                     receipt = database.execute("SELECT operation_id FROM sync_receipts ORDER BY rowid DESC LIMIT 1").fetchone()
@@ -217,6 +226,7 @@ def run(folder):
         assert len(rollback_refusals) == 2, "Both retries should reach the old host's missing protected route."
         assert not legacy_observations_during_rollback, "Protected retries must never fall back to a legacy insert."
         assert len(address_posts) == 1, "A moved draft should make exactly one replay request."
+        assert len(set(swatch_handoffs)) == len(swatch_handoffs) == 2, "Only the two ready swatches should reach the fixture slicer."
         assert snapshot(other.store, KINDS) == original_foreign, "The foreign Studio must remain untouched."
         assert snapshot(replacement.store, KINDS) == original_replacement, "The replacement must never receive the original draft."
         print(output)

@@ -1,9 +1,13 @@
+import http.client
 import io
+import json
 import struct
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
@@ -12,6 +16,7 @@ from labstudio.demo import seed
 from labstudio.palette_print import palette_preview
 from labstudio.print_profiles import validate_profile
 from labstudio.printer_links import PrinterLinks
+from labstudio.server import make_server
 from labstudio.store import Conflict, Store
 from labstudio.swatches import export
 
@@ -81,6 +86,110 @@ class PrintProjectsTest(unittest.TestCase):
                         x, z, neg_y = values[k:k+3]
                         actual.add(tuple(round(v, 4) for v in (x, -neg_y, z)))
                 self.assertEqual(actual, expected)
+
+    def test_palette_export_and_host_slicer_reject_stale_filament_revisions(self):
+        palette = self.store.list("palettes")[0]
+        library = {f["id"]: f for f in self.store.list("filaments")}
+        rows = [library[member["spool_id"]] for member in palette["members"]]
+        portable = {"palette_id": palette["id"], "version": palette["version"], "layout": "chip"}
+        stale = {**portable, "filament_versions": [row["version"] for row in rows]}
+        updated = self.store.save("filaments", {**rows[0], "color": "#EE6633"}, rows[0]["id"])
+        current = {**stale, "filament_versions": [updated["version"], *stale["filament_versions"][1:]]}
+        self.assertEqual(self.store.list("palettes")[0]["version"], palette["version"])
+
+        with make_server(self.store.path, 0) as server:
+            worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+            worker.start()
+
+            def post(path, data):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                try:
+                    conn.request("POST", path, json.dumps(data), {"Content-Type": "application/json"})
+                    response = conn.getresponse()
+                    return response.status, response.read()
+                finally:
+                    conn.close()
+
+            export_path = "/api/v1/exports/palette"
+            try:
+                with patch("labstudio.print_profiles.bambu_executable") as executable, patch(
+                    "labstudio.slicer.installed_slicer", return_value=("/fixture/bambu-studio", "Bambu Studio")
+                ), patch("labstudio.slicer.subprocess.Popen") as launch:
+                    conflicts = [post(export_path, stale),
+                                 post(export_path, {**stale, "standard_machine": "P2S"}),
+                                 post("/api/v1/slicer", {**stale, "kind": "palette", "standard_machine": "P2S"}),
+                                 post(export_path, {**current, "filament_versions": current["filament_versions"][::-1]}),
+                                 post(export_path, {**current, "filament_versions": current["filament_versions"][:-1]})]
+                    for status, body in conflicts:
+                        self.assertEqual(status, 409)
+                        self.assertEqual(json.loads(body)["error"],
+                                         "A palette filament changed. Review the palette before preparing the plate.")
+                    executable.assert_not_called()
+                    launch.assert_not_called()
+                self.assertEqual(post(export_path, {**current, "filament_versions": [True]})[0], 400)
+                status, output = post(export_path, current)
+                self.assertEqual(status, 200)
+                self.assertEqual(post(export_path, portable), (200, output))
+                with zipfile.ZipFile(io.BytesIO(output)) as archive:
+                    model = ET.fromstring(archive.read("3D/3dmodel.model"))
+                self.assertEqual(model.find(".//{*}base").get("displaycolor"), "#EE6633")
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_profiled_palette_keeps_geometry_and_materials_in_one_read_snapshot(self):
+        first = self.store.save("filaments", {"name": "First", "color": "#123456", "material": "PLA"})
+        second = self.store.save("filaments", {"name": "Second", "color": "#ABCDEF", "material": "TPU"})
+        palette = self.store.save("palettes", {
+            "name": "Physical palette", "focus": "Color",
+            "members": [{"spool_id": item["id"], "parts": 1} for item in (first, second)],
+        })
+        request = {"palette_id": palette["id"], "version": palette["version"], "standard_machine": "P2S",
+                   "filament_versions": [first["version"], second["version"]]}
+        printer = "Bambu Lab P2S 0.4 nozzle"
+        names = {"machine": [printer], "process": ["0.20mm Standard @BBL P2S"],
+                 "filament": ["Generic PLA @BBL P2S", "Generic TPU @BBL P2S"]}
+        files = {}
+        for kind, entries in names.items():
+            files[kind] = {}
+            for name in entries:
+                path = self.store.path.parent / (name + ".json")
+                path.write_text(json.dumps({"compatible_printers": [printer]}))
+                files[kind][name] = path
+        original_list = self.store.list
+        edits = []
+
+        def edit_during_read(kind, *args, **kwargs):
+            if kind == "filaments" and not edits:
+                edits.append(self.store.save("filaments", {**first, "color": "#AABB44", "material": "PETG"}, first["id"]))
+            return original_list(kind, *args, **kwargs)
+
+        def stub_slicer(args, **_):
+            channels = [json.loads(Path(path).read_text()) for path in args[args.index("--load-filaments") + 1].split(";")]
+            self.assertEqual([c["filament_settings_id"][0] for c in channels], names["filament"])
+            self.assertEqual([c["filament_colour"][0] for c in channels], [first["color"], second["color"]])
+            source = Path(args[-1]).read_bytes()
+            with zipfile.ZipFile(io.BytesIO(source)) as archive:
+                model = ET.fromstring(archive.read("3D/3dmodel.model"))
+            bases = model.findall(".//{*}base")
+            self.assertEqual([b.get("name") for b in bases], ["First · PLA", "Second · TPU"])
+            self.assertEqual([b.get("displaycolor") for b in bases], [first["color"], second["color"]])
+            Path(args[args.index("--export-3mf") + 1]).write_bytes(source)
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(self.store, "list", side_effect=edit_during_read), patch(
+            "labstudio.print_profiles.bambu_executable", return_value="/fixture/bambu-studio"
+        ), patch("labstudio.print_profiles.preset_files", side_effect=files.__getitem__), patch(
+            "labstudio.print_profiles.subprocess.run", side_effect=stub_slicer
+        ) as slicer:
+            output, mime, name = export("palette", request, self.store)
+            self.assertTrue(zipfile.is_zipfile(io.BytesIO(output)))
+            self.assertEqual(mime, "model/3mf")
+            self.assertTrue(name.endswith("-P2S.3mf"))
+            self.assertEqual(edits[0]["material"], "PETG")
+            with self.assertRaisesRegex(Conflict, "A palette filament changed"):
+                export("palette", request, self.store)
+            slicer.assert_called_once()
 
     def test_matching_requires_current_evidence_and_keeps_other_slots(self):
         device = self.device

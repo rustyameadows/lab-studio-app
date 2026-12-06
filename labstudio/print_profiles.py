@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .store import Conflict
+from .store import Conflict, Missing
 
 PLATES = ("Textured PEI Plate", "High Temp Plate", "Cool Plate", "Engineering Plate", "Cool Plate SuperTack")
 MACHINES = ("P1S", "P2S")
@@ -115,7 +115,15 @@ def filament_preset(row, machine, files):
 
 
 def project_file(action, data, store, *, surface_tiles=None):
+    from .palette_print import palette_selection, render_palette_file
     from .swatches import export, filament_row, text_filament
+
+    palette = None
+    if action == "palette":
+        try:
+            palette, palette_rows = palette_selection(data, store)
+        except Missing:
+            raise ValueError("The palette is unavailable.") from None
     executable = bambu_executable()
     if not executable:
         raise ValueError("Install Bambu Studio on the host to prepare a project with this profile.")
@@ -135,15 +143,8 @@ def project_file(action, data, store, *, surface_tiles=None):
     if action == "surface" and surface_tiles:
         # Channel order matches first appearance in the physical plate.
         rows = list({t["filament"]["id"]:t["filament"] for t in surface_tiles}.values())
-    elif action == "palette":
-        pal = next((p for p in store.list("palettes") if p["id"] == data.get("palette_id")), None)
-        if not pal:
-            raise ValueError("The palette is unavailable.")
-        library = {r["id"]:r for r in store.list("filaments")}
-        try:
-            rows = [library[m["spool_id"]] for m in pal["members"]]
-        except KeyError:
-            raise Conflict("The palette changed. Reopen it to prepare the plate.") from None
+    elif palette is not None:
+        rows = palette_rows
     elif action == "model":
         row = filament_row(store, data.get("filament_id"))
         if not row:
@@ -183,6 +184,8 @@ def project_file(action, data, store, *, surface_tiles=None):
     elif action == "surface":
         from .surface_mesh import plate
         blob, name = plate(surface_tiles), f"surface-{surface_tiles[0]['code']}.3mf"
+    elif palette is not None:
+        blob, _, name = render_palette_file(data, palette)
     else:
         blob, _, name = export(action, settings, store)
     machine = profile["machine"]

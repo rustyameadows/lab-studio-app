@@ -11,6 +11,7 @@ struct PhonePalettes: View {
     }
 
     var body: some View {
+        let library = PhonePaletteMember.library(studio.records("filaments"))
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PhoneHeading(title: "Palettes", detail: "\(studio.records("palettes").count.formatted()) saved recipes")
@@ -21,7 +22,7 @@ struct PhonePalettes: View {
                 ForEach(rows) { record in
                     NavigationLink { PhonePaletteDetails(initial: record) } label: {
                         VStack(alignment: .leading, spacing: 11) {
-                            PhonePaletteStrip(members: PhonePaletteMember.read(record))
+                            PhonePaletteStrip(members: PhonePaletteMember.read(record, library: library))
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(record.title).font(.system(.title3, design: .rounded, weight: .semibold))
@@ -58,12 +59,18 @@ private struct PhonePaletteMember: Identifiable, Equatable {
     var name = ""
     var color = "#8b938e"
 
-    static func read(_ record: StudioRecord?) -> [Self] {
+    static func library(_ rows: [StudioRecord]) -> [Int: StudioRecord] {
+        Dictionary(rows.compactMap { row in row.recordID.map { ($0, row) } }, uniquingKeysWith: { _, latest in latest })
+    }
+
+    static func read(_ record: StudioRecord?, library: [Int: StudioRecord] = [:]) -> [Self] {
         (record?.fields["members"]?.array ?? []).compactMap { value in
             guard let fields = value.object, let spool = fields["spool_id"]?.int else { return nil }
+            let filament = library[spool]
+            let name = filament?.title ?? fields["name"]?.string ?? ""
+            let color = filament?.fields["color"]?.string ?? fields["color"]?.string ?? "#8b938e"
             return PhonePaletteMember(spool: spool, parts: max(1, fields["parts"]?.int ?? 1),
-                                      role: fields["role"]?.string ?? "", name: fields["name"]?.string ?? "",
-                                      color: fields["color"]?.string ?? "#8b938e")
+                                      role: fields["role"]?.string ?? "", name: name, color: color)
         }
     }
 }
@@ -115,9 +122,21 @@ private struct PhonePaletteDetails: View {
     @State private var share: URL?
     @State private var launchSource: UUID?
     @State private var openedIn: String?
-    private var record: StudioRecord { studio.records("palettes").first { $0.id == initial.id } ?? initial }
-    private var members: [PhonePaletteMember] { PhonePaletteMember.read(record) }
+    private var currentRecord: StudioRecord? { studio.records("palettes").first { $0.id == initial.id } }
+    private var record: StudioRecord { currentRecord ?? initial }
+    private var library: [Int: StudioRecord] { PhonePaletteMember.library(studio.records("filaments")) }
+    private var members: [PhonePaletteMember] { PhonePaletteMember.read(record, library: library) }
     private var partColors: [String] { members.map(\.color) }
+    private var filamentVersions: [Int]? {
+        let library = library
+        let members = members
+        let revisions = members.compactMap { library[$0.spool]?.version }
+        return revisions.count == members.count && members.count >= 2 ? revisions : nil
+    }
+    private var waitingForSync: Bool {
+        record.flag("pending") || studio.hasPendingChanges(in: "filaments", ids: Set(members.map(\.spool)),
+                                                           fields: ["name", "material", "color", "diameter_mm"])
+    }
     private var profiles: [PhonePrintProfileOption] { PhonePrintProfilePicker.options(in: studio) }
     private var presetSource: UUID? { studio.online && !studio.opening ? studio.connectionID : nil }
     private var processes: PhonePaletteProcesses? {
@@ -129,7 +148,7 @@ private struct PhonePaletteDetails: View {
         return processes?.preferred ?? ""
     }
     private var canPrepare: Bool {
-        presetSource != nil && processes != nil && !preparing && !record.flag("pending") &&
+        presetSource != nil && processes != nil && !preparing && currentRecord != nil && !waitingForSync && filamentVersions != nil &&
             (machine != "profile" || (profile.choice != nil && !profile.needsReview(using: profiles)))
     }
     var body: some View {
@@ -176,6 +195,9 @@ private struct PhonePaletteDetails: View {
                 if machine == "profile" {
                     PhonePrintProfilePicker(selection: $profile, profiles: profiles, emptyTitle: "Choose profile")
                         .disabled(preparing)
+                }
+                if waitingForSync {
+                    Text("Waiting for the palette’s changes to sync before preparing a plate.").foregroundStyle(.secondary)
                 }
                 Button("Share 3MF", systemImage: "square.and.arrow.up") { export() }
                     .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill)
@@ -237,9 +259,11 @@ private struct PhonePaletteDetails: View {
 
     private func export(onHost hostSource: UUID? = nil) {
         let source = hostSource ?? studio.connectionID
-        guard canPrepare, source == studio.connectionID, let id = record.recordID, let revision = record.version else { return }
+        guard canPrepare, source == studio.connectionID, let id = record.recordID,
+              let revision = record.version, let selectedVersions = filamentVersions else { return }
         let selectedProfile = machine == "profile" ? profile.choice : nil
-        var values: StudioFields = ["palette_id": .int(id), "version": .int(revision), "layout": .string(layout)]
+        var values: StudioFields = ["palette_id": .int(id), "version": .int(revision), "layout": .string(layout),
+                                    "filament_versions": .array(selectedVersions.map(StudioValue.int))]
         if machine == "profile" {
             guard selectedProfile != nil else { return }
             do {
@@ -258,15 +282,22 @@ private struct PhonePaletteDetails: View {
             defer { preparing = false }
             do {
                 guard source == studio.connectionID, !studio.opening else { throw StudioConnectionIssue.changedStudio }
+                guard currentRecord?.version == revision, filamentVersions == selectedVersions, !waitingForSync else {
+                    throw StudioAPIError.http(409, "A palette filament changed. Review the palette before preparing the plate.")
+                }
                 if hostSource != nil {
                     openedIn = try await studio.openInHostSlicer(.palette, fields: values, connectionID: source)
                 } else {
                     share = try await studio.download("exports/palette", body: values, fallback: "palette.3mf")
                 }
             } catch {
+                guard source == studio.connectionID else { return }
                 if profile.invalidate(after: error, submitted: selectedProfile) {
                     await studio.refresh(force: true)
                     issue = PhonePrintProfileSelection.reviewMessage
+                } else if let failure = error as? StudioAPIError, failure.status == 409 {
+                    await studio.refreshAfterWrite(connectionID: source)
+                    issue = failure.localizedDescription
                 } else {
                     issue = error.localizedDescription
                 }

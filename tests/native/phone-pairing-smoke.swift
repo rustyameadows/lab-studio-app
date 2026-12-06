@@ -126,14 +126,46 @@ struct PhonePairingSmoke {
         precondition(rebased.fields["grams"]?.int == 375 && rebased.text("color") == "#CC1122")
         try await checkOfflineRebase(writer: restored, address: address, cache: cache, vault: vault)
         try await checkPaletteRosterRebase(restored)
+        try await checkPaletteArtifactVersions(restored)
         try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
         try await checkObservationRetry(studio: restored, filament: id, profile: sample.profile,
                                         tile: try require(sample.history.first?["code"]?.string))
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
         try await checkLongExport(restored)
+        try await checkPendingSwatchArtifacts(restored)
         try await checkReplacementRecovery(fixture, cache: cache, vault: vault)
         try await checkAddressChange(fixture, cache: cache, vault: vault)
-        print("iPhone transport passed pairing, scoped printer refresh, offline photos, samples and meshes, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, replacement recovery, and Studio address changes.")
+        print("iPhone transport passed pairing, scoped printer refresh, offline photos, samples and meshes, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, pending swatch exports, replacement recovery, and Studio address changes.")
+    }
+
+    @MainActor private static func checkPaletteArtifactVersions(_ studio: PhoneStudio) async throws {
+        let api = try require(studio.api)
+        let palette = try require(studio.records("palettes").first)
+        let paletteID = try require(palette.recordID)
+        let revision = try require(palette.version)
+        let members = try require(palette.fields["members"]?.array).compactMap { $0.object?["spool_id"]?.int }
+        let first = try require(members.first)
+        let filament = try require(studio.records("filaments").first { $0.recordID == first })
+        let before = members.compactMap { id in studio.records("filaments").first { $0.recordID == id }?.version }
+        precondition(before.count == members.count && members.count >= 2)
+        var fields: StudioFields = ["palette_id": .int(paletteID), "version": .int(revision), "layout": .string("chip"),
+                                    "filament_versions": .array(before.map(StudioValue.int))]
+        let color = filament.text("color") == "#139adc" ? "#b01366" : "#139adc"
+        var editedFilament = filament.fields
+        editedFilament["color"] = .string(color)
+        let changed: StudioRecord = try await api.write("filaments/\(first)", method: "PUT", body: editedFilament)
+        do {
+            _ = try await api.transfer("exports/palette", method: "POST", body: JSONEncoder().encode(fields))
+            throw StudioAPIError.response
+        } catch let failure as StudioAPIError where failure.status == 409 {
+            precondition(failure.localizedDescription.contains("A palette filament changed."))
+        }
+        await studio.refresh(force: true)
+        let after = members.compactMap { id in studio.records("filaments").first { $0.recordID == id }?.version }
+        precondition(after.first == changed.version && after.count == before.count && after != before)
+        fields["filament_versions"] = .array(after.map(StudioValue.int))
+        let export = try await api.transfer("exports/palette", method: "POST", body: JSONEncoder().encode(fields))
+        precondition(export.response.mimeType == "model/3mf" && export.data.starts(with: [0x50, 0x4b]))
     }
 
     private struct CachedMesh {
@@ -581,6 +613,122 @@ struct PhonePairingSmoke {
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let bytes = try Data(contentsOf: file)
         precondition(bytes == Data("completed export".utf8))
+    }
+
+    @MainActor private static func checkPendingSwatchArtifacts(_ studio: PhoneStudio) async throws {
+        let api = try require(studio.api)
+        func makeFilament(_ name: String, printed: Bool = false) async throws -> StudioRecord {
+            try await api.write("filaments", method: "POST", body: ["name": .string(name), "material": .string("PLA"),
+                "color": .string("#AA7744"), "swatched": .bool(printed)] as StudioFields)
+        }
+        func changed(_ row: StudioRecord, key: String, value: StudioValue) async throws {
+            var fields = row.fields
+            fields[key] = value
+            try await studio.save(collection: "filaments", record: row, fields: fields)
+        }
+        func projected(_ row: StudioRecord) throws -> StudioRecord {
+            try require(studio.records("filaments").first { $0.id == row.id })
+        }
+        func filename(_ row: StudioRecord) throws -> String {
+            String(format: "F-%04d-tile.stl", try require(row.recordID))
+        }
+
+        let note = try await makeFilament("Swatch export notes")
+        let markPrinted = try await makeFilament("Swatch export marked printed")
+        let markWaiting = try await makeFilament("Swatch export moved to queue", printed: true)
+        let printedLocation = try await makeFilament("Swatch export location", printed: true)
+        let painted = try await makeFilament("Swatch export changed color")
+        let blocker: StudioRecord = try await api.write("parts", method: "POST",
+            body: ["name": .string("Swatch export sync conflict")] as StudioFields)
+        let initialHouse: StudioFields = try await api.read("swatch-style")
+        let houseVersion = try require(initialHouse["version"])
+        let _: StudioFields = try await api.write("swatch-style", method: "PUT", body: ["version": houseVersion,
+            "style": .string("tile"), "fields": .array([.string("id")]), "text_filament": .string("same"),
+            "sticker": .bool(false)] as StudioFields)
+        await studio.refresh(force: true)
+
+        var peerFields = blocker.fields
+        peerFields["notes"] = .string("Saved by the other client")
+        let _: StudioRecord = try await api.write("parts/\(try require(blocker.recordID))", method: "PUT", body: peerFields)
+        var phoneFields = blocker.fields
+        phoneFields["notes"] = .string("Saved on the phone")
+        do {
+            try await studio.save(collection: "parts", record: blocker, fields: phoneFields)
+            throw StudioAPIError.response
+        } catch let error as StudioAPIError where error.status == 409 {
+            precondition(studio.online && studio.conflict != nil)
+        }
+
+        try await changed(note, key: "notes", value: .string("Inventory note unrelated to printing"))
+        let noteProjection = try projected(note)
+        precondition(noteProjection.flag("pending"))
+        let safeRecipe = try require(studio.swatchBenchRecipe(for: noteProjection))
+        precondition(!studio.previewWaitsForFilamentSync("previews/swatch", body: safeRecipe))
+        precondition(studio.swatchBenchLibraryRecipe(waitingOnly: true) != nil)
+        precondition(studio.swatchBenchLibraryRecipe(waitingOnly: false) != nil)
+
+        try await changed(printedLocation, key: "location", value: .string("New location for printed filament"))
+        precondition(studio.swatchBenchLibraryRecipe(waitingOnly: true) != nil)
+        precondition(studio.swatchBenchLibraryRecipe(waitingOnly: false) == nil)
+
+        try await changed(markPrinted, key: "swatched", value: .bool(true))
+        let markedProjection = try projected(markPrinted)
+        precondition(markedProjection.flag("swatched") && studio.swatchBenchRecipe(for: markedProjection) != nil)
+        precondition(studio.swatchBenchLibraryRecipe(waitingOnly: true) == nil)
+        try await changed(markWaiting, key: "swatched", value: .bool(false))
+        let waitingProjection = try projected(markWaiting)
+        precondition(!waitingProjection.flag("swatched") && studio.swatchBenchRecipe(for: waitingProjection) != nil)
+
+        try await changed(painted, key: "color", value: .string("#1144CC"))
+        let paintedProjection = try projected(painted)
+        precondition(studio.swatchBenchRecipe(for: paintedProjection) == nil)
+        let paintedID = try require(painted.recordID)
+        precondition(studio.previewWaitsForFilamentSync("previews/swatch", body: ["filament_id": .int(paintedID)]))
+        let createdFields: StudioFields = ["name": .string("Swatch export pending create"), "material": .string("PLA"),
+                                           "color": .string("#44AA55")]
+        try await studio.save(collection: "filaments", record: nil, fields: createdFields)
+        let created = try require(studio.records("filaments").first { $0.title == createdFields["name"]?.string })
+        precondition(created.flag("pending") && created.recordID == nil)
+        precondition(studio.swatchBenchRecipe(for: created) == nil)
+        precondition(studio.swatchBenchRecipe(for: created, usingPrintProfile: true) == nil)
+        precondition(studio.swatchBenchRecipe(for: nil)?["filament_id"]?.int == 0)
+        precondition(studio.swatchBenchLibraryRecipe(waitingOnly: true) == nil && studio.swatchBenchLibraryRecipe(waitingOnly: false) == nil)
+
+        // The same checked recipe remains usable for both delivery paths on an unaffected spool.
+        let safeSTL = try await studio.download("exports/swatch", body: safeRecipe, fallback: "swatch.stl")
+        defer { try? FileManager.default.removeItem(at: safeSTL.deletingLastPathComponent()) }
+        let safeName = try filename(note)
+        precondition(safeSTL.lastPathComponent == safeName)
+        let slicer = try await studio.openInHostSlicer(.swatch, fields: safeRecipe, connectionID: studio.connectionID)
+        precondition(slicer == "Fixture slicer: \(safeName)")
+
+        try await studio.resolveConflict(keepEdit: false)
+        let mappedID = studio.swatchBenchFilamentID(for: created.id)
+        let confirmed = try require(studio.records("filaments").first { $0.id == mappedID })
+        precondition(studio.pending.isEmpty && confirmed.recordID != nil && confirmed.title == created.title)
+        let readyRecipe = try require(studio.swatchBenchRecipe(for: confirmed))
+        let newSTL = try await studio.download("exports/swatch", body: readyRecipe, fallback: "swatch.stl")
+        defer { try? FileManager.default.removeItem(at: newSTL.deletingLastPathComponent()) }
+        let confirmedName = try filename(confirmed)
+        precondition(newSTL.lastPathComponent == confirmedName)
+        let opened = try await studio.openInHostSlicer(.swatch, fields: readyRecipe, connectionID: studio.connectionID)
+        precondition(opened == "Fixture slicer: \(confirmedName)")
+
+        let readyQueue = try require(studio.swatchBenchLibraryRecipe(waitingOnly: true))
+        let queueArchive = try await studio.download("exports/library", body: readyQueue, fallback: "print-queue.zip")
+        defer { try? FileManager.default.removeItem(at: queueArchive.deletingLastPathComponent()) }
+        let queueBytes = try Data(contentsOf: queueArchive)
+        let markedName = try filename(markPrinted)
+        let waitingName = try filename(markWaiting)
+        precondition(queueBytes.range(of: Data(markedName.utf8)) == nil)
+        precondition(queueBytes.range(of: Data(waitingName.utf8)) != nil && queueBytes.range(of: Data(confirmedName.utf8)) != nil)
+
+        let readyLibrary = try require(studio.swatchBenchLibraryRecipe(waitingOnly: false))
+        let libraryArchive = try await studio.download("exports/library", body: readyLibrary, fallback: "swatches.zip")
+        defer { try? FileManager.default.removeItem(at: libraryArchive.deletingLastPathComponent()) }
+        let libraryBytes = try Data(contentsOf: libraryArchive)
+        precondition(libraryBytes.range(of: Data(markedName.utf8)) != nil)
+        precondition(libraryBytes.range(of: Data(waitingName.utf8)) != nil && libraryBytes.range(of: Data(confirmedName.utf8)) != nil)
     }
 
     @MainActor private static func loadLabelPhoto(_ data: Data, from studio: PhoneStudio) async throws -> PhonePhotoKey {

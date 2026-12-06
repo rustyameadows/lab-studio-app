@@ -80,9 +80,11 @@ struct PhoneFilamentEditor: View {
                     ))
                 }
                 Section("Label and product") {
-                    PhonePhotoInput(title: "Choose label photo", photo: $photo, labelScan: $labelScan)
+                    PhonePhotoInput(title: "Choose label photo", photo: $photo, labelScan: $labelScan,
+                                    previewLabel: "Selected label photo")
                     if let labelScan { labelReview(labelScan) }
-                    if record?.flag("has_photo") == true && photo == nil && !removeSavedPhoto {
+                    if let record, record.flag("has_photo"), photo == nil, !removeSavedPhoto {
+                        if let id = record.recordID { savedLabelPreview(id: id, revision: record.version) }
                         Button("Remove saved label photo", systemImage: "trash", role: .destructive) { removeSavedPhoto = true }
                     }
                     TextField("Barcode or product code", text: binding("code")).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -119,6 +121,23 @@ struct PhoneFilamentEditor: View {
                     choosingCatalog = false
                 }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosingCatalog = false } } }
+            }
+        }
+    }
+
+    private func savedLabelPreview(id: Int, revision: Int?) -> some View {
+        PhoneStudioPhoto(resource: "filaments/\(id)/photo", revision: revision) { phase in
+            switch phase {
+            case .success(let image):
+                PhoneLabelPhotoThumbnail(image: image, title: "Saved label photo")
+            case .empty where studio.online:
+                ProgressView("Loading saved label photo")
+            case .empty:
+                Label("Saved label photo unavailable offline", systemImage: "photo").foregroundStyle(.secondary)
+            case .failure:
+                Label("Saved label photo unavailable", systemImage: "photo").foregroundStyle(.secondary)
+            @unknown default:
+                EmptyView()
             }
         }
     }

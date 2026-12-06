@@ -407,9 +407,11 @@ struct PhonePhotoInput: View {
     let title: String
     @Binding var photo: String?
     var labelScan: Binding<StudioLabelScan?>? = nil
+    var previewLabel: LocalizedStringKey? = nil
     @State private var selected: PhotosPickerItem?
     @State private var generation = UUID()
     @State private var analysis: Analysis?
+    @State private var attachedImage: UIImage?
     @State private var usingCamera = false
     @State private var issue: String?
 
@@ -425,11 +427,15 @@ struct PhonePhotoInput: View {
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
             Button("Use camera", systemImage: "camera") { usingCamera = true }
         }
+        if let previewLabel, let attachedImage, photo != nil {
+            PhoneLabelPhotoThumbnail(image: Image(uiImage: attachedImage), title: previewLabel)
+        }
         if photo != nil || selected != nil {
             Button("Remove photo", systemImage: "trash", role: .destructive) {
                 selected = nil
                 beginPhotoChange()
                 photo = nil
+                attachedImage = nil
             }
         }
         if analysis != nil { ProgressView("Reading label on this iPhone") }
@@ -495,7 +501,24 @@ struct PhonePhotoInput: View {
         }
         issue = nil
         photo = "data:image/jpeg;base64," + data.base64EncodedString()
+        if previewLabel != nil { attachedImage = UIImage(data: data) ?? thumbnail }
         if labelScan != nil { analysis = Analysis(generation: generation, data: data) }
+    }
+}
+
+struct PhoneLabelPhotoThumbnail: View {
+    let image: Image
+    let title: LocalizedStringKey
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.footnote).foregroundStyle(.secondary)
+            image.resizable().scaledToFit()
+                .frame(maxHeight: 170)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+        }
     }
 }
 

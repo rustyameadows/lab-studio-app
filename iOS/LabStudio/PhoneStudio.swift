@@ -127,6 +127,7 @@ final class PhoneStudio {
     private var needsOriginalHost = false
     private var generation = UUID()
     private var mutationBaselines: [UUID: StudioFields] = [:]
+    private var confirmedFilamentIDs: [String: Int] = [:]
     private var rejections: [UUID: Rejection] = [:]
     @ObservationIgnored private var networkIdleWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -193,11 +194,100 @@ final class PhoneStudio {
         return rows
     }
 
+    func hasPendingChanges(in collection: String, ids: Set<Int>? = nil, fields: Set<String>,
+                           including: (StudioRecord) -> Bool = { _ in true }) -> Bool {
+        guard pending.contains(where: { $0.collection == collection && rejections[$0.id] == nil }) else { return false }
+        func matches(_ row: StudioRecord) -> Bool {
+            if let ids {
+                guard let id = row.recordID, ids.contains(id) else { return false }
+            }
+            return including(row)
+        }
+        let saved = snapshot?.collections[collection]?.filter(matches) ?? []
+        let local = records(collection).filter(matches)
+        guard saved.map(\.id) == local.map(\.id) else { return true }
+        return zip(saved, local).contains { confirmed, projected in
+            fields.contains { key in !Self.equivalent(confirmed.fields[key], projected.fields[key], key: key) }
+        }
+    }
+
+    func swatchBenchRecipe(for filament: StudioRecord?, usingPrintProfile: Bool = false) -> StudioFields? {
+        if let filament {
+            guard let id = filament.recordID,
+                  !hasPendingChanges(in: "filaments", ids: [id], fields: swatchBenchFields(profile: usingPrintProfile)) else {
+                return nil
+            }
+        }
+        guard !swatchBenchAccentHasPendingChanges(profile: usingPrintProfile) else { return nil }
+        var recipe: StudioFields = ["filament_id": .int(filament?.recordID ?? 0)]
+        recipe["house_version"] = swatchStyle["version"]
+        return recipe
+    }
+
+    func swatchBenchFilamentID(for selection: String) -> String {
+        confirmedFilamentIDs[selection].map(String.init) ?? selection
+    }
+
+    func swatchBenchLibraryRecipe(waitingOnly: Bool) -> StudioFields? {
+        let fields = swatchBenchFields(profile: false).union(["name", "material", "brand", "location", "swatched"])
+        guard !hasPendingChanges(in: "filaments", fields: fields, including: { !waitingOnly || !$0.flag("swatched") }),
+              !swatchBenchAccentHasPendingChanges(profile: false) else { return nil }
+        var recipe: StudioFields = [:]
+        recipe["house_version"] = swatchStyle["version"]
+        if waitingOnly { recipe["pending_only"] = .bool(true) }
+        return recipe
+    }
+
+    private var swatchBenchMarkings: [String] {
+        swatchStyle["fields"]?.array?.compactMap(\.string) ?? (swatchStyle["label"]?.bool == false ? [] : ["id"])
+    }
+
+    private func swatchBenchFields(profile: Bool) -> Set<String> {
+        var fields: Set<String> = ["color"]
+        let markings = swatchBenchMarkings
+        if markings.contains("brand") { fields.formUnion(["brand", "material_id"]) }
+        if markings.contains("material") { fields.formUnion(["material", "material_id"]) }
+        if markings.contains("color") { fields.insert("name") }
+        if !markings.isEmpty, let text = swatchStyle["text_filament"], text.string != "same" {
+            fields.formUnion(["name", "brand", "material"])
+        }
+        if profile { fields.formUnion(["diameter_mm", "material"]) }
+        return fields
+    }
+
+    private func swatchBenchAccentHasPendingChanges(profile: Bool) -> Bool {
+        guard !swatchBenchMarkings.isEmpty, let accent = swatchStyle["text_filament"]?.int else { return false }
+        var fields: Set<String> = ["name", "brand", "material", "color"]
+        if profile { fields.insert("diameter_mm") }
+        return hasPendingChanges(in: "filaments", ids: [accent], fields: fields)
+    }
+
     func profile(_ id: String) -> StudioFields? { profiles[id] }
 
     func profileData(_ id: String) -> Data? {
         guard let profile = profiles[id] else { return nil }
         return try? JSONEncoder().encode(profile)
+    }
+
+    func previewWaitsForFilamentSync(_ resource: String, body: StudioFields) -> Bool {
+        switch resource {
+        case "previews/swatch", "previews/markings", "previews/comparison", "previews/stand":
+            var ids = Set(body["filament_ids"]?.array?.compactMap(\.int) ?? [])
+            if let base = body["filament_id"]?.int { ids.insert(base) }
+            let style = swatchStyle.merging(body, uniquingKeysWith: { _, draft in draft })
+            let markings = style["fields"]?.array?.compactMap(\.string) ?? (style["label"]?.bool == false ? [] : ["id"])
+            var inputs: Set<String> = ["color"]
+            if markings.contains("brand") { inputs.formUnion(["brand", "material_id"]) }
+            if markings.contains("material") { inputs.formUnion(["material", "material_id"]) }
+            if markings.contains("color") { inputs.insert("name") }
+            let basePending = !ids.isEmpty && hasPendingChanges(in: "filaments", ids: ids, fields: inputs)
+            let accentPending = style["text_filament"]?.int.map { id in
+                !markings.isEmpty && hasPendingChanges(in: "filaments", ids: [id], fields: ["color"])
+            } ?? false
+            return basePending || accentPending
+        default:
+            return false
+        }
     }
 
     func previewScope(for resource: String) -> PhonePreviewScope? {
@@ -221,6 +311,9 @@ final class PhoneStudio {
         func requireCurrent() throws {
             try Task.checkCancellation()
             guard source == connectionID, !opening, scope == previewScope(for: resource) else { throw StudioAPIError.studioChanged }
+            if previewWaitsForFilamentSync(resource, body: body) {
+                throw StudioAPIError.http(0, "Waiting for the selected filament changes to sync.")
+            }
         }
 
         try requireCurrent()
@@ -451,6 +544,7 @@ final class PhoneStudio {
         apply(saved)
         api = connection
         connectionID = UUID()
+        confirmedFilamentIDs.removeAll()
         online = true
         demo = identity.demo
         retrySafeObservations = identity.retrySafeObservations
@@ -797,8 +891,9 @@ final class PhoneStudio {
             resumeNetworkIdleWaiters()
         }
         while let next = pending.first(where: { $0.studioID == studioID && rejections[$0.id] == nil }) {
+            let receipt: StudioMutationReceipt
             do {
-                let receipt: StudioMutationReceipt = try await api.write("sync/mutations", method: "POST", body: next)
+                receipt = try await api.write("sync/mutations", method: "POST", body: next)
                 guard receipt.operationID == next.id, receipt.studioID == studioID else { throw StudioAPIError.response }
             } catch StudioAPIError.http(let status, let reason) where [400, 404, 409, 422].contains(status) {
                 if status == 409 {
@@ -826,6 +921,9 @@ final class PhoneStudio {
             }
             do {
                 let remote = try await Self.readSnapshot(api, identity: studioID)
+                if next.collection == "filaments", next.method == "POST", let id = receipt.record?.recordID {
+                    confirmedFilamentIDs[next.id.uuidString] = id
+                }
                 snapshot = remote
                 pending.removeAll { $0.id == next.id }
                 mutationBaselines.removeValue(forKey: next.id)

@@ -1,7 +1,7 @@
 """A proportional palette chip, with the same strips optionally spaced apart."""
 from xml.etree import ElementTree as ET
 
-from .store import Conflict, Missing
+from .store import Conflict, Missing, valid_revision
 from .swatch_3mf import mesh_object, metadata, package_model
 
 
@@ -43,12 +43,33 @@ def palette_preview(data):
                       for i, (x, y, span) in enumerate(bands)])
 
 
+def palette_selection(data, store):
+    with store.transaction(begin="BEGIN") as db:
+        palette = next((p for p in store.list("palettes", connection=db) if p["id"] == data.get("palette_id")), None)
+        if palette is None:
+            raise Missing()
+        if data.get("version") != palette["version"]:
+            raise Conflict("This palette changed. Reopen it before preparing the plate.")
+        library = {row["id"]: row for row in store.list("filaments", connection=db)}
+        try:
+            rows = [library[member["spool_id"]] for member in palette["members"]]
+        except KeyError:
+            raise Conflict("This palette changed. Reopen it before preparing the plate.") from None
+    if "filament_versions" in data:
+        versions = data["filament_versions"]
+        if not isinstance(versions, list) or not all(valid_revision(version) for version in versions):
+            raise ValueError("Use an ordered list of palette filament revisions.")
+        if versions != [row["version"] for row in rows]:
+            raise Conflict("A palette filament changed. Review the palette before preparing the plate.")
+    return palette, rows
+
+
 def palette_file(data, store):
-    palette = next((p for p in store.list("palettes") if p["id"] == data.get("palette_id")), None)
-    if not palette:
-        raise Missing()
-    if data.get("version") != palette["version"]:
-        raise Conflict("This palette changed. Reopen it before preparing the plate.")
+    palette, _ = palette_selection(data, store)
+    return render_palette_file(data, palette)
+
+
+def render_palette_file(data, palette):
     layout = data.get("layout", "pieces" if palette["focus"] == "Material" else "chip")
     members = palette["members"]
     bands = band_layout([member["parts"] for member in members], layout)

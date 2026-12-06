@@ -153,10 +153,12 @@ nonisolated enum StudioAPIError: LocalizedError, Sendable {
 nonisolated struct StudioMutationReceipt: Decodable, Sendable {
     let studioID: String
     let operationID: UUID
+    let record: StudioRecord?
 
     enum CodingKeys: String, CodingKey {
         case studioID = "studio_id"
         case operationID = "operation_id"
+        case record
     }
 }
 
