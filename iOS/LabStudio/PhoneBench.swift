@@ -142,7 +142,7 @@ struct PhoneBench: View {
         Button("Share swatch", systemImage: "square.and.arrow.up") {
             run { try await exportSwatch() }
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill)
         .controlSize(.large)
         .disabled(profile.needsReview(using: profiles))
         Menu {

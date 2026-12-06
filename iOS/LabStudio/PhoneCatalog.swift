@@ -184,7 +184,7 @@ private struct PhoneCatalogDetail: View {
     let product: PhoneCatalogMaterial
     @State private var option: Int
     @State private var shade: String
-    @State private var custom = PhoneColor.accent
+    @State private var custom = PhoneColor.filament("#215c4a")
     @State private var adding = false
 
     init(product: PhoneCatalogMaterial, initialOption: Int, initialShade: String) {
@@ -222,7 +222,7 @@ private struct PhoneCatalogDetail: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
                 Button("Use for new filament", systemImage: "plus") { adding = true }
-                    .buttonStyle(.borderedProminent).disabled(variant.isEmpty)
+                    .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).disabled(variant.isEmpty)
                 specification
             }.padding(18)
         }

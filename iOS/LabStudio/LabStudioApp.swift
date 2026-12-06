@@ -9,7 +9,6 @@ struct LabStudioApp: App {
         WindowGroup {
             PhoneHome()
                 .tint(PhoneColor.accent)
-                .preferredColorScheme(.light)
         }
     }
 }
@@ -208,7 +207,7 @@ private struct PhoneConnectionView: View {
                     }
                     .font(.headline).frame(minHeight: 42)
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 16))
+                .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).buttonBorderShape(.roundedRectangle(radius: 16))
                 .disabled(selectedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || studio.opening)
                 #if targetEnvironment(simulator)
                 if method == .address {
@@ -288,6 +287,9 @@ struct PhoneStudioHub: View {
     @State private var exported: URL?
     @State private var issue: String?
     @State private var rejectedForRemoval: PhoneStudio.RejectedEdit?
+    @State private var conflictForRemoval: StudioMutation?
+    @State private var syncIssue: String?
+    @State private var resolvingConflict = false
 
     var body: some View {
         List {
@@ -322,8 +324,11 @@ struct PhoneStudioHub: View {
                 Section("Sync needs attention") {
                     Text(conflict.title)
                     if let reason = studio.conflictReason { PhoneProblem(message: reason) }
-                    Button("Use my edit") { resolve(true) }
-                    Button("Use the studio version", role: .destructive) { resolve(false) }
+                    if let syncIssue { PhoneProblem(message: syncIssue) }
+                    Button("Use my edit") { resolve(true, conflict: conflict) }
+                        .disabled(resolvingConflict)
+                    Button("Use the studio version", role: .destructive) { conflictForRemoval = conflict }
+                        .disabled(resolvingConflict)
                 }
             }
             if !studio.rejectedEdits.isEmpty {
@@ -359,6 +364,13 @@ struct PhoneStudioHub: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PhoneShare(url: $exported))
         .refreshable { await studio.refresh(force: true) }
+        .onChange(of: studio.conflict?.id) { syncIssue = nil }
+        .confirmationDialog("Use the Studio version?", isPresented: Binding(
+            get: { conflictForRemoval != nil }, set: { if !$0 { conflictForRemoval = nil } }
+        ), titleVisibility: .visible, presenting: conflictForRemoval) { conflict in
+            Button("Discard my edit", role: .destructive) { resolve(false, conflict: conflict) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("This discards the unsynced edit on this iPhone.") }
         .alert("Discard this unsynced draft?", isPresented: Binding(
             get: { rejectedForRemoval != nil }, set: { if !$0 { rejectedForRemoval = nil } }
         ), presenting: rejectedForRemoval) { item in
@@ -370,10 +382,17 @@ struct PhoneStudioHub: View {
         } message: { item in Text(item.change.title) }
     }
 
-    private func resolve(_ keep: Bool) {
+    private func resolve(_ keep: Bool, conflict: StudioMutation) {
+        guard !resolvingConflict, studio.conflict?.id == conflict.id else { return }
+        resolvingConflict = true
+        syncIssue = nil
         Task {
+            defer { resolvingConflict = false }
+            guard studio.conflict?.id == conflict.id else { return }
             do { try await studio.resolveConflict(keepEdit: keep) }
-            catch { issue = error.localizedDescription }
+            catch {
+                if studio.conflict?.id == conflict.id { syncIssue = error.localizedDescription }
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ import UIKit
 
 struct PhoneLibrary: View {
     @Environment(PhoneStudio.self) private var studio
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var query = ""
     @State private var material = ""
     @State private var swatched = PhoneSwatchFilter.all
@@ -55,27 +56,37 @@ struct PhoneLibrary: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 9) {
+        let menuLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
+            : AnyLayout(HStackLayout(spacing: 9))
+        return menuLayout {
             Menu {
                 Picker("Library view", selection: $layout) {
                     ForEach(PhoneLibraryLayout.allCases) { option in Label(option.title, systemImage: option.symbol).tag(option) }
                 }
             } label: { Label(layout.title, systemImage: layout.symbol) }
-            Spacer(minLength: 0)
-            Menu {
-                Picker("Material", selection: $material) {
-                    Text("All materials").tag("")
-                    ForEach(Array(Set(all.map { $0.text("material") }).subtracting([""])).sorted(), id: \.self) { Text($0).tag($0) }
-                }
-                Picker("Swatch status", selection: $swatched) {
-                    ForEach(PhoneSwatchFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-            } label: {
-                Label("Filters", systemImage: material.isEmpty && swatched == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-            }
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            filters
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .font(.subheadline.weight(.medium))
         .buttonStyle(.bordered)
+    }
+
+    private var filters: some View {
+        let selections = [material, swatched == .all ? "" : swatched.rawValue].filter { !$0.isEmpty }
+        return Menu {
+            Picker("Material", selection: $material) {
+                Text("All materials").tag("")
+                ForEach(Array(Set(all.map { $0.text("material") }).subtracting([""])).sorted(), id: \.self) { Text($0).tag($0) }
+            }
+            Picker("Swatch status", selection: $swatched) {
+                ForEach(PhoneSwatchFilter.allCases) { Text($0.rawValue).tag($0) }
+            }
+        } label: {
+            Label("Filters", systemImage: selections.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityValue(selections.joined(separator: ", "))
     }
 
     @ViewBuilder private func presentation(_ results: [StudioRecord]) -> some View {
@@ -106,7 +117,12 @@ struct PhoneLibrary: View {
                             RoundedRectangle(cornerRadius: 16).fill(PhoneColor.filament(row.text("color")).gradient)
                                 .frame(height: 76)
                                 .overlay(alignment: .topTrailing) {
-                                    if row.flag("swatched") { Image(systemName: "checkmark.circle.fill").foregroundStyle(.white).padding(9).accessibilityLabel("Swatched") }
+                                    if row.flag("swatched") {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(PhoneColor.accent)
+                                            .padding(4).background(PhoneColor.panel, in: Circle())
+                                            .padding(7).accessibilityLabel("Swatched")
+                                    }
                                 }
                             Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             Text(row.text("material")).font(.caption).foregroundStyle(.secondary)
@@ -121,7 +137,7 @@ struct PhoneLibrary: View {
                     NavigationLink { PhoneFilamentDetail(row: row) } label: {
                         VStack(spacing: 6) {
                             Circle().fill(PhoneColor.filament(row.text("color"))).frame(width: 47, height: 47)
-                                .overlay(Circle().strokeBorder(.black.opacity(0.12)))
+                                .overlay(Circle().strokeBorder(PhoneColor.ink.opacity(0.22)))
                             Text(row.title).font(.caption).lineLimit(1)
                         }.frame(maxWidth: .infinity)
                     }.buttonStyle(.plain)
@@ -168,7 +184,10 @@ struct PhoneLibrary: View {
         } description: {
             Text(all.isEmpty ? "Add a spool or choose one from the catalog." : "Try another search or clear the filters.")
         } actions: {
-            if all.isEmpty { Button("Add filament") { adding = true }.buttonStyle(.borderedProminent) }
+            if all.isEmpty {
+                Button("Add filament") { adding = true }
+                    .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill)
+            }
             else { Button("Clear filters") { query = ""; material = ""; swatched = .all }.buttonStyle(.bordered) }
         }
     }
@@ -211,7 +230,7 @@ struct PhoneFilamentRow: View {
     var body: some View {
         HStack(spacing: 11) {
             Circle().fill(PhoneColor.filament(row.text("color"))).frame(width: 29, height: 29)
-                .overlay(Circle().strokeBorder(.black.opacity(0.14)))
+                .overlay(Circle().strokeBorder(PhoneColor.ink.opacity(0.22)))
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).font(.subheadline.weight(.semibold))
                 Text([row.text("material"), row.text("brand")].filter { !$0.isEmpty }.joined(separator: " · "))

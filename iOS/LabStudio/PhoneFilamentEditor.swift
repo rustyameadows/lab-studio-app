@@ -11,7 +11,7 @@ struct PhoneFilamentEditor: View {
     @State private var color: Color
     @State private var photo: String?
     @State private var removeSavedPhoto = false
-    @State private var scan: String?
+    @State private var labelScan: StudioLabelScan?
     @State private var issue: String?
     @State private var saving = false
 
@@ -24,9 +24,10 @@ struct PhoneFilamentEditor: View {
         _color = State(initialValue: PhoneColor.filament(source["color"]?.string ?? "#8d978a"))
     }
 
-    private var catalogMatches: [PhoneCatalogMatch] { PhoneCatalogMaterial.matches(fields["code"]?.string ?? "", in: studio.catalog) }
+    private var lookupCode: String { StudioLabelScan.lookupCode(typed: trimmed("code"), scan: labelScan) }
+    private var catalogMatches: [PhoneCatalogMatch] { PhoneCatalogMaterial.matches(lookupCode, in: studio.catalog) }
     private var libraryMatches: [StudioRecord] {
-        let code = PhoneCatalogMaterial.normalized(fields["code"]?.string ?? "")
+        let code = PhoneCatalogMaterial.normalized(lookupCode)
         guard !code.isEmpty else { return [] }
         return studio.records("filaments").filter { $0.id != record?.id && PhoneCatalogMaterial.normalized($0.text("code")) == code }
     }
@@ -64,11 +65,8 @@ struct PhoneFilamentEditor: View {
                     ))
                 }
                 Section("Label and product") {
-                    PhonePhotoInput(title: "Choose label photo", photo: $photo) { code in
-                        scan = code
-                        if fields["code"]?.string?.isEmpty != false { fields["code"] = .string(code) }
-                    }
-                    if let scan, scan != fields["code"]?.string { Button("Use scanned code \(scan)") { fields["code"] = .string(scan) } }
+                    PhonePhotoInput(title: "Choose label photo", photo: $photo, labelScan: $labelScan)
+                    if let labelScan { labelReview(labelScan) }
                     if record?.flag("has_photo") == true && photo == nil && !removeSavedPhoto {
                         Button("Remove saved label photo", systemImage: "trash", role: .destructive) { removeSavedPhoto = true }
                     }
@@ -97,6 +95,42 @@ struct PhoneFilamentEditor: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func labelReview(_ scan: StudioLabelScan) -> some View {
+        if let barcode = scan.barcode, barcode != trimmed("code") {
+            Button("Use scanned code \(barcode)") { fields["code"] = .string(barcode) }
+        }
+        switch scan.text {
+        case .recognized(let lines) where !lines.isEmpty:
+            DisclosureGroup("Text recognized on label") {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    HStack {
+                        Text(line).textSelection(.enabled)
+                        Spacer(minLength: 8)
+                        Menu {
+                            labelAction(line, field: "name", title: "spool name")
+                            labelAction(line, field: "material", title: "material")
+                            labelAction(line, field: "brand", title: "brand")
+                            labelAction(line, field: "code", title: "product code")
+                        } label: {
+                            Label("Use label text: \(line)", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                        }
+                    }
+                }
+            }
+        case .recognized:
+            Text("No text found in this photo.").foregroundStyle(.secondary)
+        case .unavailable:
+            Text("Could not read text from this photo.").foregroundStyle(.secondary)
+        }
+    }
+
+    private func labelAction(_ value: String, field: String, title: String) -> some View {
+        Button(trimmed(field).isEmpty ? "Use as \(title)" : "Replace \(title)") {
+            fields[field] = .string(value)
+        }
+        .disabled(trimmed(field) == value || value.unicodeScalars.count > 120)
     }
 
     private func binding(_ key: String) -> Binding<String> {

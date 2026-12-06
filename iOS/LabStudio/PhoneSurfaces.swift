@@ -282,7 +282,7 @@ private struct PhoneSurfaceDetail: View {
                 }
                 if !profile.text("description").isEmpty { Text(profile.text("description")) }
                 Button("Prepare test plate", systemImage: "square.stack.3d.up") { presented = .plate }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).controlSize(.large)
                     .disabled(!validRevision || !studio.online || studio.records("filaments").isEmpty)
                 DisclosureGroup("Print recipe") {
                     VStack(spacing: 10) {

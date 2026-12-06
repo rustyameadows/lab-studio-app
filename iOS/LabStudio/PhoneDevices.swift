@@ -404,7 +404,7 @@ private struct PhonePrinterDetail: View {
             }
             if let command = status.command {
                 Button(command.kind.title, systemImage: command.kind.icon) { requested = command }
-                    .buttonStyle(.borderedProminent).disabled(busy || !monitorKey.reachable)
+                    .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).disabled(busy || !monitorKey.reachable)
             }
             if following {
                 Button("Stop Live Activity", systemImage: "livephoto.slash") {

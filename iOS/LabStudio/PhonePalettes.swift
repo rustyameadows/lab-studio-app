@@ -158,7 +158,7 @@ private struct PhonePaletteDetails: View {
                         .disabled(preparing)
                 }
                 Button("Share 3MF", systemImage: "square.and.arrow.up") { export() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill)
                     .disabled(!canPrepare)
                 if studio.hostSlicerName != nil {
                     Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") {

@@ -2,12 +2,23 @@ import SwiftUI
 import UIKit
 
 enum PhoneColor {
-    static let paper = Color(red: 0.96, green: 0.95, blue: 0.92)
-    static let panel = Color(red: 0.99, green: 0.98, blue: 0.96)
-    static let ink = Color(red: 0.10, green: 0.16, blue: 0.14)
-    static let muted = Color(red: 0.32, green: 0.38, blue: 0.34)
-    static let accent = Color(red: 0.13, green: 0.36, blue: 0.29)
-    static let mint = Color(red: 0.89, green: 0.94, blue: 0.84)
+    static let paper = adaptive(light: 0xf5f2eb, dark: 0x141c18)
+    static let panel = adaptive(light: 0xfcfaf5, dark: 0x202d27)
+    static let ink = adaptive(light: 0x1a2924, dark: 0xf2f7f2)
+    static let muted = adaptive(light: 0x526157, dark: 0xbccbbf)
+    static let accent = adaptive(light: 0x215c4a, dark: 0x95d9ae)
+    static let mint = adaptive(light: 0xe3f0d6, dark: 0x2e4838)
+    static let problem = adaptive(light: 0x943b1f, dark: 0xffad96)
+    static let actionFill = adaptive(light: 0x215c4a, dark: 0x488067)
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let value = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((value >> 16) & 255) / 255,
+                           green: CGFloat((value >> 8) & 255) / 255,
+                           blue: CGFloat(value & 255) / 255, alpha: 1)
+        })
+    }
 
     static func filament(_ hex: String) -> Color {
         let text = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
@@ -71,7 +82,7 @@ struct PhoneProblem: View {
     var body: some View {
         Label(message, systemImage: "exclamationmark.circle")
             .font(.footnote)
-            .foregroundStyle(Color(red: 0.58, green: 0.23, blue: 0.12))
+            .foregroundStyle(PhoneColor.problem)
             .accessibilityLabel("Error. \(message)")
     }
 }

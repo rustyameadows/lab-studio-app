@@ -1,7 +1,6 @@
 import PhotosUI
 import SwiftUI
 import UIKit
-import Vision
 
 enum PhoneFilamentMode: String, CaseIterable, Identifiable {
     case spool = "Spool", swatch = "Swatch", label = "Label"
@@ -47,7 +46,7 @@ struct PhoneFilamentDetail: View {
                 facts
                 if !record.text("notes").isEmpty { Text(record.text("notes")).font(.body).textSelection(.enabled) }
                 Button("Load filament", systemImage: "printer") { assigning = true }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill)
                     .disabled(record.recordID == nil || studio.opening || (!studio.online && studio.studioID == nil))
                 if let id = record.recordID {
                     let locations = StudioFilamentLoad.locations(for: id, printers: studio.records("devices"))
@@ -425,41 +424,79 @@ private struct PhoneFilamentAssignment: View {
 struct PhonePhotoInput: View {
     let title: String
     @Binding var photo: String?
-    var scanned: ((String) -> Void)? = nil
+    var labelScan: Binding<StudioLabelScan?>? = nil
     @State private var selected: PhotosPickerItem?
+    @State private var generation = UUID()
+    @State private var analysis: Analysis?
     @State private var usingCamera = false
     @State private var issue: String?
 
+    private struct Analysis {
+        let generation: UUID
+        let data: Data
+    }
+
     var body: some View {
-        PhotosPicker(selection: $selected, matching: .images) { Label(title, systemImage: "photo") }
+        PhotosPicker(selection: Binding(get: { selected }, set: select), matching: .images) {
+            Label(title, systemImage: "photo")
+        }
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
             Button("Use camera", systemImage: "camera") { usingCamera = true }
         }
-        if photo != nil {
-            Button("Remove photo", systemImage: "trash", role: .destructive) { photo = nil; selected = nil }
+        if photo != nil || selected != nil {
+            Button("Remove photo", systemImage: "trash", role: .destructive) {
+                selected = nil
+                beginPhotoChange()
+                photo = nil
+            }
         }
+        if analysis != nil { ProgressView("Reading label on this iPhone") }
         if let issue { PhoneProblem(message: issue) }
         // Both photo sources use the same normalized upload representation.
         Color.clear.frame(height: 0)
             .accessibilityHidden(true)
-            .task(id: selected) {
+            .task(id: generation) { [selected, generation] in
                 guard let selected else { return }
                 do {
-                    guard let bytes = try await selected.loadTransferable(type: Data.self), let image = UIImage(data: bytes) else {
+                    let bytes = try await selected.loadTransferable(type: Data.self)
+                    guard !Task.isCancelled, generation == self.generation else { return }
+                    guard let bytes, let image = UIImage(data: bytes) else {
                         issue = "Choose a photo that can be opened."
                         return
                     }
-                    guard !Task.isCancelled else { return }
                     receive(image)
-                } catch where !Task.isCancelled { issue = error.localizedDescription }
+                } catch where !Task.isCancelled && generation == self.generation { issue = error.localizedDescription }
                 catch {}
+            }
+            .task(id: analysis?.generation) { [analysis] in
+                guard let analysis else { return }
+                let reading = await StudioLabelScan.recognize(analysis.data)
+                guard !Task.isCancelled, analysis.generation == generation else { return }
+                labelScan?.wrappedValue = reading
+                self.analysis = nil
             }
             .fullScreenCover(isPresented: $usingCamera) {
                 PhoneCamera { image in
                     usingCamera = false
-                    if let image { receive(image) }
+                    if let image {
+                        selected = nil
+                        beginPhotoChange()
+                        receive(image)
+                    }
                 }.ignoresSafeArea()
             }
+    }
+
+    private func select(_ item: PhotosPickerItem?) {
+        selected = item
+        if item != nil { beginPhotoChange() }
+    }
+
+    private func beginPhotoChange() {
+        generation = UUID()
+        analysis = nil
+        labelScan?.wrappedValue = nil
+        issue = nil
     }
 
     private func receive(_ image: UIImage) {
@@ -475,21 +512,8 @@ struct PhonePhotoInput: View {
             return
         }
         issue = nil
-        let encoded = "data:image/jpeg;base64," + data.base64EncodedString()
-        photo = encoded
-        if let scanned {
-            Task {
-                let code = await Self.barcode(data)
-                if photo == encoded, let code { scanned(code) }
-            }
-        }
-    }
-
-    @concurrent private nonisolated static func barcode(_ data: Data) async -> String? {
-        let request = VNDetectBarcodesRequest()
-        let handler = VNImageRequestHandler(data: data, options: [:])
-        guard (try? handler.perform([request])) != nil else { return nil }
-        return request.results?.compactMap(\.payloadStringValue).first
+        photo = "data:image/jpeg;base64," + data.base64EncodedString()
+        if labelScan != nil { analysis = Analysis(generation: generation, data: data) }
     }
 }
 

@@ -19,6 +19,7 @@
 		41E56624CD714608EB4DD123 /* StudioWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2E98F6DAB84FF04245670D /* StudioWidgets.swift */; };
 		43872FEB52C424B9F2ABACF3 /* StudioSurfaceSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CE8F1549A7E427C1C9A7221 /* StudioSurfaceSection.swift */; };
 		521AF0BF8EE8B9EB5C0AA736 /* StudioWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 89C31FCC51BB25100235591F /* StudioWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5CCD7BD4FC11FE914B0A0A05 /* StudioLabelScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7556BFAEDC712CAE24C851DB /* StudioLabelScan.swift */; };
 		63C18107DE7C914F04C6B5D1 /* StudioEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10740F131CBAAB698B883252 /* StudioEndpoint.swift */; };
 		6C98E0F349DCA89B418BD89A /* p1s.glb in Resources */ = {isa = PBXBuildFile; fileRef = 75CD5089B3477925CEF2909C /* p1s.glb */; };
 		717E250D2EBB22C671D733DF /* PhoneFilamentDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25FE10B2CEA456D741BCB824 /* PhoneFilamentDetail.swift */; };
@@ -104,6 +105,7 @@
 		5E2E98F6DAB84FF04245670D /* StudioWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioWidgets.swift; sourceTree = "<group>"; };
 		5F652515C40B7DDF1CF7DE5E /* ams-2-pro.glb */ = {isa = PBXFileReference; path = "ams-2-pro.glb"; sourceTree = "<group>"; };
 		6A42E5B544CEAF20F6F71F3D /* PhoneSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSurfaces.swift; sourceTree = "<group>"; };
+		7556BFAEDC712CAE24C851DB /* StudioLabelScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioLabelScan.swift; sourceTree = "<group>"; };
 		75733CAE409CDF88F0929B59 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		75CD5089B3477925CEF2909C /* p1s.glb */ = {isa = PBXFileReference; path = p1s.glb; sourceTree = "<group>"; };
 		7A8B3CA5C92D95F9913F5E6D /* StudioSwatchDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioSwatchDraft.swift; sourceTree = "<group>"; };
@@ -155,6 +157,7 @@
 				10740F131CBAAB698B883252 /* StudioEndpoint.swift */,
 				8A02B4C8C0E935D4C534F5E0 /* StudioFilamentLoad.swift */,
 				07291C9EDA0B3B0171878EB0 /* StudioFilamentSearch.swift */,
+				7556BFAEDC712CAE24C851DB /* StudioLabelScan.swift */,
 				540105A259AD843E92E78082 /* StudioModels3D.swift */,
 				F7C6276AE2BE3372261CD7BD /* StudioPaletteLoad.swift */,
 				F8BA912859FCA98F8665EB61 /* StudioPartSearch.swift */,
@@ -413,6 +416,7 @@
 				63C18107DE7C914F04C6B5D1 /* StudioEndpoint.swift in Sources */,
 				B407565C94D40A602E2F38C9 /* StudioFilamentLoad.swift in Sources */,
 				9C381BBFE17AB769F1409586 /* StudioFilamentSearch.swift in Sources */,
+				5CCD7BD4FC11FE914B0A0A05 /* StudioLabelScan.swift in Sources */,
 				9162EE5471CE36DD8F992805 /* StudioModels3D.swift in Sources */,
 				0329A84452DCAA23EF086028 /* StudioPaletteLoad.swift in Sources */,
 				7D575AA5423E0A323210C326 /* StudioPartSearch.swift in Sources */,

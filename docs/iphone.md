@@ -2,7 +2,7 @@
 
 The iPhone app uses SwiftUI for the workspace and MetalKit for interactive models. The catalog supplies the same original reel geometry and artwork. The printer views use the P1S, P2S, and AMS models. Swatch, palette, and finish previews render the studio engine’s geometry, and the iPhone Share Sheet handles supported model exports.
 
-Drag a reel to turn it. To record a spool load, touch and hold its Library card and choose **Load filament**. The picker shows each slot’s current assignment before you confirm.
+Drag a reel to turn it. To record a spool load, touch and hold its Library card and choose **Load filament**. The picker shows each slot’s current assignment before you confirm. In the filament editor, take or choose a label photo to read its barcode and text on the iPhone, then choose which details to use.
 
 | Workspace | iPhone workflows |
 | --- | --- |
@@ -106,4 +106,12 @@ The widget freshness check runs without a simulator.
 swiftc -swift-version 6 -default-isolation MainActor iOS/Shared/StudioWidgetSnapshot.swift \
   tests/native/widget-freshness-smoke.swift -o /tmp/lab-studio-widget-smoke
 /tmp/lab-studio-widget-smoke
+```
+
+The label scan check runs Vision against a generated test label on the Mac.
+
+```sh
+swiftc -swift-version 6 -default-isolation MainActor iOS/LabStudio/StudioLabelScan.swift \
+  tests/native/label-scan-smoke.swift -o /tmp/lab-studio-label-smoke
+/tmp/lab-studio-label-smoke
 ```
