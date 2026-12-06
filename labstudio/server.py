@@ -114,7 +114,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 3 and parts[1] in spools.STYLES:
                 style, view = parts[1:]
                 if view == "kit":
-                    return self.reply(200, spools.kit(style), "application/zip", f"Lab-{style}-spool.zip")
+                    return self.reply(200, spools.kit(style), "application/zip", f"Lab-{style}-R2-spool.zip")
+                if view == "lock-test":
+                    return self.reply(200, spools.model_file(style, view), "model/stl", f"Lab-{style}-R2-lock-test.stl")
                 if view in ("assembled", "exploded"):
                     return self.reply(200, spools.model_file(style, view), "model/stl")
             raise Missing()

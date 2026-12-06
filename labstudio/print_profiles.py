@@ -201,6 +201,8 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None, 
     process["print_settings_id"] = profile["preset"]
     if profile["layer_height"] is not None:
         process["layer_height"] = str(profile["layer_height"])
+    if action == "reusable-spool":
+        process["wall_loops"] = str(max(4, int(process.get("wall_loops", 0))))
     if action == "design":
         process["layer_height"] = process["initial_layer_print_height"] = str(design_project[3])
         if len(rows) > 1:
@@ -250,5 +252,5 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None, 
         stem = source.stem
         if action == "reusable-spool":
             verify_plate_layout(project, style)
-            stem = f"Lab-{label}-spool"
+            stem = f"Lab-{label}-R2-spool"
         return project, "model/3mf", f"{stem}-{machine}.3mf"

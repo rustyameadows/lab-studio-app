@@ -49,7 +49,7 @@ function prepare(design, state) {
           notice("Opened in " + result.name + ".");
         } else {
           const res = await api("exports/reusable-spool", "POST", project);
-          await saveResponse(res, design.name + ".3mf");
+          await saveResponse(res, design.name + "-R2.3mf");
         }
       }
     } catch (e) {
@@ -81,7 +81,8 @@ export async function showSpoolMaker(state) {
       <dl class="spool-dimensions"></dl><p>Sized for a notched refill core about 82 mm inside and 60 mm wide. Measure your core before printing.</p>
       <div class="spool-actions">${can_prepare ? '<button class="primary" type="button">Prepare plates</button>' : ''}
         <a class="${can_prepare ? 'secondary' : 'primary'}" download>Download STLs</a></div>
-      <details class="spool-assembly"><summary>Assembly</summary><p>Try the lock empty first. Leave the refill strapped and seat its notch over the raised key. Align the three lugs, press the halves together and turn the keyed half clockwise 30° to the stop. Check that the flanges hold before removing the straps.</p></details></div>`;
+      <p><a id="spool-lock-test" download>Download lock test STL</a> · Both hubs on one plate</p>
+      <details class="spool-assembly"><summary>Assembly</summary><p class="spool-instructions"></p></details></div>`;
     let current = designs[0], mode = "assembled", revision = 0;
     const stage = q(".spool-model", page), poses = {};
     async function showModel() {
@@ -97,10 +98,12 @@ export async function showSpoolMaker(state) {
     }
     function display() {
       q(".spool-dimensions", page).innerHTML = [
-        ["Rim diameter", "Ø " + current.diameter + " mm"], ["Assembled width", current.width + " mm"],
+        ["Lock", "Rev " + current.revision + " · Press to release"], ["Rim diameter", "Ø " + current.diameter + " mm"], ["Assembled width", current.width + " mm"],
         ["Refill hub", "Ø " + current.hub + " × " + current.gap + " mm"],
       ].map(([key, value]) => `<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("");
-      q("a[download]", page).href = "/api/v1/spool-designs/" + current.id + "/kit";
+      q(".spool-instructions", page).textContent = current.assembly;
+      q("#spool-lock-test", page).href = "/api/v1/spool-designs/" + current.id + "/lock-test";
+      q(".spool-actions a[download]", page).href = "/api/v1/spool-designs/" + current.id + "/kit";
       showModel().catch(e => { if (page.isConnected) notice(e.message); });
     }
     page.onchange = event => {
