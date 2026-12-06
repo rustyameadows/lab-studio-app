@@ -2201,6 +2201,7 @@ surface-shape.cad-field label { display:grid; gap:6px }
 .spool-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .spool-assembly { margin:18px 0 0; font-size:13px; }
 .spool-assembly summary { cursor:pointer; width:fit-content; }
+#prepare-spool .dialog-foot { flex-wrap:wrap; gap:8px; }
 .spool-print-fields { display:grid; gap:12px; margin:16px 0 0; }
 .spool-print-fields label { display:grid; gap:5px; font-weight:600; }
 .spool-print-fields select { min-width:0; width:100%; }

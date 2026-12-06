@@ -16,8 +16,11 @@ function prepare(design, state) {
       `<option value="${f.id}" ${f.id === preferred?.id ? "selected" : ""}>${esc([f.name, f.brand, f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></label></div>
     <p class="error" role="alert"></p></div>
     <div class="dialog-foot"><button class="${printers.length ? 'secondary' : 'primary'}" type="submit" value="download">Download 3MF</button>
+    <button hidden class="secondary" type="submit" value="open">Open in slicer</button>
     ${printers.length ? '<button class="primary" type="submit" value="queue">Add both to queue</button>' : ""}</div></form>`);
   const form = q("#prepare-spool"), dialog = q("#dialog");
+  const open = q('[value="open"]', form);
+  api("slicer").then(r => r.json()).then(({name}) => { open.hidden = !name; }).catch(() => {});
   form.onsubmit = async event => {
     event.preventDefault();
     if (form.dataset.busy) return;
@@ -40,8 +43,14 @@ function prepare(design, state) {
           location.hash = "queue/" + device.id;
         }
       } else {
-        const res = await api("exports/reusable-spool", "POST", {...data, standard_machine: device.model});
-        await saveResponse(res, design.name + ".3mf");
+        const project = {...data, standard_machine: device.model};
+        if (button.value === "open") {
+          const result = await (await api("slicer", "POST", {...project, kind: "reusable-spool"})).json();
+          notice("Opened in " + result.name + ".");
+        } else {
+          const res = await api("exports/reusable-spool", "POST", project);
+          await saveResponse(res, design.name + ".3mf");
+        }
       }
     } catch (e) {
       if (form.isConnected && dialog.open) error.textContent = e.message;

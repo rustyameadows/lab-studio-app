@@ -35,7 +35,7 @@ def open_swatch(store, data):
             preferred = next((d for d in devices if d.get("accessory") == "ams-2-pro"), None)
             machine = preferred["model"] if preferred else (devices[0]["model"] if devices else "P2S")
             data = {**data, "standard_machine": machine}
-    if data.get("kind") in ("palette", "stand", "model"):
+    if data.get("kind") in ("palette", "stand", "model", "reusable-spool"):
         mesh, _, filename = export(data["kind"], data, store)
     elif "shapes" in data:
         mesh, _, filename = export("comparison", data, store)
