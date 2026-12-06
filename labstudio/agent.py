@@ -196,6 +196,12 @@ def get_print_queue(printer_id: Id, before: Id | None = None) -> dict[str, Any]:
     )
 
 
+@mcp.tool(annotations=READ)
+def get_studio_print_queue(printer_id: Id | None = None, before: str = "") -> dict[str, Any]:
+    """See current, waiting and historical prints across the studio, including manual print logs. Each printer job identifies its printer and available preview. Pass the returned before cursor for older history."""
+    return request("print-queue", **({"printer": printer_id} if printer_id else {}), before=before)
+
+
 @mcp.tool(annotations=CREATE)
 def queue_sliced_plate(printer_id: Id, file_path: str) -> dict[str, Any]:
     """Queue each sliced plate in the user-selected local .gcode.3mf file. This stages the job without starting hardware."""

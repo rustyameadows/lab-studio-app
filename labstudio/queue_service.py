@@ -182,6 +182,21 @@ class QueueService:
             item, job, "sent", "rejected", ended_at=int(time.time())
         )
 
+    @staticmethod
+    def live_job(job, status):
+        idle = status.get("connection") in ("demo", "live") and status.get(
+            "report", {}
+        ).get("state") in ("IDLE", "FINISH")
+        if status.get("connection") in ("demo", "live") and job["phase"] in ACTIVE:
+            report = status.get("report", {})
+            job["remaining_minutes"] = report.get("remaining_minutes")
+            job["progress"] = report.get("progress", job.get("progress"))
+        job["can_resolve"] = bool(
+            idle
+            and job["phase"] in ("sent", "uploading")
+            and time.time() - job["dispatch_at"] >= 120
+        )
+
     def view(self, item, before=None):
         with self.links.lock:
             device = self.links.device(item)
@@ -190,19 +205,8 @@ class QueueService:
                 self.seed_demo(device, status)
                 self.observe(device, status["report"])
             view = self.jobs.view(item, before)
-            idle = status["connection"] in ("demo", "live") and status.get(
-                "report", {}
-            ).get("state") in ("IDLE", "FINISH")
             for job in view["current"]:
-                if status["connection"] in ("demo", "live") and job["phase"] in ACTIVE:
-                    report = status.get("report", {})
-                    job["remaining_minutes"] = report.get("remaining_minutes")
-                    job["progress"] = report.get("progress", job.get("progress"))
-                job["can_resolve"] = bool(
-                    idle
-                    and job["phase"] in ("sent", "uploading")
-                    and time.time() - job["dispatch_at"] >= 120
-                )
+                self.live_job(job, status)
             return dict(
                 view,
                 connection=status["connection"],

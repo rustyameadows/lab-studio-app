@@ -34,6 +34,17 @@ def init(db):
     db.execute(
         "CREATE INDEX IF NOT EXISTS printer_jobs ON print_jobs(device,phase,position)"
     )
+    # The FK clears on removal. Preserve the device label and retire its open jobs.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS archive_removed_printer BEFORE DELETE ON records
+      WHEN OLD.kind='devices' BEGIN
+        UPDATE print_jobs SET body=json_set(body,'$.printer_name',json_extract(OLD.body,'$.name'))
+          WHERE device=OLD.id;
+        UPDATE print_jobs SET body=json_set(body,'$.ended_at',unixepoch(),'$.partial',json('true'),
+          '$.events', json_insert(json_extract(body,'$.events'),'$[#]',json_object('at',unixepoch(),
+          'state',CASE WHEN phase='queued' THEN 'canceled' ELSE 'unknown' END))),
+          phase=CASE WHEN phase='queued' THEN 'canceled' ELSE 'unknown' END, version=version+1
+          WHERE device=OLD.id AND phase IN ('queued','sent','uploading','printing','preparing','paused');
+      END""")
 
 
 def unpack(row):

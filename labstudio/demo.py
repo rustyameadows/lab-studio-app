@@ -9,6 +9,14 @@ from .catalog import MATERIALS
 from .server import make_server
 
 
+# Exact fixtures also identify these sample models in existing disposable studios.
+SAMPLE_PRINT_MODELS = {
+    ("Ice Blue", "Desk tray", "2026-10-12"): "blue-tray",
+    ("Ice Blue", "Viewfinder sample", "2026-10-14"): "frame",
+    ("Black", "Bracket prototype", "2026-10-16"): "bracket",
+    ("Blue", "Press-fit foot", "2026-10-18"): "foot",
+}
+
 def seed_parts(store):
     fasteners = "Metric fastener kit"
     for category, name, size, material, count, kit, location in (
@@ -110,10 +118,7 @@ def seed(store):
     ):
         store.save("palettes", dict(name=name, focus=focus, notes=notes, members=[
             dict(spool_id=spools[color], role=role, parts=parts) for color, role, parts in members]))
-    for color, name, day in (
-        ("Ice Blue", "Desk tray", "2026-10-12"), ("Ice Blue", "Viewfinder sample", "2026-10-14"),
-        ("Black", "Bracket prototype", "2026-10-16"), ("Blue", "Press-fit foot", "2026-10-18"),
-    ):
+    for color, name, day in SAMPLE_PRINT_MODELS:
         store.log_print(spools[color], dict(name=name, printed_on=day))
     seed_parts(store)
     seed_surfaces(store)

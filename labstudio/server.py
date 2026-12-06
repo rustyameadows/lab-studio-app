@@ -106,6 +106,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"value": scan_label(self.body().get("photo"))})
         prefix = "/api/v1/"
         parts = path[len(prefix) :].split("/") if path.startswith(prefix) else []
+        if parts[:1] == ["print-queue"] and method == "GET":
+            from .studio_queue import route
+            return route(self, parts[1:], params)
         if parts[:1] == ["surfaces"]:
             from .surface_api import route
             return route(self, parts[1:], method, params)

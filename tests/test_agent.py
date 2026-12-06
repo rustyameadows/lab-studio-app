@@ -121,6 +121,10 @@ class AgentTest(unittest.TestCase):
             )
             self.assertEqual(run["current"][0]["id"], head["id"])
             self.assertEqual(run["current"][0]["phase"], "printing")
+            all_jobs = await client.call_tool("get_studio_print_queue", {})
+            self.assertFalse(all_jobs.isError)
+            self.assertEqual({j["printer_name"] for j in all_jobs.structuredContent["current"]}, {"P1S", "P2S"})
+
 
     def test_stdio_client_queries_host_data(self):
         asyncio.run(self.query_host())
