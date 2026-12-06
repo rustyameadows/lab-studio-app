@@ -243,6 +243,8 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             from .surface_library import initialize
             initialize(db)
+            from .object_design import initialize as initialize_design
+            initialize_design(db)
             db.execute("""CREATE TABLE IF NOT EXISTS records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, version INTEGER NOT NULL,
                 updated TEXT NOT NULL, body TEXT NOT NULL, photo BLOB)""")

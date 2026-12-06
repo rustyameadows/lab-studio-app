@@ -98,7 +98,7 @@ def filament_preset(row, machine, files):
     raise ValueError(f"No installed generic {family} preset for {machine}. Export without a profile to assign it in Bambu Studio.")
 
 
-def project_file(action, data, store, *, surface_tiles=None, surface_part=None):
+def project_file(action, data, store, *, surface_tiles=None, surface_part=None, design_project=None):
     from .swatches import export, filament_row, text_filament
     executable = shutil.which("bambu-studio")
     if not executable:
@@ -116,7 +116,9 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None):
         profile = saved["print_profile"]
     else:
         profile = validate_profile(dict(machine=machine, preset="0.20mm Standard @BBL " + ("X1C" if machine=="P1S" else "P2S")))
-    if action == "surface" and surface_tiles:
+    if action == "design" and design_project:
+        rows = design_project[2]
+    elif action == "surface" and surface_tiles:
         # Channel order matches first appearance in the physical plate.
         from .surface_mesh import plate_materials
         rows = plate_materials(surface_tiles)
@@ -160,7 +162,9 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None):
     if any(row.get("diameter_mm") not in (None, 1.75) for row in rows):
         raise ValueError("P1S and P2S projects require 1.75 mm filament.")
     extra_models = []
-    if action == "reusable-spool":
+    if action == "design":
+        blob, name = design_project[:2]
+    elif action == "reusable-spool":
         from .reusable_spools import design, model_file, part_name, verify_plate_layout
         style = data.get("style")
         label = design(style)["name"]
@@ -197,6 +201,10 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None):
     process["print_settings_id"] = profile["preset"]
     if profile["layer_height"] is not None:
         process["layer_height"] = str(profile["layer_height"])
+    if action == "design":
+        process["layer_height"] = process["initial_layer_print_height"] = str(design_project[3])
+        if len(rows) > 1:
+            process["wipe_tower_x"], process["wipe_tower_y"] = ["35"], ["145"]
     if action == "surface":
         authored = [t["profile"] for t in surface_tiles if t.get("sample_layers") or t["profile"]["kind"] in ("layered_check", "pattern")]
         if len({p["layer"] for p in authored}) > 1:

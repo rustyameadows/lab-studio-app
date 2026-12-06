@@ -24,6 +24,7 @@ mcp = FastMCP(
         "Use owned filament and recorded loads and preferences. Catalog settings are manufacturer guidance. "
         "Use effective slots in get_print_context for loaded material. Unresolved AMS observations need confirmation. Rear slots are manually assigned. A load changes the studio record only. "
         "For a physical finish, find_surface_profiles and reuse the saved revision. Use prepared tile codes to look up actual print results. "
+        "For object design, use get_object_library to choose a form or import_design_object for a closed STL. Save its region assignments with save_object_design and export_object_design for slicing. "
         "When designing something with hardware, call find_parts before choosing fasteners or dimensions. "
         "Use min_quantity for a known required count. An uncounted part has unknown availability. "
         "For kit photos, search the kit first and record one part per distinct variant. Preserve labeled sizes and units. "
@@ -1066,6 +1067,46 @@ def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
         data.update(format="3mf",filament_id=filament_id,standard_machine=standard_machine)
         return download("surfaces/apply","POST",data,"surfaced-part.3mf")
     return download("surfaces/apply","POST",data,"surfaced-part.stl")
+
+
+@mcp.tool(annotations=READ)
+def get_object_library(design_id: Id | None = None) -> dict[str, Any]:
+    """List stock chess pieces, primitives, imported objects and saved designs. Pass a design ID for its editable recipe."""
+    return request(f"design/documents/{design_id}" if design_id else "design")
+
+
+@mcp.tool(annotations=CREATE)
+def import_design_object(stl_path: str, name: str | None = None) -> dict[str, Any]:
+    """Register a closed, outward-facing STL in millimeters for use on the Design canvas."""
+    path = Path(stl_path).expanduser()
+    with path.open("rb") as source:
+        blob = source.read(8*1024*1024+1)
+    if len(blob)>8*1024*1024:
+        raise ValueError("Choose an STL up to 8 MiB.")
+    return request("design/objects","POST",dict(name=name or path.stem,stl_base64=base64.b64encode(blob).decode("ascii")))
+
+
+@mcp.tool(annotations=EDIT)
+def save_object_design(name: str, form: str, regions: list[dict[str, Any]], cuts: list[float] | None = None,
+                       sectors: int = 1, rotation: float = 0, layer: float = .2,
+                       width: float | None = None, height: float | None = None, waist: float = 100,
+                       design_id: Id | None = None, revision: Id | None = None,
+                       pattern_specs: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create or revise a Design recipe. Form is an object-library key. Cuts are ascending absolute Z heights in mm, snapped to layer. Sectors divide a turn counterclockwise from rotation in degrees. Supply (len(cuts)+1)*sectors region dictionaries, band first then sector. Each accepts filament (owned ID or 0), surface (relief profile id@revision), pattern (saved pattern id@revision), or surface_inks=true for the surface’s own color bindings. Preserve pattern_specs on edits. Width scales XY uniformly, height scales Z. Supply id and revision to update."""
+    data = dict(name=name,form=form,regions=regions,cuts=cuts or [],sectors=sectors,rotation=rotation,layer=layer,waist=waist,
+                pattern_specs=pattern_specs or {},revision=revision)
+    if width is not None:
+        data["width"]=width
+    if height is not None:
+        data["height"]=height
+    return request(f"design/documents/{design_id}" if design_id else "design/documents","PUT" if design_id else "POST",data)
+
+
+@mcp.tool(annotations=CREATE)
+def export_object_design(design_id: Id, standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
+    """Export one assembled 3MF with touching printable regions, their physical finishes and filament assignments."""
+    data=request(f"design/documents/{design_id}")
+    return download("design/export","POST",dict(data,standard_machine=standard_machine),"object-design.3mf")
 
 
 if __name__ == "__main__":

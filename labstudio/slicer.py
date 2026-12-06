@@ -41,6 +41,13 @@ def open_swatch(store, data):
         mesh, _, filename = export("comparison", data, store)
     else:
         mesh, filename = single_swatch(store, data)
+    return open_generated(mesh, filename)
+
+
+def open_generated(mesh, filename):
+    executable, name = installed_slicer()
+    if not executable:
+        raise ValueError("Download the file and open it in your slicer.")
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     folder = cache / "lab-studio-app" / "swatches" / hashlib.sha256(mesh).hexdigest()[:16]
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)

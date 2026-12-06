@@ -1,0 +1,283 @@
+"""Object library, versioned design recipes and printable design endpoints."""
+
+import base64
+import hashlib
+import io
+import json
+import re
+from contextlib import closing
+
+from . import design_geometry as geometry
+from . import patterns, surface_library
+from .store import Conflict, Missing
+
+MAX_STL = 8 * 1024 * 1024
+NEUTRAL = {"name": "Unassigned PLA", "color": "#C4C0B8", "material": "PLA"}
+
+
+def initialize(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS object_designs(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL)"
+    )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS design_imports(key TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL, height REAL, mesh BLOB NOT NULL)"
+    )
+
+
+def library(store):
+    objects = []
+    for key in (*geometry.CHESS, *geometry.BASICS):
+        width, height = geometry.size(geometry.stock(key))
+        objects.append(
+            {
+                "key": key,
+                "name": key.title(),
+                "group": "Games / Chess" if key in geometry.CHESS else "Basic forms",
+                "width": width,
+                "height": height,
+            }
+        )
+    with closing(store.connect()) as db:
+        for row in db.execute(
+            "SELECT key,name,width,height FROM design_imports ORDER BY name,key"
+        ):
+            objects.append(dict(row, group="Imported"))
+        designs = [
+            dict(r)
+            for r in db.execute("""
+            SELECT id, revision, json_extract(body,'$.name') AS name,
+                   json_extract(body,'$.form') AS form FROM object_designs ORDER BY id DESC
+        """)
+        ]
+    return {"objects": objects, "designs": designs}
+
+
+def register(store, data):
+    name = surface_library.string(data.get("name"), 80, "Object name").strip()
+    encoded = data.get("stl_base64")
+    if (
+        not name
+        or not isinstance(encoded, str)
+        or len(encoded) > 4 * ((MAX_STL + 2) // 3)
+    ):
+        raise ValueError("Name the object and choose an STL up to 8 MiB.")
+    raw = base64.b64decode(encoded, validate=True)
+    if not 0 < len(raw) <= MAX_STL:
+        raise ValueError("Choose an STL up to 8 MiB.")
+    key = "import-" + hashlib.sha256(raw).hexdigest()[:24]
+    dimensions, packed = geometry.imported(raw)
+    with closing(store.connect()) as db, db:
+        db.execute(
+            "INSERT OR IGNORE INTO design_imports VALUES(?,?,?,?,?)",
+            (key, name, *dimensions, packed),
+        )
+        r = db.execute(
+            "SELECT key,name,width,height FROM design_imports WHERE key=?", (key,)
+        ).fetchone()
+    return dict(r, group="Imported")
+
+
+def object_model(store, key):
+    if isinstance(key, str) and re.fullmatch(r"import-[a-f0-9]{24}", key):
+        with closing(store.connect()) as db:
+            row = db.execute(
+                "SELECT mesh FROM design_imports WHERE key=?", (key,)
+            ).fetchone()
+        if not row:
+            raise Missing()
+        return geometry.unpack(io.BytesIO(row[0]))
+    if not isinstance(key, str) or key not in (*geometry.CHESS, *geometry.BASICS):
+        raise ValueError("Choose a library object.")
+    return geometry.stock(key)
+
+
+def validated(store, data):
+    numeric = surface_library.number
+    name = surface_library.string(data.get("name", ""), 80, "Design name").strip()
+    if not name:
+        raise ValueError("Name your design.")
+    form = data.get("form")
+    solid = object_model(store, form)
+    default_width, default_height = geometry.size(solid)
+    width = numeric(data.get("width", default_width), 5, 150, "Width")
+    height = numeric(data.get("height", default_height), 5, 150, "Height")
+    layer = numeric(data.get("layer", 0.2), 0.08, 0.32, "Layer height")
+    waist = (
+        numeric(data.get("waist", 100), 65, 140, "Waist")
+        if form in geometry.CHESS
+        else 100
+    )
+    rotation = numeric(data.get("rotation", 0), -180, 180, "Rotation")
+    sectors = patterns.integer(data.get("sectors", 1), 1, 48, "Sectors")
+    cuts = data.get("cuts", [])
+    if not isinstance(cuts, list) or (len(cuts) + 1) * sectors > 96:
+        raise ValueError("Use up to 96 regions.")
+    cuts = [
+        round(round(numeric(v, layer, height - layer, "Cut height") / layer) * layer, 5)
+        for v in cuts
+    ]
+    if any(b - a < layer - 1e-6 for a, b in zip([0, *cuts], [*cuts, height])):
+        raise ValueError(
+            "Place band boundaries at least one layer apart, in ascending order."
+        )
+    regions = data.get("regions")
+    if not isinstance(regions, list) or len(regions) != (len(cuts) + 1) * sectors:
+        raise ValueError(
+            "Supply one assignment per region, from bottom to top and counterclockwise."
+        )
+    filaments = {r["id"]: r for r in store.list("filaments")}
+    filaments[0] = NEUTRAL
+    surfaces, prints, assignments = {}, {}, []
+    snapshots = data.get("pattern_specs", {})
+    if not isinstance(snapshots, dict):
+        raise ValueError("Invalid pattern collection.")
+    for r in regions:
+        if not isinstance(r, dict):
+            raise ValueError("Invalid region settings.")
+        filament, surface, pattern = (
+            r.get("filament", 0),
+            r.get("surface", ""),
+            r.get("pattern", ""),
+        )
+        if type(filament) is not int or filament not in filaments:
+            raise ValueError("Replace the missing region filament.")
+        revision_ref = r"[1-9]\d{0,8}@[1-9]\d{0,8}"
+        if not isinstance(surface, str) or (
+            surface and not re.fullmatch(revision_ref, surface)
+        ):
+            raise ValueError("Choose a surface revision, such as 2@1.")
+        if not isinstance(pattern, str) or (
+            pattern
+            and not re.fullmatch(revision_ref + r"|study-[a-z0-9-]{1,70}", pattern)
+        ):
+            raise ValueError("Choose a saved pattern revision or a bound study.")
+        if surface and surface not in surfaces:
+            surfaces[surface] = surface_library.read(
+                store, *map(int, surface.split("@"))
+            )
+            if surfaces[surface]["kind"] == "layered_check":
+                raise ValueError(
+                    "Choose a relief surface or apply a saved print pattern."
+                )
+        if pattern and pattern not in prints:
+            if pattern in snapshots:
+                if not isinstance(snapshots[pattern], dict):
+                    raise ValueError("Choose a valid print pattern.")
+                prints[pattern] = patterns.validate(snapshots[pattern])
+            elif pattern.startswith("study-"):
+                raise ValueError("Bind the pattern inks to library filaments.")
+            else:
+                item, revision = map(int, pattern.split("@"))
+                p = patterns.read(store, item)
+                if p["revision"] != revision:
+                    raise Conflict("The pattern changed. Select its current revision.")
+                prints[pattern] = patterns.validate(p)
+            if any(key not in filaments for key in prints[pattern]["palette"]):
+                raise ValueError("A pattern filament is missing from the library.")
+        inks = r.get("surface_inks", False)
+        if type(inks) is not bool:
+            raise ValueError("Choose whether to use the surface filaments.")
+        if inks and (not surface or pattern):
+            raise ValueError("Choose a surface with its own colors or a print pattern.")
+        if inks and any(
+            f and f not in filaments
+            for f in surfaces[surface].get("bindings", {}).values()
+        ):
+            raise ValueError("A filament in the surface profile is missing.")
+        assignments.append(
+            {
+                "filament": filament,
+                "surface": surface,
+                "pattern": pattern,
+                "surface_inks": inks,
+            }
+        )
+    doc = {
+        "name": name,
+        "form": form,
+        "width": width,
+        "height": height,
+        "layer": layer,
+        "waist": waist,
+        "sectors": sectors,
+        "rotation": rotation,
+        "cuts": cuts,
+        "regions": assignments,
+        "pattern_specs": prints,
+    }
+    return doc, solid, surfaces, prints, filaments
+
+
+def save(store, data, item=None):
+    doc, *_ = validated(store, data)
+    body = json.dumps(doc)
+    with closing(store.connect()) as db, db:
+        if item is None:
+            item = db.execute(
+                "INSERT INTO object_designs(revision,body) VALUES(1,?)", (body,)
+            ).lastrowid
+        elif not db.execute(
+            "UPDATE object_designs SET body=?,revision=revision+1 WHERE id=? AND revision=?",
+            (body, item, data.get("revision")),
+        ).rowcount:
+            raise Conflict(
+                "This design changed. Reopen its saved version before editing."
+            )
+        return document(db, item)
+
+
+def document(db, item):
+    row = db.execute("SELECT * FROM object_designs WHERE id=?", (item,)).fetchone()
+    if not row:
+        raise Missing()
+    return dict(json.loads(row["body"]), id=item, revision=row["revision"])
+
+
+def route(handler, parts, method):
+    store, reply = handler.server.store, handler.reply
+    if not parts and method == "GET":
+        return reply(200, library(store))
+    if parts == ["objects"] and method == "POST":
+        return reply(
+            201, register(store, handler.body(4 * ((MAX_STL + 2) // 3) + 2048))
+        )
+    if parts == ["documents"] and method == "POST":
+        return reply(201, save(store, handler.body()))
+    if len(parts) == 2 and parts[0] == "documents" and parts[1].isdigit():
+        if method == "PUT":
+            return reply(200, save(store, handler.body(), int(parts[1])))
+        if method == "GET":
+            with closing(store.connect()) as db:
+                return reply(200, document(db, int(parts[1])))
+    if parts in (["preview"], ["export"], ["open"]) and method == "POST":
+        data = handler.body()
+        if parts == ["open"] and handler.server.demo:
+            return reply(
+                403, {"error": "Download the demo file to open it in a slicer."}
+            )
+        doc, solid, profiles, prints, filaments = validated(store, data)
+        volumes = geometry.make_parts(solid, doc, profiles, prints)
+        if not volumes:
+            raise ValueError("This object has no printable regions.")
+        if parts == ["preview"]:
+            return reply(
+                200,
+                geometry.preview(volumes, doc["height"]),
+                "application/octet-stream",
+            )
+        blob, rows = geometry.project(volumes, doc, filaments)
+        from .custom_swatches import filename_stem
+
+        name = filename_stem({"name": doc["name"], "id": "object-design"}) + ".3mf"
+        if data.get("standard_machine") or data.get("print_profile_id"):
+            from .print_profiles import project_file
+
+            blob, _, name = project_file(
+                "design", data, store, design_project=(blob, name, rows, doc["layer"])
+            )
+        if parts == ["open"]:
+            from .slicer import open_generated
+
+            return reply(200, open_generated(blob, name))
+        return reply(200, blob, "model/3mf", name)
+    raise Missing()
