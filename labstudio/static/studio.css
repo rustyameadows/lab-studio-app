@@ -2115,3 +2115,23 @@ surface-shape label { display:flex; align-items:center; gap:8px; font-size:.88re
 surface-shape select { padding:7px 9px; min-height:40px; font:inherit; color:inherit; border:1px solid #777; background:white }
 surface-shape.cad-field label { display:grid; gap:6px }
 #surface-sampler surface-shape { margin-bottom:14px }
+
+.print-queue { padding-block: 1rem; }
+.print-queue .queue-upload, .job-heading, .job-actions { display:flex; gap:.65rem; align-items:center; flex-wrap:wrap; }
+.queue-upload { justify-content:flex-end; }
+.job-heading { justify-content:space-between; }
+.job-list section + section { margin-top:1.5rem; }
+.job-list h3 { font-size:1.15rem; margin:0 0 .45rem; }
+.job-row { display:flex; align-items:baseline; justify-content:space-between; gap:.65rem; padding:.5rem 0; flex-wrap:wrap; }
+.job-row summary { cursor:pointer; }
+.job-row summary span { display:inline-grid; gap:.15rem; vertical-align:top; }
+.job-row small, .job-detail, .job-actions a { font-size:.8rem; }
+.job-detail { padding:.4rem 0 0 1rem; }
+.job-detail ol { margin:.5rem 0; padding-left:1.1rem; }
+.print-chip { display:inline-block; width:.85em; height:.85em; margin-right:.4em; border:1px solid #999; vertical-align:baseline; }
+.start-plate .field, .start-plate .job-heading { margin-top:1rem; }
+.print-queue .queue-upload[hidden] { display:none; }
+.job-detail + .job-actions { padding:.4rem 0 .5rem 1rem; }
+.start-actions { display:flex; justify-content:flex-end; margin-top:1rem; }
+
+.start-plate .mapping-hint:empty { display: none; }

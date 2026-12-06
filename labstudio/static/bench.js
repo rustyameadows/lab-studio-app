@@ -2,7 +2,7 @@ import { download } from "./download.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { canvasFor, configureSwatchPreviews, mountGallery } from "./gallery.js";
 import { materialFor } from "./catalog-data.js";
-import { api, esc, header, idLabel, notice, q } from "./ui.js";
+import { api, esc, header, idLabel, modal, notice, q } from "./ui.js";
 
 import { openStandMaker } from "./stand-maker.js";
 import { editStyle, swatchShapes } from "./swatch-dialogs.js";
@@ -51,7 +51,8 @@ export function showBench(state, addFilament, refresh) {
       <div class="swatch-profile"></div><div class="bench-caption"><div><h3>${esc(row?.name || "Sample swatch")}</h3>
       ${row ? `<small>${esc(material(row))} · ${label}</small>` : ""}</div>
       <div class="bench-actions"><button class="secondary" id="slicer" hidden>Open in slicer</button><button class="secondary" id="one">Download ${format.toUpperCase()}</button>
-      ${row ? `<button class="primary" id="mark-swatch">${row.swatched ? "Move to print queue" : "Mark printed"}</button>` : ""}</div></div>`;
+      ${row && state.devices.some(d=>["P1S","P2S"].includes(d.model)) ? '<button class="secondary" id="queue-swatch">Queue swatch</button>' : ""}
+      ${row ? `<button class="primary" id="mark-swatch">${row.swatched ? "Mark unprinted" : "Mark printed"}</button>` : ""}</div></div>`;
     const downloadButton = q("#one", preview);
     const multicolor = format === "3mf";
     profileReady = (row || multicolor) && swatchProfile(q(".swatch-profile", preview), state, multicolor, selectedProfile, (value, initial) => {
@@ -69,6 +70,30 @@ export function showBench(state, addFilament, refresh) {
       await profileReady;
       return download(downloadButton, "swatch", { house_version: house.version, filament_id: row?.id || 0, ...profileRequest(preview,state.preferences) },
         label + "-" + house.style + "." + format);
+    };
+    const queueSwatch = q("#queue-swatch",preview);
+    if (queueSwatch) queueSwatch.onclick = async () => {
+      await profileReady;
+      const profile = profileRequest(preview,state.preferences);
+      const machine = state.preferences.find(p=>p.id===profile.print_profile_id)?.print_profile?.machine;
+      const printers = state.devices.filter(d=>["P1S","P2S"].includes(d.model) && (!machine || d.model===machine));
+      modal("Queue swatch", `<form id="queue-one"><div class="dialog-body"><h3>${esc(row.name)} · ${esc(shape.name)}</h3>
+        <label class="field"><span>Printer</span><select name="printer" aria-label="Printer" required>${printers.map(d=>
+          `<option value="${d.id}" ${d.model===profile.standard_machine?"selected":""}>${esc(d.name)}</option>`).join("")}</select></label>
+        <p class="error" role="alert"></p></div><div class="dialog-foot"><button type="button" class="secondary">Cancel</button>
+        <button type="submit" class="primary">Slice and queue</button></div></form>`);
+      const form=q("#queue-one");
+      form.querySelector('[type="button"]').onclick=()=>q("#dialog").close();
+      form.onsubmit=async e=>{
+        e.preventDefault();const submit=form.querySelector('[type="submit"]');submit.disabled=true;submit.textContent="Slicing…";
+        const id=form.elements.printer.value;
+        try {
+          await api("devices/"+id+"/queue/swatch","POST",{...profile,house_version:house.version,filament_id:row.id});
+          if(form.isConnected)q("#dialog").close();
+          notice("Swatch queued for "+printers.find(d=>String(d.id)===id).name+".");
+        }catch(err){q(".error",form).textContent=err.message;}
+        finally{submit.disabled=false;submit.textContent="Slice and queue";}
+      };
     };
     if (row) q("#mark-swatch").onclick = async event => {
       const button = event.currentTarget;

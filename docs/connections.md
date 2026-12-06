@@ -36,6 +36,14 @@ Credentials are stored on the Linux host in owner-only files (0600) under a priv
 
 The trusted CA bundle is the [public certificate bundle from Bambu Studio](https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/resources/cert/printer.cer). If identity verification fails, recheck the IP, serial and host clock before retrying. For an unreachable printer, check its network mode and whether guest Wi-Fi or VLAN isolation separates it from the host. A rejected login usually means the access code needs to be checked at the printer.
 
+## Queue plates and follow print history
+
+Open **Devices → your printer → Print queue**. Import a sliced project using **Queue sliced plate**, or select an owned filament in **Swatch bench → Queue swatch** and let the host run Bambu Studio. An imported file can contain multiple plates. Each appears as an individual job for its sliced printer model. Expand a waiting job to move it to the front, download its sliced file, or remove it.
+
+To dispatch directly, enable **Allow starting queued plates** in that printer’s connection settings. The Linux host uses implicit FTPS on port 990 plus the printer’s passive data port for the file and MQTT for the start request. Review the material sources, clear the bed, then choose **Bed is clear · Start print**. A single-color plate can use the rear reel or an AMS bay. Multicolor plates need distinct compatible AMS bays. If your network mode allows monitoring only, download the plate and send it through Bambu Studio.
+
+While the host and printer are connected, Lab records jobs started from other apps or the printer itself. History records observed transitions, elapsed time, reported active slots when available, and the loads known to Lab. Late joins and gaps are marked as partial. Prints completed entirely while disconnected may be absent. Sliced plates retain the slicer’s estimated grams per filament, plus separate model-only estimates when the host slicer provides them. External jobs without a matched file display unknown consumption. Inventory quantities stay under user control.
+
 ## MCP for agents
 
 On the computer running the MCP client, clone this repo, then install the optional bridge in its own environment. Use Python 3.10 or newer with pip and venv available.
@@ -75,7 +83,7 @@ Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is
 1. Use `list_printers` to identify a printer by nickname or model. Call `get_print_context` with `query="pink"` and its numeric `printer_id`. Omit the printer to compare across the studio.
 2. The response identifies the studio as personal or demo. Each matching owned filament includes a `loaded_on` list. The selected printer’s `slots` show the current filament in each position or `null` when empty. Matches already on the selected printer appear first. The separate `live_status` object identifies a current, stale, offline, unpaired or simulated hardware connection. Last use and library slot assignments reflect the owner’s records.
 3. The response includes studio-wide and applicable material and printer preferences. Each preference retains its original scope. Material-line settings are keyed by catalog material ID and include their sources. A spool’s `product_settings` adds any published ranges for its exact shade, diameter and packaging. An empty `loaded_on` means that filament has no recorded assignment. An empty preference list means the studio has no matching saved preference.
-4. If the owner asks to record a load, call `set_filament_load` with the printer ID and version, the slot (`rear` or `ams1` through `ams4`) and owned filament ID. Pass `null` to unload. Physical loading and starting a print take place at the printer or in its slicer.
+4. If the owner asks to record a load, call `set_filament_load` with the printer ID and version, the slot (`rear` or `ams1` through `ams4`) and owned filament ID. Pass `null` to unload. Load the filament physically. To start a staged plate from Lab, use the printer queue.
 
 ### Manage the studio
 
@@ -83,6 +91,9 @@ Try **“I want to make a pink desk tray on my P2S. What do I own, which slot is
 | --- | --- |
 | Identify a label, material, carrier or color | `scan_filament_label`, `find_catalog_materials`, `find_spool_profiles` |
 | See current printer telemetry or request a pause/resume on an opted-in printer | `get_printer_status`, `control_printer_job` |
+| Inspect waiting plates, current activity and observed printer history | `get_print_queue` |
+| Stage a sliced file or slice and queue a library swatch | `queue_sliced_plate`, `queue_filament_swatch` |
+| Reorder or remove a waiting plate, or request a confirmed start | `edit_waiting_plate`, `start_queued_plate` |
 | Find owned records | `find_parts`, `find_filaments`, `find_print_preferences`, `list_printers`, `find_palettes` |
 | Add, edit or delete a library filament, printer, preference, palette or hardware part | `create_studio_record`, `update_studio_record`, `delete_studio_record` |
 | Keep a print history and inspect a label or print photo | `list_filament_prints`, `log_filament_print`, `remove_filament_print`, `view_filament_photo` |

@@ -979,3 +979,24 @@ test("channel lettering can be previewed and saved in one or two filaments", () 
     assert.equal(await page.getByLabel("Face", { exact: true }).inputValue(), "back");
   })
 );
+
+test("a queued demo plate starts with a cleared bed and leaves an auditable history", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url+"/#devices");
+    await page.locator(".device-card").filter({hasText:"P1S"}).click();
+    const button=name=>page.getByRole("button",{name,exact:true});
+    await button("Print queue").click();
+    const foot=page.locator(".job-row").filter({hasText:"Press-fit foot"});
+    await foot.waitFor();
+    await button("Start next print").click();
+    assert.equal(await page.locator('[name="ch1"]').inputValue(),"rear");
+    await button("Bed is clear · Start print").click();
+    await button("Finish demo print").click();
+    const history=page.locator(".job-list section").filter({has:page.getByRole("heading",{name:"History",exact:true})});
+    const finished=history.locator(".job-row").filter({hasText:"Press-fit foot"});
+    await finished.locator("summary").click();
+    assert.ok(await finished.getByText(/8.4 g full-plate estimate/).isVisible());
+    assert.ok(await finished.getByText(/Rear spool · Blue/).isVisible());
+    assert.ok(await page.evaluate(()=>document.querySelector("#dialog").scrollWidth<=document.querySelector("#dialog").clientWidth+1));
+  })
+);
