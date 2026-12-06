@@ -253,7 +253,9 @@ private struct PhoneConnectionView: View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 30).fill(PhoneColor.mint.gradient)
             StudioSpoolPreview(colorHex: "#ead567", finish: "Matte", fill: 0.83, interactive: true,
-                               profileJSON: studio.profileData("bambu-abs"), remainingGrams: 830)
+                               profileJSON: studio.profileData("bambu-abs"), remainingGrams: 830,
+                               motion: .init(reveal: .init(id: "connection", duration: StudioReelMotion.openDuration)),
+                               profileID: "bambu-abs")
                 .frame(height: 256)
                 .padding(.top, 20)
             Text("Lab Studio")

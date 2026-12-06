@@ -135,7 +135,7 @@ struct PhoneFilamentEditor: View {
             if strand.isEmpty { data["diameter_mm"] = .null }
             else if let value = try? Double(strand, format: .number), (0.5...5).contains(value) { data["diameter_mm"] = .double(value) }
             else { throw StudioAPIError.http(400, "Enter a strand diameter between 0.5 and 5 mm.") }
-            if data["profile_id"]?.string == "" { data["profile_id"] = .null }
+            data["profile_id"] = .string(data["profile_id"]?.string ?? "")
             if let photo { data["photo"] = .string(photo) }
             else if removeSavedPhoto { data["photo"] = .null }
             saving = true

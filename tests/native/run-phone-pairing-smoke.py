@@ -120,6 +120,7 @@ def run(folder):
                             phone.stdin.flush()
                             checkpoints = (
                                 ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
+                                ("DISCONNECT", unavailable.set), ("RECONNECT", unavailable.clear),
                                 ("LEGACY_HOST", legacy.set), ("DISCONNECT", unavailable.set),
                                 ("UPGRADED_HOST", upgrade_host), ("HOLD_SNAPSHOT", hold_next_snapshot.set),
                             )

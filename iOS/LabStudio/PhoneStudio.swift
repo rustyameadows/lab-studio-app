@@ -30,6 +30,7 @@ final class PhoneStudio {
     private struct LocalCopy: Codable {
         let snapshot: StudioSnapshot
         let pending: [StudioMutation]
+        let mutationBaselines: [UUID: StudioFields]?
         let rejections: [UUID: Rejection]?
         let capturedAt: Date?
         let separatelyLoadedPrints: [Int: [StudioRecord]]?
@@ -64,6 +65,7 @@ final class PhoneStudio {
     private var sending = false
     private var needsOriginalHost = false
     private var generation = UUID()
+    private var mutationBaselines: [UUID: StudioFields] = [:]
     private var rejections: [UUID: Rejection] = [:]
     @ObservationIgnored private var networkIdleWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -239,6 +241,7 @@ final class PhoneStudio {
             endpoint = candidate
             snapshot = saved.snapshot
             pending = saved.pending
+            mutationBaselines = saved.mutationBaselines ?? [:]
             rejections = saved.rejections ?? [:]
             lastUpdated = saved.capturedAt
             separatelyLoadedPrints = saved.separatelyLoadedPrints ?? [:]
@@ -279,6 +282,7 @@ final class PhoneStudio {
         let retainedConnection = selected.origin == endpoint?.origin
         let cached = retainedConnection ? nil : loadCopy(for: selected)
         let saved = retainedConnection ? pending : cached?.pending ?? []
+        let savedBaselines = retainedConnection ? mutationBaselines : cached?.mutationBaselines ?? [:]
         let savedRejections = retainedConnection ? rejections : cached?.rejections ?? [:]
         guard saved.allSatisfy({ $0.studioID == identity.studioID }) else {
             throw StudioConnectionIssue.changedStudio
@@ -298,6 +302,7 @@ final class PhoneStudio {
         online = true
         demo = identity.demo
         pending = saved
+        mutationBaselines = savedBaselines
         rejections = savedRejections
         conflict = nil
         conflictReason = nil
@@ -392,8 +397,15 @@ final class PhoneStudio {
                                         recordID: record?.recordID, baseVersion: record?.version,
                                         body: StudioMutation.content(fields))
             pending.append(change)
+            if method == "PUT", let record {
+                mutationBaselines[change.id] = Self.editableFields(record.fields, collection: collection, stored: true)
+            }
             do { try writeCopy() }
-            catch { pending.removeLast(); throw error }
+            catch {
+                pending.removeLast()
+                mutationBaselines.removeValue(forKey: change.id)
+                throw error
+            }
             await sendPending()
             if let rejection = rejections[change.id] {
                 try discardRejected(change.id)
@@ -426,28 +438,96 @@ final class PhoneStudio {
     func resolveConflict(keepEdit: Bool) async throws {
         guard let conflict else { return }
         let original = pending
+        let originalBaselines = mutationBaselines
         if keepEdit {
             guard let saved = snapshot?.collections[conflict.collection]?.first(where: { $0.recordID == conflict.recordID }),
                   let version = saved.version else { throw StudioAPIError.http(409, "The host no longer has this record.") }
+            let latest = Self.editableFields(saved.fields, collection: conflict.collection)
+            var body = conflict.body
+            if conflict.method == "PUT" {
+                guard let baseline = mutationBaselines[conflict.id], let draft = body else {
+                    throw StudioAPIError.http(409, "This older draft lacks its original fields. It is still saved, but can’t be safely combined with the Studio version.")
+                }
+                body = Self.rebase(Self.editableFields(draft, collection: conflict.collection), from: baseline, onto: latest)
+            }
             let next = StudioMutation(studioID: conflict.studioID, method: conflict.method, collection: conflict.collection,
-                                      recordID: conflict.recordID, baseVersion: version, body: conflict.body)
+                                      recordID: conflict.recordID, baseVersion: version, body: body)
             pending = pending.map { $0.id == conflict.id ? next : $0 }
+            if next.method == "PUT" {
+                mutationBaselines[next.id] = Self.editableFields(saved.fields, collection: conflict.collection, stored: true)
+            }
         } else {
             pending.removeAll { $0.id == conflict.id }
         }
+        mutationBaselines.removeValue(forKey: conflict.id)
         do { try writeCopy() }
-        catch { pending = original; throw error }
+        catch {
+            pending = original
+            mutationBaselines = originalBaselines
+            throw error
+        }
         self.conflict = nil
         conflictReason = nil
         await refresh(force: true)
     }
 
+    private nonisolated static func editableFields(_ fields: StudioFields, collection: String,
+                                                    stored: Bool = false) -> StudioFields {
+        var values = StudioMutation.content(fields) ?? [:]
+        if collection == "palettes", let members = values["members"]?.array {
+            values["members"] = .array(members.map { member in
+                guard let member = member.object else { return member }
+                return .object(member.filter { ["spool_id", "role", "parts"].contains($0.key) })
+            })
+        }
+        if collection == "preferences", stored && values["print_profile"] == nil {
+            values["print_profile"] = .null
+        }
+        return values
+    }
+
+    private nonisolated static func rebase(_ draft: StudioFields, from baseline: StudioFields, onto latest: StudioFields,
+                                           includeRemovedKeys: Bool = false) -> StudioFields {
+        var merged = latest
+        // Omitted top-level fields can carry server defaults. Within maps such as device loads,
+        // a key removed from the original map represents an explicit slot clearance.
+        let keys = includeRemovedKeys ? Set(draft.keys).union(baseline.keys) : Set(draft.keys)
+        for key in keys {
+            let original = baseline[key]
+            let edited = draft[key]
+            if equivalent(original, edited, key: key) { continue }
+            if let previous = original?.object, let local = edited?.object, let remote = latest[key]?.object {
+                merged[key] = .object(rebase(local, from: previous, onto: remote, includeRemovedKeys: true))
+            } else {
+                merged[key] = edited
+            }
+        }
+        return merged
+    }
+
+    private nonisolated static func equivalent(_ original: StudioValue?, _ edited: StudioValue?, key: String) -> Bool {
+        switch (original, edited) {
+        case (.string(let left)?, .string(let right)?) where key == "color":
+            return left.lowercased() == right.lowercased()
+        case (.int(let integer)?, .double(let decimal)?), (.double(let decimal)?, .int(let integer)?):
+            return Int(exactly: decimal) == integer
+        default:
+            return original == edited
+        }
+    }
+
     func discardRejected(_ id: UUID) throws {
         guard let rejection = rejections.removeValue(forKey: id) else { return }
         let original = pending
+        let baseline = mutationBaselines.removeValue(forKey: id)
         pending.removeAll { $0.id == id }
         do { try writeCopy() }
-        catch { pending = original; rejections[id] = rejection; throw error }
+        catch {
+            pending = original
+            mutationBaselines[id] = baseline
+            rejections[id] = rejection
+            throw error
+        }
     }
 
     func download(_ resource: String, body: StudioFields? = nil, fallback: String) async throws -> URL {
@@ -567,6 +647,7 @@ final class PhoneStudio {
                 let remote = try await Self.readSnapshot(api, identity: studioID)
                 snapshot = remote
                 pending.removeAll { $0.id == next.id }
+                mutationBaselines.removeValue(forKey: next.id)
                 persist()
             } catch {
                 if !Task.isCancelled { markUnavailable(error) }
@@ -618,6 +699,7 @@ final class PhoneStudio {
         guard !demo, let snapshot, let endpoint, endpoint.origin.scheme == "https" else { return }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let bytes = try JSONEncoder().encode(LocalCopy(snapshot: snapshot, pending: pending,
+                                                       mutationBaselines: mutationBaselines.isEmpty ? nil : mutationBaselines,
                                                        rejections: rejections, capturedAt: lastUpdated,
                                                        separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints,
                                                        surfaceSamples: surfaceSampleHistory.isEmpty ? nil : surfaceSampleHistory,

@@ -38,7 +38,7 @@ private struct StudioPrinterWidget: Widget {
 
     private var families: [WidgetFamily] {
         #if os(iOS)
-        [.systemSmall, .accessoryRectangular]
+        [.systemSmall, .accessoryRectangular, .accessoryCircular, .accessoryInline]
         #else
         [.systemSmall]
         #endif
@@ -148,15 +148,29 @@ private struct StudioPrinterStatus: View {
     let entry: StudioWidgetEntry
 
     var body: some View {
+        #if os(iOS)
+        switch family {
+        case .accessoryCircular:
+            circularStatus
+        case .accessoryInline:
+            Label(summary, systemImage: statusSymbol)
+        default:
+            detailedStatus
+        }
+        #else
+        detailedStatus
+        #endif
+    }
+
+    private var detailedStatus: some View {
         VStack(alignment: .leading, spacing: isAccessory ? 2 : 6) {
-            if let studio = entry.studio, let printer = studio.featuredPrinter {
-                let phase = printer.displayPhase(at: entry.date)
+            if let studio = entry.studio, let printer, let phase {
                 Label(printer.name, systemImage: "printer")
                     .font(.headline)
                     .lineLimit(1)
                     .privacySensitive()
-                Text(status(phase, progress: printer.progress)).font(.caption).lineLimit(1)
-                if phase.hasActiveJob, let progress = printer.progress, !isAccessory {
+                Text(status).font(.caption).lineLimit(1)
+                if let progress, !isAccessory {
                     ProgressView(value: Double(progress), total: 100)
                         .accessibilityLabel("Print progress")
                 }
@@ -170,6 +184,33 @@ private struct StudioPrinterStatus: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
+    #if os(iOS)
+    @ViewBuilder
+    private var circularStatus: some View {
+        if let progress {
+            Gauge(value: Double(progress), in: 0...100) {
+                Image(systemName: statusSymbol).accessibilityHidden(true)
+            } currentValueLabel: {
+                Text(Double(progress) / 100, format: .percent)
+                    .font(.caption2.monospacedDigit())
+                    .minimumScaleFactor(0.7)
+            }
+            .gaugeStyle(.accessoryCircular)
+            .accessibilityLabel("Printer status")
+            .accessibilityValue(summary)
+        } else {
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: statusSymbol)
+                    .font(.title3)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(summary)
+        }
+    }
+    #endif
+
     private var isAccessory: Bool {
         #if os(iOS)
         family == .accessoryRectangular
@@ -178,14 +219,34 @@ private struct StudioPrinterStatus: View {
         #endif
     }
 
-    private var emptyStatus: LocalizedStringKey {
+    private var emptyStatus: String {
         guard let studio = entry.studio else { return "Open Lab Studio to update." }
         return studio.deviceCount == 0 ? "No printers" : "Status unavailable"
     }
 
-    private func status(_ phase: StudioWidgetSnapshot.Printer.Phase, progress: Int?) -> String {
-        guard phase.hasActiveJob, let progress else { return phase.title }
-        return phase.title + " " + (Double(progress) / 100).formatted(.percent)
+    private var printer: StudioWidgetSnapshot.Printer? { entry.studio?.featuredPrinter }
+    private var phase: StudioWidgetSnapshot.Printer.Phase? { printer?.displayPhase(at: entry.date) }
+    private var progress: Int? { phase?.hasActiveJob == true ? printer?.progress : nil }
+
+    private var summary: String {
+        entry.studio?.isDemo == true ? "Demo · " + status : status
+    }
+
+    private var status: String {
+        guard let phase else { return emptyStatus }
+        return progress.map { phase.title + " " + (Double($0) / 100).formatted(.percent) } ?? phase.title
+    }
+
+    private var statusSymbol: String {
+        switch phase {
+        case .printing: "printer"
+        case .paused: "pause.fill"
+        case .finished: "checkmark"
+        case .failed: "exclamationmark.triangle"
+        case .offline: "wifi.slash"
+        case .stale: "clock"
+        default: "printer"
+        }
     }
 }
 

@@ -47,7 +47,17 @@ struct PhoneFilamentDetail: View {
                 facts
                 if !record.text("notes").isEmpty { Text(record.text("notes")).font(.body).textSelection(.enabled) }
                 Button("Load filament", systemImage: "printer") { assigning = true }
-                    .buttonStyle(.borderedProminent).disabled(record.recordID == nil || studio.records("devices").isEmpty)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(record.recordID == nil || studio.opening || (!studio.online && studio.studioID == nil))
+                if let id = record.recordID {
+                    let locations = StudioFilamentLoad.locations(for: id, printers: studio.records("devices"))
+                    if !locations.isEmpty {
+                        LabeledContent("Recorded loads") {
+                            Text(locations.joined(separator: "\n")).multilineTextAlignment(.trailing)
+                        }
+                        .font(.subheadline)
+                    }
+                }
                 Button("Open Swatch bench", systemImage: "square.stack.3d.up") {
                     studio.requestedBenchSpool = record.id
                     StudioShortcutRoute.bench.request()
@@ -281,49 +291,132 @@ private struct PhonePrintLog: View {
     }
 }
 
+struct PhoneFilamentLoadMenu: ViewModifier {
+    @Environment(PhoneStudio.self) private var studio
+    let filament: StudioRecord
+    @State private var presenting = false
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button("Load filament", systemImage: "printer") { presenting = true }
+                .disabled(filament.recordID == nil || studio.opening || (!studio.online && studio.studioID == nil))
+        }
+        .sheet(isPresented: $presenting) { PhoneFilamentAssignment(filament: filament) }
+    }
+}
+
 private struct PhoneFilamentAssignment: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let filament: StudioRecord
-    @State private var printer = ""
-    @State private var slot = "rear"
+    @State private var printer: String?
+    @State private var selection: StudioFilamentLoad?
+    @State private var connection: UUID?
+    @State private var addingPrinter = false
     @State private var issue: String?
     @State private var busy = false
 
-    private var printers: [StudioRecord] { studio.records("devices").filter { !$0.flag("pending") } }
+    private var printers: [StudioRecord] { studio.records("devices").filter { $0.recordID != nil && $0.version != nil } }
     private var device: StudioRecord? { printers.first { $0.id == printer } }
-    private var slots: [String] { device?.text("accessory") == "ams-2-pro" ? ["rear", "ams1", "ams2", "ams3", "ams4"] : ["rear"] }
+    private var canEdit: Bool { connection == studio.connectionID && !studio.opening && (studio.online || studio.studioID != nil) }
+    private var readyToRecord: Bool {
+        guard canEdit, let selection, let device, let id = filament.recordID else { return false }
+        return !busy && selection.matches(device) && studio.records("filaments").contains { $0.recordID == id }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Text(filament.title).font(.headline)
-                Picker("Printer", selection: $printer) { ForEach(printers) { Text($0.title).tag($0.id) } }
-                Picker("Slot", selection: $slot) {
-                    ForEach(slots, id: \.self) { Text($0 == "rear" ? "Rear reel" : "AMS \($0.suffix(1))").tag($0) }
+                if printers.isEmpty {
+                    if studio.records("devices").contains(where: { $0.flag("pending") }) {
+                        Text("The new printer’s slots will be available after it syncs.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Add printer", systemImage: "plus") { addingPrinter = true }.disabled(!canEdit)
+                } else {
+                    Picker("Printer", selection: $printer) {
+                        ForEach(printers) { Text($0.title).tag(Optional($0.id)) }
+                    }
+                    .disabled(busy)
+                    if let device { slotChoices(for: device) }
                 }
-                if let issue { PhoneProblem(message: issue) }
+                if let issue {
+                    PhoneProblem(message: issue)
+                } else if let selection, let device, !selection.matches(device) {
+                    PhoneProblem(message: "The printer’s loads changed. Review the slot again.")
+                }
             }
             .navigationTitle("Load filament").navigationBarTitleDisplayMode(.inline)
-            .onAppear { printer = printers.first?.id ?? "" }
-            .onChange(of: printer) { slot = "rear" }
+            .onAppear { if connection == nil { connection = studio.connectionID } }
+            .onChange(of: printers.map(\.id), initial: true) { _, ids in
+                if printer.map(ids.contains) != true { printer = ids.first }
+            }
+            .onChange(of: printer) { selection = nil; issue = nil }
+            .sheet(isPresented: $addingPrinter) { PhonePrinterEditor(original: nil) }
+            .interactiveDismissDisabled(busy)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Record load", action: load).disabled(device == nil || busy) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(selection?.occupant == nil ? "Record load" : "Replace load", action: load).disabled(!readyToRecord)
+                }
+            }
+        }
+    }
+
+    private func slotChoices(for device: StudioRecord) -> some View {
+        Section("Slot") {
+            if device.flag("pending") { Text("The printer record is waiting to sync.").foregroundStyle(.secondary) }
+            ForEach(PhonePrinterSlot.names(for: device), id: \.self) { slot in
+                let occupant = PhonePrinterSlot.occupant(on: device, in: slot)
+                let row = studio.records("filaments").first { $0.recordID != nil && $0.recordID == occupant }
+                let alreadyLoaded = occupant != nil && occupant == filament.recordID
+                Button {
+                    guard let id = filament.recordID else { return }
+                    selection = StudioFilamentLoad(printer: device, slot: slot, filament: id)
+                    issue = nil
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(PhonePrinterSlot.title(slot))
+                            HStack(spacing: 6) {
+                                if let row { PhoneMaterialDot(hex: row.text("color")) }
+                                if alreadyLoaded { Text("Already loaded") }
+                                else { Text(row?.title ?? (occupant == nil ? "Empty" : "Loaded filament")) }
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if alreadyLoaded || selection?.slot == slot && selection?.matches(device) == true {
+                            Image(systemName: "checkmark").accessibilityHidden(true)
+                        }
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(alreadyLoaded || device.flag("pending") || !canEdit || busy)
+                .accessibilityAddTraits(selection?.slot == slot && selection?.matches(device) == true ? .isSelected : [])
             }
         }
     }
 
     private func load() {
-        guard let device, let id = filament.recordID else { return }
+        guard readyToRecord, let selection, let connection else { return }
         busy = true
+        issue = nil
         Task {
             defer { busy = false }
-            var fields = device.fields
-            var loads = fields["loads"]?.object ?? [:]
-            loads[slot] = .int(id)
-            fields["loads"] = .object(loads)
-            do { try await studio.save(collection: "devices", record: device, fields: fields); dismiss() }
+            guard connection == studio.connectionID, let device, selection.matches(device) else {
+                issue = "The printer’s loads changed. Review the slot again."
+                return
+            }
+            do {
+                try await studio.save(collection: "devices", record: selection.printer, fields: selection.fields)
+                dismiss()
+            } catch let error as StudioAPIError where error.status == 409 {
+                if studio.usesLegacyHost { await studio.refreshAfterWrite(connectionID: connection) }
+                issue = error.localizedDescription
+            }
             catch { issue = error.localizedDescription }
         }
     }

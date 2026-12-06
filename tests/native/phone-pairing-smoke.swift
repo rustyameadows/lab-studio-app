@@ -62,7 +62,8 @@ struct PhonePairingSmoke {
         precondition(!app.online)
         try await app.save(collection: "filaments", record: nil, fields: ["name": .string("Invalid offline")])
         try await app.save(collection: "filaments", record: nil,
-                           fields: ["name": .string("Paired phone test"), "material": .string("PLA"), "color": .string("#a8bda2")])
+                           fields: ["name": .string("Paired phone test"), "material": .string("PLA"), "color": .string("#a8bda2"),
+                                    "profile_id": .string("")])
         precondition(app.pending.count == 2)
         let reopened = PhoneStudio(cacheDirectory: cache, pairingStore: vault.store)
         await reopened.restore(address)
@@ -94,13 +95,16 @@ struct PhonePairingSmoke {
         precondition(restored.pending.isEmpty)
 
         let original = try require(restored.records("filaments").first { $0.title == "Paired phone test" })
+        precondition(original.fields["profile_id"] == .string(""))
         let id = try require(original.recordID)
         let api = try require(restored.api)
         var hostEdit = original.fields
         hostEdit["grams"] = .int(250)
+        hostEdit["color"] = .string("#CC1122")
         let _: StudioRecord = try await api.write("filaments/\(id)", method: "PUT", body: hostEdit)
         var phoneEdit = original.fields
         phoneEdit["grams"] = .int(375)
+        phoneEdit["color"] = .string(original.text("color").uppercased())
         do {
             try await restored.save(collection: "filaments", record: original, fields: phoneEdit)
             throw StudioAPIError.response
@@ -109,11 +113,97 @@ struct PhonePairingSmoke {
         }
         try await restored.resolveConflict(keepEdit: true)
         precondition(restored.pending.isEmpty)
-        precondition(restored.records("filaments").first { $0.recordID == id }?.fields["grams"]?.int == 375)
+        let rebased = try require(restored.records("filaments").first { $0.recordID == id })
+        precondition(rebased.fields["grams"]?.int == 375 && rebased.text("color") == "#CC1122")
+        try await checkOfflineRebase(writer: restored, address: address, cache: cache, vault: vault)
         try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
         try await checkLongExport(restored)
         print("iPhone transport passed pairing, offline photos and samples, replay, print history, conflict recovery, legacy upgrade, and a slow export.")
+    }
+
+    @MainActor private static func checkOfflineRebase(writer: PhoneStudio, address: String,
+                                                      cache: URL, vault: TestPairings) async throws {
+        let api = try require(writer.api)
+        let quantity: StudioRecord = try await api.write("parts", method: "POST",
+            body: ["name": .string("Conflict quantity"), "quantity": .int(2), "notes": .string("Base notes")] as StudioFields)
+        let clearance: StudioRecord = try await api.write("parts", method: "POST",
+            body: ["name": .string("Conflict clearance"), "quantity": .int(4)] as StudioFields)
+        let printer = try require(writer.records("devices").first { $0.text("model") == "P2S" })
+        let originalLoads = try require(printer.fields["loads"]?.object)
+        let oldRear = try require(originalLoads["rear"]?.int)
+        let newRear = try require(writer.records("filaments").compactMap(\.recordID).first { $0 != oldRear })
+        precondition(originalLoads["ams2"] != nil)
+        let draftCache = cache.appending(path: "conflict-drafts")
+        let legacyCache = cache.appending(path: "old-conflict-drafts")
+        let draft = PhoneStudio(cacheDirectory: draftCache, pairingStore: vault.store)
+        let legacy = PhoneStudio(cacheDirectory: legacyCache, pairingStore: vault.store)
+        _ = try await draft.connect(address)
+        _ = try await legacy.connect(address)
+
+        try checkpoint("DISCONNECT")
+        await draft.refresh(force: true)
+        await legacy.refresh(force: true)
+        precondition(!draft.online && !legacy.online)
+        var notes = quantity.fields
+        notes["notes"] = .string("Phone-only notes")
+        try await draft.save(collection: "parts", record: quantity, fields: notes)
+        var cleared = clearance.fields
+        cleared["quantity"] = .null
+        try await draft.save(collection: "parts", record: clearance, fields: cleared)
+        var phoneLoad = printer.fields
+        phoneLoad["loads"] = .object(originalLoads.filter { $0.key != "ams2" })
+        try await draft.save(collection: "devices", record: printer, fields: phoneLoad)
+        try await legacy.save(collection: "parts", record: quantity, fields: notes)
+        let legacyID = try require(legacy.pending.first?.id)
+        let file = try require(FileManager.default.contentsOfDirectory(at: legacyCache, includingPropertiesForKeys: nil)
+            .first { $0.pathExtension == "json" })
+        var copy = try require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        copy.removeValue(forKey: "mutationBaselines")
+        try JSONSerialization.data(withJSONObject: copy).write(to: file, options: .atomic)
+
+        let restored = PhoneStudio(cacheDirectory: draftCache, pairingStore: vault.store)
+        let restoredLegacy = PhoneStudio(cacheDirectory: legacyCache, pairingStore: vault.store)
+        await restored.restore(address)
+        await restoredLegacy.restore(address)
+        precondition(restored.pending.map(\.id) == draft.pending.map(\.id) && !restored.online)
+        precondition(restoredLegacy.pending.first?.id == legacyID && !restoredLegacy.online)
+
+        try checkpoint("RECONNECT")
+        var peerQuantity = quantity.fields
+        peerQuantity["quantity"] = .int(9)
+        let _: StudioRecord = try await api.write("parts/\(try require(quantity.recordID))", method: "PUT", body: peerQuantity)
+        var peerClearance = clearance.fields
+        peerClearance["location"] = .string("Peer-only location")
+        let _: StudioRecord = try await api.write("parts/\(try require(clearance.recordID))", method: "PUT", body: peerClearance)
+        var peerLoad = printer.fields
+        peerLoad["loads"] = .object(originalLoads.merging(["rear": .int(newRear)]) { _, new in new })
+        let _: StudioRecord = try await api.write("devices/\(try require(printer.recordID))", method: "PUT", body: peerLoad)
+
+        await restored.refresh(force: true)
+        precondition(restored.conflict?.recordID == quantity.recordID)
+        try await restored.resolveConflict(keepEdit: true)
+        let updatedQuantity = try require(restored.records("parts").first { $0.id == quantity.id })
+        precondition(updatedQuantity.text("notes") == "Phone-only notes" && updatedQuantity.fields["quantity"] == .int(9))
+        precondition(restored.conflict?.recordID == clearance.recordID)
+        try await restored.resolveConflict(keepEdit: true)
+        let updatedClearance = try require(restored.records("parts").first { $0.id == clearance.id })
+        precondition(updatedClearance.text("location") == "Peer-only location" && updatedClearance.fields["quantity"] == .null)
+        precondition(restored.conflict?.recordID == printer.recordID)
+        try await restored.resolveConflict(keepEdit: true)
+        let updatedPrinter = try require(restored.records("devices").first { $0.id == printer.id })
+        let mergedLoads = try require(updatedPrinter.fields["loads"]?.object)
+        precondition(mergedLoads["ams2"] == nil && mergedLoads["rear"] == .int(newRear))
+        precondition(restored.pending.isEmpty && restored.conflict == nil)
+
+        await restoredLegacy.refresh(force: true)
+        do {
+            try await restoredLegacy.resolveConflict(keepEdit: true)
+            throw StudioAPIError.response
+        } catch let error as StudioAPIError where error.status == 409 {
+            precondition(error.localizedDescription.contains("older draft"))
+            precondition(restoredLegacy.conflict?.id == legacyID && restoredLegacy.pending.first?.body?["notes"] == .string("Phone-only notes"))
+        }
     }
 
     @MainActor private static func loadSurfaceSample(_ jpeg: Data, from studio: PhoneStudio, address: String,

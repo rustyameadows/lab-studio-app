@@ -2,6 +2,8 @@
 
 The iPhone app uses SwiftUI for the workspace and MetalKit for interactive models. The catalog supplies the same original reel geometry and artwork. The printer views use the P1S, P2S, and AMS models. Swatch, palette, and finish previews render the studio engine’s geometry, and the iPhone Share Sheet handles supported model exports.
 
+Drag a reel to turn it. To record a spool load, touch and hold its Library card and choose **Load filament**. The picker shows each slot’s current assignment before you confirm.
+
 | Workspace | iPhone workflows |
 | --- | --- |
 | Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, and printer loads |
@@ -42,7 +44,7 @@ Enter the Studio's address if it already has trusted HTTPS. If Studio runs on lo
 
 Port `18765` is the Mac tunnel in this example. Use `8765` when running the gateway directly alongside the Linux Studio on its default port. Omitting `--listen` binds only to loopback. The gateway prints a pairing code. Select **Pairing code** on the iPhone's connection screen and paste it there privately. To open this screen from an existing workspace, use **Studio → Connections**. The iPhone stores the credential in its device Keychain and pins the gateway's TLS certificate. Use the same private address, port, and state folder on restart to keep the pairing valid. Run the gateway on the private LAN.
 
-The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. Open filament and finish details update when another client records print results. Recently viewed label photos, print histories, and surface samples are available offline, including their downloaded photos. Print and printer actions that need the host show their connection requirement.
+The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. **Use my edit** applies the fields you changed to the current record and preserves unrelated edits from other clients. Open filament and finish details update when another client records print results. Recently viewed label photos, print histories, and surface samples are available offline, including their downloaded photos. Print and printer actions that need the host show their connection requirement.
 
 ### Upgrade an older Studio host
 
@@ -63,7 +65,7 @@ Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio**
 
 The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts and long-press actions on the Home Screen icon open the library, bench, and devices.
 
-The Devices screen can follow an active print in a Live Activity. Widgets and Live Activities use the printer's report timestamp to show when its status becomes stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
+Add the **Lab Studio** overview or **Printer Status** to the Home Screen. Printer Status also has rectangular, circular, and inline Lock Screen layouts. The Devices screen can follow an active print in a Live Activity. Widgets and Live Activities use the printer's report timestamp to show when its status becomes stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
 
 ## Local verification
 

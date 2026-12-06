@@ -250,6 +250,7 @@ private struct StudioMetalSurface: UIViewRepresentable {
 private final class StudioMetalViewport: MTKView {
     private let resources: StudioMetalResources
     private var model: StudioRenderModel?
+    private var sceneModel: StudioRenderModel?
     private var scene: [StudioDraw] = []
     private var pose: SIMD3<Float> = .zero
     private var zoom: Float = 1
@@ -257,6 +258,7 @@ private final class StudioMetalViewport: MTKView {
     private var interactive = false
     private var reduceMotion = false
     private var motion = StudioReelPreviewMotion()
+    private var pendingReveal: StudioReelReveal?
     private var turn: StudioReelTurn?
     private var lastFrameTime: TimeInterval?
     private var velocity: SIMD2<Float> = .zero
@@ -325,6 +327,13 @@ private final class StudioMetalViewport: MTKView {
         let poseChanged = self.previewPose != previewPose
         if poseChanged, isCoasting { stopCoasting() }
         let modelChanged = self.model != model
+        let revealChanged = previous.reveal?.id != motion.reveal?.id
+        if revealChanged {
+            if let turn { pose = turn.pose(at: now) }
+            turn = nil
+            pendingReveal = motion.reveal
+            stopCoasting()
+        }
         let defaultPose = SIMD3(model.startingPose.x, model.startingPose.y, 0)
         if self.model == nil || poseChanged {
             self.previewPose = previewPose
@@ -349,7 +358,7 @@ private final class StudioMetalViewport: MTKView {
         }
         motion.reference?.update(pose: pose, zoom: zoom)
         updateDrawLoop()
-        if modelChanged || poseChanged || motionPreferenceChanged || previous.zoom != motion.zoom || previous.suspended != motion.suspended || activityChanged {
+        if modelChanged || poseChanged || revealChanged || motionPreferenceChanged || previous.zoom != motion.zoom || previous.suspended != motion.suspended || activityChanged {
             setNeedsDisplay()
         }
     }
@@ -381,19 +390,44 @@ private final class StudioMetalViewport: MTKView {
         sceneTask?.cancel()
         sceneTask = nil
         scene = []
+        sceneModel = nil
         model = nil
+        pendingReveal = nil
+        turn = nil
         stopCoasting()
     }
 
     private func loadScene(for model: StudioRenderModel) {
         sceneTask?.cancel()
-        scene = []
+        sceneTask = nil
+        if sceneModel == model { return }
+        // Keep the current hero visible while its replacement is built off the main actor.
+        if motion.reveal == nil {
+            scene = []
+            sceneModel = nil
+        }
         sceneTask = Task { [weak self, resources] in
             let draws = await resources.scene(for: model)
             guard !Task.isCancelled, let self, self.model == model else { return }
             scene = draws
+            sceneModel = draws.isEmpty ? nil : model
+            sceneTask = nil
+            if draws.isEmpty { pendingReveal = nil }
             setNeedsDisplay()
         }
+    }
+
+    private func startReadyReveal(at time: TimeInterval) {
+        guard let reveal = pendingReveal, let model, sceneModel == model, !scene.isEmpty else { return }
+        pendingReveal = nil
+        let target = previewPose ?? SIMD3(model.startingPose.x, model.startingPose.y, 0)
+        zoom = motion.zoom ?? 1
+        guard !reduceMotion, reveal.duration > 0 else {
+            pose = target
+            return
+        }
+        pose = reveal.from
+        turn = StudioReelTurn(from: reveal.from, to: target, start: time, duration: reveal.duration)
     }
 
     @objc private func dragModel(_ drag: UIPanGestureRecognizer) {
@@ -442,6 +476,7 @@ private final class StudioMetalViewport: MTKView {
 
     private func beginInteraction() {
         motion.onInteraction?()
+        pendingReveal = nil
         if let turn { pose = turn.pose(at: CACurrentMediaTime()) }
         turn = nil
         stopCoasting()
@@ -505,7 +540,12 @@ private final class StudioMetalViewport: MTKView {
             stopCoasting()
             return
         }
+        guard drawableSize.width >= 1, drawableSize.height >= 1,
+              let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
+              let command = resources.queue.makeCommandBuffer(),
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         let now = CACurrentMediaTime()
+        startReadyReveal(at: now)
         let elapsed = Float(min(max(0, now - (lastFrameTime ?? now)), 0.040))
         if let turn {
             pose = turn.pose(at: now)
@@ -520,10 +560,6 @@ private final class StudioMetalViewport: MTKView {
         motion.reference?.update(pose: pose, zoom: zoom)
         lastFrameTime = now
         updateDrawLoop()
-        guard drawableSize.width >= 1, drawableSize.height >= 1,
-              let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
-              let command = resources.queue.makeCommandBuffer(),
-              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         resources.encode(scene, in: encoder, aspect: Float(drawableSize.width / drawableSize.height),
                          pose: pose, zoom: zoom)
         encoder.endEncoding()
@@ -1426,6 +1462,13 @@ struct StudioReelPreviewMotion {
     var zoom: Float? = nil
     var reference: StudioReelViewportReference? = nil
     var onInteraction: (() -> Void)? = nil
+    var reveal: StudioReelReveal? = nil
+}
+
+nonisolated struct StudioReelReveal {
+    let id: String
+    var from: SIMD3<Float> = [-1.12, -0.10, 0]
+    var duration = StudioReelMotion.turnDuration
 }
 
 @MainActor final class StudioReelViewportReference {

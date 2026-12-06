@@ -12,15 +12,11 @@ struct PhoneLibrary: View {
 
     private var all: [StudioRecord] { studio.records("filaments") }
     private var results: [StudioRecord] {
-        all.filter { row in
-            (query.isEmpty || [row.title, row.text("material"), row.text("brand"), row.text("location"), row.text("code")]
-                .joined(separator: " ").localizedStandardContains(query))
-            && (material.isEmpty || row.text("material") == material)
-            && swatched.accepts(row)
-        }
+        StudioFilamentSearch(query, material: material).filter(all.filter(swatched.accepts), catalog: studio.catalog)
     }
 
     var body: some View {
+        let matching = results
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if studio.hasStudio && !studio.online {
@@ -28,8 +24,8 @@ struct PhoneLibrary: View {
                 }
                 heading
                 filterBar
-                if results.isEmpty { empty }
-                else { presentation }
+                if matching.isEmpty { empty }
+                else { presentation(matching) }
             }
             .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 28)
         }
@@ -82,12 +78,11 @@ struct PhoneLibrary: View {
         .buttonStyle(.bordered)
     }
 
-    @ViewBuilder private var presentation: some View {
+    @ViewBuilder private func presentation(_ results: [StudioRecord]) -> some View {
         switch layout {
         case .spools:
             if let selected = results.first(where: { $0.id == activeID }) ?? results.first {
                 PhoneReelHero(row: selected)
-                    .id(selected.id)
                 selectionRail(rows: results)
             }
         case .wheel:
@@ -117,6 +112,7 @@ struct PhoneLibrary: View {
                             Text(row.text("material")).font(.caption).foregroundStyle(.secondary)
                         }.padding(11).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 19))
                     }.buttonStyle(.plain)
+                        .modifier(PhoneFilamentLoadMenu(filament: row))
                 }
             }
         case .colors:
@@ -129,6 +125,7 @@ struct PhoneLibrary: View {
                             Text(row.title).font(.caption).lineLimit(1)
                         }.frame(maxWidth: .infinity)
                     }.buttonStyle(.plain)
+                        .modifier(PhoneFilamentLoadMenu(filament: row))
                 }
             }
         case .list:
@@ -136,6 +133,7 @@ struct PhoneLibrary: View {
                 ForEach(results) { row in
                     NavigationLink { PhoneFilamentDetail(row: row) } label: { PhoneFilamentRow(row: row).padding(.vertical, 8) }
                         .buttonStyle(.plain)
+                        .modifier(PhoneFilamentLoadMenu(filament: row))
                     if row.id != results.last?.id { Divider() }
                 }
             }.padding(.horizontal, 13).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 19))
@@ -156,6 +154,7 @@ struct PhoneLibrary: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(row.id == (activeID ?? rows.first?.id) ? .isSelected : [])
+                    .modifier(PhoneFilamentLoadMenu(filament: row))
                 }
             }
         }
@@ -233,13 +232,14 @@ struct PhoneReel: View {
     let row: StudioRecord
     var interactive = true
     var thumbnailRoll: Float? = nil
+    var reveal: StudioReelReveal? = nil
 
     var body: some View {
         let profileID = row.text("profile_id")
         StudioSpoolPreview(colorHex: row.text("color", fallback: "#878f88"), finish: row.text("finish"),
                            fill: nil, interactive: interactive, filamentDiameter: row.fields["diameter_mm"]?.number,
                            profileJSON: studio.profileData(profileID), remainingGrams: row.fields["grams"]?.number,
-                           profileID: profileID, thumbnailRoll: thumbnailRoll,
+                           motion: .init(reveal: reveal), profileID: profileID, thumbnailRoll: thumbnailRoll,
                            modelLabel: String(localized: "\(row.title) model"))
     }
 }
@@ -250,7 +250,7 @@ private struct PhoneReelHero: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PhoneReel(row: row, interactive: interactive)
+            PhoneReel(row: row, interactive: interactive, reveal: interactive ? .init(id: row.id) : nil)
                 .frame(height: 253)
                 .background(PhoneColor.filament(row.text("color")).opacity(0.16).gradient)
                 .overlay(alignment: .topLeading) {
@@ -270,6 +270,7 @@ private struct PhoneReelHero: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(PhoneColor.ink)
+            .modifier(PhoneFilamentLoadMenu(filament: row))
         }
         .background(PhoneColor.panel)
         .clipShape(RoundedRectangle(cornerRadius: 25))
@@ -300,9 +301,8 @@ struct PhoneColorWheel: View {
                     Circle().strokeBorder(PhoneColor.ink.opacity(0.08), lineWidth: 1)
                         .frame(width: radius * 2, height: radius * 2)
                     if let selection {
-                        PhoneReel(row: selection)
+                        PhoneReel(row: selection, reveal: .init(id: selection.id, from: wheelRevealPose(for: activeHue)))
                             .frame(width: diameter * 0.60, height: diameter * 0.60)
-                            .id(selection.id)
                     }
                     ForEach(names.indices, id: \.self) { index in
                         let roll = CGFloat(index) / CGFloat(names.count) * .pi * 2
@@ -367,6 +367,7 @@ struct PhoneColorWheel: View {
                 NavigationLink { PhoneFilamentDetail(row: selection) } label: {
                     PhoneFilamentRow(row: selection).padding(.horizontal, 15).padding(.bottom, 8)
                 }.buttonStyle(.plain)
+                    .modifier(PhoneFilamentLoadMenu(filament: selection))
             }
         }
         .background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 24))
@@ -383,6 +384,13 @@ struct PhoneColorWheel: View {
                 .padding(2)
         }
         .accessibilityHidden(true)
+    }
+
+    private func wheelRevealPose(for hue: Int?) -> SIMD3<Float> {
+        // Echo the selected thumbnail's orientation with a short tilt into the center.
+        let roll = Float(max(0, hue ?? 0)) * 2 * .pi / Float(names.count)
+        let centeredRoll = atan2(sin(roll), cos(roll))
+        return [-1.22, -0.09, min(.pi / 6, max(-.pi / 6, centeredRoll))]
     }
 
     private func hueGroup(_ row: StudioRecord) -> Int {

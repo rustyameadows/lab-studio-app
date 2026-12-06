@@ -542,17 +542,7 @@ private struct PhonePrinterDetail: View {
     }
 }
 
-private enum PhonePrinterSlot {
-    static func names(for printer: StudioRecord) -> [String] {
-        printer.text("accessory") == "ams-2-pro" ? ["ams1", "ams2", "ams3", "ams4", "rear"] : ["rear"]
-    }
-
-    static func title(_ key: String) -> String {
-        key == "rear" ? "Rear spool" : "AMS bay " + String(key.dropFirst(3))
-    }
-}
-
-private struct PhonePrinterEditor: View {
+struct PhonePrinterEditor: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let original: StudioRecord?
