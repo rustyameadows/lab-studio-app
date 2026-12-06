@@ -31,6 +31,7 @@ function gpu(canvas) {
   });
   if (!gl) return null;
   try {
+    if (!gl.getExtension("OES_element_index_uint")) return null;
     const program = gl.createProgram();
     for (const [type, source] of [
       [gl.VERTEX_SHADER, vertexShader],
@@ -92,7 +93,8 @@ function gpu(canvas) {
               u.tint,
               colors[role].map((c) => 1.35 * c),
             );
-            gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, offset * 2);
+            const bytes = mesh.indices.BYTES_PER_ELEMENT;
+            gl.drawElements(gl.TRIANGLES, count, bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, offset * bytes);
           }
         } else {
           gl.uniform3f(u.tint, 1, 1, 1);
@@ -178,7 +180,7 @@ function software(canvas) {
           c = indices[i + 2] * 4;
         while (
           mesh.groups &&
-          group < 2 &&
+          group + 1 < mesh.groups.length &&
           i >= mesh.groups[group].offset + mesh.groups[group].count
         )
           group++;

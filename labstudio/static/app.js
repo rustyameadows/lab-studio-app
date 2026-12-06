@@ -13,6 +13,7 @@ import { deviceList, inspectPrinter } from "./devices.js";
 import { bindFilamentLoad, bindLibraryLoadMenu, closeLoadMenu } from "./filament-load.js";
 import { editRecord } from "./forms.js";
 import { showFilament } from "./filament-detail.js";
+import { showDesigner, leaveDesigner } from "./pattern-designer.js";
 import { showSurfaces } from "./surface-profiles.js";
 import { showBench } from "./bench.js";
 
@@ -162,6 +163,7 @@ async function start() {
   }
 }
 function render() {
+  leaveDesigner();
   closeLoadMenu();
   needsRefreshRender = false;
   stopGallery();
@@ -174,6 +176,7 @@ function render() {
     view = view.slice("bench/".length);
     history.replaceState(null, "", "#" + view);
   }
+  const patternPage = /^surfaces\/patterns(?:\/(new|twill|[1-9]\d*|from\/[1-9]\d*))?$/.exec(view);
   const surfacePage = /^surfaces(?:\/([1-9]\d*)(\/paint)?)?$/.exec(view);
   const catalogPage = view === "library/catalog";
   const printerLink = /^devices\/([1-9]\d*)$/.exec(view);
@@ -183,16 +186,17 @@ function render() {
   }
   const oldDetail = /^library\/filament\/([1-9]\d*)$/.exec(view);
   if (oldDetail) history.replaceState(null, "", "#library");
-  if (!surfacePage && !catalogPage && !Object.hasOwn(views, view)) view = "library";
+  if (!patternPage && !surfacePage && !catalogPage && !Object.hasOwn(views, view)) view = "library";
   q("#dialog").close();
   document.title =
-    (surfacePage ? views.surfaces : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
+    (patternPage ? "Pattern designer" : surfacePage ? views.surfaces : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
   document.querySelectorAll("nav a").forEach((a) => {
-    if (a.dataset.view === (surfacePage ? "surfaces" : catalogPage ? "library" : view))
+    if (a.dataset.view === (surfacePage || patternPage ? "surfaces" : catalogPage ? "library" : view))
       a.setAttribute("aria-current", catalogPage || surfacePage?.[1] ? "location" : "page");
     else a.removeAttribute("aria-current");
   });
-  if (surfacePage) {
+  if (patternPage) showDesigner(state,patternPage[1]);
+  else if (surfacePage) {
     if (surfacePage[2]) {
       view = "surfaces/" + surfacePage[1];
       history.replaceState(null, "", "#" + view);

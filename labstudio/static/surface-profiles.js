@@ -80,7 +80,7 @@ export async function showSurfaces(state, id, openPainter = false) {
     if (!id) {
       const rows = await json("profiles");
       if (!panel.isConnected) return;
-      panel.innerHTML = header("Surface library", `<div class="bench-actions"><surface-shape></surface-shape>${state.filaments.length ? '<button class="secondary" id="finish-sampler">Compare finishes</button>' : ""}<button class="primary" id="add-surface">New profile</button></div>`) +
+      panel.innerHTML = header("Surface library", `<div class="bench-actions"><a class="secondary" href="#surfaces/patterns">Pattern designer</a><surface-shape></surface-shape>${state.filaments.length ? '<button class="secondary" id="finish-sampler">Compare finishes</button>' : ""}<button class="primary" id="add-surface">New profile</button></div>`) +
         `<div class="surface-grid">${rows.map(card).join("")}</div>`;
       const preview = () => panel.querySelectorAll("surface-model").forEach((model,i) => model.show({...rows[i],colors:weaveColors(rows[i],state.filaments)}));
       q("surface-shape", panel).addEventListener("shapechange", preview);
@@ -92,7 +92,7 @@ export async function showSurfaces(state, id, openPainter = false) {
     }
     const profile = await json("profiles/"+id);
     if (!panel.isConnected) return;
-    panel.innerHTML = back("surfaces","Surface library") + header(profile.name, '<div class="bench-actions"><surface-shape></surface-shape>'+(isCheck(profile)?"":'<button class="secondary" id="apply-surface">Apply to STL</button>')+'<button class="secondary" id="edit-surface">Edit profile</button></div>') +
+    panel.innerHTML = back("surfaces","Surface library") + header(profile.name, '<div class="bench-actions"><surface-shape></surface-shape>'+(isCheck(profile)?'<a class="secondary" href="#surfaces/patterns/from/'+id+'">Open in pattern designer</a>':'<button class="secondary" id="apply-surface">Apply to STL</button>')+'<button class="secondary" id="edit-surface">Edit profile</button></div>') +
       `<div class="surface-detail"><div class="surface-hero"><surface-model></surface-model></div>
       <section class="surface-recipe"><h2>Print recipe</h2><p>${esc(profile.description)}</p>
       <dl>${[["Texture",kinds[profile.kind]],...(isCheck(profile) ? [["Column width",profile.pitch+" mm"],["Layers per band",profile.band_layers],["Each border",`${profile.edge_layers} layers · ${(profile.edge_layers*profile.layer).toFixed(2)} mm`],["Relief","0 mm"]] : profile.kind === "smooth" ? [] : [["Relief",profile.height+" mm"],["Pitch",profile.pitch+" mm"],["Orientation",profile.angle+"°"]]),
