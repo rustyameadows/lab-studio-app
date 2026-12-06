@@ -9,6 +9,11 @@ struct StudioWidgets: WidgetBundle {
         #if os(iOS)
         StudioPrintLiveActivity()
         #endif
+        if #available(iOS 18.0, macOS 26.0, *) {
+            StudioLibraryControl()
+            StudioBenchControl()
+            StudioDevicesControl()
+        }
     }
 }
 

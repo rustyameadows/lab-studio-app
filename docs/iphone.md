@@ -65,7 +65,9 @@ Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio**
 
 The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts and long-press actions on the Home Screen icon open the library, bench, and devices.
 
-Add the **Lab Studio** overview or **Printer Status** to the Home Screen. Printer Status also has rectangular, circular, and inline Lock Screen layouts. The Devices screen can follow an active print in a Live Activity. Widgets and Live Activities use the printer's report timestamp to show when its status becomes stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
+Add the **Lab Studio** overview or **Printer Status** to the Home Screen. Printer Status also has rectangular, circular, and inline Lock Screen layouts. On iOS 18 or later, add the Filament Library, Swatch Bench, or Devices control to Control Center, the Lock Screen, or a supported Action button.
+
+The Devices screen can follow an active print in a Live Activity. Opening Lab Studio refreshes printer reports. While iOS suspends the app, widgets and Live Activities mark older reports as stale. The iPhone build uses Files and the Share Sheet for exports, and Photos or the camera for filament labels and print photos.
 
 ## Local verification
 

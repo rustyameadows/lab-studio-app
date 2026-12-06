@@ -248,7 +248,7 @@ nonisolated enum StudioWidgetStore {
     }
 }
 
-nonisolated enum StudioShortcutRoute: String, Sendable {
+nonisolated enum StudioShortcutRoute: String, CaseIterable, Sendable {
     case library, bench, devices
 
     static let didRequest = Notification.Name("LabStudio.ShortcutRouteRequested")

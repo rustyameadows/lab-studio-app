@@ -57,14 +57,14 @@ private struct StudioActivityReport: View {
             HStack {
                 Text(isStale ? "Last report" : state.phase.title)
                 Spacer()
-                if let progress = state.progress { Text(Double(progress) / 100, format: .percent).monospacedDigit() }
+                if !isStale, let progress = state.progress { Text(Double(progress) / 100, format: .percent).monospacedDigit() }
             }
-            if let progress = state.progress {
+            if !isStale, let progress = state.progress {
                 ProgressView(value: Double(progress), total: 100)
                     .accessibilityLabel("Print progress")
             }
             if isStale {
-                Text("Open Lab Studio to update.")
+                Text(state.reportedAt, style: .relative)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
