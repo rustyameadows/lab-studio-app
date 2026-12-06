@@ -85,7 +85,7 @@ struct PhoneBench: View {
                     Button(Tool.style.rawValue, systemImage: "slider.horizontal.3") { tool = .style }
                     Button(Tool.stand.rawValue, systemImage: "rectangle.split.3x1") { tool = .stand }
                     Button(Tool.comparison.rawValue, systemImage: "square.grid.2x2") { tool = .comparison }
-                    Button("Import custom shapes", systemImage: "square.and.arrow.down") { showImporter = true }
+                    Button("Import STL…", systemImage: "square.and.arrow.down") { showImporter = true }
                 } label: {
                     Label("Bench tools", systemImage: "ellipsis.circle")
                 }
