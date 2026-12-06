@@ -43,7 +43,7 @@ function markingRow(style, filaments) {
     ${Object.entries(markingNames).map(([key, name]) => `<label><input type="checkbox" name="mark" value="${key}" ${fields.includes(key) ? "checked" : ""}>${name}</label>`).join("")}
     </div></fieldset><div class="mark-placement">
       <label><span id="face-label">Face</span> <select name="mark_face" aria-labelledby="face-label"><option value="front">Front · top</option><option value="back" ${style.mark_face === "back" ? "selected" : ""}>Back · build plate</option></select></label>
-      <label><span id="relief-label">Relief</span> <select name="mark_relief" aria-labelledby="relief-label"><option value="raised">Raised</option><option value="recessed" ${style.mark_relief === "recessed" ? "selected" : ""}>Recessed</option></select></label>
+      <label><span id="relief-label">Relief</span> <select name="mark_relief" aria-labelledby="relief-label"><option value="raised">Raised</option><option value="recessed" ${style.mark_relief === "recessed" ? "selected" : ""}>Recessed</option><option value="channel" ${style.mark_relief === "channel" ? "selected" : ""}>Recessed channel</option></select></label>
     </div><label class="swatch-setting text-filament" ${fields.length ? "" : "hidden"}>Text filament
       <select name="text_filament"><option value="same">Same as swatch</option>
       <option value="slicer" ${style.text_filament === "slicer" ? "selected" : ""}>Choose in slicer</option>
@@ -163,8 +163,11 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     fields.text_filament.options[0].textContent = recessed ? "Unfilled engraving" : "Same as swatch";
     q(".text-filament", form).hidden = !marks.fields.length;
     const help = q(".text-filament-help", form);
-    help.hidden = !marks.fields.length || marks.text_filament === "same";
-    help.textContent = recessed
+    const channel = marks.mark_relief === "channel";
+    help.hidden = !marks.fields.length || (!channel && marks.text_filament === "same");
+    help.textContent = channel
+      ? "The letters stand in an open pocket, level with the swatch face."
+      : recessed
       ? "The second filament fills the letters flush with the surface."
       : "In Bambu Studio, choose the filaments for Body and Raised text under Objects.";
     showMarkings();

@@ -582,9 +582,9 @@ def set_swatch_style(
     version: Id, style: Shape, fields: list[Mark], sticker: bool,
     text_filament: TextFilament | None = None,
     mark_face: Literal["front","back"] | None = None,
-    mark_relief: Literal["raised","recessed"] | None = None,
+    mark_relief: Literal["raised","recessed","channel"] | None = None,
 ) -> dict[str, Any]:
-    """Save shape, identifying fields ([] for blank), lettering face and relief, and sticker recess. For text_filament use 'same', 'slicer' for an assignable second part, or an owned filament ID. Omit it to keep the current choice."""
+    """Save shape, identifying fields ([] for blank), lettering face and relief, and sticker recess. Channel lettering stands in a recessed window with its tops level with the face. For text_filament use 'same', 'slicer' for an assignable second part, or an owned filament ID. Omit it to keep the current choice."""
     data = {"version": version, "style": style, "fields": fields, "sticker": sticker}
     if mark_face is not None:
         data["mark_face"] = mark_face
@@ -602,7 +602,7 @@ def set_swatch_style(
 @mcp.tool(annotations=READ)
 def preview_swatch_markings(
     fields: list[Mark], sticker: bool, filament_id: Id | None = None, shapes: list[Shape] | None = None,
-    mark_face: Literal["front","back"] = "front", mark_relief: Literal["raised","recessed"] = "raised",
+    mark_face: Literal["front","back"] = "front", mark_relief: Literal["raised","recessed","channel"] = "raised",
 ) -> dict[str, Any]:
     """See the lines or fit error for each requested stock or custom shape, using the specified face and lettering."""
     return request(
@@ -633,7 +633,7 @@ def open_swatch_in_slicer(
     sticker: bool | None = None,
     text_filament: TextFilament | None = None,
     mark_face: Literal["front","back"] | None = None,
-    mark_relief: Literal["raised","recessed"] | None = None,
+    mark_relief: Literal["raised","recessed","channel"] | None = None,
 ) -> dict[str, Any]:
     """Open a swatch or selected comparison plate in the installed host slicer. Use current swatch style version. This opens the slicer UI without starting a printer."""
     data = {"version": version, "filament_id": filament_id or 0, "print_profile_id":print_profile_id}
@@ -699,11 +699,11 @@ def export_swatches(
     sticker: bool | None = None,
     text_filament: TextFilament | None = None,
     mark_face: Literal["front","back"] | None = None,
-    mark_relief: Literal["raised","recessed"] | None = None,
+    mark_relief: Literal["raised","recessed","channel"] | None = None,
     shape: Shape | None = None,
     stand: StandOptions | None = None,
 ) -> dict[str, Any]:
-    """Save a swatch, stand, library ZIP or comparison plate. The front faces up in the slicer; back inlays touch the build plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text or flush Text inlay part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. Pass shape for a single swatch or a fitted stand. For kind=stand, omit stand to use the studio layout or pass stand options for a one-off STL."""
+    """Save a swatch, stand, library ZIP or comparison plate. The front faces up in the slicer; back inlays touch the build plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text, flush Text inlay or Channel lettering part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. Pass shape for a single swatch or a fitted stand. For kind=stand, omit stand to use the studio layout or pass stand options for a one-off STL."""
     data = {
         "filament_id": filament_id or 0,
         "house_version": version,

@@ -515,18 +515,21 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(registered["name"], "Sample")
                 result = await client.call_tool("list_custom_swatches", {})
                 self.assertIn(registered["id"], str(result.content))
-                selection = dict(mark_face="back", mark_relief="recessed", fields=["brand","color","id"], sticker=False)
-                saved = await call("set_swatch_style", style=registered["id"], version=style["version"], **selection)
-                proof = await call("preview_swatch_markings", shapes=[registered["id"]], filament_id=pink["id"], **selection)
-                self.assertIn("SAKURA PINK", proof[registered["id"]]["lines"])
-                result = await call("export_swatches", kind="swatch", filament_id=pink["id"], version=saved["version"])
-                exported = Path(result["path"])
-                try:
-                    self.assertEqual(exported.suffix, ".stl")
-                    from labstudio.custom_swatches import mesh_faces
-                    self.assertEqual({0, 0.6, 2.0}, {round(v[2],1) for f in mesh_faces(exported.read_bytes()) for v in f})
-                finally:
-                    exported.unlink()
+                version = style["version"]
+                for relief in ("recessed", "channel"):
+                    selection = dict(mark_face="back", mark_relief=relief, fields=["brand","color","id"], sticker=False)
+                    saved = await call("set_swatch_style", style=registered["id"], version=version, **selection)
+                    proof = await call("preview_swatch_markings", shapes=[registered["id"]], filament_id=pink["id"], **selection)
+                    self.assertIn("SAKURA PINK", proof[registered["id"]]["lines"])
+                    result = await call("export_swatches", kind="swatch", filament_id=pink["id"], version=saved["version"])
+                    exported = Path(result["path"])
+                    try:
+                        self.assertEqual(exported.suffix, ".stl")
+                        from labstudio.custom_swatches import mesh_faces
+                        self.assertEqual({0, 0.6, 2.0}, {round(v[2],1) for f in mesh_faces(exported.read_bytes()) for v in f})
+                    finally:
+                        exported.unlink()
+                    version = saved["version"]
             if shutil.which("node"):
                 glb = await call("export_printer_model", printer_id=printer["id"])
                 target = Path(glb["path"])

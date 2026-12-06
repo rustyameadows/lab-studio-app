@@ -195,7 +195,10 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
     if (!palette && mode === "swatches" && style?.fields?.length) {
       const body = rgb(canvas.dataset.color);
       const accent = textColor(style);
-      if (accent) palette = [body, rgb(accent)];
+      if (style.mark_relief === "channel") {
+        const floor = body.map(channel => channel * .78);
+        palette = accent ? [body, rgb(accent), floor] : [body, floor];
+      } else if (accent) palette = [body, rgb(accent)];
       else if (style.mark_relief === "recessed") palette = [body, body.map(channel => channel * .65)];
     }
     const profile = profileFor(row.profile_id);

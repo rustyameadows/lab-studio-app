@@ -7,6 +7,18 @@ from dataclasses import dataclass
 
 from .catalog import MATERIALS
 
+# Two 0.4 mm nozzle widths of clearance around the fitted lettering.
+CHANNEL_MARGIN = 0.8
+
+
+def channel_text_box(box):
+    left, bottom, right, top = box
+    width, height = right - left - 2 * CHANNEL_MARGIN, top - bottom - 2 * CHANNEL_MARGIN
+    if width < 3 * .48 or height < 5.5 * .48:
+        raise ValueError("The marking area is too small for a recessed channel. Enlarge the area or choose another relief.")
+    return left + CHANNEL_MARGIN, bottom + CHANNEL_MARGIN, right - CHANNEL_MARGIN, top - CHANNEL_MARGIN
+
+
 FIELDS = ("brand", "material", "color", "id")
 # Left, bottom, right, top. The smaller box leaves the sticker pocket clear.
 BOXES = {
@@ -148,6 +160,6 @@ def preview(mark):
 
 def marking_placement(data):
     face, relief = data.get("mark_face", "front"), data.get("mark_relief", "raised")
-    if face not in ("front", "back") or relief not in ("raised", "recessed"):
-        raise ValueError("Choose front or back and raised or recessed lettering.")
+    if face not in ("front", "back") or relief not in ("raised", "recessed", "channel"):
+        raise ValueError("Choose a marking face and a supported lettering relief.")
     return face, relief

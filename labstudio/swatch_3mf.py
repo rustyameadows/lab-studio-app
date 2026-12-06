@@ -62,7 +62,7 @@ def swatch_project(pieces, row, accent=None):
         if accent:
             parts = [(f"Body · {base['name']}", "body", 0)]
             if design.mark:
-                text_name = "Raised text" if design.raised else "Text inlay"
+                text_name = {"raised": "Raised text", "recessed": "Text inlay", "channel": "Channel lettering"}[design.relief]
                 if accent.get("id"):
                     text_name += f" · {accent['name']}"
                 parts.append((text_name, "text", 1))

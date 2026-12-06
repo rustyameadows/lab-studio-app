@@ -43,7 +43,7 @@ export function showBench(state, addFilament, refresh) {
     const catalog = row && materialFor(row.material_id);
     const available = { brand: row?.brand || catalog?.maker, material: catalog?.name || row?.material,
       color: row?.name, id: label };
-    const raised = house.mark_relief !== "recessed" && house.fields.some(f => !row || available[f]);
+    const raised = house.mark_relief === "raised" && house.fields.some(f => !row || available[f]);
     preview.innerHTML = `<div class="bench-preview-head"><h2>${esc(shape.name)}</h2>
       <small>${shape.footprint} · ${Number(((shape.thickness ?? 2.4) + (raised ? .6 : 0)).toFixed(2))} mm thick</small></div>
       <button class="flip-swatch" type="button">${back ? "View front" : "View back"}</button><div class="bench-model">${canvasFor(row?.id || 0, row?.color || "#adadad", (row?.name || "Sample") + " swatch")}</div>

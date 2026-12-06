@@ -114,6 +114,8 @@ Exports return a temporary file path on the machine running the MCP bridge. Copy
 
 For detailed catalog research, `find_catalog_materials` accepts a maker, material line, shade, product code or diameter and supports pagination. A `family_reference` groups manufacturer chart colors and diameters when exact pairings are unconfirmed.
 
+For swatches, `mark_relief="channel"` cuts a 0.6 mm pocket around the lettering. The letter tops stay level with the selected face. Choose `mark_face="back"` for bed-facing type and set `text_filament` to an owned filament ID for a separately assigned lettering part.
+
 ### Preparing a print
 
 Use `list_process_presets` for installed P1S and P2S process names. A preference can carry a `print_profile` with `machine`, `preset`, `plate`, optional `layer_height` in millimeters, and `supports` set to `preset`, `off`, `normal` or `tree`. Use its preference ID as `print_profile_id` in `prepare_model_project` (a local STL up to 16 MiB), `prepare_palette_swatch`, or a single swatch download or slicer open. Bambu Studio on the host builds the unsliced project using the installed machine, process and generic material presets. Preparing a project never starts a printer job.

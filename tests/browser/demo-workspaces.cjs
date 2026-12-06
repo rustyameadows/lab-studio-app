@@ -942,3 +942,31 @@ test("an empty library can see and edit the collection in its original colors", 
     assert.ok(await page.getByRole("button", { name: "Save pattern" }).isDisabled());
   })
 );
+
+test("channel lettering can be previewed and saved in one or two filaments", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#bench");
+    const style = page.getByRole("button", { name: "Swatch style" });
+    await style.click();
+    await page.getByLabel("Filament ID", { exact: true }).check();
+    await page.getByRole("radio", { name: /Tile/ }).check();
+    await page.getByLabel("Face", { exact: true }).selectOption("back");
+    const relief = page.getByLabel("Relief", { exact: true });
+    const text = page.getByLabel("Text filament");
+    const preview = page.waitForResponse(r => r.url().endsWith("/previews/swatch")
+      && r.request().postDataJSON()?.mark_relief === "channel" && r.ok());
+    await relief.selectOption({ label: "Recessed channel" });
+    await preview;
+    assert.equal(await text.locator("option:checked").textContent(), "Same as swatch");
+    await text.selectOption("slicer");
+    await page.getByRole("button", { name: "Save swatch style" }).click();
+    await page.getByRole("heading", { name: "Tile", exact: true }).waitFor();
+    assert.match(await page.locator(".bench-preview-head").innerText(), /2\.4 mm thick/);
+    await page.getByRole("button", { name: "View back" }).click();
+    await page.reload();
+    await style.click();
+    assert.equal(await relief.inputValue(), "channel");
+    assert.equal(await text.inputValue(), "slicer");
+    assert.equal(await page.getByLabel("Face", { exact: true }).inputValue(), "back");
+  })
+);
