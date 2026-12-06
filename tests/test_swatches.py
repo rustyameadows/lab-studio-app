@@ -1,14 +1,17 @@
 import csv
 import io
+import json
 import sqlite3
 import struct
 import tempfile
 import unittest
 import zipfile
 from collections import Counter
+from contextlib import nullcontext
 from math import pi
 from pathlib import Path
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree as ET
 
 from labstudio.markings import BOXES, FIELDS, inscription, preview
 from labstudio.slicer import open_swatch
@@ -171,6 +174,7 @@ class GeometryTest(unittest.TestCase):
 
     def test_batch_maps_files_to_spools(self):
         store = Mock()
+        store.transaction.return_value = nullcontext()
         store.list.return_value = [
             dict(
                 id=i,
@@ -189,3 +193,107 @@ class GeometryTest(unittest.TestCase):
             self.assertEqual([row["spool_id"] for row in rows], ["1", "2"])
             for row in rows:
                 self.assertGreater(len(list(decode(archive.read(row["file"])))), 0)
+
+    def test_swatch_revisions_guard_download_and_host_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "swatches.sqlite3")
+            base = store.save("filaments", {"name": "Blue", "color": "#123456", "material": "PLA"})
+            accent = store.save("filaments", {"name": "Pink", "color": "#FEDCBA", "material": "TPU"})
+            style = store.save_swatch_style({**store.swatch_style(), "style": "tile", "fields": ["id"],
+                                            "text_filament": accent["id"]})
+            request = {"house_version": style["version"], "filament_id": base["id"],
+                       "filament_version": base["version"], "text_filament_version": accent["version"]}
+            portable, mime, _ = export("swatch", request, store)
+            self.assertEqual(mime, "model/3mf")
+            self.assertEqual(self.swatch_colors(portable), [base["color"], accent["color"]])
+            legacy = {key: value for key, value in request.items() if key not in ("filament_version", "text_filament_version")}
+            self.assertEqual(export("swatch", legacy, store)[0], portable)
+
+            with patch("labstudio.slicer.installed_slicer", return_value=("/test/slicer", "Test")), patch(
+                "labstudio.slicer.subprocess.Popen"
+            ) as launch, patch("labstudio.print_profiles.bambu_executable") as executable:
+                store.save("filaments", {**base, "color": "#AABBCC"}, base["id"])
+
+                def check_stale(message):
+                    host = {**request, "version": style["version"]}
+                    for profile in ({}, {"standard_machine": "P2S"}):
+                        with self.assertRaisesRegex(Conflict, message):
+                            export("swatch", {**request, **profile}, store)
+                        with self.assertRaisesRegex(Conflict, message):
+                            open_swatch(store, {**host, **profile})
+
+                check_stale("The swatch filament changed")
+                request["filament_version"] += 1
+                store.save("filaments", {**accent, "color": "#334455"}, accent["id"])
+                check_stale("The text filament changed")
+                executable.assert_not_called()
+                launch.assert_not_called()
+
+    def test_ordered_manifest_pins_waiting_swatches_before_building_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "swatches.sqlite3")
+            rows = [store.save("filaments", {"name": str(i), "color": "#123456", "material": "PLA"}) for i in range(3)]
+            printed, first, second = rows
+            store.save("filaments", {**printed, "swatched": True}, printed["id"])
+            expected = [{"id": row["id"], "version": row["version"]} for row in (first, second)]
+            request = {"style": "tag", "pending_only": True, "expected_filaments": expected}
+            buf, _, _ = export("library", request, store)
+            with buf, zipfile.ZipFile(buf) as archive:
+                index = csv.DictReader(io.StringIO(archive.read("index.csv").decode()))
+                self.assertEqual([int(row["spool_id"]) for row in index], [first["id"], second["id"]])
+            with self.assertRaisesRegex(Conflict, "The swatch queue changed"):
+                export("library", {**request, "expected_filaments": expected[::-1]}, store)
+            store.save("filaments", {**second, "swatched": True}, second["id"])
+            with patch("labstudio.swatches.tempfile.SpooledTemporaryFile") as artifact:
+                with self.assertRaisesRegex(Conflict, "The swatch queue changed"):
+                    export("library", request, store)
+                artifact.assert_not_called()
+
+    def test_profiled_swatch_uses_the_same_filament_snapshot_for_geometry_and_presets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "swatches.sqlite3")
+            base = store.save("filaments", {"name": "Blue", "color": "#123456", "material": "PLA"})
+            accent = store.save("filaments", {"name": "Pink", "color": "#FEDCBA", "material": "TPU"})
+            style = store.save_swatch_style({**store.swatch_style(), "style": "tile", "fields": ["id"],
+                                            "text_filament": accent["id"]})
+            request = {"house_version": style["version"], "filament_id": base["id"], "standard_machine": "P2S",
+                       "filament_version": base["version"], "text_filament_version": accent["version"]}
+            original_list = store.list
+            expected_colors = [base["color"], accent["color"]]
+            names = ["Generic PLA @BBL P2S", "Generic TPU @BBL P2S"]
+            edited = []
+
+            def change_before_base_read(kind, *args, **kwargs):
+                rows = original_list(kind, *args, **kwargs)
+                if kind == "filaments" and not edited:
+                    edited.append(store.save("filaments", {**base, "color": "#AABBCC", "material": "PETG"}, base["id"]))
+                return rows
+
+            def stub_slicer(args, **_):
+                channel_files = args[args.index("--load-filaments") + 1].split(";")
+                channels = [json.loads(Path(name).read_text()) for name in channel_files]
+                self.assertEqual([row["filament_settings_id"][0] for row in channels], names)
+                self.assertEqual([row["filament_colour"][0] for row in channels], expected_colors)
+                source = Path(args[-1]).read_bytes()
+                self.assertEqual(self.swatch_colors(source), expected_colors)
+                Path(args[args.index("--export-3mf") + 1]).write_bytes(source)
+                return Mock(returncode=0)
+
+            with patch.object(store, "list", side_effect=change_before_base_read), patch(
+                "labstudio.print_profiles.bambu_executable", return_value="/test/slicer"
+            ), patch("labstudio.print_profiles.preset_files", return_value=dict.fromkeys(names)), patch(
+                "labstudio.print_profiles.resolved", side_effect=lambda *_: {"compatible_printers": ["Bambu Lab P2S 0.4 nozzle"]}
+            ), patch("labstudio.print_profiles.subprocess.run", side_effect=stub_slicer) as build:
+                data, mime, _ = export("swatch", request, store)
+                self.assertEqual(mime, "model/3mf")
+                self.assertEqual(self.swatch_colors(data), expected_colors)
+                self.assertEqual(edited[0]["material"], "PETG")
+                with self.assertRaisesRegex(Conflict, "The swatch filament changed"):
+                    export("swatch", request, store)
+                build.assert_called_once()
+
+    @staticmethod
+    def swatch_colors(data):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            model = ET.fromstring(archive.read("3D/3dmodel.model"))
+            return [base.get("displaycolor") for base in model.findall(".//{*}base")]

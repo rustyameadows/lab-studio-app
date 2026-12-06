@@ -6,11 +6,12 @@ import re
 import struct
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from math import atan2, ceil, cos, pi, sin, sqrt, tau
 
 from .custom_swatches import is_custom
 from .markings import Inscription, label_text, marking_fields, preview
-from .store import SWATCH_STYLES, Conflict, Missing
+from .store import SWATCH_STYLES, Conflict, Missing, valid_revision
 
 # Three-column glyphs, each digit a three-bit scanline read from top to bottom.
 FONT = dict(
@@ -67,24 +68,24 @@ SLOT_WIDTH, SLOTS = 3.8, 6
 STAND_WIDTH, RAIL, FLOOR = 66, 3, 3
 
 
-def filament_row(store, item):
+def filament_row(store, item, *, connection=None):
     if type(item) is not int or item < 0:
         raise ValueError("Choose a library filament.")
     if item:
-        row = next((r for r in store.list("filaments") if r["id"] == item), None)
+        row = next((r for r in store.list("filaments", connection=connection) if r["id"] == item), None)
         if not row:
             raise Missing()
         return row
 
 
-def text_filament(choice, store):
+def text_filament(choice, store, *, connection=None):
     if choice == "same":
         return None
     if choice == "slicer":
         return {"name": "Text filament", "color": "#EEEEEE"}
     if type(choice) is not int or choice <= 0:
         raise ValueError("Choose a text filament.")
-    return filament_row(store, choice)
+    return filament_row(store, choice, connection=connection)
 
 
 def marking_previews(data, store):
@@ -438,6 +439,105 @@ def swatch_file(design, name, row, accent):
     return mesh, "model/stl", f"{name}-{design.stem}.stl"
 
 
+class SwatchStyleConflict(Conflict):
+    pass
+
+
+@dataclass(frozen=True)
+class SwatchSelection:
+    settings: dict
+    style: str
+    show_label: bool
+    sticker: bool
+    fields: list
+    custom: dict | None
+    accent: dict | None
+    rows: list
+
+
+def reviewed_filament(data, key, read, message):
+    if key not in data:
+        return read()
+    if not valid_revision(data[key]):
+        raise ValueError("Use a valid filament revision.")
+    try:
+        row = read()
+    except Missing:
+        raise Conflict(message) from None
+    if row is None or row.get("version") != data[key]:
+        raise Conflict(message)
+    return row
+
+
+def library_selection(data, rows):
+    waiting_only = data.get("pending_only", False)
+    if type(waiting_only) is not bool:
+        raise ValueError("Choose a valid print queue filter.")
+    if waiting_only:
+        rows = [row for row in rows if not row["swatched"]]
+    if "expected_filaments" in data:
+        expected = data["expected_filaments"]
+        if not isinstance(expected, list) or not all(
+            isinstance(item, dict) and item.keys() == {"id", "version"}
+            and valid_revision(item["id"]) and item["id"] > 0 and valid_revision(item["version"])
+            for item in expected
+        ):
+            raise ValueError("Use an ordered list of swatch queue filament IDs and revisions.")
+        if expected != [{"id": row["id"], "version": row["version"]} for row in rows]:
+            raise Conflict("The swatch queue changed. Review the queue before preparing it.")
+    if not rows:
+        if waiting_only:
+            raise ValueError("All library swatches are marked printed.")
+        raise ValueError("Add a spool before exporting the library.")
+    return rows
+
+
+def swatch_selection(action, data, store):
+    with store.transaction(begin="BEGIN") as db:
+        if "style" not in data or "house_version" in data:
+            house = store.swatch_style(connection=db)
+            if "house_version" in data and data["house_version"] != house["version"]:
+                raise SwatchStyleConflict("The swatch style changed. Refresh the studio to use the latest style.")
+            if "label" in data and "fields" not in data:
+                data = {**data, "fields": marking_fields(data)}
+            data = {**house, **data}
+        style, show_label, sticker = options(data)
+        fields = marking_fields(data)
+        accent = reviewed_filament(
+            data, "text_filament_version",
+            lambda: text_filament(data.get("text_filament", "same"), store, connection=db) if fields else None,
+            "The text filament changed. Review the swatch before preparing it.",
+        )
+        if action == "library":
+            rows = library_selection(data, store.list("filaments", connection=db))
+        else:
+            rows = [reviewed_filament(
+                data, "filament_version", lambda: filament_row(store, data.get("filament_id", 0), connection=db),
+                "The swatch filament changed. Review the swatch before preparing it.",
+            )]
+        custom = store.custom_swatch(style, connection=db) if is_custom(style) else None
+    return SwatchSelection(data, style, show_label, sticker, fields, custom, accent, rows)
+
+
+def render_swatch_file(selection, *, preview=False):
+    from .swatch_design import make_design
+    data, custom, fields, accent = selection.settings, selection.custom, selection.fields, selection.accent
+    row = selection.rows[0]
+    literal = None
+    name = label_text(row)
+    if "filament_id" not in data and ("text" in data or (not custom and "fields" not in data)):
+        literal = data.get("text", "SAMPLE") if selection.show_label and fields else ""
+        if not isinstance(literal, str) or not re.fullmatch(r"[A-Z0-9 -]{0,10}", literal):
+            raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
+        name = literal.strip().replace(" ", "-") or "blank"
+    design = make_design(selection.style, custom, row, fields, selection.sticker, data, literal)
+    if preview and fields and design.relief == "recessed" and not accent:
+        return design.preview(1, shade_recess=True), "model/stl", "preview.stl"
+    if preview and (not custom or design.mark or accent):
+        return design.preview(1 if accent else 0, 2 if accent else 0), "model/stl", "preview.stl"
+    return swatch_file(design, name, row, accent)
+
+
 def export(action, data, store, *, preview=False):
     from .swatch_design import make_design
     if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview:
@@ -453,43 +553,11 @@ def export(action, data, store, *, preview=False):
         from .stands import stand_model
         model = stand_model(data, store)
         return model.mesh, "model/stl", model.filename
-    if "style" not in data or "house_version" in data:
-        house = store.swatch_style()
-        if "house_version" in data and data["house_version"] != house["version"]:
-            raise Conflict("The swatch style changed. Refresh the studio to use the latest style.")
-        if "label" in data and "fields" not in data:
-            data = {**data, "fields": marking_fields(data)}
-        data = {**house, **data}
-    style, show_label, sticker = options(data)
-    custom = store.custom_swatch(style) if is_custom(style) else None
-    fields = marking_fields(data)
-    accent = text_filament(data.get("text_filament", "same"), store) if fields else None
     if action == "swatch":
-        row = filament_row(store, data.get("filament_id", 0))
-        literal = None
-        name = label_text(row)
-        if "filament_id" not in data and ("text" in data or (not custom and "fields" not in data)):
-            literal = data.get("text", "SAMPLE") if show_label and fields else ""
-            if not isinstance(literal, str) or not re.fullmatch(r"[A-Z0-9 -]{0,10}", literal):
-                raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
-            name = literal.strip().replace(" ", "-") or "blank"
-        design = make_design(style,custom,row,fields,sticker,data,literal)
-        if preview and fields and design.relief == "recessed" and not accent:
-            return design.preview(1, shade_recess=True), "model/stl", "preview.stl"
-        if preview and (not custom or design.mark or accent):
-            return design.preview(1 if accent else 0, 2 if accent else 0), "model/stl", "preview.stl"
-        return swatch_file(design,name,row,accent)
+        return render_swatch_file(swatch_selection(action, data, store), preview=preview)
     if action != "library":
         raise Missing()
-    rows = store.list("filaments")
-    if type(data.get("pending_only", False)) is not bool:
-        raise ValueError("Choose a valid print queue filter.")
-    if data.get("pending_only"):
-        rows = [row for row in rows if not row["swatched"]]
-        if not rows:
-            raise ValueError("All library swatches are marked printed.")
-    if not rows:
-        raise ValueError("Add a spool before exporting the library.")
+    selection = swatch_selection(action, data, store)
     buf = tempfile.SpooledTemporaryFile(max_size=2_000_000)
     try:
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -507,10 +575,11 @@ def export(action, data, store, *, preview=False):
                     "swatched",
                 )
             )
-            for row in rows:
+            for row in selection.rows:
                 label = label_text(row)
-                design = make_design(style,custom,row,fields,sticker,data)
-                mesh, _, filename = swatch_file(design,label,row,accent)
+                design = make_design(selection.style, selection.custom, row, selection.fields,
+                                     selection.sticker, selection.settings)
+                mesh, _, filename = swatch_file(design, label, row, selection.accent)
                 archive.writestr(filename, mesh)
                 values = [
                     row[key]
@@ -543,4 +612,4 @@ def export(action, data, store, *, preview=False):
     except BaseException:
         buf.close()
         raise
-    return buf, "application/zip", f"lab-studio-{style}-library.zip"
+    return buf, "application/zip", f"lab-studio-{selection.style}-library.zip"

@@ -21,7 +21,7 @@ Stand Maker shows the measured size and occupied slots for the current preview b
 
 **Print Comparison** previews the actual lettering for each selected shape, including shortened or missing fields. In the Swatch Bench queue, **Mark as printed** moves to the next waiting spool.
 
-Swatch and print queue exports become available when their relevant filament edits have synced. An updated Studio also checks the displayed filament revisions when preparing a palette plate.
+Exports become available when the filament edits they depend on have synced. An updated Studio checks the reviewed filament revisions before preparing a swatch, a batch of swatches, or a palette plate. If another client changes a filament in the meantime, review the refreshed preview or queue before retrying.
 
 ## Start an isolated studio for testing
 
@@ -110,7 +110,7 @@ swiftc -swift-version 6 -default-isolation MainActor \
 /tmp/lab-studio-phone-smoke 127.0.0.1:18777
 ```
 
-To check private HTTPS pairing, offline replay and photos, two-client print history, conflict recovery, and older-host compatibility against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
+To check private HTTPS pairing, offline replay and photos, two-client print history, conflict recovery, reviewed swatch exports, and older-host compatibility against a disposable Studio, use the same engine environment with OpenSSL and Swift 6.2 or later.
 
 ```sh
 .venv/bin/python tests/native/run-phone-pairing-smoke.py

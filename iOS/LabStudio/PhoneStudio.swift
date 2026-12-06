@@ -221,6 +221,8 @@ final class PhoneStudio {
         guard !swatchBenchAccentHasPendingChanges(profile: usingPrintProfile) else { return nil }
         var recipe: StudioFields = ["filament_id": .int(filament?.recordID ?? 0)]
         recipe["house_version"] = swatchStyle["version"]
+        recipe["filament_version"] = filament?.version.map(StudioValue.int)
+        recipe["text_filament_version"] = swatchBenchAccent?.version.map(StudioValue.int)
         return recipe
     }
 
@@ -234,12 +236,28 @@ final class PhoneStudio {
               !swatchBenchAccentHasPendingChanges(profile: false) else { return nil }
         var recipe: StudioFields = [:]
         recipe["house_version"] = swatchStyle["version"]
+        recipe["text_filament_version"] = swatchBenchAccent?.version.map(StudioValue.int)
+        let filaments = records("filaments").filter { !waitingOnly || !$0.flag("swatched") }
+        let revisions = filaments.compactMap { filament -> (Int, Int)? in
+            guard let id = filament.recordID, let version = filament.version else { return nil }
+            return (id, version)
+        }
+        if revisions.count == filaments.count {
+            recipe["expected_filaments"] = .array(revisions.sorted { $0.0 < $1.0 }.map { id, version in
+                .object(["id": .int(id), "version": .int(version)])
+            })
+        }
         if waitingOnly { recipe["pending_only"] = .bool(true) }
         return recipe
     }
 
     private var swatchBenchMarkings: [String] {
         swatchStyle["fields"]?.array?.compactMap(\.string) ?? (swatchStyle["label"]?.bool == false ? [] : ["id"])
+    }
+
+    private var swatchBenchAccent: StudioRecord? {
+        guard !swatchBenchMarkings.isEmpty, let id = swatchStyle["text_filament"]?.int else { return nil }
+        return records("filaments").first { $0.recordID == id }
     }
 
     private func swatchBenchFields(profile: Bool) -> Set<String> {

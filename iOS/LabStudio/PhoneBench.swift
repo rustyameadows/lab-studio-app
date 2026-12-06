@@ -11,7 +11,7 @@ struct PhoneBench: View {
     @State private var profile = PhonePrintProfileSelection()
     @State private var showImporter = false
     @State private var file: URL?
-    @State private var launchSource: UUID?
+    @State private var slicerReview: SwatchExport?
     @State private var openedIn: String?
     @State private var busy = false
     @State private var issue: String?
@@ -26,6 +26,12 @@ struct PhoneBench: View {
         case stand = "Stand maker"
         case comparison = "Print comparison"
         var id: String { rawValue }
+    }
+
+    private struct SwatchExport {
+        let connectionID: UUID
+        let fields: StudioFields
+        let profile: PhonePrintProfileOption?
     }
 
     private var spools: [StudioRecord] { studio.records("filaments") }
@@ -128,9 +134,9 @@ struct PhoneBench: View {
             run { try await importSwatches(result.get()) }
         }
         .confirmationDialog("Open on Studio host?", isPresented: Binding(
-            get: { launchSource != nil }, set: { if !$0 { launchSource = nil } }
-        ), titleVisibility: .visible, presenting: launchSource) { source in
-            Button("Open in slicer") { run { try await exportSwatch(onHost: source) } }
+            get: { slicerReview != nil }, set: { if !$0 { slicerReview = nil } }
+        ), titleVisibility: .visible, presenting: slicerReview) { review in
+            Button("Open in slicer") { run { try await exportSwatch(review, onHost: true) } }
         } message: { _ in
             Text("This opens the swatch in the slicer on your Studio host.")
         }
@@ -149,7 +155,10 @@ struct PhoneBench: View {
                 VStack(alignment: .leading, spacing: 10) { exportButtons }
             }
             if studio.hostSlicerName != nil {
-                Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") { launchSource = studio.connectionID }
+                Button("Open in slicer on Studio host", systemImage: "arrow.up.right.square") {
+                    do { slicerReview = try prepareSwatchExport() }
+                    catch { issue = error.localizedDescription }
+                }
                     .buttonStyle(.bordered)
                     .disabled(exportRecipe == nil || profile.needsReview(using: profiles))
             }
@@ -164,15 +173,18 @@ struct PhoneBench: View {
 
     @ViewBuilder private var exportButtons: some View {
         Button("Share swatch", systemImage: "square.and.arrow.up") {
-            run { try await exportSwatch() }
+            do {
+                let review = try prepareSwatchExport()
+                run { try await exportSwatch(review, onHost: false) }
+            } catch { issue = error.localizedDescription }
         }
         .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill)
         .controlSize(.large)
         .disabled(exportRecipe == nil || profile.needsReview(using: profiles))
         Menu {
-            Button("Share print queue") { run { try await exportLibrary(waitingOnly: true) } }
+            Button("Share print queue") { shareLibrary(waitingOnly: true) }
                 .disabled(queueRecipe == nil)
-            Button("Share full library") { run { try await exportLibrary(waitingOnly: false) } }
+            Button("Share full library") { shareLibrary(waitingOnly: false) }
                 .disabled(libraryRecipe == nil)
         } label: {
             Label("Batch exports", systemImage: "tray.full")
@@ -257,32 +269,54 @@ struct PhoneBench: View {
         issue = result.message
     }
 
-    private func exportLibrary(waitingOnly: Bool) async throws {
+    private func shareLibrary(waitingOnly: Bool) {
         guard let fields = studio.swatchBenchLibraryRecipe(waitingOnly: waitingOnly) else {
-            throw StudioAPIError.http(409, "Sync pending filament edits before sharing this batch.")
+            issue = "Sync pending filament edits before sharing this batch."
+            return
         }
-        file = try await studio.download("exports/library", body: fields,
-                                         fallback: waitingOnly ? "print-queue.zip" : "lab-studio-swatches.zip")
+        let source = studio.connectionID
+        run {
+            guard source == studio.connectionID else { throw StudioAPIError.studioChanged }
+            do {
+                file = try await studio.download("exports/library", body: fields,
+                                                 fallback: waitingOnly ? "print-queue.zip" : "lab-studio-swatches.zip")
+            } catch let failure as StudioAPIError where failure.status == 409 {
+                await studio.refreshAfterWrite(connectionID: source)
+                throw failure
+            }
+        }
     }
 
-    private func exportSwatch(onHost source: UUID? = nil) async throws {
-        let selectedProfile = profile.choice
+    private func prepareSwatchExport() throws -> SwatchExport {
         guard !needsFilamentSelection else { throw StudioAPIError.http(409, "Choose a filament to export its swatch.") }
         guard var fields = exportRecipe else {
             throw StudioAPIError.http(409, "Sync pending filament edits before exporting this swatch.")
         }
         try profile.writeFields(into: &fields, using: profiles)
+        return SwatchExport(connectionID: studio.connectionID, fields: fields, profile: profile.choice)
+    }
+
+    private func exportSwatch(_ review: SwatchExport, onHost: Bool) async throws {
+        guard review.connectionID == studio.connectionID else { throw StudioAPIError.studioChanged }
+        if onHost, try prepareSwatchExport().fields != review.fields {
+            throw StudioAPIError.http(409, "The swatch changed. Review the swatch before opening the slicer.")
+        }
         do {
-            if let source {
-                openedIn = try await studio.openInHostSlicer(.swatch, fields: fields, connectionID: source)
+            if onHost {
+                openedIn = try await studio.openInHostSlicer(.swatch, fields: review.fields, connectionID: review.connectionID)
             } else {
-                file = try await studio.download("exports/swatch", body: fields,
-                                                 fallback: selectedProfile == nil ? "swatch.stl" : "swatch.3mf")
+                file = try await studio.download("exports/swatch", body: review.fields,
+                                                 fallback: review.profile == nil ? "swatch.stl" : "swatch.3mf")
             }
         } catch {
-            if profile.invalidate(after: error, submitted: selectedProfile) {
-                await studio.refresh(force: true)
+            if review.connectionID == studio.connectionID, profile.invalidate(after: error, submitted: review.profile) {
+                await studio.refreshAfterWrite(connectionID: review.connectionID)
                 throw StudioAPIError.http(409, PhonePrintProfileSelection.reviewMessage)
+            }
+            if let failure = error as? StudioAPIError,
+               failure.status == 409 || (failure.status == 400 &&
+                   failure.localizedDescription.localizedCaseInsensitiveContains("swatch style changed")) {
+                await studio.refreshAfterWrite(connectionID: review.connectionID)
             }
             throw error
         }

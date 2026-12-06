@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .swatches import export
+from .swatches import SwatchStyleConflict, export
 
 BAMBU_STUDIO_BUNDLES = ("BambuStudio.app", "Bambu Studio.app")
 
@@ -76,12 +76,12 @@ def open_swatch(store, data):
 
 
 def single_swatch(store, data):
-    item = data.get("filament_id")
-    house = store.swatch_style()
-    if house["version"] != data.get("version"):
-        raise ValueError("The swatch style changed. Refresh the bench before opening the slicer.")
-    mesh, _, filename = export("swatch", {**house, "filament_id": item,
-        **{key: data[key] for key in ("print_profile_id", "print_profile_version") if key in data},
-        "mark_face":data.get("mark_face",house["mark_face"]), "mark_relief":data.get("mark_relief",house["mark_relief"]),
-        "text_filament": data.get("text_filament", house["text_filament"])}, store)
+    overrides = ("filament_version", "text_filament_version", "print_profile_id", "print_profile_version",
+                 "standard_machine", "mark_face", "mark_relief", "text_filament")
+    request = {"house_version": data.get("version"), "filament_id": data.get("filament_id"),
+               **{key: data[key] for key in overrides if key in data}}
+    try:
+        mesh, _, filename = export("swatch", request, store)
+    except SwatchStyleConflict:
+        raise ValueError("The swatch style changed. Refresh the bench before opening the slicer.") from None
     return mesh, filename

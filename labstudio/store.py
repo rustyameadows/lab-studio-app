@@ -338,8 +338,8 @@ class Store:
                              (values[0],)).fetchone()
             return {**self._custom_row(row), **change}
 
-    def custom_swatch(self, style):
-        with closing(self.connect()) as db:
+    def custom_swatch(self, style, *, connection=None):
+        with self.transaction(connection) as db:
             row = db.execute("SELECT * FROM custom_swatches WHERE id=?", (style,)).fetchone()
             if row is None:
                 raise ValueError("This custom swatch is unavailable in this studio.")

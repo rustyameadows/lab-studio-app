@@ -11,10 +11,12 @@ import socket
 import subprocess
 import sys
 from contextlib import ExitStack
+from io import BytesIO
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import sleep
 from urllib.parse import urlsplit
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -73,6 +75,7 @@ def run(folder):
     rollback_refusals = []
     legacy_observations_during_rollback = []
     swatch_handoffs = []
+    swatch_project_models = []
 
     class Interruptible(Handler):
         def reply(self, status, *args, **kwargs):
@@ -126,8 +129,11 @@ def run(folder):
                 if self.command == "GET":
                     return self.reply(200, {"name": "Fixture slicer"})
                 if self.command == "POST":
-                    _, filename = single_swatch(self.server.store, self.body())
+                    artifact, filename = single_swatch(self.server.store, self.body())
                     swatch_handoffs.append(filename)
+                    if filename.endswith(".3mf"):
+                        with ZipFile(BytesIO(artifact)) as project:
+                            swatch_project_models.append(project.read("3D/3dmodel.model"))
                     return self.reply(200, {"name": f"Fixture slicer: {filename}"})
             if resource == "/api/v1/fixture/address-operation":
                 with self.server.store.transaction() as database:
@@ -226,7 +232,9 @@ def run(folder):
         assert len(rollback_refusals) == 2, "Both retries should reach the old host's missing protected route."
         assert not legacy_observations_during_rollback, "Protected retries must never fall back to a legacy insert."
         assert len(address_posts) == 1, "A moved draft should make exactly one replay request."
-        assert len(set(swatch_handoffs)) == len(swatch_handoffs) == 2, "Only the two ready swatches should reach the fixture slicer."
+        assert len(set(swatch_handoffs)) == len(swatch_handoffs) == 3, "Only the three ready swatches should reach the fixture slicer."
+        assert len(swatch_project_models) == 1, "Neither stale revision should generate a slicer project."
+        assert b"#262AD7" in swatch_project_models[0] and b"#5FBB45" in swatch_project_models[0], "The ready slicer project must use both reviewed colors."
         assert snapshot(other.store, KINDS) == original_foreign, "The foreign Studio must remain untouched."
         assert snapshot(replacement.store, KINDS) == original_replacement, "The replacement must never receive the original draft."
         print(output)

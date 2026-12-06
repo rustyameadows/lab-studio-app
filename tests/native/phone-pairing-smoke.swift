@@ -133,6 +133,7 @@ struct PhonePairingSmoke {
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
         try await checkLongExport(restored)
         try await checkPendingSwatchArtifacts(restored)
+        try await checkReviewedSwatchArtifacts(restored)
         try await checkReplacementRecovery(fixture, cache: cache, vault: vault)
         try await checkAddressChange(fixture, cache: cache, vault: vault)
         print("iPhone transport passed pairing, scoped printer refresh, offline photos, samples and meshes, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, pending swatch exports, replacement recovery, and Studio address changes.")
@@ -729,6 +730,92 @@ struct PhonePairingSmoke {
         let libraryBytes = try Data(contentsOf: libraryArchive)
         precondition(libraryBytes.range(of: Data(markedName.utf8)) != nil)
         precondition(libraryBytes.range(of: Data(waitingName.utf8)) != nil && libraryBytes.range(of: Data(confirmedName.utf8)) != nil)
+    }
+
+    @MainActor private static func checkReviewedSwatchArtifacts(_ studio: PhoneStudio) async throws {
+        let peer = try require(studio.api)
+        func make(_ name: String, color: String, printed: Bool = false) async throws -> StudioRecord {
+            try await peer.write("filaments", method: "POST", body: ["name": .string(name), "material": .string("PLA"),
+                "color": .string(color), "swatched": .bool(printed)] as StudioFields)
+        }
+        func change(_ row: StudioRecord, key: String, value: StudioValue) async throws -> StudioRecord {
+            var fields = row.fields
+            fields[key] = value
+            return try await peer.write("filaments/\(try require(row.recordID))", method: "PUT", body: fields)
+        }
+        func review(_ base: StudioRecord, _ accent: StudioRecord) throws -> StudioFields {
+            let current = try require(studio.records("filaments").first { $0.id == base.id })
+            let recipe = try require(studio.swatchBenchRecipe(for: current))
+            precondition(recipe["filament_id"]?.int == base.recordID)
+            precondition(recipe["filament_version"]?.int == base.version)
+            precondition(recipe["text_filament_version"]?.int == accent.version)
+            return recipe
+        }
+        func expectConflict(_ message: String, _ request: () async throws -> Void) async throws {
+            do {
+                try await request()
+                throw StudioAPIError.response
+            } catch let error as StudioAPIError where error.status == 409 {
+                precondition(error.localizedDescription.lowercased().contains(message))
+            }
+        }
+        func rejectSwatch(_ recipe: StudioFields, message: String) async throws {
+            try await expectConflict(message) {
+                let file = try await studio.download("exports/swatch", body: recipe, fallback: "stale.3mf")
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            }
+            try await expectConflict(message) {
+                _ = try await studio.openInHostSlicer(.swatch, fields: recipe, connectionID: studio.connectionID)
+            }
+        }
+
+        let firstBase = try await make("Reviewed swatch base", color: "#D41C25")
+        let firstAccent = try await make("Reviewed swatch accent", color: "#F0F0F0", printed: true)
+        let accentID = try require(firstAccent.recordID)
+        let savedHouse = try require(studio.swatchStyle["version"])
+        let style: StudioFields = try await peer.write("swatch-style", method: "PUT", body: ["version": savedHouse,
+            "style": .string("tile"), "sticker": .bool(false), "fields": .array([.string("id")]),
+            "text_filament": .int(accentID)] as StudioFields)
+        await studio.refresh(force: true)
+        let firstReview = try review(firstBase, firstAccent)
+        precondition(firstReview["house_version"] == style["version"])
+
+        let secondBase = try await change(firstBase, key: "color", value: .string("#262AD7"))
+        try await rejectSwatch(firstReview, message: "swatch filament changed")
+        await studio.refresh(force: true)
+        let secondReview = try review(secondBase, firstAccent)
+        precondition(secondReview["house_version"] == firstReview["house_version"])
+
+        let secondAccent = try await change(firstAccent, key: "color", value: .string("#5FBB45"))
+        try await rejectSwatch(secondReview, message: "text filament changed")
+        await studio.refresh(force: true)
+        let latest = try review(secondBase, secondAccent)
+        let baseID = try require(secondBase.recordID)
+        let filename = String(format: "F-%04d-tile.3mf", baseID)
+        let project = try await studio.download("exports/swatch", body: latest, fallback: "fresh.3mf")
+        defer { try? FileManager.default.removeItem(at: project.deletingLastPathComponent()) }
+        let projectData = try Data(contentsOf: project)
+        precondition(project.lastPathComponent == filename && projectData.starts(with: [0x50, 0x4b]))
+        let opened = try await studio.openInHostSlicer(.swatch, fields: latest, connectionID: studio.connectionID)
+        precondition(opened == "Fixture slicer: \(filename)")
+
+        let queue = try require(studio.swatchBenchLibraryRecipe(waitingOnly: true))
+        let expected = try require(queue["expected_filaments"]?.array)
+        let baseVersion = try require(secondBase.version)
+        precondition(expected.contains(.object(["id": .int(baseID), "version": .int(baseVersion)])))
+        _ = try await change(secondBase, key: "swatched", value: .bool(true))
+        try await expectConflict("swatch queue changed") {
+            let file = try await studio.download("exports/library", body: queue, fallback: "stale-queue.zip")
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+        await studio.refresh(force: true)
+        let readyQueue = try require(studio.swatchBenchLibraryRecipe(waitingOnly: true))
+        let readyRows = try require(readyQueue["expected_filaments"]?.array)
+        precondition(readyRows.count == expected.count - 1 && !readyRows.contains { $0.object?["id"]?.int == baseID })
+        let archive = try await studio.download("exports/library", body: readyQueue, fallback: "fresh-queue.zip")
+        defer { try? FileManager.default.removeItem(at: archive.deletingLastPathComponent()) }
+        let archiveData = try Data(contentsOf: archive)
+        precondition(archiveData.starts(with: [0x50, 0x4b]) && archiveData.range(of: Data(filename.utf8)) == nil)
     }
 
     @MainActor private static func loadLabelPhoto(_ data: Data, from studio: PhoneStudio) async throws -> PhonePhotoKey {

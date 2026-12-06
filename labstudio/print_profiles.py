@@ -116,14 +116,16 @@ def filament_preset(row, machine, files):
 
 def project_file(action, data, store, *, surface_tiles=None):
     from .palette_print import palette_selection, render_palette_file
-    from .swatches import export, filament_row, text_filament
+    from .swatches import filament_row, render_swatch_file, swatch_selection
 
-    palette = None
+    palette = swatch = None
     if action == "palette":
         try:
             palette, palette_rows = palette_selection(data, store)
         except Missing:
             raise ValueError("The palette is unavailable.") from None
+    elif action == "swatch":
+        swatch = swatch_selection(action, data, store)
     executable = bambu_executable()
     if not executable:
         raise ValueError("Install Bambu Studio on the host to prepare a project with this profile.")
@@ -150,22 +152,17 @@ def project_file(action, data, store, *, surface_tiles=None):
         if not row:
             raise ValueError("Choose the model's filament.")
         rows = [row]
-    elif action == "swatch":
-        house = {**store.swatch_style(), **data}
-        base = filament_row(store, data.get("filament_id", 0))
+    elif swatch is not None:
+        base = swatch.rows[0]
         if not base:
             raise ValueError("Select a filament to apply a print profile.")
         rows = [base]
-        if house.get("fields") and house.get("text_filament") not in ("same", None):
-            accent = text_filament(house["text_filament"], store)
-            if not accent.get("id"):
+        if swatch.accent is not None:
+            if not swatch.accent.get("id"):
                 raise ValueError("Choose a library filament for the lettering before applying a print profile.")
-            rows.append(accent)
+            rows.append(swatch.accent)
     else:
         raise ValueError("Apply a print profile to a swatch or palette.")
-    settings = dict(data)
-    settings.pop("print_profile_id", None)
-    settings.pop("standard_machine", None)
     if any(row.get("diameter_mm") not in (None, 1.75) for row in rows):
         raise ValueError("P1S and P2S projects require 1.75 mm filament.")
     if action == "model":
@@ -187,7 +184,7 @@ def project_file(action, data, store, *, surface_tiles=None):
     elif palette is not None:
         blob, _, name = render_palette_file(data, palette)
     else:
-        blob, _, name = export(action, settings, store)
+        blob, _, name = render_swatch_file(swatch)
     machine = profile["machine"]
     machine_name = f"Bambu Lab {machine} 0.4 nozzle"
     machine_values = resolved(machine_name, preset_files("machine"))
