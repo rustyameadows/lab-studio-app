@@ -24,8 +24,21 @@ nonisolated struct PhoneSwatchImport: Sendable {
     struct Result {
         let modelCount: Int
         var importedCount = 0
-        var lastImportedID: String?
+        var lastImportedShape: StudioRecord?
+        var previousStyleVersions: [Int] = []
         var failures: [String]
+
+        var lastImportedID: String? { lastImportedShape?.id }
+
+        func advancingStyleVersion(from original: Int) -> Int {
+            var version = original
+            for previous in previousStyleVersions {
+                // A gap belongs to another edit. Keep the draft pinned before it.
+                guard previous == version, version < Int.max else { break }
+                version += 1
+            }
+            return version
+        }
 
         var message: String? {
             guard !failures.isEmpty else { return nil }
@@ -83,7 +96,10 @@ nonisolated struct PhoneSwatchImport: Sendable {
                 try Task.checkCancellation()
                 let model = try await write(fields)
                 result.importedCount += 1
-                result.lastImportedID = model.id
+                result.lastImportedShape = model
+                if let previous = model.fields["previous_style_version"]?.int {
+                    result.previousStyleVersions.append(previous)
+                }
             } catch StudioAPIError.studioChanged {
                 result.failures.append("Reconnect to the original studio before importing the remaining shapes.")
                 break

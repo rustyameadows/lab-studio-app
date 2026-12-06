@@ -108,12 +108,10 @@ private struct PhonePaletteDetails: View {
     @State private var machineSelection: (connection: UUID, value: String)?
     @State private var standardProcesses: (connection: UUID, value: PhonePaletteProcesses)?
     @State private var profile = PhonePrintProfileSelection()
-    @State private var mesh: Data?
     @State private var preparing = false
     @State private var editing = false
     @State private var removing = false
     @State private var issue: String?
-    @State private var previewIssue: String?
     @State private var share: URL?
     @State private var launchSource: UUID?
     @State private var openedIn: String?
@@ -163,13 +161,10 @@ private struct PhonePaletteDetails: View {
                 }
                 Picker("Palette form", selection: $layout) { Text("Joined chip").tag("chip"); Text("Separate pieces").tag("pieces") }
                     .pickerStyle(.segmented)
-                Group {
-                    if let mesh { StudioSTLPreview(data: mesh, colorHex: partColors.first ?? "#8d928e", partColors: partColors) }
-                    else if let previewIssue { ContentUnavailableView("Preview unavailable", systemImage: "cube", description: Text(previewIssue)) }
-                    else if studio.online { ProgressView("Preparing palette") }
-                    else { ContentUnavailableView("Preview unavailable offline", systemImage: "wifi.slash") }
-                }
-                .frame(height: 212).frame(maxWidth: .infinity).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 19))
+                PhoneMeshStage(resource: "previews/palette", bodyFields: [
+                    "layout": .string(layout), "parts": .array(members.map { .int($0.parts) }),
+                ], subject: record.id, color: partColors.first ?? "#8d928e", colors: partColors)
+                .frame(height: 212)
                 Picker("Export settings", selection: Binding(get: { machine }, set: {
                     guard let source, source == presetSource else { return }
                     machineSelection = (source, $0)
@@ -216,7 +211,6 @@ private struct PhonePaletteDetails: View {
         .onAppear { if record.text("focus") == "Material" { layout = "pieces" } }
         .onChange(of: studio.connectionID) { _, _ in profile = PhonePrintProfileSelection() }
         .task(id: source) { await loadProcesses(source) }
-        .task(id: "\(layout)-\(record.version ?? 0)-\(studio.online)") { await preview() }
         .sheet(isPresented: $editing) { PhonePaletteEditor(record: record) }
         .modifier(PhoneShare(url: $share))
         .confirmationDialog("Delete this palette?", isPresented: $removing, titleVisibility: .visible) {
@@ -239,17 +233,6 @@ private struct PhonePaletteDetails: View {
         let presets: StudioProcessPresets? = try? await api.read("process-presets")
         guard !Task.isCancelled, source == presetSource else { return }
         standardProcesses = (source, PhonePaletteProcesses(presets, printers: studio.records("devices")))
-    }
-
-    private func preview() async {
-        guard studio.online, let api = studio.api else { return }
-        previewIssue = nil
-        let values: StudioFields = ["layout": .string(layout), "parts": .array(members.map { .int($0.parts) })]
-        do {
-            let reply = try await api.transfer("previews/palette", method: "POST", body: JSONEncoder().encode(values))
-            if !Task.isCancelled { mesh = reply.data }
-        } catch where !Task.isCancelled { previewIssue = error.localizedDescription }
-        catch {}
     }
 
     private func export(onHost hostSource: UUID? = nil) {

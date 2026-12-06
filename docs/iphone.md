@@ -52,6 +52,8 @@ Port `18765` is the Mac tunnel in this example. Use `8765` when running the gate
 
 The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. **Use my edit** applies the fields you changed to the current record and preserves unrelated edits from other clients. Open filament and finish details update when another client records print results. Recently viewed label photos, print histories, and surface samples are available offline, including their downloaded photos. Print and printer actions that need the host show their connection requirement.
 
+Recently viewed swatches, palettes, stands, and surface previews can reopen in 3D offline when they match the saved Studio revision and preview settings. These display a **Saved preview** label.
+
 If you move the same Studio to a new gateway address, pair it again with a code for that address. The iPhone recognizes the verified Studio ID and keeps the existing offline copy and queued edits.
 
 If the same address starts serving a replacement Studio while edits are waiting, the iPhone asks which Studio to open. Pair the original Studio again to recover its pending edits, even if it has a new address.
@@ -100,7 +102,7 @@ With the demo running on loopback, compile and run the native data layer smoke t
 ```sh
 swiftc -swift-version 6 -default-isolation MainActor \
   macOS/Sources/LabStudio/StudioAPI.swift iOS/LabStudio/StudioEndpoint.swift \
-  iOS/LabStudio/PhonePhotoCache.swift iOS/LabStudio/PhoneStudio.swift \
+  iOS/LabStudio/PhonePhotoCache.swift iOS/LabStudio/PhonePreviewCache.swift iOS/LabStudio/PhoneStudio.swift \
   tests/native/phone-workspace-smoke.swift \
   -o /tmp/lab-studio-phone-smoke
 /tmp/lab-studio-phone-smoke 127.0.0.1:18777

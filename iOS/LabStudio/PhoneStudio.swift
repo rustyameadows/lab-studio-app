@@ -2,6 +2,17 @@ import CryptoKit
 import Foundation
 import Observation
 
+nonisolated struct PhonePreviewScope: Equatable, Sendable {
+    let studio: String
+    let cursor: Int
+    let copyID: UUID
+}
+
+nonisolated struct PhonePreview {
+    let data: Data
+    let response: HTTPURLResponse?
+}
+
 nonisolated struct StudioReplacement: LocalizedError, Equatable, Sendable {
     let origin: URL
     let originalStudioID: String
@@ -71,6 +82,7 @@ final class PhoneStudio {
         let separatelyLoadedPrints: [Int: [StudioRecord]]?
         let surfaceSamples: [Int: [StudioFields]]?
         let legacyPhotoScope: UUID?
+        let previewCopyID: UUID?
 
         var studioID: String? { snapshot.studioID.isEmpty ? nil : snapshot.studioID }
     }
@@ -92,9 +104,15 @@ final class PhoneStudio {
 
     private let cacheDirectory: URL
     private let photoCache: PhonePhotoCache
+    private let previewCache: PhonePreviewCache
     private let pairingStore: StudioPairingStore
     private var endpoint: StudioEndpoint?
-    private var snapshot: StudioSnapshot?
+    private var snapshot: StudioSnapshot? {
+        didSet {
+            if snapshot != oldValue { previewCopyID = UUID() }
+        }
+    }
+    private var previewCopyID = UUID()
     private var legacyPhotoScope = UUID()
     private var separatelyLoadedPrints: [Int: [StudioRecord]] = [:]
     private var surfaceSampleHistory: [Int: [StudioFields]] = [:]
@@ -130,6 +148,8 @@ final class PhoneStudio {
         self.cacheDirectory = cacheDirectory ?? URL.applicationSupportDirectory.appending(path: "Studio Copies", directoryHint: .isDirectory)
         photoCache = PhonePhotoCache(directory: (cacheDirectory ?? .cachesDirectory)
             .appending(path: "Studio Photos", directoryHint: .isDirectory))
+        previewCache = PhonePreviewCache(directory: (cacheDirectory ?? .cachesDirectory)
+            .appending(path: "Studio Previews", directoryHint: .isDirectory))
         self.pairingStore = pairingStore
         if let file = Bundle.main.url(forResource: "spool-catalog", withExtension: "json"),
            let bytes = try? Data(contentsOf: file), let catalog = try? JSONDecoder().decode(StudioFields.self, from: bytes) {
@@ -178,6 +198,65 @@ final class PhoneStudio {
     func profileData(_ id: String) -> Data? {
         guard let profile = profiles[id] else { return nil }
         return try? JSONEncoder().encode(profile)
+    }
+
+    func previewScope(for resource: String) -> PhonePreviewScope? {
+        guard !demo, let studioID, let snapshot else { return nil }
+        let dependentCollections: Set<String>
+        switch resource {
+        case "previews/palette": dependentCollections = []
+        case "previews/swatch", "previews/stand", "previews/comparison":
+            dependentCollections = ["filaments", "custom-swatches"]
+        case "surfaces/preview", "surfaces/tile-preview":
+            dependentCollections = ["filaments", "surface-profiles"]
+        default: return nil
+        }
+        guard !pending.contains(where: { dependentCollections.contains($0.collection) && rejections[$0.id] == nil }) else {
+            return nil
+        }
+        return PhonePreviewScope(studio: studioID, cursor: snapshot.cursor, copyID: previewCopyID)
+    }
+
+    func geometryPreview(_ resource: String, body: StudioFields, scope: PhonePreviewScope?, connection source: UUID) async throws -> PhonePreview {
+        func requireCurrent() throws {
+            try Task.checkCancellation()
+            guard source == connectionID, !opening, scope == previewScope(for: resource) else { throw StudioAPIError.studioChanged }
+        }
+
+        try requireCurrent()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let content = try encoder.encode(body)
+        let key = scope.map {
+            // A Studio restored from backup can reuse cursor numbers for different records.
+            PhonePreviewKey(studio: $0.studio, cursor: $0.cursor, resource: resource,
+                            request: Data($0.copyID.uuidString.utf8) + content)
+        }
+
+        guard online, let api else {
+            guard let key, let cached = await previewCache.read(key) else {
+                throw StudioAPIError.http(0, "Connect to Studio to prepare this preview.")
+            }
+            try requireCurrent()
+            return PhonePreview(data: cached, response: nil)
+        }
+
+        do {
+            let reply = try await api.transfer(resource, method: "POST", body: content)
+            try requireCurrent()
+            guard !reply.data.isEmpty else { throw StudioAPIError.response }
+            if let key { try? await previewCache.store(reply.data, for: key) }
+            try requireCurrent()
+            return PhonePreview(data: reply.data, response: reply.response)
+        } catch {
+            try requireCurrent()
+            let status = (error as? StudioAPIError)?.status
+            if (error is URLError || (status ?? 0) >= 500), let key, let cached = await previewCache.read(key) {
+                try requireCurrent()
+                return PhonePreview(data: cached, response: nil)
+            }
+            throw error
+        }
     }
 
     func photoKey(for resource: String, revision: Int? = nil) -> PhonePhotoKey? {
@@ -570,11 +649,41 @@ final class PhoneStudio {
             if equivalent(original, edited, key: key) { continue }
             if let previous = original?.object, let local = edited?.object, let remote = latest[key]?.object {
                 merged[key] = .object(rebase(local, from: previous, onto: remote, includeRemovedKeys: true))
+            } else if key == "members", let members = rebasePaletteMembers(edited, from: original, onto: latest[key]) {
+                merged[key] = members
             } else {
                 merged[key] = edited
             }
         }
         return merged
+    }
+
+    private nonisolated static func rebasePaletteMembers(_ draft: StudioValue?, from baseline: StudioValue?,
+                                                        onto latest: StudioValue?) -> StudioValue? {
+        guard let local = indexedPaletteMembers(draft), let previous = indexedPaletteMembers(baseline),
+              let remote = indexedPaletteMembers(latest) else { return nil }
+        // A property-only edit follows the current roster. An explicit membership or order edit
+        // keeps the chosen roster, while retaining peer changes to other fields on shared members.
+        let chosen = local.order == previous.order ? remote : local
+        return .array(chosen.order.compactMap { id in
+            if let original = previous.members[id], let edit = local.members[id], let saved = remote.members[id] {
+                return .object(rebase(edit, from: original, onto: saved, includeRemovedKeys: true))
+            }
+            return chosen.members[id].map(StudioValue.object)
+        })
+    }
+
+    private nonisolated static func indexedPaletteMembers(_ value: StudioValue?)
+        -> (order: [Int], members: [Int: StudioFields])? {
+        guard let rows = value?.array else { return nil }
+        var order: [Int] = []
+        var members: [Int: StudioFields] = [:]
+        for row in rows {
+            guard let fields = row.object, let id = fields["spool_id"]?.int, id > 0, members[id] == nil else { return nil }
+            order.append(id)
+            members[id] = fields
+        }
+        return (order, members)
     }
 
     private nonisolated static func equivalent(_ original: StudioValue?, _ edited: StudioValue?, key: String) -> Bool {
@@ -868,13 +977,15 @@ final class PhoneStudio {
         let filamentIDs = Set(next.collections["filaments", default: []].compactMap(\.recordID))
         let localPrints = next.printHistory == nil ? sources.first?.separatelyLoadedPrints?.filter { filamentIDs.contains($0.key) } : nil
         let legacyScope = retainLegacyData ? sources.first?.legacyPhotoScope ?? UUID() : UUID()
+        let matchingCopy = sources.first { $0.snapshot == next }?.previewCopyID
         return LocalCopy(snapshot: next, pending: queue, mutationBaselines: baselines, rejections: rejected, capturedAt: .now,
                          separatelyLoadedPrints: localPrints, surfaceSamples: samples,
-                         legacyPhotoScope: identity.studioID == nil ? legacyScope : nil)
+                         legacyPhotoScope: identity.studioID == nil ? legacyScope : nil, previewCopyID: matchingCopy ?? UUID())
     }
 
     private func apply(_ saved: LocalCopy) {
         snapshot = saved.snapshot
+        previewCopyID = saved.previewCopyID ?? UUID()
         pending = saved.pending
         mutationBaselines = saved.mutationBaselines ?? [:]
         rejections = saved.rejections ?? [:]
@@ -890,7 +1001,7 @@ final class PhoneStudio {
                          rejections: rejections, capturedAt: lastUpdated,
                          separatelyLoadedPrints: separatelyLoadedPrints.isEmpty ? nil : separatelyLoadedPrints,
                          surfaceSamples: surfaceSampleHistory.isEmpty ? nil : surfaceSampleHistory,
-                         legacyPhotoScope: studioID == nil ? legacyPhotoScope : nil)
+                         legacyPhotoScope: studioID == nil ? legacyPhotoScope : nil, previewCopyID: previewCopyID)
     }
 
     private func write(_ copy: LocalCopy, for endpoint: StudioEndpoint) throws {

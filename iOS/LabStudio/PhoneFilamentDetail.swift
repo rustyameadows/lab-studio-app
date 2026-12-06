@@ -17,10 +17,8 @@ struct PhoneFilamentDetail: View {
     @State private var logging = false
     @State private var removing = false
     @State private var removingPrint: StudioRecord?
-    @State private var swatch: Data?
     @State private var fullPhoto: PhonePrintPhoto?
     @State private var issue: String?
-    @State private var previewIssue: String?
     @State private var historyIssue: String?
 
     init(row: StudioRecord, initialMode: PhoneFilamentMode = .spool) {
@@ -94,10 +92,6 @@ struct PhoneFilamentDetail: View {
             Button("Remove", role: .destructive) { removePrint(item) }
             Button("Cancel", role: .cancel) {}
         }
-        .task(id: PreviewRequest(mode: mode, connection: studio.connectionID, online: studio.online,
-                                 filamentVersion: record.version, styleVersion: studio.swatchStyle["version"]?.int)) {
-            await loadPreview()
-        }
         .task(id: HistoryRequest(filament: record.recordID, connection: studio.connectionID, online: studio.online)) {
             await loadPrints()
         }
@@ -111,13 +105,17 @@ struct PhoneFilamentDetail: View {
         switch mode {
         case .spool: PhoneReel(row: record)
         case .swatch:
-            if let swatch {
-                let accent = studio.swatchStyle["text_filament"]?.int.flatMap { id in
-                    studio.records("filaments").first { $0.recordID == id }?.text("color")
-                }
-                StudioSTLPreview(data: swatch, colorHex: record.text("color"), partColors: [record.text("color"), accent].compactMap { $0 })
-            } else if let previewIssue { ContentUnavailableView("Swatch unavailable", systemImage: "cube", description: Text(previewIssue)) }
-            else { ProgressView("Preparing swatch") }
+            let fields = record.recordID.map { id -> StudioFields in
+                var request: StudioFields = ["filament_id": .int(id)]
+                request["house_version"] = studio.swatchStyle["version"]
+                return request
+            }
+            let accent = studio.swatchStyle["text_filament"]?.int.flatMap { id in
+                studio.records("filaments").first { $0.recordID == id }?.text("color")
+            }
+            let color = record.text("color")
+            PhoneMeshStage(resource: "previews/swatch", bodyFields: fields, subject: record.id,
+                           color: color, colors: [color, accent].compactMap { $0 })
         case .label:
             if let id = record.recordID { studioPhoto("filaments/\(id)/photo", revision: record.version) }
         }
@@ -194,34 +192,10 @@ struct PhoneFilamentDetail: View {
         }
     }
 
-    private struct PreviewRequest: Equatable {
-        let mode: PhoneFilamentMode
-        let connection: UUID
-        let online: Bool
-        let filamentVersion: Int?
-        let styleVersion: Int?
-    }
-
     private struct HistoryRequest: Equatable {
         let filament: Int?
         let connection: UUID
         let online: Bool
-    }
-
-    private func loadPreview() async {
-        guard mode == .swatch else { return }
-        previewIssue = nil
-        guard studio.online, let api = studio.api, let id = record.recordID else {
-            previewIssue = "Connect to prepare a print preview."
-            return
-        }
-        var fields: StudioFields = ["filament_id": .int(id)]
-        fields["house_version"] = studio.swatchStyle["version"]
-        do {
-            let response = try await api.transfer("previews/swatch", method: "POST", body: JSONEncoder().encode(fields))
-            if !Task.isCancelled { swatch = response.data }
-        } catch where !Task.isCancelled { previewIssue = error.localizedDescription }
-        catch {}
     }
 
     private func loadPrints() async {

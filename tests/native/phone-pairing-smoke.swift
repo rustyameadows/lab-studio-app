@@ -61,10 +61,14 @@ struct PhonePairingSmoke {
             precondition(!error.localizedDescription.isEmpty && app.pending.isEmpty && app.rejectedEdits.isEmpty)
         }
 
+        await app.refresh(force: true)
+        let model = try await prepareOfflinePreview(app)
         try checkpoint("DISCONNECT")
         await app.refresh(force: true)
         precondition(!app.online)
+        try await checkOfflinePreview(model, address: address, cache: cache, vault: vault)
         try await app.save(collection: "filaments", record: nil, fields: ["name": .string("Invalid offline")])
+        precondition(app.previewScope(for: "previews/swatch") == nil)
         try await app.save(collection: "filaments", record: nil,
                            fields: ["name": .string("Paired phone test"), "material": .string("PLA"), "color": .string("#a8bda2"),
                                     "profile_id": .string("")])
@@ -89,6 +93,7 @@ struct PhonePairingSmoke {
         await reopened.refresh(force: true)
         precondition(reopened.online && reopened.studioID == fixture.studioID)
         precondition(reopened.rejectedEdits.count == 1 && reopened.pending.count == 1)
+        precondition(reopened.previewScope(for: "previews/swatch") != model.scope)
         precondition(!reopened.records("filaments").contains { $0.title == "Invalid offline" })
         precondition(reopened.records("filaments").contains { $0.title == "Paired phone test" })
         let restored = PhoneStudio(cacheDirectory: cache, pairingStore: vault.store)
@@ -120,6 +125,7 @@ struct PhonePairingSmoke {
         let rebased = try require(restored.records("filaments").first { $0.recordID == id })
         precondition(rebased.fields["grams"]?.int == 375 && rebased.text("color") == "#CC1122")
         try await checkOfflineRebase(writer: restored, address: address, cache: cache, vault: vault)
+        try await checkPaletteRosterRebase(restored)
         try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
         try await checkObservationRetry(studio: restored, filament: id, profile: sample.profile,
                                         tile: try require(sample.history.first?["code"]?.string))
@@ -127,7 +133,46 @@ struct PhonePairingSmoke {
         try await checkLongExport(restored)
         try await checkReplacementRecovery(fixture, cache: cache, vault: vault)
         try await checkAddressChange(fixture, cache: cache, vault: vault)
-        print("iPhone transport passed pairing, scoped printer refresh, offline photos and samples, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, replacement recovery, and Studio address changes.")
+        print("iPhone transport passed pairing, scoped printer refresh, offline photos, samples and meshes, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, replacement recovery, and Studio address changes.")
+    }
+
+    private struct CachedMesh {
+        let recipe: StudioFields
+        let scope: PhonePreviewScope
+        let data: Data
+    }
+
+    @MainActor private static func prepareOfflinePreview(_ studio: PhoneStudio) async throws -> CachedMesh {
+        let filament = try require(studio.records("filaments").first?.recordID)
+        let scope = try require(studio.previewScope(for: "previews/swatch"))
+        var fields: StudioFields = ["filament_id": .int(filament)]
+        fields["house_version"] = studio.swatchStyle["version"]
+        let preview = try await studio.geometryPreview("previews/swatch", body: fields, scope: scope, connection: studio.connectionID)
+        precondition(preview.response?.statusCode == 200 && preview.data.count > 84)
+        return CachedMesh(recipe: fields, scope: scope, data: preview.data)
+    }
+
+    @MainActor private static func checkOfflinePreview(_ model: CachedMesh, address: String, cache: URL,
+                                                      vault: TestPairings) async throws {
+        let offline = PhoneStudio(cacheDirectory: cache, pairingStore: vault.store)
+        await offline.restore(address)
+        precondition(!offline.online && offline.hasStudio && offline.previewScope(for: "previews/swatch") == model.scope)
+        let preview = try await offline.geometryPreview("previews/swatch", body: model.recipe,
+                                                       scope: model.scope, connection: offline.connectionID)
+        precondition(preview.response == nil && preview.data == model.data)
+        var different = model.recipe
+        different["filament_id"] = .int(0)
+        do {
+            _ = try await offline.geometryPreview("previews/swatch", body: different,
+                                                  scope: model.scope, connection: offline.connectionID)
+            throw StudioAPIError.response
+        } catch let error as StudioAPIError where error.status == 0 {}
+        let otherStudio = PhonePreviewScope(studio: UUID().uuidString, cursor: model.scope.cursor, copyID: model.scope.copyID)
+        do {
+            _ = try await offline.geometryPreview("previews/swatch", body: model.recipe,
+                                                  scope: otherStudio, connection: offline.connectionID)
+            throw StudioAPIError.response
+        } catch StudioAPIError.studioChanged {}
     }
 
     @MainActor private static func verifyPrinterRefresh(_ studio: PhoneStudio, endpoint: StudioEndpoint) async throws {
@@ -348,6 +393,8 @@ struct PhonePairingSmoke {
         let oldRear = try require(originalLoads["rear"]?.int)
         let newRear = try require(writer.records("filaments").compactMap(\.recordID).first { $0 != oldRear })
         precondition(originalLoads["ams2"] != nil)
+        let palette = try require(writer.records("palettes").first { paletteMembers($0).count >= 3 })
+        let originalMembers = paletteMembers(palette)
         let draftCache = cache.appending(path: "conflict-drafts")
         let legacyCache = cache.appending(path: "old-conflict-drafts")
         let draft = PhoneStudio(cacheDirectory: draftCache, pairingStore: vault.store)
@@ -368,6 +415,10 @@ struct PhonePairingSmoke {
         var phoneLoad = printer.fields
         phoneLoad["loads"] = .object(originalLoads.filter { $0.key != "ams2" })
         try await draft.save(collection: "devices", record: printer, fields: phoneLoad)
+        var localMembers = originalMembers
+        let localParts = try require(localMembers[0]["parts"]?.int) + 1
+        localMembers[0]["parts"] = .int(localParts)
+        try await draft.save(collection: "palettes", record: palette, fields: withMembers(localMembers, in: palette))
         try await legacy.save(collection: "parts", record: quantity, fields: notes)
         let legacyID = try require(legacy.pending.first?.id)
         let file = try require(FileManager.default.contentsOfDirectory(at: legacyCache, includingPropertiesForKeys: nil)
@@ -393,6 +444,10 @@ struct PhonePairingSmoke {
         var peerLoad = printer.fields
         peerLoad["loads"] = .object(originalLoads.merging(["rear": .int(newRear)]) { _, new in new })
         let _: StudioRecord = try await api.write("devices/\(try require(printer.recordID))", method: "PUT", body: peerLoad)
+        var peerMembers = originalMembers
+        peerMembers[1]["role"] = .string("Peer-only role")
+        let _: StudioRecord = try await api.write("palettes/\(try require(palette.recordID))", method: "PUT",
+                                                  body: withMembers(peerMembers, in: palette))
 
         await restored.refresh(force: true)
         precondition(restored.conflict?.recordID == quantity.recordID)
@@ -408,6 +463,12 @@ struct PhonePairingSmoke {
         let updatedPrinter = try require(restored.records("devices").first { $0.id == printer.id })
         let mergedLoads = try require(updatedPrinter.fields["loads"]?.object)
         precondition(mergedLoads["ams2"] == nil && mergedLoads["rear"] == .int(newRear))
+        precondition(restored.conflict?.recordID == palette.recordID)
+        try await restored.resolveConflict(keepEdit: true)
+        let updatedPalette = try require(restored.records("palettes").first { $0.id == palette.id })
+        let mergedMembers = paletteMembers(updatedPalette)
+        precondition(mergedMembers.map { $0["spool_id"] } == originalMembers.map { $0["spool_id"] })
+        precondition(mergedMembers[0]["parts"] == .int(localParts) && mergedMembers[1]["role"] == .string("Peer-only role"))
         precondition(restored.pending.isEmpty && restored.conflict == nil)
 
         await restoredLegacy.refresh(force: true)
@@ -418,6 +479,63 @@ struct PhonePairingSmoke {
             precondition(error.localizedDescription.contains("older draft"))
             precondition(restoredLegacy.conflict?.id == legacyID && restoredLegacy.pending.first?.body?["notes"] == .string("Phone-only notes"))
         }
+    }
+
+    private static func paletteMembers(_ record: StudioRecord) -> [StudioFields] {
+        record.fields["members"]?.array?.compactMap(\.object) ?? []
+    }
+
+    private static func withMembers(_ members: [StudioFields], in palette: StudioRecord) -> StudioFields {
+        var fields = palette.fields
+        fields["members"] = .array(members.map(StudioValue.object))
+        return fields
+    }
+
+    @MainActor private static func checkPaletteRosterRebase(_ studio: PhoneStudio) async throws {
+        await studio.refresh(force: true)
+        let palette = try require(studio.records("palettes").first { paletteMembers($0).count >= 3 })
+        let id = try require(palette.recordID)
+        let endpoint = "palettes/\(id)"
+        let api = try require(studio.api)
+        let members = paletteMembers(palette)
+        let known = Set(members.compactMap { $0["spool_id"]?.int })
+        let newSpool = try require(studio.records("filaments").compactMap(\.recordID).first { !known.contains($0) })
+
+        var peer = members
+        peer[0]["role"] = .string("Peer role preserved by reorder")
+        let _: StudioRecord = try await api.write(endpoint, method: "PUT", body: withMembers(peer, in: palette))
+        var reordered = Array(members.reversed())
+        reordered.remove(at: reordered.count - 2)
+        reordered.append(["spool_id": .int(newSpool), "role": .string("Added on phone"), "parts": .int(3)])
+        let afterPhoneRoster = try await resolvePalette(studio, original: palette, members: reordered)
+        let saved = paletteMembers(afterPhoneRoster)
+        precondition(saved.map { $0["spool_id"] } == reordered.map { $0["spool_id"] })
+        precondition(saved.contains { $0["role"] == .string("Peer role preserved by reorder") })
+        precondition(saved.last?["role"] == .string("Added on phone"))
+
+        // When the phone edits only a band’s quantity, a peer reorder remains authoritative.
+        let peerReordered = Array(saved.reversed())
+        let _: StudioRecord = try await api.write(endpoint, method: "PUT",
+                                                  body: withMembers(peerReordered, in: afterPhoneRoster))
+        var local = saved
+        let firstSpool = local[0]["spool_id"]
+        let parts = try require(local[0]["parts"]?.int) + 1
+        local[0]["parts"] = .int(parts)
+        let afterPeerRoster = try await resolvePalette(studio, original: afterPhoneRoster, members: local)
+        let final = paletteMembers(afterPeerRoster)
+        precondition(final.map { $0["spool_id"] } == peerReordered.map { $0["spool_id"] })
+        precondition(final.first { $0["spool_id"] == firstSpool }?["parts"] == .int(parts))
+    }
+
+    @MainActor private static func resolvePalette(_ studio: PhoneStudio, original: StudioRecord,
+                                                 members: [StudioFields]) async throws -> StudioRecord {
+        do {
+            try await studio.save(collection: "palettes", record: original, fields: withMembers(members, in: original))
+            throw StudioAPIError.response
+        } catch let error as StudioAPIError where error.status == 409 {}
+        precondition(studio.conflict?.recordID == original.recordID)
+        try await studio.resolveConflict(keepEdit: true)
+        return try require(studio.records("palettes").first { $0.id == original.id })
     }
 
     @MainActor private static func loadSurfaceSample(_ jpeg: Data, from studio: PhoneStudio, address: String,

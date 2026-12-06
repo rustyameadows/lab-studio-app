@@ -223,16 +223,7 @@ struct PhoneBench: View {
     }
 
     private func importSwatches(_ urls: [URL]) async throws {
-        guard studio.online, !studio.opening, let api = studio.api else { throw StudioAPIError.retry }
-        let connectionID = studio.connectionID
-        let result = await PhoneSwatchImport(urls).upload { fields in
-            guard studio.connectionID == connectionID, !studio.opening else { throw StudioAPIError.studioChanged }
-            return try await api.write("custom-swatches", method: "POST", body: fields)
-        }
-        if result.importedCount > 0 {
-            await studio.refreshAfterWrite(connectionID: connectionID)
-        }
-        guard studio.connectionID == connectionID else { return }
+        guard let result = try await studio.importCustomSwatches(urls, from: studio.connectionID) else { return }
         if let last = result.lastImportedID, result.message == nil {
             importedShape = last
             tool = .style
@@ -372,6 +363,19 @@ struct PhonePrintProfilePicker: View {
     }
 }
 
+private extension PhoneStudio {
+    func importCustomSwatches(_ urls: [URL], from source: UUID) async throws -> PhoneSwatchImport.Result? {
+        guard source == connectionID else { throw StudioAPIError.studioChanged }
+        guard online, !opening, let api else { throw StudioAPIError.retry }
+        let result = await PhoneSwatchImport(urls).upload { fields in
+            guard source == connectionID, !opening else { throw StudioAPIError.studioChanged }
+            return try await api.write("custom-swatches", method: "POST", body: fields)
+        }
+        if result.importedCount > 0 { await refreshAfterWrite(connectionID: source) }
+        return source == connectionID && !opening ? result : nil
+    }
+}
+
 private struct PhoneSwatchStyle: View {
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
@@ -387,6 +391,10 @@ private struct PhoneSwatchStyle: View {
     @State private var comparisonDraft: StudioSwatchDraft?
     @State private var version: Int?
     @State private var saving = false
+    @State private var showingImporter = false
+    @State private var importing = false
+    @State private var importSource: UUID?
+    @State private var importedShape: StudioRecord?
     @State private var issue: String?
 
     private let names = [("brand", "Brand"), ("material", "Material"), ("color", "Color name"), ("id", "Filament ID")]
@@ -396,6 +404,12 @@ private struct PhoneSwatchStyle: View {
     }
     private var accent: String? { StudioSwatchDraft.accentColor(fields: request, library: studio.records("filaments")) }
     private var draft: StudioSwatchDraft? { version.map { StudioSwatchDraft(fields: request, version: $0) } }
+    private var busy: Bool { saving || importing }
+    private var customShapes: [StudioRecord] {
+        let saved = studio.records("custom-swatches")
+        guard let importedShape, !saved.contains(where: { $0.id == importedShape.id }) else { return saved }
+        return saved + [importedShape]
+    }
     private var request: StudioFields {
         [
             "style": .string(shape), "sticker": .bool(sticker), "label": .bool(!markings.isEmpty),
@@ -418,8 +432,14 @@ private struct PhoneSwatchStyle: View {
                 Section("Shape and lettering") {
                     Picker("Shape", selection: $shape) {
                         ForEach(PhoneBenchBuilder.shapes, id: \.self) { Text($0.capitalized).tag($0) }
-                        ForEach(studio.records("custom-swatches")) { Text($0.title).tag($0.id) }
+                        ForEach(customShapes) { Text($0.title).tag($0.id) }
                     }
+                    Button("Import STL…", systemImage: "square.and.arrow.down") {
+                        importSource = studio.connectionID
+                        showingImporter = true
+                    }
+                    .disabled(busy || version == nil || !studio.online || studio.opening)
+                    if importing { ProgressView("Importing custom shapes") }
                     Picker("Marking face", selection: $face) {
                         Text("Front").tag("front")
                         Text("Back").tag("back")
@@ -435,7 +455,7 @@ private struct PhoneSwatchStyle: View {
                             Text($0.title).tag($0.id)
                         }
                     }
-                    Toggle("Sticker recess", isOn: $sticker)
+                    if PhoneBenchBuilder.shapes.contains(shape) { Toggle("Sticker recess", isOn: $sticker) }
                 }
                 Section("Markings") {
                     ForEach(names, id: \.0) { key, title in
@@ -444,20 +464,20 @@ private struct PhoneSwatchStyle: View {
                         }))
                     }
                 }
-                let title = studio.records("custom-swatches").first { $0.id == shape }?.title ?? shape.capitalized
+                let title = customShapes.first { $0.id == shape }?.title ?? shape.capitalized
                 PhoneMarkingProof(fields: request, shapes: [.init(id: shape, title: title)])
                 Section {
                     Button("Print comparison", systemImage: "square.grid.2x2") { comparisonDraft = draft }
-                        .disabled(saving || draft == nil || !studio.online)
+                        .disabled(busy || draft == nil || !studio.online)
                 }
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
             }
             .navigationTitle("Swatch Style")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(saving || version == nil || !studio.online)
+                        .disabled(busy || version == nil || !studio.online)
                 }
             }
         }
@@ -479,7 +499,10 @@ private struct PhoneSwatchStyle: View {
         .sheet(item: $comparisonDraft) { draft in
             PhoneBenchBuilder(stand: false, filament: filament, comparisonDraft: draft)
         }
-        .interactiveDismissDisabled(saving)
+        .fileImporter(isPresented: $showingImporter,
+                      allowedContentTypes: [UTType(filenameExtension: "stl") ?? .data, .json],
+                      allowsMultipleSelection: true, onCompletion: importSwatches)
+        .interactiveDismissDisabled(busy)
     }
 
     @ViewBuilder private var previewStage: some View {
@@ -507,6 +530,25 @@ private struct PhoneSwatchStyle: View {
             dismiss()
         } catch { issue = error.localizedDescription }
     }
+
+    private func importSwatches(_ selection: Result<[URL], any Error>) {
+        guard !busy, let source = importSource, let original = version else { return }
+        importSource = nil
+        importing = true
+        issue = nil
+        Task {
+            defer { importing = false }
+            do {
+                guard let result = try await studio.importCustomSwatches(selection.get(), from: source) else { return }
+                version = result.advancingStyleVersion(from: original)
+                if let last = result.lastImportedShape {
+                    importedShape = last
+                    shape = last.id
+                }
+                issue = result.message
+            } catch { issue = error.localizedDescription }
+        }
+    }
 }
 
 private struct PhoneBenchBuilder: View {
@@ -533,6 +575,7 @@ private struct PhoneBenchBuilder: View {
     private struct StandReview {
         let preview: StudioFields
         let connection: UUID
+        let scope: PhonePreviewScope?
         let measurement: StudioStandMeasurement?
     }
 
@@ -585,7 +628,8 @@ private struct PhoneBenchBuilder: View {
     }
     private var target: String { stand ? "stand" : "comparison" }
     private var currentStandReview: StandReview? {
-        guard let standReview, standReview.preview == preview, standReview.connection == studio.connectionID else { return nil }
+        guard let standReview, standReview.preview == preview, standReview.connection == studio.connectionID,
+              standReview.scope == studio.previewScope(for: "previews/stand") else { return nil }
         return standReview
     }
     private var canExport: Bool { preview != nil && (!stand || currentStandReview != nil) }
@@ -729,8 +773,9 @@ private struct PhoneBenchBuilder: View {
 
     private func reviewStand(_ preview: StudioFields, _ connection: UUID, _ response: HTTPURLResponse) {
         guard stand else { return }
-        standReview = StandReview(preview: preview, connection: connection, measurement: StudioStandMeasurement(
-            sizeHeader: response.value(forHTTPHeaderField: "X-Stand-Size"), preview: preview))
+        standReview = StandReview(preview: preview, connection: connection, scope: studio.previewScope(for: "previews/stand"),
+                                  measurement: StudioStandMeasurement(
+                                      sizeHeader: response.value(forHTTPHeaderField: "X-Stand-Size"), preview: preview))
     }
 
     private func run(_ action: @escaping () async throws -> Void) {
@@ -867,7 +912,8 @@ struct PhoneMeshStage: View {
 
     private struct Request: Equatable {
         let connection: UUID
-        let origin: URL?
+        let online: Bool
+        let scope: PhonePreviewScope?
         let resource: String
         let subject: String
         let body: StudioFields?
@@ -875,30 +921,39 @@ struct PhoneMeshStage: View {
     private struct ResultMesh {
         let request: Request
         let data: Data
+        let isSaved: Bool
     }
     private var request: Request {
-        Request(connection: studio.connectionID, origin: studio.online && !studio.opening ? studio.api?.origin : nil,
+        Request(connection: studio.connectionID, online: studio.online && !studio.opening, scope: studio.previewScope(for: resource),
                 resource: resource, subject: subject, body: bodyFields)
     }
 
     var body: some View {
-        let previous = result.flatMap { mesh in
-            mesh.request.connection == request.connection && mesh.request.subject == subject ? mesh : nil
+        let previous = result.flatMap { mesh -> ResultMesh? in
+            guard mesh.request.connection == request.connection, mesh.request.subject == subject,
+                  mesh.request.resource == request.resource else { return nil }
+            let exact = mesh.request.body == request.body && mesh.request.scope == request.scope
+            return request.online || (request.scope != nil && exact) ? mesh : nil
         }
         ZStack {
             RoundedRectangle(cornerRadius: 22).fill(PhoneColor.panel)
             if let result = previous, bodyFields != nil {
                 StudioSTLPreview(data: result.data, colorHex: color, partColors: colors, camera: camera)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
-                if issue == nil && request.origin != nil && result.request != request {
+                if issue == nil && request.online && result.request != request {
                     ProgressView().padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .allowsHitTesting(false)
+                } else if result.isSaved || !request.online {
+                    PhoneTag(title: "Saved preview").padding(10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .allowsHitTesting(false)
                 }
-            } else if request.origin != nil && bodyFields != nil && issue == nil {
-                ProgressView("Rendering model")
+            } else if bodyFields != nil && issue == nil && (request.online || request.scope != nil) {
+                ProgressView(request.online ? "Rendering model" : "Loading saved preview")
             } else {
                 ContentUnavailableView(bodyFields == nil ? "Choose a model" : "Preview unavailable",
                                        systemImage: "cube",
-                                       description: Text(issue ?? (request.origin == nil ? "Connect to preview a model." : "")))
+                                       description: Text(issue ?? (request.online ? "" : "Connect to preview a model.")))
             }
         }
         .overlay(alignment: .bottom) {
@@ -910,19 +965,17 @@ struct PhoneMeshStage: View {
         }
         .task(id: request) { [request] in
             issue = nil
-            if request.origin != nil || previous?.request.body != request.body {
-                onMeshChange?(nil)
-            }
-            guard request == self.request, let api = studio.api, api.origin == request.origin, let body = request.body else { return }
+            if !request.online, previous != nil { return }
+            onMeshChange?(nil)
+            guard request == self.request, !studio.opening, let body = request.body else { return }
             do {
-                try await Task.sleep(for: .milliseconds(180))
-                let requestBody = try JSONEncoder().encode(body)
-                let preview = try await api.transfer(request.resource, method: "POST", body: requestBody)
+                if request.online { try await Task.sleep(for: .milliseconds(180)) }
+                let preview = try await studio.geometryPreview(request.resource, body: body, scope: request.scope,
+                                                               connection: request.connection)
                 guard !Task.isCancelled, request == self.request else { return }
-                guard !preview.data.isEmpty else { throw StudioAPIError.response }
-                result = ResultMesh(request: request, data: preview.data)
+                result = ResultMesh(request: request, data: preview.data, isSaved: preview.response == nil)
                 onMeshChange?(preview.data)
-                onRendered?(body, request.connection, preview.response)
+                if let response = preview.response { onRendered?(body, request.connection, response) }
             } catch where !Task.isCancelled && request == self.request {
                 issue = error.localizedDescription
             } catch {}
