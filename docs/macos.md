@@ -14,9 +14,11 @@ The connected app opens the same workspace as the Linux installation. The sideba
 
 ## Connect to an existing studio
 
-Open **Connect to a Studio…**. Select **SSH** for an app-managed connection. Enter a trusted SSH login, such as `user@linux-host`. The usual SSH port is 22 and the remote studio port is 8765. Lab Studio uses your existing SSH identity and trusted hosts, with file pickers for alternatives. Allow Local Network access when macOS prompts.
+Open **Connections…** and choose **Linux over SSH** for an app-managed connection. Enter a trusted SSH login, such as `user@linux-host`. The usual SSH port is 22 and the remote Studio port is 8765. Lab Studio uses your existing SSH identity and trusted hosts, with file pickers for alternatives. Allow Local Network access when macOS prompts.
 
-Select **Local Address** to use a tunnel already running on the Mac. Enter its local endpoint, such as `http://127.0.0.1:8765`. The existing Linux host and the Mac continue to edit one database. **Open in slicer** opens the generated file in a supported slicer installed on the Mac. Profiled files use the presets available to the engine generating them.
+Choose **Address or tunnel** for a running service or SSH tunnel on the Mac. Enter the Mac end of the tunnel, such as `http://127.0.0.1:18765`. The connection bar shows which Studio is open. When the connection drops, **Retry Connection** keeps that same workspace selected. Opening or trying a separate Studio keeps the remembered connection available.
+
+The Mac and Linux clients edit one database in the connected workspace. New tools such as Design, Pattern Designer, Spool maker, and Print Queue come from the connected host’s version. **Open in slicer** opens the generated file in a supported slicer installed on the Mac. Profiled files use the presets available to the engine generating them.
 
 A host with the sync API also supports a local replica. If the connection drops, Lab Studio keeps the open workspace in place and offers **Work offline** when a local copy is available. Review pending edits from the native workspaces. The host checks revisions when the Mac reconnects. If two devices edit the same record, the Mac keeps its draft so you can review the conflict. The Mac also checks the studio identity before replaying edits, including when the same address now points somewhere else. Pairing, fresh AMS confirmations, and printer controls use the connected host.
 
@@ -26,9 +28,9 @@ The Lab Studio printer icon in the macOS menu bar shows the latest status for ea
 
 ## Run or import a local studio
 
-**Use This Mac** starts a standalone studio in Application Support. The demo starts with disposable sample records and simulated printer status.
+**Open on This Mac…** asks before switching to the separate workspace in Application Support. Choose **Connections…** to return to the remembered Studio. The demo starts with disposable sample records and simulated printer status.
 
-Use **Studio → Back up studio…** to save a consistent copy of a compatible host. **Studio → Import studio backup…** opens a backup as a separate local studio with a new sync identity. Pair the printers again if that studio will monitor them. **Open default local studio** returns to the original local workspace.
+Use **Studio → Back up studio…** to save a consistent copy of a compatible host. **Studio → Import studio backup…** opens a backup as a separate local workspace with a new sync identity. Pair the printers again if that Studio will monitor them. **Open Default Studio on This Mac…** returns to the original local workspace.
 
 ## Connect MCP
 
