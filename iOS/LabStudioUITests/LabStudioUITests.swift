@@ -69,11 +69,22 @@ nonisolated final class LabStudioUITests: XCTestCase {
             wheel.tap()
         }
 
-        let colors = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spool-color-sector-"))
+        let colors = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spool-color-ring-"))
+        let neutrals = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spool-color-neutral-"))
         XCTAssertTrue(colors.firstMatch.waitForExistence(timeout: 6), "Expected the native color wheel controls.")
-        let sector = try XCTUnwrap(colors.allElementsBoundByIndex.first { $0.isHittable && !$0.isSelected })
-        sector.tap()
-        XCTAssertTrue(sector.isSelected, "The chosen sector should become the wheel's selection.")
+        XCTAssertEqual(colors.count, 9, "Every colored spool should have its own position.")
+        XCTAssertEqual(neutrals.count, 3, "Every neutral spool should have its own position.")
+
+        // These two filaments used to share a color sector.
+        let mintGreen = colors.matching(NSPredicate(format: "label == %@", "Mint Green")).firstMatch
+        let darkGreen = colors.matching(NSPredicate(format: "label == %@", "Dark Green")).firstMatch
+        XCTAssertTrue(mintGreen.exists)
+        XCTAssertTrue(darkGreen.exists)
+        darkGreen.tap()
+        XCTAssertTrue(darkGreen.isSelected)
+        mintGreen.tap()
+        XCTAssertTrue(mintGreen.isSelected)
+        XCTAssertFalse(darkGreen.isSelected)
 
         app.buttons["Add filament"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Add filament"].firstMatch.waitForExistence(timeout: 8))
