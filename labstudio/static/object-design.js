@@ -5,6 +5,8 @@ import {
   applySequences,
   writeSequences,
 } from "./design-bands.js";
+import { editChipFace, inlaysFit } from "./design-face.js";
+import { isRelief } from "./surface-weave.js";
 import { editRegionSurface } from "./design-surface.js";
 import { editColorRepeat } from "./design-repeat.js";
 import { api, esc, icon, q, modal, notice } from "./ui.js";
@@ -149,7 +151,7 @@ export async function showObjectDesign(state, returnTo) {
     const finishes = profiles.filter((p) => p.kind !== "layered_check");
     const revisions = new Map(profiles.map(p => [ref(p), p]));
     const loadingRevisions = new Set();
-    let editingSurface = false, lastEditGroup;
+    let editingSurface = false, editingFace, lastEditGroup;
     let doc;
     try {
       doc = JSON.parse(sessionStorage.getItem(key));
@@ -204,9 +206,11 @@ export async function showObjectDesign(state, returnTo) {
     }
     canvas = designCanvas(
       q("#design-model"),
-      (i) => {
+      (i, face) => {
         if (status.textContent) return;
-        active = Math.min(i, doc.regions.length - 1);
+        editingFace = face;
+        editingSurface = false;
+        if (i >= 0) active = Math.min(i, doc.regions.length - 1);
         inspector();
       },
       (i, z) => {
@@ -247,13 +251,27 @@ export async function showObjectDesign(state, returnTo) {
           status.textContent = "";
         }
       } catch (e) {
-        if (alive && seq === job.id && e.name !== "AbortError") status.textContent = e.message;
+        if (alive && seq === job.id && e.name !== "AbortError") {
+          geometryKey = null;
+          status.textContent = e.message;
+        }
       } finally {
         controller = null;
         if (alive && meshReady) buildPreview();
       }
     }
+    let geometryKey;
     function preview() {
+      const hasFaces = Object.keys(doc.face_inlays || {}).length > 0;
+      const regions = doc.regions.map(r => {
+        if (hasFaces || r.pattern || !isRelief(revisions.get(r.surface)?.kind)) return r;
+        const {bindings, ...settings} = r.surface_settings || {};
+        return {...r, filament:0, surface_inks:false, surface_settings:settings};
+      });
+      const key = JSON.stringify([doc.form, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
+        doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays]);
+      if (key === geometryKey) { canvas.tint(doc, library); return; }
+      geometryKey = key;
       queuedMesh = {id: ++seq, recipe: structuredClone(doc)};
       meshReady = false;
       clearTimeout(timer);
@@ -299,6 +317,7 @@ export async function showObjectDesign(state, returnTo) {
       dirty = false;
       active = 0;
       editingSurface = false;
+      editingFace = null;
       doc = next;
       canvas.reset();
       q("#dialog").close();
@@ -334,6 +353,14 @@ export async function showObjectDesign(state, returnTo) {
     }
     const colorOf = (r) => library.get((r.surface_inks && r.surface_settings?.bindings?.ground) || r.filament)?.color || "#C4C0B8";
     function inspector() {
+      if (editingFace && doc.form === "poker-chip") {
+        editChipFace(pane, doc, editingFace, filaments, change, side => {
+          editingFace = side;
+          inspector();
+          q(side ? "#face-filament" : "#design-face", pane)?.focus({preventScroll:true});
+        });
+        return;
+      }
       const bands = bandsOf(doc),
         current = containingBand(bands, active);
       const band = current.index,
@@ -395,7 +422,7 @@ export async function showObjectDesign(state, returnTo) {
               r.pattern,
             )
           : "";
-      pane.innerHTML = `<section><h3>Form <span>${esc(obj.name)}</span></h3><div class="design-pair">
+      pane.innerHTML = `<section><h3>Form ${doc.form === "poker-chip" ? '<button class="text-action" id="design-face">Center face</button>' : `<span>${esc(obj.name)}</span>`}</h3><div class="design-pair">
         ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, Math.min(5, obj.height), 150, 0.01)}
         ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div></section>
         <section><h3>Regions<button id="design-repeat" class="text-action">Repeat colors</button></h3><div class="design-pair">
@@ -429,6 +456,12 @@ export async function showObjectDesign(state, returnTo) {
             : ""
         }
         </section>`;
+      const face = q("#design-face", pane);
+      if (face) face.onclick = () => {
+        editingFace = "front";
+        inspector();
+        q("#face-filament", pane)?.focus({preventScroll:true});
+      };
       function input(id, apply) {
         const e = q("#" + id, pane);
         if (!e) return;
@@ -444,6 +477,11 @@ export async function showObjectDesign(state, returnTo) {
       input("form-width", (v) => change(() => (doc.width = v)));
       input("form-height", (v) => {
         const cuts = doc.cuts.map((z) => snap((z * v) / doc.height, doc.layer));
+        if (!inlaysFit(doc, v, doc.layer)) {
+          notice("Reduce the center inlay depth before shortening the chip.");
+          inspector();
+          return;
+        }
         if (!validCuts(cuts, v, doc.layer)) {
           notice("The bands need at least one layer each.");
           inspector();
@@ -480,6 +518,11 @@ export async function showObjectDesign(state, returnTo) {
       input("band-to", (v) => setCut(band, v));
       input("design-layer", (v) => {
         const cuts = doc.cuts.map((z) => snap(z, v));
+        if (!inlaysFit(doc, doc.height, v)) {
+          notice("Reduce the center inlay depth before increasing layer height.");
+          inspector();
+          return;
+        }
         if (!validCuts(cuts, doc.height, v)) {
           notice("This layer height merges adjacent bands.");
           inspector();

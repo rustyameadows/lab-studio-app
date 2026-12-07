@@ -187,7 +187,7 @@ function gpu(canvas, sections) {
 
 // Native WebKit can run with GPU compositing disabled. Rasterize the same indexed
 // geometry with a depth buffer and interpolated vertex light in that case.
-function software(canvas, sections) {
+export function software(canvas, sections) {
   const ctx = canvas.getContext("2d");
   let image, depth, projected, cachedView, relief, slope, roles, light, overlay;
   // The visible front surface is fixed during a handle drag. Cache its depth,
@@ -233,10 +233,17 @@ function software(canvas, sections) {
         sections &&
         cachedView?.mesh === mesh &&
         cachedView.cam === cam &&
-        cachedView.colors === colors &&
         image.width === canvas.width &&
         image.height === canvas.height
       ) {
+        if (cachedView.colors !== colors) {
+          for (let i = 0; i < depth.length; i++) {
+            if (depth[i] === -Infinity) continue;
+            const tint = colors[roles[i]];
+            for (let k = 0; k < 3; k++) image.data[i*4+k] = light[i] * tint[k] * 1.35;
+          }
+          cachedView.colors = colors;
+        }
         drawSection(cut, cam, colors);
         return;
       }
@@ -366,6 +373,46 @@ function software(canvas, sections) {
   };
 }
 
+function backgroundRenderer(canvas) {
+  let worker;
+  try { worker = new Worker(new URL("./design-render-worker.js", import.meta.url), {type:"module"}); }
+  catch { return software(canvas, true); }
+  const ctx = canvas.getContext("2d");
+  let busy = false, latest, pending, previous = {}, fallback;
+  function dispatch() {
+    if (busy || !pending) return;
+    const next = pending;
+    pending = null;
+    busy = true;
+    worker.postMessage({
+      mesh: next.mesh !== previous.mesh ? next.mesh : null,
+      camera: next.cam !== previous.cam ? next.cam : null,
+      palette: next.colors !== previous.colors ? next.colors : null,
+      modelHeight:next.height, cut:next.cut, width:canvas.width, height:canvas.height,
+    });
+    previous = next;
+  }
+  worker.onmessage = ({data}) => {
+    busy = false;
+    if (canvas.width === data.width && canvas.height === data.height)
+      ctx.putImageData(new ImageData(data.pixels, data.width, data.height), 0, 0);
+    dispatch();
+  };
+  worker.onerror = () => {
+    worker.terminate();
+    fallback = software(canvas, true);
+    if (latest) fallback.draw(latest.mesh, latest.height, latest.cam, latest.colors, latest.cut);
+  };
+  return {
+    draw(mesh, height, cam, colors, cut) {
+      if (fallback) return fallback.draw(mesh, height, cam, colors, cut);
+      latest = pending = {mesh, height, cam, colors, cut};
+      dispatch();
+    },
+    dispose() { worker.terminate(); fallback?.dispose(); },
+  };
+}
+
 export function surfaceRenderer(
   container,
   onLoss,
@@ -383,10 +430,11 @@ export function surfaceRenderer(
     canvas = fresh;
   }
   canvas.addEventListener("webglcontextlost", onLoss);
-  const engine = accelerated || software(canvas, sections);
+  const engine = accelerated || (sections ? backgroundRenderer(canvas) : software(canvas, false));
   return {
     draw(mesh, height, cam, colors, cut = null) {
-      const ratio = Math.min(devicePixelRatio || 1, accelerated ? 2 : 1.35);
+      const ratio = Math.min(devicePixelRatio || 1, accelerated ? 2 : 1.35,
+        sections && !accelerated ? Math.sqrt(1000000 / (cam.width * cam.height)) : Infinity);
       const w = Math.round(cam.width * ratio),
         h = Math.round(cam.height * ratio);
       if (canvas.width !== w || canvas.height !== h) {

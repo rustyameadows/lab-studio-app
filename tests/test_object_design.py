@@ -92,6 +92,49 @@ class ObjectDesignTest(unittest.TestCase):
                 self.assertAlmostEqual((solid ^ probe).bounding_box()[5], 3.2, places=4)
                 self.assertEqual(solid.slice(height / 2).num_contour(), 2)
 
+    def test_chip_faces_override_sectors_at_physical_layer_depth(self):
+        m, _ = kernel()
+        blue, white, gold = self.colors
+        data = self.recipe(12, form="poker-chip")
+        for i, region in enumerate(data["regions"]):
+            region["filament"] = [blue, white][i % 2]
+        data["face_inlays"] = {
+            "front": dict(filament=gold, layers=3),
+            "back": dict(filament=white, layers=2, diameter_ratio=0.82),
+        }
+        saved = design.save(self.store, data)
+        doc, solid, parts, library = self.parts(saved)
+        self.assertAlmostEqual(doc["face_inlays"]["front"]["diameter_ratio"] * 39, 27.2)
+        self.assertAlmostEqual(
+            sum(p.volume() for _, _, p in parts), solid.volume(), places=4
+        )
+        self.assertEqual([i for i, _, _ in parts if i < 0], [-1, -2])
+        by_face = {i: p for i, _, p in parts if i < 0}
+        for region, z0, z1 in [(-1, 2.5, 3.1), (-2, 0, 0.4)]:
+            center = by_face[region] ^ m.Manifold.cylinder(4, 3)
+            self.assertAlmostEqual(center.bounding_box()[2], z0, places=4)
+            self.assertAlmostEqual(center.bounding_box()[5], z1, places=4)
+        self.assertGreater(by_face[-1].slice(2.9).area(), 578)
+        self.assertTrue(all(not p.slice(2.9).is_empty() for i, _, p in parts if i >= 0))
+        blob, rows = geo.project(parts, doc, library)
+        with ZipFile(io.BytesIO(blob)) as archive:
+            config = ET.fromstring(archive.read("Metadata/model_settings.config"))
+        assignments = {
+            p.find("metadata[@key='name']").get("value"): int(
+                p.find("metadata[@key='extruder']").get("value")
+            )
+            for p in config.findall("object/part")
+        }
+        for side, filament in [("Front", gold), ("Back", white)]:
+            channel = assignments[side + " center · " + library[filament]["name"]]
+            self.assertEqual(rows[channel - 1]["id"], filament)
+        with self.assertRaisesRegex(ValueError, "thickness"):
+            self.parts(
+                dict(data, face_inlays={"front": dict(filament=gold, layers=18)})
+            )
+        with self.assertRaisesRegex(ValueError, "poker chip"):
+            self.parts(dict(data, form="pawn"))
+
     def test_finish_only_displaces_vessel_exterior(self):
         data = self.recipe(form="pencil-cup", cuts=[12, 16])
         data.update(height=28, width=20)

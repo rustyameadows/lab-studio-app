@@ -2,6 +2,10 @@
 
 import json
 import logging
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from threading import Lock
 import mimetypes
 import re
 import shutil
@@ -278,7 +282,31 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class StudioServer(ThreadingHTTPServer):
+    def build_design(self, data, *, preview):
+        from .object_design import build_design
+
+        # An export may take minutes. Reserve an independent lane for editing.
+        with self.design_lock:
+            pool = self.design_pools.get(preview)
+            if pool is None:
+                pool = ProcessPoolExecutor(
+                    max_workers=1, mp_context=multiprocessing.get_context("spawn")
+                )
+                self.design_pools[preview] = pool
+        try:
+            return pool.submit(build_design, self.store.path, data, preview).result()
+        except BrokenProcessPool as exc:
+            with self.design_lock:
+                if self.design_pools.get(preview) is pool:
+                    self.design_pools.pop(preview)
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise ValueError(
+                "The geometry worker stopped. Try the design again."
+            ) from exc
+
     def server_close(self):
+        for pool in self.design_pools.values():
+            pool.shutdown(wait=False, cancel_futures=True)
         if hasattr(self, "printers"):
             self.printers.close()
         super().server_close()
@@ -286,6 +314,8 @@ class StudioServer(ThreadingHTTPServer):
 
 def make_server(database, port, *, demo=False):
     server = StudioServer(("127.0.0.1", port), Handler)
+    server.design_lock = Lock()
+    server.design_pools = {}
     try:
         server.ui_build = ui_build()
         server.demo = demo

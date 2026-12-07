@@ -3,6 +3,10 @@ import { BASE } from "./surface-field.js";
 // Test the triangles drawn at the last camera pose. Closest depth wins even
 // when a raised feature covers another material in the same screen pixel.
 export function pickRegion(mesh, cam, height, x, y) {
+  return pickSurface(mesh, cam, height, x, y)?.role ?? null;
+}
+
+export function pickSurface(mesh, cam, height, x, y) {
   if (!mesh.groups) return null;
   const points = mesh.vertices, base = mesh.base ?? BASE;
   const view = new Float32Array(points.length / 2);
@@ -31,5 +35,9 @@ export function pickRegion(mesh, cam, height, x, y) {
       if (depth > closest) { closest = depth; hit = role; }
     }
   }
-  return hit;
+  if (hit == null) return null;
+  const u = (x - cam.width / 2) / cam.scale;
+  const v = (cam.height / 2 - y) / cam.scale;
+  return {role: hit, point: cam.eye.map((axis, i) => axis * closest + cam.right[i] * u + cam.up[i] * v)};
+
 }

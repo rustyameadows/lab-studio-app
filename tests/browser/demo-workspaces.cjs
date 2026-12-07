@@ -1294,8 +1294,13 @@ test("surface adjustments stay on the selected design region and survive a libra
     assert.equal((await region())[0].surface_settings.pitch, 3.05);
     assert.equal((await region())[1].surface_settings, undefined);
     await page.locator("#design-surf-height").fill("1.15");
+    await page.locator("#design-surf-height").press("Tab"); await ready();
+    let requests = 0;
+    page.on("request", req => { if (req.url().endsWith("/design/preview")) requests++; });
     await page.locator("#design-ink-relief").selectOption(String(accent.id));
     await ready();
+    await page.waitForTimeout(150); // Past the geometry rebuild debounce.
+    assert.equal(requests, 0);
     assert.equal((await region())[0].surface_settings.height, 1.15);
     assert.deepEqual((await region())[0].surface_settings.bindings, {relief:accent.id});
     await page.locator("#design-surf-stop0").fill("34"); await page.locator("#design-surf-stop0").press("Tab");
@@ -1347,5 +1352,44 @@ test("starter vessels open from the object library and the chip retains its play
     assert.ok(accent && base && accent !== base);
     assert.deepEqual(saved.regions.map(r => r.filament),
       [base, ...Array.from({length:24}, (_, i) => i % 3 === 0 ? accent : base), base]);
+  })
+);
+
+test("the chip center can be picked, filled on either face, saved and inherited again", () =>
+  withDemo(async (page, url) => {
+    const filaments = await (await page.request.get(url + "/api/v1/filaments")).json();
+    const color = String(filaments[0].id);
+    await page.setViewportSize({width:1360,height:860});
+    await page.goto(url + "/#design");
+    await page.click("#object-library");
+    await page.click("[data-object='poker-chip']");
+    const ready = () => page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "");
+    await ready();
+    const stage = page.locator("#design-model");
+    await stage.click();
+    await page.selectOption("#face-filament", color);
+    await ready();
+    assert.equal(await page.inputValue("#face-diameter"), "27.2");
+    await page.fill("#face-layers","2");
+    await page.locator("#face-layers").press("Tab");
+    await page.click("#face-copy"); await ready();
+    await page.click("#face-switch");
+    assert.equal(await page.inputValue("#face-filament"), color);
+    await page.fill("#face-diameter", "22"); await page.locator("#face-diameter").press("Tab");
+    await page.click("#design-save");
+    await page.locator("#object-save-form .primary").click();
+    await page.waitForFunction(() => !document.querySelector("dialog").open);
+    const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    assert.equal(saved.face_inlays.front.layers,2);
+    assert.equal(saved.face_inlays.back.diameter_ratio * saved.width, 22);
+    const remote = await (await page.request.get(url+"/api/v1/design/documents/"+saved.id)).json();
+    assert.deepEqual(saved.face_inlays, remote.face_inlays);
+    await page.selectOption("#face-filament",""); await ready();
+    assert.equal(await page.locator("#face-layers").count(),0);
+    await page.click("#design-undo"); await ready();
+    assert.equal(await page.inputValue("#face-diameter"),"22");
+    await page.click("#face-back");
+    await page.click("#design-face");
+    assert.equal(await page.inputValue("#face-diameter"),"27.2");
   })
 );

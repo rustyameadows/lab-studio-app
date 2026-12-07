@@ -6,9 +6,10 @@ import io
 import json
 import re
 from contextlib import closing
+from functools import lru_cache
 
 from . import design_geometry as geometry
-from . import patterns, surface_library
+from . import face_inlays, patterns, surface_library
 from .store import Conflict, Missing
 
 MAX_STL = 8 * 1024 * 1024
@@ -244,6 +245,11 @@ def validated(store, data):
         doc["band_sectors"] = counts
     if any(repeats):
         doc["band_repeats"] = repeats
+    inlays = face_inlays.validated(
+        data.get("face_inlays", {}), form, height, layer, filaments
+    )
+    if inlays:
+        doc["face_inlays"] = inlays
     return doc, solid, surfaces, prints, filaments
 
 
@@ -294,29 +300,43 @@ def route(handler, parts, method):
             return reply(
                 403, {"error": "Download the demo file to open it in a slicer."}
             )
-        doc, solid, profiles, prints, filaments = validated(store, data)
-        volumes = geometry.make_parts(solid, doc, profiles, prints)
-        if not volumes:
-            raise ValueError("This object has no printable regions.")
+        blob, name = handler.server.build_design(data, preview=parts == ["preview"])
         if parts == ["preview"]:
-            return reply(
-                200,
-                geometry.preview(volumes, doc["height"]),
-                "application/octet-stream",
-            )
-        blob, rows = geometry.project(volumes, doc, filaments)
-        from .custom_swatches import filename_stem
-
-        name = filename_stem({"name": doc["name"], "id": "object-design"}) + ".3mf"
-        if data.get("standard_machine") or data.get("print_profile_id"):
-            from .print_profiles import project_file
-
-            blob, _, name = project_file(
-                "design", data, store, design_project=(blob, name, rows, doc["layer"])
-            )
+            return reply(200, blob, "application/octet-stream")
         if parts == ["open"]:
             from .slicer import open_generated
 
             return reply(200, open_generated(blob, name))
         return reply(200, blob, "model/3mf", name)
     raise Missing()
+
+
+@lru_cache(maxsize=1)
+def worker_store(database):
+    from .store import Store
+
+    return Store(database)
+
+
+def build_design(database, data, preview):
+    """Runs in a geometry process so native kernels cannot hold the GUI's GIL."""
+    from .design_preview import design_preview
+
+    store = worker_store(database)
+    doc, solid, profiles, prints, filaments = validated(store, data)
+    if preview:
+        return design_preview(solid, doc, profiles, prints), None
+    volumes = geometry.make_parts(solid, doc, profiles, prints)
+    if not volumes:
+        raise ValueError("This object has no printable regions.")
+    blob, rows = geometry.project(volumes, doc, filaments)
+    from .custom_swatches import filename_stem
+
+    name = filename_stem({"name": doc["name"], "id": "object-design"}) + ".3mf"
+    if data.get("standard_machine") or data.get("print_profile_id"):
+        from .print_profiles import project_file
+
+        blob, _, name = project_file(
+            "design", data, store, design_project=(blob, name, rows, doc["layer"])
+        )
+    return blob, name

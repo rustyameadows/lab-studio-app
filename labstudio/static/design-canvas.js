@@ -1,6 +1,7 @@
+import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
 import { surfaceRenderer } from "./surface-renderer.js";
-import { pickRegion } from "./surface-pick.js";
+import { pickSurface } from "./surface-pick.js";
 
 // Show the face of the chip and the open mouths of the vessel starters.
 const stockElevation = new Map([
@@ -361,14 +362,17 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     pointer = null;
     if (!moved && mesh && view) {
       const rect = stage.getBoundingClientRect();
-      const role = pickRegion(
+      const hit = pickSurface(
         mesh,
         view,
         1,
         e.clientX - rect.left,
         e.clientY - rect.top,
       );
-      if (role != null) onPick(mesh.groups[role].region);
+      if (hit) {
+        const region = mesh.groups[hit.role].region;
+        onPick(region, chipFaceAt(document, region, hit.point));
+      }
     }
   };
   stage.onlostpointercapture = stage.onpointercancel = () => {
@@ -407,9 +411,21 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       document.regions = doc.regions.map((r) => ({ ...r }));
       document.band_repeats = doc.band_repeats;
       document.pattern_specs = doc.pattern_specs;
+      document.face_inlays = doc.face_inlays;
     }
     colors = mesh.groups.map((g) => {
       const r = doc.regions[g.region];
+      if (g.region < 0) {
+        const face = g.region === -1 ? "front" : "back";
+        return filamentColor(doc.face_inlays?.[face]?.filament ?? g.filament);
+      }
+      if (r?.surface_inks && !r.pattern && g.ink) {
+        const local = r.surface_settings?.bindings || {};
+        const ground = local.ground || r.filament;
+        const relief = (local.relief ?? g.bindings?.relief) || ground;
+        const crest = (local.crest ?? g.bindings?.crest) || relief;
+        return filamentColor({ground, relief, crest}[g.ink]);
+      }
       return filamentColor(
         r && !r.pattern && !r.surface_inks ? r.filament : g.filament,
       );

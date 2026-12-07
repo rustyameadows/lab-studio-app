@@ -22,3 +22,7 @@ The disposable demo includes **Fluted pawn**, **Eighteen-sector rook** and **Her
 2. Obtain filament IDs from the studio and a profile or pattern revision from its library.
 3. Call `save_object_design` with dimensions in millimeters, ascending cut heights, a uniform sector count or bottom-to-top `band_sectors`, and one assignment per region. Optional `band_repeats` supplies an ordered filament-ID list per band, with an empty list for manual colors. Each region accepts a filament ID, a relief profile reference such as `5@1`, and an optional pattern reference. Set `surface_inks` to use the profile’s filament assignments. Supply `surface_settings` on that region to override `pitch`, `height`, `angle`, kind-specific geometry, `color_stops` or individual `bindings`. A zero binding inherits the preceding color (the region filament for ground). To update an existing design, include its current revision and pattern snapshots.
 4. Call `export_object_design` with the design ID and an optional machine to prepare the 3MF.
+
+### Poker chip center
+
+Click the center of either face, or open **Form → Center face**. Choose a library filament to fill that circle. The diameter starts at the molded groove (27.2 mm on the 39 mm chip) and the depth starts at three print layers. Set a diameter in millimeters, fit it back to the groove, or copy the settings to the opposite face. **Inherit sectors** restores the underlying region colors. The 3MF contains a flush, separately assigned volume for each center, with the back facing the build plate.

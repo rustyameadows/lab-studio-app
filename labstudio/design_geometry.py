@@ -124,17 +124,13 @@ def radial_parts(solid, start, count):
     return divide(first, 0, count // 2) + divide(last, count // 2, count // 2)
 
 
-def wrap_relief(solid, doc, spec, band, sector):
+def relief_mapping(solid, doc, spec, band, sector):
     """Displace the external sidewall while fixing bed and mating surfaces."""
-    if not spec or spec["kind"] == "smooth":
-        return solid
     _, np = kernel()
     divisions = doc["band_sectors"][band] if "band_sectors" in doc else doc["sectors"]
     cuts = doc["cuts"]
     start = math.radians(doc["rotation"])
     pitch = spec["pitch"]
-    step = max(0.23, pitch / 8, max(doc["height"], doc["width"]) / 190)
-    detailed = solid.refine_to_length(step)
     points = solid.to_mesh().vert_properties[:, :3]
     reference_radius = float(np.median(np.hypot(points[:, 0], points[:, 1])))
     turns = max(1, round(math.tau * reference_radius / pitch))
@@ -145,9 +141,8 @@ def wrap_relief(solid, doc, spec, band, sector):
         vessel_xy = doc["width"] / (2 * side[:, 0].max())
         vessel_z = doc["height"] / (side[-1, 1] + design_starters.LIP)
 
-    def warp(points):
-        pts = points.copy()
-        x, y, z = pts.T
+    def field(points):
+        x, y, z = points.T
         angle = (np.arctan2(y, x) - start) % math.tau
         radius = np.hypot(x, y)
         u = angle / math.tau * turns * pitch
@@ -169,28 +164,42 @@ def wrap_relief(solid, doc, spec, band, sector):
             # coordinates produced when a vertex lies directly on a cut plane.
             dist = np.minimum(np.minimum(arc, math.tau - arc), abs(end - arc))
             fade = np.minimum(fade, dist * radius)
+        coverage = np.clip(fade / 0.65, 0, 1)
+        if vessel_key:
+            outside = np.interp(z / vessel_z, side[:, 1], side[:, 0]) * vessel_xy
+            radial = design_starters.outline_radius(vessel_key, x, y)
+            wall = design_starters.WALL * vessel_xy
+            skin = np.clip(2 * (radial - outside) / wall + 1.5, 0, 1)
+            coverage = (
+                np.minimum(coverage, np.clip((doc["height"] - z) / 0.65, 0, 1)) * skin
+            )
+        return amount, coverage
+
+    def warp(points):
+        pts = points.copy()
+        radius = np.hypot(pts[:, 0], pts[:, 1])
+        amount, coverage = field(pts)
         if "_boundary" in spec:
-            # On upright walls the slicer needs space across XY for a perimeter.
-            # Steep inlay sides keep the crossing at the chosen contour while
-            # giving the exposed color up to 1.2 mm of material behind it.
+            # Steep interior color boundaries give the slicer room for a perimeter.
             inset = np.clip(8 * (amount - spec["_boundary"]), -0.25, 1.2)
             offset = np.maximum(spec["height"] * amount - inset, -0.45 * radius)
         else:
             offset = relief_offset(amount, 1, spec)
         if vessel_key:
-            # Texture the outside. Keep the cavity, floor and drinking lip smooth,
-            # including when the object has been resized or divided into sectors.
-            outside = np.interp(z / vessel_z, side[:, 1], side[:, 0]) * vessel_xy
-            radial = design_starters.outline_radius(vessel_key, x, y)
-            wall = design_starters.WALL * vessel_xy
-            skin = np.clip(2 * (radial - outside) / wall + 1.5, 0, 1)
-            offset = np.maximum(offset, -0.6 * wall) * skin
-            fade = np.minimum(fade, doc["height"] - z)
-        delta = offset * np.clip(fade / 0.65, 0, 1)
+            offset = np.maximum(offset, -0.6 * design_starters.WALL * vessel_xy)
+        delta = offset * coverage
         pts[:, :2] *= (1 + delta / np.maximum(radius, 1e-6))[:, None]
         return pts
 
-    return detailed.warp_batch(warp)
+    return warp, field
+
+
+def wrap_relief(solid, doc, spec, band, sector):
+    if not spec or spec["kind"] == "smooth":
+        return solid
+    warp, _ = relief_mapping(solid, doc, spec, band, sector)
+    step = max(0.23, spec["pitch"] / 8, max(doc["height"], doc["width"]) / 190)
+    return solid.refine_to_length(step).warp_batch(warp)
 
 
 def patterned(solid, pattern, layer, rotation):
@@ -266,7 +275,7 @@ def surface_colors(original, finished, doc, region, spec, band, sector):
     return [*parts, (current, finished)]
 
 
-def make_parts(solid, doc, profiles, patterns):
+def placed_regions(solid, doc, profiles):
     a, b, c, x, y, z = solid.bounding_box()
     scale = doc["width"] / max(x - a, y - b)
     solid = solid.scale((scale, scale, doc["height"] / (z - c)))
@@ -283,7 +292,6 @@ def make_parts(solid, doc, profiles, patterns):
 
         solid = solid.warp_batch(shape_waist)
     start = math.radians(doc["rotation"])
-    parts = []
     offset = 0
     counts = doc.get("band_sectors", [doc["sectors"]] * (len(doc["cuts"]) + 1))
     for band, (slab, count) in enumerate(zip(partition(solid, doc["cuts"]), counts)):
@@ -295,21 +303,37 @@ def make_parts(solid, doc, profiles, patterns):
             profile = profiles.get(region["surface"])
             if region.get("surface_settings"):
                 profile = applied_profile(profile, region["surface_settings"])
-            finished = wrap_relief(volume, doc, profile, band, sector)
-            if region["pattern"]:
-                pieces = patterned(
-                    finished, patterns[region["pattern"]], doc["layer"], start
-                )
-            elif region["surface_inks"] and profile:
-                pieces = surface_colors(
-                    volume, finished, doc, region, profile, band, sector
-                )
-            else:
-                pieces = [(region["filament"], finished)]
-            for filament, piece in pieces:
-                if piece.volume() > 1e-7:
-                    parts.append((index, filament, piece))
+            yield index, band, sector, volume, profile
         offset += count
+
+
+def region_pieces(volume, doc, profile, patterns, index, band, sector):
+    region = doc["regions"][index]
+    finished = wrap_relief(volume, doc, profile, band, sector)
+    if region["pattern"]:
+        return patterned(
+            finished,
+            patterns[region["pattern"]],
+            doc["layer"],
+            math.radians(doc["rotation"]),
+        )
+    if region["surface_inks"] and profile:
+        return surface_colors(volume, finished, doc, region, profile, band, sector)
+    return [(region["filament"], finished)]
+
+
+def make_parts(solid, doc, profiles, patterns):
+    parts = []
+    for index, band, sector, volume, profile in placed_regions(solid, doc, profiles):
+        for filament, piece in region_pieces(
+            volume, doc, profile, patterns, index, band, sector
+        ):
+            if piece.volume() > 1e-7:
+                parts.append((index, filament, piece))
+    if doc.get("face_inlays"):
+        from .face_inlays import apply_inlays
+
+        return apply_inlays(parts, doc)
     return parts
 
 
@@ -361,7 +385,10 @@ def project(parts, doc, library):
     metadata(settings, "name", doc["name"])
     metadata(settings, "extruder", 1)
     for i, (region, filament, solid) in enumerate(parts, 2):
-        name = f"Region {region + 1:02} · {library[filament]['name']}"
+        label = {-1: "Front center", -2: "Back center"}.get(
+            region, f"Region {region + 1:02}"
+        )
+        name = f"{label} · {library[filament]['name']}"
         channel = order.index(filament)
         indexed_mesh_object(resources, i, name, channel, solid.to_mesh())
         part = ET.SubElement(settings, "part", id=str(i), subtype="normal_part")
