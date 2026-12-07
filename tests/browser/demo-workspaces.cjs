@@ -1728,6 +1728,7 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.route("**/api/v1/design/slice", route => {
       requests.push(route.request().postDataJSON());
       const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:4,tools:[1,2]}],bounds:[0,0,15,15],
+        placement:[0,1,0,-1,0,0,0,0,1,15,15,0],
         channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85,
         breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18}}};
       const raw=Buffer.from(JSON.stringify(meta)), size=4*Math.ceil(raw.length/4);
@@ -1739,7 +1740,10 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false);
     const draft=()=>page.evaluate(()=>sessionStorage.getItem("lab-object-design-v1"));
     const before=await draft();
+    const model = page.locator("#design-model");
+    const editBounds = await model.boundingBox();
     await page.click("#design-slice");await page.locator(".show-roads").waitFor();
+    assert.deepEqual(await model.boundingBox(),editBounds);
     assert.equal(await page.locator("#slice-layer").inputValue(),"2");
     await page.getByLabel("Single layer",{exact:true}).check();
     const path = page.getByRole("slider", {name:"Toolpath",exact:true});
@@ -1774,12 +1778,24 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
       return [el.style.left, el.style.top];
     });
     const camera = page.getByRole("combobox",{name:"Camera view"});
+    // The second road ends at the translated design origin (15,15) on
+    // the plate. Top view puts that landmark at the exact viewport center.
+    await camera.selectOption("Top");
+    const topTip = (await projectedTip()).map(parseFloat);
+    const viewport = await model.evaluate(el => [el.clientWidth, el.clientHeight]);
+    assert.deepEqual(topTip,viewport.map(size => size / 2));
+    await camera.selectOption("Left");
+    await path.press("ArrowRight");
+    const sideTip = (await projectedTip()).map(parseFloat);
+    // The next road ends at plate (1,15), model (0,14) after its quarter turn.
+    // Left view looks along -X and puts positive model Y left of center.
+    assert.ok(sideTip[0] < topTip[0] - 20);
+    await path.press("ArrowLeft");
     await camera.selectOption("Isometric");
     const singleTip = await projectedTip();
     await page.getByLabel("Build up",{exact:true}).check();
     assert.deepEqual(await projectedTip(),singleTip);
     assert.equal(await camera.inputValue(),"Isometric");
-    const model = page.locator("#design-model");
     await model.press("ArrowLeft");
     const orbitedTip = await projectedTip();
     assert.notDeepEqual(orbitedTip,singleTip);
@@ -1789,6 +1805,11 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.getByLabel("Single layer",{exact:true}).check();
     assert.deepEqual(await projectedTip(),zoomedTip);
     assert.equal(await camera.inputValue(),"");
+    await page.click("#design-slice");
+    assert.deepEqual(await model.boundingBox(),editBounds);
+    await page.click("#design-slice");
+    await tip.waitFor();
+    assert.deepEqual(await projectedTip(),zoomedTip);
     await path.press("ArrowRight");
     assert.match(await current.textContent(),/Mint/);
     await path.press("End");
@@ -1807,5 +1828,10 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.locator(".show-roads").waitFor();assert.equal(requests.length,2);
     await page.click("#design-slice");assert.ok(await page.locator("#design-inspector").isVisible());
     assert.equal(await draft(),before);
+    await page.setViewportSize({width:375,height:812});
+    const portraitBounds = await model.boundingBox();
+    await page.click("#design-slice");
+    await page.locator(".show-roads").waitFor();
+    assert.deepEqual(await model.boundingBox(),portraitBounds);
   })
 );

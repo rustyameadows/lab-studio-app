@@ -38,13 +38,16 @@
 }
 .design-stage {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* The model spans the controls' tracks in both solid and sliced views. */
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   min-width: 0;
   min-height: 0;
   position: relative;
 }
 .design-stage-head, .design-stage-foot { color: var(--canvas-ink); }
 .design-stage-head {
+  grid-area: 1 / 1 / 2 / -1;
   box-sizing: border-box;
   min-height: calc(46px + var(--design-edge));
   display: flex;
@@ -117,6 +120,7 @@
 .canvas-orbit-options input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
 #design-fit { width: 100%; border-top: 1px solid #ddd; padding-top: 8px; justify-content: flex-start; }
 .design-stage-foot {
+  grid-area: 5 / 1 / 6 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
@@ -132,10 +136,8 @@
 }
 .camera-orbit {
   --side: 38px;
-  position: absolute;
-  bottom: calc(100% + 2px);
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  margin: 0 auto 2px;
   display: grid;
   place-items: center;
   width: 68px;
@@ -270,6 +272,7 @@
   padding: var(--design-edge);
 }
 #design-model {
+  grid-area: 2 / 1 / 5 / -1;
   overflow: clip;
   position: relative;
   min-height: 0;
@@ -869,9 +872,10 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 .design-edit-actions { display: grid; border-top: 1px solid #ddd; margin-top: 5px; padding-top: 4px; }
 #region-actions { min-width: 32px; letter-spacing: 1px; }
 
-[data-slicing] :is(#design-inspector,.design-history,#design-save,#design-regions,#design-show-all,#design-focus-caption,.design-guides,.design-cut-reference),
+[data-slicing] :is(#design-inspector,.design-history,#design-save,#design-regions,.design-guides,.design-cut-reference),
 #design-model:not(.show-roads) .slice-road-canvas,
 #design-model.show-roads canvas:not(.slice-road-canvas) { display:none; }
+[data-slicing] :is(#design-show-all,#design-focus-caption) { visibility:hidden; }
 #design-slice-panel { flex:1; padding:var(--design-edge); overflow:auto; min-height:0; }
 #design-slice-panel [hidden] { display:none; }
 #design-slice-panel .field { font-size:12px; }
@@ -892,14 +896,11 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 .slice-filaments small:not(:empty) .slice-current { margin-left:.5em; }
 .slice-grams, .slice-estimate dd, .slice-path-rail, .slice-layer-rail { font-variant-numeric:tabular-nums; }
 
-.slice-tools, .slice-layer-rail, .slice-path-rail, #design-model:not(.show-roads) .slice-path-tip { display:none; }
-[data-slice-ready] .design-stage {
-  grid-template-columns:minmax(0,1fr) auto;
-  grid-template-rows:auto auto minmax(0,1fr) auto auto;
-}
-[data-slice-ready] .design-stage-head, [data-slice-ready] .design-stage-foot { grid-column:1/-1; }
-[data-slice-ready] .slice-tools {
-  grid-area:2/1; display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px;
+.slice-layer-rail, #design-model:not(.show-roads) .slice-path-tip { display:none; }
+/* Keep rail measurements independent of whether a slice has loaded. */
+.design-workspace:not([data-slice-ready]) :is(.slice-tools,.slice-path-rail) { visibility:hidden; }
+.slice-tools {
+  grid-area:2/1; z-index:3; justify-self:start; display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px;
   margin:8px var(--design-edge) 0; color:var(--canvas-ink); font-size:12px;
 }
 .slice-transport { display:flex; align-items:center; gap:4px; }
@@ -913,10 +914,8 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 #slice-play[aria-label="Pause preview"]::before { width:6px; height:8px; border:solid currentColor; border-width:0 2px; }
 .slice-transport option { color:var(--ink); background:var(--paper); }
 .slice-tools :is(button,select):focus-visible { outline-color:var(--canvas-ink); }
-[data-slice-ready] #design-model { grid-area:3/1; }
-[data-slice-ready] .camera-orbit { position:relative; bottom:auto; left:auto; transform:none; margin:0 auto 2px; }
-[data-slice-ready] .slice-layer-rail, [data-slice-ready] .slice-path-rail {
-  color:var(--canvas-ink); font-size:12px; min-width:0;
+[data-slice-ready] .slice-layer-rail, .slice-path-rail {
+  z-index:3; color:var(--canvas-ink); font-size:12px; min-width:0;
 }
 [data-slice-ready] .slice-layer-rail {
   grid-area:2/2/4/3; display:flex; flex-direction:column; align-items:center; gap:3px; min-height:0;
@@ -930,15 +929,15 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 }
 #slice-layer::-webkit-inner-spin-button { appearance:none; }
 #slice-total, #slice-height, #slice-path-count { font-size:11px; white-space:nowrap; }
-[data-slice-ready] .slice-path-rail {
-  grid-column:1/-1; display:grid; align-items:center;
+.slice-path-rail {
+  grid-area:4/1/5/-1; display:grid; align-items:center;
   grid-template-columns:auto minmax(0,1fr) auto;
   gap:12px; margin:4px var(--design-edge) 0; min-height:40px;
 }
 .slice-views { display:flex; align-items:center; border:0; padding:0; margin:0; min-width:0; }
 .slice-views label { position:relative; }
 .slice-views input { position:absolute; width:100%; height:100%; inset:0; margin:0; opacity:0; cursor:pointer; }
-.slice-views span { display:block; padding:6px 9px; box-shadow:inset 0 0 0 1px var(--grid-ink); font-weight:550; white-space:nowrap; }
+.slice-views span { display:block; background:var(--canvas-color); padding:6px 9px; box-shadow:inset 0 0 0 1px var(--grid-ink); font-weight:550; white-space:nowrap; }
 .slice-views input:checked + span { background:var(--canvas-ink); color:var(--canvas-color); }
 .slice-views input:focus-visible + span { outline:2px solid var(--canvas-ink); outline-offset:2px; }
 #slice-range, #slice-path {
@@ -973,18 +972,22 @@ body:has(#dialog[open] .design-repeat) .design-panel {
   position:absolute; z-index:2; pointer-events:none; transform:translate(-50%,-50%);
   width:10px; height:10px; border:2px solid white; border-radius:50%; box-shadow:0 0 0 1px #171715;
 }
+@media (max-width:700px) and (orientation:portrait) {
+  /* Let the viewport's fit padding occupy half of each rail's touch target. */
+  #design-model { grid-row:3; margin-block:-20px; }
+}
 @media (max-width:700px) {
   #design-slice-panel section { margin-top:14px; }
   #design-slice-panel h3 { margin-bottom:6px; }
   .slice-filaments li { padding:3px 0; }
-  [data-slice-ready] .slice-tools { grid-column:1/-1; gap:4px 8px; margin-top:4px; }
+  .slice-tools { grid-column:1/-1; gap:4px 8px; margin-top:4px; }
   [data-slice-ready] .slice-layer-rail { grid-row:3; }
   .slice-tools .slice-views span { padding-inline:6px; }
   .slice-transport button { min-width:54px; }
   .slice-transport :is(button,select) { padding-inline:3px; }
-  [data-slice-ready] .slice-path-rail { column-gap:8px; }
+  .slice-path-rail { column-gap:8px; }
   #slice-path-count { min-width:0; }
-  [data-slice-ready] .camera-orbit { height:44px; --side:28px; }
+  .camera-orbit { height:44px; --side:28px; }
   [data-slice-ready] .slice-layer-rail { padding-top:4px; }
 }
 [data-slicing] .design-panel-actions { justify-content:flex-end; display:flex; }

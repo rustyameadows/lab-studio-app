@@ -33,7 +33,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     basis[a] = first.map((v, i) => c*v - s*second[i]);
     basis[b] = second.map((v, i) => c*v + s*first[i]);
   }
-  let roads, slice, editingCamera;
+  let roads, slice;
   let engine = surfaceRenderer(stage, fallback, false, true);
   const reference = window.document.createElement("div");
   reference.className = "design-cut-reference";
@@ -493,7 +493,6 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     tint,
     reset,
     showSlice(study, level, end, single) {
-      if (!slice) editingCamera={basis:structuredClone(basis),viewName,zoom};
       slice={level,end,single};
       roads??=sliceRenderer(stage,draw);
       roads.load(study);
@@ -503,7 +502,6 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     clearSlice() {
       if (!slice) return;
       slice=null;
-      ({basis,viewName,zoom}=editingCamera);
       stage.classList.remove("show-roads");
       draw();
     },

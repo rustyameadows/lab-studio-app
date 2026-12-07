@@ -211,10 +211,19 @@ export function sliceRenderer(stage, redraw) {
         el.width = width;
         el.height = height;
       }
-      const { bounds, layers } = study.meta,
+      const { placement, layers } = study.meta,
         layer = layers[level];
       const scale = view.scale;
-      const center = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2, modelHeight / 2];
+      // Roads and bead cross sections are in plate coordinates. Move the
+      // shared camera into that frame using the slicer's rigid build placement.
+      // In 3MF each consecutive triple is a model axis expressed on the plate.
+      const onPlate = ([x, y, z]) => [
+        x * placement[0] + y * placement[3] + z * placement[6],
+        x * placement[1] + y * placement[4] + z * placement[7],
+        x * placement[2] + y * placement[5] + z * placement[8],
+      ];
+      const center = placement.slice(9).map((origin, i) => origin + placement[6 + i] * modelHeight / 2);
+      const right = onPlate(view.right), up = onPlate(view.up), eye = onPlate(view.eye);
       const start = level ? layers[level - 1].end : 0;
       tip.hidden = end <= start || end >= layer.end;
       if (!tip.hidden) {
@@ -224,12 +233,12 @@ export function sliceRenderer(stage, redraw) {
           y = paths[offset + 4] - center[1];
         const z = paths[offset + 5] - paths[offset + 7] / 2 - center[2];
         const project = (axis) => x * axis[0] + y * axis[1] + z * axis[2];
-        tip.style.left = view.width / 2 + scale * project(view.right) + "px";
-        tip.style.top = view.height / 2 - scale * project(view.up) + "px";
+        tip.style.left = view.width / 2 + scale * project(right) + "px";
+        tip.style.top = view.height / 2 - scale * project(up) + "px";
         tip.style.backgroundColor = "rgb(" + study.colors[paths[offset + 8]].join(",") + ")";
       }
       engine.draw({
-        ...view,
+        right, up, eye,
         width,
         height,
         scale: scale * ratio,

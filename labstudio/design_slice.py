@@ -190,6 +190,18 @@ def material_breakdown(lengths, channels, settings, report, has_tower=None):
     return {"use": rows, "changes": changes, "feature_seconds": times}
 
 
+def design_placement(model):
+    """The Design export is one assembly. Studio can turn and move it during slicing."""
+    items = ET.parse(model).findall("{*}build/{*}item")
+    if len(items) != 1:
+        raise ValueError("Expected one design assembly on the sliced plate.")
+    values = items[0].get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()
+    placement = [float(value) for value in values]
+    if len(placement) != 12 or not all(math.isfinite(v) for v in placement):
+        raise ValueError("The sliced plate contains an invalid assembly placement.")
+    return placement
+
+
 def preview_plate(blob, machine, reports=None):
     (plate,) = read_plates(blob, machine)
     channels = {c["id"]: c for c in plate["channels"]}
@@ -224,12 +236,15 @@ def preview_plate(blob, machine, reports=None):
             raise ValueError(
                 "This plate is too large for the canvas. Open the 3MF in your slicer."
             )
+        with archive.open("3D/3dmodel.model") as model:
+            placement = design_placement(model)
         with archive.open(member) as source:
             layers, bounds, paths, lengths = deposition(source, channels)
     header = json.dumps(
         {
             "layers": layers,
             "bounds": bounds,
+            "placement": placement,
             "channels": list(channels.values()),
             "machine": machine,
             "seconds": plate["estimate_seconds"],

@@ -2,10 +2,20 @@ import math
 import unittest
 from io import BytesIO
 
-from labstudio.design_slice import STRIDE, deposition, material_breakdown
+from labstudio.design_slice import STRIDE, deposition, design_placement, material_breakdown
 
 
 class DesignSliceTests(unittest.TestCase):
+    def test_placement_uses_the_sliced_assembly_and_ignores_component_offsets(self):
+        model = b"""<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+          <resources><object id="2"><components><component objectid="1"
+            transform="1 0 0 0 1 0 0 0 1 -3 0 34.2"/></components></object></resources>
+          <build><item objectid="2" transform="0 -1 0 1 0 0 0 0 1 114 136 0"/></build>
+        </model>"""
+        self.assertEqual(design_placement(BytesIO(model)), [0, -1, 0, 1, 0, 0, 0, 0, 1, 114, 136, 0])
+        identity = b'<model><build><item objectid="2"/></build></model>'
+        self.assertEqual(design_placement(BytesIO(identity)), [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+
     def test_layers_widths_tools_and_arcs_follow_printed_moves(self):
         gcode = b"""
 M83
