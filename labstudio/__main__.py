@@ -31,7 +31,8 @@ def desktop(url):
     app = Gtk.Application(application_id=app_id)
     app.register(None)
     if app.get_is_remote():
-        app.activate()
+        # Let GApplication deliver activation and flush its D-Bus connection on exit.
+        app.run([app_id])
         return True
     window = Gtk.ApplicationWindow(application=app, title="Lab Studio")
     window.set_icon_from_file(str(ICONS / "lab-studio.svg"))
