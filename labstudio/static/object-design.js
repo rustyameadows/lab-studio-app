@@ -169,12 +169,12 @@ export async function showObjectDesign(state, returnTo) {
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
           <div class="design-navigation">${back}<button id="object-library">${icon("design", 16)} Object library</button></div>
-          <div class="design-object-heading"><span id="design-collection"></span><h1 id="design-title"></h1></div>
+          <h1 id="design-title"></h1>
         </header>
         <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."></div>
         <div class="design-stage-foot"><span id="design-measures"></span><div class="design-history">
-          <button id="design-undo" aria-label="Undo" title="Undo">↶</button><button id="design-redo" aria-label="Redo" title="Redo">↷</button>
-          <button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)} Fit view</button></div></div>
+          <button id="design-undo" aria-label="Undo" title="Undo"><span aria-hidden="true">↶</span></button><button id="design-redo" aria-label="Redo" title="Redo"><span aria-hidden="true">↷</span></button>
+          <button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)}<span>Fit view</span></button></div></div>
         <output id="design-status" role="status"></output>
       </section>
       <aside class="design-panel" aria-label="Object properties">
@@ -281,8 +281,6 @@ export async function showObjectDesign(state, returnTo) {
       timer = setTimeout(() => { meshReady = true; buildPreview(); }, 80);
     }
     function refresh(rebuild = true, rebuildInspector = true) {
-      const obj = objects.find((o) => o.key === doc.form);
-      q("#design-collection").textContent = obj.group.replace(" / ", "  /  ");
       q("#design-title").textContent = doc.name;
       q("#design-measures").textContent =
         `${doc.width} × ${doc.height} mm　·　${doc.regions.length} ${doc.regions.length === 1 ? "region" : "regions"}`;
@@ -435,14 +433,14 @@ export async function showObjectDesign(state, returnTo) {
         ${current.count > 1 ? `<div class="region-list" aria-label="Select sector">${swatches}</div>` : ""}</section>
         <section><h3>${current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span>${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}</span></h3>
         ${doc.cuts.length ? `<div class="design-pair design-boundaries">${band > 0 ? num("band-from", "From · mm", doc.cuts[band - 1], doc.layer, doc.height - doc.layer, doc.layer) : "<label>From · mm<output>0</output></label>"}${band < doc.cuts.length ? num("band-to", "To · mm", doc.cuts[band], doc.layer, doc.height - doc.layer, doc.layer) : `<label>To · mm<output>${doc.height}</output></label>`}</div>` : ""}
-        <label>Filament<div class="design-color-input"><i style="--chip:${esc(library.get(r.filament)?.color || "#C4C0B8")}"></i><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></div></label>
+        <label>Filament<color-select><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></color-select></label>
         <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !finishes.some(p => ref(p) === r.surface) ? option(r.surface, surf ? surf.name + " · rev " + surf.revision : "Saved finish", r.surface) : ""}</select></label>
         ${editable ? `<div class="design-adjust-row"><small>${r.surface_settings?.pitch ?? surf.pitch} mm spacing</small><button class="text-action" id="adjust-region-surface">Adjust surface</button></div>` : ""}
         <label>Print pattern<select id="region-pattern">${option("", "Solid filament", r.surface_inks ? "finish" : r.pattern)}${editable ? option("finish", "Surface filaments", r.surface_inks ? "finish" : r.pattern) : ""}${oldOption}${checks.length ? `<optgroup label="Layered surfaces">${checks.map((p) => option(p.key, p.spec.name, r.pattern)).join("")}</optgroup>` : ""}${savedOptions ? `<optgroup label="Saved patterns">${savedOptions}</optgroup>` : ""}<optgroup label="Pattern collection">${studies
           .filter((p) => p.inks.length <= filaments.length)
           .map((p) => option("study-" + p.slug, p.name, r.pattern))
           .join("")}</optgroup></select></label>
-        ${selectedPattern ? `<div class="design-inks">${selectedPattern.palette.map((k, i) => `<label>Ink ${i + 1}<select data-ink="${i}">${filaments.map((f) => option(f.id, f.name, k)).join("")}</select></label>`).join("")}</div>` : ""}
+        ${selectedPattern ? `<div class="design-inks">${selectedPattern.palette.map((k, i) => `<label>Ink ${i + 1}<color-select><select data-ink="${i}">${filaments.map((f) => option(f.id, f.name, k)).join("")}</select></color-select></label>`).join("")}</div>` : ""}
         ${
           current.count > 1 &&
           doc.regions

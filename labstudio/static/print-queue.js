@@ -116,8 +116,8 @@ function reviewStart(job,state,refresh) {
     const match=options.filter(([,s])=>s.color?.toLowerCase()===c.color?.toLowerCase());
     const preset=match.length===1?match[0][0]:(options.length===1?options[0][0]:"");
     const blank=options.length?"Choose source":"Load "+c.material+(job.channels.length>1?" in an AMS bay":" on this printer");
-    return '<label class="field"><span>'+chip(c.color)+'Filament '+c.id+' · '+esc(c.material)+'</span><select required name="ch'+c.id+'"><option value="">'+esc(blank)+'</option>'+
-      options.map(([k,s])=>'<option value="'+k+'" '+(k===preset?"selected":"")+'>'+esc(slotName(k)+" · "+(s.name||s.material))+'</option>').join('')+'</select></label>';
+    return '<label class="field"><span>'+chip(c.color)+'Filament '+c.id+' · '+esc(c.material)+'</span><color-select><select required name="ch'+c.id+'"><option value="">'+esc(blank)+'</option>'+
+      options.map(([k,s])=>'<option value="'+k+'" data-colors="'+esc(s.color || "")+'" '+(k===preset?"selected":"")+'>'+esc(slotName(k)+" · "+(s.name||s.material))+'</option>').join('')+'</select></color-select></label>';
   }).join("");
   modal("Start print",'<form class="start-plate"><div class="dialog-body"><h3>'+esc(job.name)+'</h3><p>'+esc(job.printer_name)+' · Plate '+job.plate+
     (job.nozzle?' · '+esc(job.nozzle)+' mm nozzle':'')+'</p>'+fields+'<p role="status" class="mapping-hint hint"></p><p role="alert" class="error"></p></div>'+

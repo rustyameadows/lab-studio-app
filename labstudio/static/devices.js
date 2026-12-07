@@ -132,12 +132,12 @@ function loadEditor(row, filaments) {
     return (
       '<label class="load-slot"><span>' +
       label +
-      '</span><span class="load-value"><i aria-hidden="true" hidden></i>' +
+      '</span><color-select class="load-value">' +
       '<select name="' +
       slot +
       '"><option value="">Empty</option>' +
       options +
-      "</select></span></label>"
+      "</select></color-select></label>"
     );
   }
   return (
@@ -246,11 +246,6 @@ export function inspectPrinter(row, filaments, edit, updated) {
     function paint() {
       const chosen = loads(),
         colors = resolvedLoads(chosen, filaments, profileFor);
-      for (const slot of slots) {
-        const chip = form.elements[slot].previousElementSibling;
-        chip.style.backgroundColor = colors[slot]?.color || "";
-        chip.hidden = !colors[slot];
-      }
       save.disabled = slots.every((slot) => chosen[slot] === initial[slot]);
       preview(colors);
     }

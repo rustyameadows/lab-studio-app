@@ -833,7 +833,7 @@ test("Layered Check edits the continuous borders and exports a flush multicolor 
     const controls=page.locator(".surface-controls");
     await page.waitForFunction(()=>!document.querySelector("#dialog").open);
     await controls.locator('[name="warp_id"]').waitFor();
-    assert.match(await controls.locator('[name="warp_id"]').locator("..").innerText(),/^Column/);
+    assert.equal(await controls.getByRole("combobox", {name:/^Column/}).getAttribute("name"), "warp_id");
     await page.getByText("0.16 mm first and subsequent layers",{exact:false}).waitFor();
     assert.equal(await controls.locator('option[value=relief]').count(),0);
     const dl=page.waitForEvent("download");
@@ -1396,5 +1396,51 @@ test("the chip center can be picked, filled on either face, saved and inherited 
     await page.click("#face-back");
     await page.click("#design-face");
     assert.equal(await page.inputValue("#face-diameter"),"27.2");
+  })
+);
+
+test("Design aligns the footer type and lets a keyboard or touch user choose by filament swatch", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1545, height:1001});
+    await page.goto(url + "/#design");
+    await page.click("#object-library");
+    await page.getByRole("button", {name:/Herringbone knight/}).click();
+    const ink = page.getByRole("combobox", {name:"Ink 1", exact:true});
+    const bounds = await page.evaluate(() => {
+      const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
+      return [innerHeight, bottom(".design-panel"), bottom("#design-measures"), bottom("#design-fit span")];
+    });
+    assert.equal(bounds[0] - bounds[1], 16);
+    assert.ok(bounds.slice(2).every(bottom => Math.abs(bottom - bounds[1]) < 1));
+    const original = await ink.inputValue();
+    await ink.focus();
+    await ink.press("Space");
+    const list = page.getByRole("listbox");
+    await list.waitFor();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    assert.notEqual(await ink.inputValue(), original);
+    assert.ok(await ink.evaluate(el => el === document.activeElement));
+    await page.click("#design-undo");
+    assert.equal(await ink.inputValue(), original);
+
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Emulation.setTouchEmulationEnabled", {enabled:true,maxTouchPoints:1});
+    await page.setViewportSize({width:390, height:844});
+    await page.click("#design-panel-toggle");
+    await ink.scrollIntoViewIfNeeded();
+    const tap = async el => {
+      const box = await el.boundingBox();
+      await touch.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}]});
+      await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+    };
+    await tap(ink);
+    const choice = list.getByRole("option", {name:"Mint Green", exact:true});
+    await choice.scrollIntoViewIfNeeded();
+    const chip = await choice.locator("i").evaluate(i => getComputedStyle(i).backgroundColor);
+    await tap(choice);
+    assert.equal(await ink.locator("option:checked").textContent(), "Mint Green");
+    assert.equal(await ink.locator("..").locator(".choice-chip").evaluate(i => getComputedStyle(i).backgroundColor), chip);
+    assert.ok(await list.isHidden());
   })
 );
