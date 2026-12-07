@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-nonisolated struct StudioSSHProfile: Codable {
+nonisolated struct StudioSSHProfile: Codable, Equatable {
     let target: String
     let sshPort: Int
     let servicePort: Int
@@ -108,23 +108,34 @@ final class StudioSSHBridge {
         guard child === process else { throw CancellationError() }
         let diagnostics = (try? String(contentsOf: errors, encoding: .utf8))?
             .split(separator: "\n").map(String.init) ?? []
-        throw StudioAPIError.http(0, failureMessage(diagnostics, servicePort: profile.servicePort, incompatible: incompatible))
+        throw StudioAPIError.http(0, failureMessage(diagnostics, profile: profile, incompatible: incompatible))
     }
 
-    private func failureMessage(_ diagnostics: [String], servicePort: Int, incompatible: Bool) -> String {
+    private func failureMessage(_ diagnostics: [String], profile: StudioSSHProfile, incompatible: Bool) -> String {
         if let detail = diagnostics.first(where: { $0.localizedCaseInsensitiveContains("connect to host") }),
            ["no route", "network is unreachable", "operation not permitted", "timed out"]
             .contains(where: { detail.localizedCaseInsensitiveContains($0) }) {
-            return "Lab Studio couldn’t reach the Linux computer over SSH. Check that it is awake and that Lab Studio has access in System Settings → Privacy & Security → Local Network. \(detail)"
+            return "This Mac couldn’t reach the Linux computer on SSH port \(profile.sshPort). Check that both computers are on the same network, Linux is awake, and Lab Studio has Local Network permission in macOS System Settings."
+        }
+        if diagnostics.contains(where: { $0.localizedCaseInsensitiveContains("connection refused") &&
+                                          $0.localizedCaseInsensitiveContains("connect to host") }) {
+            return "The Linux computer refused the SSH connection. Check that its SSH service is running on port \(profile.sshPort)."
         }
         if diagnostics.contains(where: { $0.localizedCaseInsensitiveContains("open failed: connect failed") }) {
-            return "SSH reached the Linux computer, but Lab Studio did not respond there on port \(servicePort). Check that the studio service is running and verify its port."
+            return "SSH reached the Linux computer. Check that Lab Studio is running on Linux port \(profile.servicePort)."
         }
         if incompatible {
-            return "The forwarded port responded, but it did not report a compatible Lab Studio service. Check the studio service port on Linux."
+            return "Linux port \(profile.servicePort) did not identify itself as a compatible Lab Studio service. Check the Studio port in your connection settings."
+        }
+        if diagnostics.contains(where: { $0.localizedCaseInsensitiveContains("host key verification failed") ||
+                                        $0.localizedCaseInsensitiveContains("host identification has changed") }) {
+            return "This Mac could not verify the Linux computer’s SSH identity. Check the Linux host fingerprint and choose the trusted host keys in Connections."
+        }
+        if diagnostics.contains(where: { $0.localizedCaseInsensitiveContains("permission denied") }) {
+            return "Linux did not accept this Mac’s SSH key. Authorize its public key on Linux or choose the authorized SSH identity in Connections."
         }
         if let detail = diagnostics.last, !detail.isEmpty { return detail }
-        return "The SSH tunnel did not respond in time. Check that the Linux computer is awake and that the studio service is running on port \(servicePort)."
+        return "The SSH tunnel did not respond in time. Check that the Linux computer is awake and that Lab Studio is running there on port \(profile.servicePort)."
     }
 
     private func availablePort() throws -> Int {

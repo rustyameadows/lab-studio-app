@@ -2,12 +2,6 @@ import AppKit
 import Foundation
 import Observation
 
-enum StudioMode: String, CaseIterable {
-    case local = "This Mac"
-    case connected = "Connect to a studio"
-    case demo = "Try the demo"
-}
-
 @MainActor
 final class StudioEngine {
     private var process: Process?
@@ -90,7 +84,7 @@ final class StudioWorkspace {
     private let bridge = StudioSSHBridge()
     private(set) var connectionID = UUID()
     private var cacheKey: String?
-    private var sshProfile: StudioSSHProfile?
+    private(set) var sshProfile: StudioSSHProfile?
     private var localDatabase: URL?
     private var checking = false
     private var syncing = false
@@ -113,6 +107,7 @@ final class StudioWorkspace {
     }
 
     var online: Bool { api != nil && connected }
+    var reconnecting: Bool { checking && !online }
     var hasStudio: Bool { snapshot != nil }
     var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
     var canRefresh: Bool { api != nil || sshProfile != nil || mode == .local }
@@ -120,7 +115,7 @@ final class StudioWorkspace {
     var swatchStyle: StudioFields { snapshot?.swatchStyle ?? [:] }
     var standStyle: StudioFields { snapshot?.standStyle ?? [:] }
     func printHistory(for spoolID: String) -> [StudioRecord]? { snapshot?.printHistory?[spoolID] }
-    var selectedAddress: String { api?.origin.absoluteString ?? "" }
+    var usingImportedStudio: Bool { mode == .local && localDatabase != nil }
 
     func records(_ key: String) -> [StudioRecord] {
         var result = snapshot?.collections[key] ?? []
