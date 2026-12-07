@@ -213,17 +213,8 @@ export function sliceRenderer(stage, redraw) {
       }
       const { bounds, layers } = study.meta,
         layer = layers[level];
-      // Frame thin sections by their footprint. A tall original form would
-      // otherwise leave a tiny cross section in the middle of the canvas.
-      const footprint = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1);
-      const scale = single
-        ? (view.zoom * Math.min(view.width * 0.73, view.height * 0.81)) / footprint
-        : view.scale;
-      const center = [
-        (bounds[0] + bounds[2]) / 2,
-        (bounds[1] + bounds[3]) / 2,
-        single ? layer.z : modelHeight / 2,
-      ];
+      const scale = view.scale;
+      const center = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2, modelHeight / 2];
       const start = level ? layers[level - 1].end : 0;
       tip.hidden = end <= start || end >= layer.end;
       if (!tip.hidden) {

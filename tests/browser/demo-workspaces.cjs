@@ -1721,6 +1721,29 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await path.press("ArrowRight");
     assert.match(await current.textContent(),/Blue/);
     await page.locator(".slice-path-tip").waitFor();
+    // The path tip is a fixed 3D landmark in both modes. Its screen position
+    // detects changes to zoom and framing as well as the camera's orientation.
+    const tip = page.locator(".slice-path-tip");
+    const projectedTip = () => tip.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [el.style.left, el.style.top];
+    });
+    const camera = page.getByRole("combobox",{name:"Camera view"});
+    await camera.selectOption("Isometric");
+    const singleTip = await projectedTip();
+    await page.getByLabel("Build up",{exact:true}).check();
+    assert.deepEqual(await projectedTip(),singleTip);
+    assert.equal(await camera.inputValue(),"Isometric");
+    const model = page.locator("#design-model");
+    await model.press("ArrowLeft");
+    const orbitedTip = await projectedTip();
+    assert.notDeepEqual(orbitedTip,singleTip);
+    await model.dispatchEvent("wheel",{deltaY:-210});
+    const zoomedTip = await projectedTip();
+    assert.notDeepEqual(zoomedTip,orbitedTip);
+    await page.getByLabel("Single layer",{exact:true}).check();
+    assert.deepEqual(await projectedTip(),zoomedTip);
+    assert.equal(await camera.inputValue(),"");
     await path.press("ArrowRight");
     assert.match(await current.textContent(),/Mint/);
     await path.press("End");
