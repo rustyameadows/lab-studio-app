@@ -52,10 +52,12 @@ class Sharing:
             self.worker.start()
 
     def monitor(self):
-        while not self.done.wait(3):
+        while not self.done.is_set():
             with self.lock:
-                if self.interface:
+                if self.interface and not self.done.is_set():
                     self.reconcile()
+            if self.done.wait(3):
+                return
 
     def stop_gateway(self):
         if self.gateway:

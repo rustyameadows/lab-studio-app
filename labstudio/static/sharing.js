@@ -108,6 +108,23 @@ export async function connections() {
     });
     handle(q("#share-cancel"), async () => { await cancelPair(); show(); });
     const enabled = q("#share-enabled");
+    if (status?.enabled && !status.listening) {
+      const visible = () => enabled.isConnected && q("#dialog").open;
+      const reconnect = async () => {
+        if (!visible()) return;
+        try {
+          const next = await (await api("sharing")).json();
+          if (!visible()) return;
+          if (next.listening || !next.enabled || next.message !== status.message) {
+            status = next;
+            show();
+            return;
+          }
+        } catch { /* The listener may still be starting. */ }
+        if (visible()) setTimeout(reconnect, 1500);
+      };
+      setTimeout(reconnect, 1500);
+    }
     handle(enabled, async () => {
       comparison = null;
       status = await (await api("sharing","PUT",{enabled:enabled.checked, interface:q("#share-network")?.value})).json();
