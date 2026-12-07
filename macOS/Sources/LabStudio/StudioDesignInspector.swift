@@ -1,6 +1,26 @@
 import AppKit
 import SwiftUI
 
+struct StudioDesignHover: ViewModifier {
+    let radius: CGFloat
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if hovering && isEnabled {
+                    RoundedRectangle(cornerRadius: radius)
+                        .fill(.primary.opacity(contrast == .increased ? 0.19 : 0.11))
+                        .allowsHitTesting(false)
+                }
+            }
+            .onHover { hovering = $0 }
+    }
+}
+
 struct StudioDesignInspector: View {
     private typealias Control = StudioDesignInspectorState.Control
     private typealias InspectorSection = StudioDesignInspectorState.Section
@@ -143,6 +163,7 @@ struct StudioDesignInspector: View {
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.bordered)
+                    .modifier(StudioDesignHover(radius: 6))
                     Text(editor.title).font(.subheadline.weight(.semibold))
                 }
             } else {
@@ -227,6 +248,7 @@ struct StudioDesignInspector: View {
                 }
             }
             .buttonStyle(.bordered)
+            .modifier(StudioDesignHover(radius: 6))
             .disabled(control.disabled)
         case .checkbox:
             Toggle(control.label, isOn: Binding(
@@ -259,7 +281,7 @@ struct StudioDesignInspector: View {
         if issue != nil {
             outline = Color(nsColor: .systemRed)
         } else if numberFocus == control.id {
-            outline = .accentColor
+            outline = .accentColor.opacity(strongContrast ? 1 : 0.72)
         } else {
             outline = .primary.opacity(strongContrast ? 0.38 : 0.14)
         }
@@ -298,7 +320,7 @@ struct StudioDesignInspector: View {
                             in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(outline, lineWidth: numberFocus == control.id ? 1.5 : 1)
+                        .strokeBorder(outline, lineWidth: strongContrast && numberFocus == control.id ? 1.5 : 1)
                         .allowsHitTesting(false)
                 }
                 .disabled(control.disabled)
@@ -361,11 +383,15 @@ struct StudioDesignInspector: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 5)], spacing: 5) {
             ForEach(controls) { control in
                 let name = control.label.split(separator: " ").last.map(String.init) ?? control.label
-                if control.selected {
-                    sectorButton(control, text: name).buttonStyle(.borderedProminent)
-                } else {
-                    sectorButton(control, text: name).buttonStyle(.bordered)
+                Group {
+                    if control.selected {
+                        sectorButton(control, text: name).buttonStyle(.borderedProminent)
+                    } else {
+                        sectorButton(control, text: name).buttonStyle(.bordered)
+                    }
                 }
+                .modifier(StudioDesignHover(radius: 6))
+                .disabled(control.disabled)
             }
         }
         .accessibilityElement(children: .contain)
@@ -382,7 +408,6 @@ struct StudioDesignInspector: View {
         }
         .accessibilityLabel(control.label)
         .accessibilityAddTraits(control.selected ? .isSelected : [])
-        .disabled(control.disabled)
         .help(control.label)
     }
 
@@ -409,10 +434,12 @@ struct StudioDesignInspector: View {
             if action.id == "design-export" {
                 Button(action.label, systemImage: "square.and.arrow.up") { perform(action.id) }
                     .buttonStyle(.borderedProminent)
+                    .modifier(StudioDesignHover(radius: 6))
                     .disabled(action.disabled)
             } else {
                 Button(action.label) { perform(action.id) }
                     .buttonStyle(.bordered)
+                    .modifier(StudioDesignHover(radius: 6))
                     .disabled(action.disabled)
             }
         }
@@ -542,13 +569,14 @@ private struct StudioInspectorChoiceButton: View {
             .background(Color(nsColor: .textBackgroundColor).opacity(0.80), in: RoundedRectangle(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(showingOptions ? Color.accentColor : .primary.opacity(contrast == .increased ? 0.38 : 0.16),
-                                  lineWidth: showingOptions ? 1.5 : 1)
+                    .fill(.primary.opacity(showingOptions ? 0.10 : 0))
+                    .strokeBorder(.primary.opacity(contrast == .increased ? 0.38 : 0.16))
                     .allowsHitTesting(false)
             }
             .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
+        .modifier(StudioDesignHover(radius: 6))
         .disabled(control.disabled || control.options.isEmpty)
         .accessibilityLabel(control.label)
         .accessibilityValue(currentTitle)

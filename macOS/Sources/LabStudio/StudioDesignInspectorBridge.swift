@@ -218,6 +218,14 @@ final class StudioDesignInspectorBridge {
         body:has(.design-workspace[data-mac-inspector]) #dialog :is(button, .file-btn):hover {
           border-color: var(--mac-design-dialog-hover);
         }
+        body:has(.design-workspace[data-mac-inspector]) #dialog :focus-visible {
+          outline: 2px solid var(--mac-design-dialog-hover);
+          outline-offset: 2px;
+        }
+        body:has(.design-workspace[data-mac-inspector]) #dialog :is(input:not([type=checkbox], [type=radio], [type=range]), textarea):focus {
+          outline-offset: -2px;
+          outline: 2px solid var(--mac-design-dialog-hover);
+        }
         body:has(.design-workspace[data-mac-inspector]) #dialog :is(.object-grid small, .repeat-number, .repeat-proof) {
           color: var(--mac-design-dialog-muted);
         }

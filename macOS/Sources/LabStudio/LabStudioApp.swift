@@ -123,6 +123,17 @@ private enum StudioRemoteConnection {
     }
 }
 
+private struct DesignChromeLayout {
+    static let groupHeight: CGFloat = 33
+
+    let compact: Bool
+    let toolbarHeight = StudioDesignInspectorBridge.toolbarHeight
+    var gap: CGFloat { compact ? 10 : 16 }
+    var edgeInset: CGFloat { compact ? 12 : 21 }
+    var inspectorWidth: CGFloat { compact ? 302 : 326 }
+    var inspectorTop: CGFloat { (toolbarHeight + Self.groupHeight) / 2 + gap }
+}
+
 private struct StudioWindow: View {
     var studio: StudioWorkspace
     var menuMonitor: StudioMenuMonitor
@@ -329,20 +340,18 @@ private struct StudioWindow: View {
         let showNative = workOffline || origin == nil || (nativeWorkspaces && current != .design)
         let design = !showNative && current == .design ? designInspector.state : nil
         return GeometryReader { geometry in
-            let compactInspector = geometry.size.width < 760
-            let toolbarHeight = StudioDesignInspectorBridge.toolbarHeight
-            let panelWidth: CGFloat = compactInspector ? 302 : 326
-            let reserveWidth = design != nil && showDesignInspector && !compactInspector ? Int(panelWidth + 30) : 0
-            let panelHeight = max(0, min(geometry.size.height - toolbarHeight - 53, 654))
+            let chrome = DesignChromeLayout(compact: geometry.size.width < 760)
+            let reserveWidth = design != nil && showDesignInspector && !chrome.compact ? Int(chrome.inspectorWidth + 30) : 0
+            let panelHeight = max(0, min(geometry.size.height - chrome.inspectorTop - chrome.edgeInset, 654))
             ZStack(alignment: .top) {
                 if let origin {
                     webWorkspace(origin, current: current, requestedPrinter: requestedPrinter, showNative: showNative)
                 }
                 if let design {
                     let inspectorVisible = showDesignInspector && !design.modal
-                    designPanel(design, width: panelWidth, height: panelHeight)
-                        .padding(.top, toolbarHeight + 22)
-                        .padding(.trailing, 22)
+                    designPanel(design, width: chrome.inspectorWidth, height: panelHeight)
+                        .padding(.top, chrome.inspectorTop)
+                        .padding(.trailing, chrome.edgeInset)
                         .frame(maxWidth: .infinity, alignment: .topTrailing)
                         .opacity(inspectorVisible ? 1 : 0)
                         .allowsHitTesting(inspectorVisible)
@@ -353,7 +362,7 @@ private struct StudioWindow: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                             .allowsHitTesting(false)
                     }
-                    designToolbar(design, compact: compactInspector)
+                    designToolbar(design, layout: chrome)
                         .opacity(design.modal ? 0 : 1)
                         .allowsHitTesting(!design.modal)
                         .accessibilityHidden(design.modal)
@@ -408,32 +417,21 @@ private struct StudioWindow: View {
         let filamentColors = Dictionary(studio.records("filaments").compactMap { record in
             record.fields["color"]?.string.map { (record.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
-        return StudioDesignInspector(state: state, maxHeight: height, filamentColors: filamentColors,
-                                     adjustContinuously: { id, value in
+        let inspector = StudioDesignInspector(state: state, maxHeight: height, filamentColors: filamentColors,
+                                             adjustContinuously: { id, value in
             designInspector.send(id, value: value, continuously: true)
         }) { id, value in
             designInspector.send(id, value: value)
         }
-            .frame(width: width)
-            .background {
-                if reduceTransparency {
-                    shape.fill(Color(nsColor: .controlBackgroundColor))
-                } else {
-                    shape.fill(.regularMaterial)
-                        .overlay { shape.fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.20 : 0.52)) }
-                }
-            }
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(.primary.opacity(colorScheme == .dark ? 0.15 : 0.11), lineWidth: 1).allowsHitTesting(false) }
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.18), radius: 22, x: 0, y: 10)
+        return designSurface(inspector.frame(width: width), in: shape)
             .disabled(state.modal || !studio.online)
     }
 
-    private func designToolbar(_ state: StudioDesignInspectorState, compact: Bool) -> some View {
-        HStack(spacing: compact ? 10 : 16) {
+    private func designToolbar(_ state: StudioDesignInspectorState, layout: DesignChromeLayout) -> some View {
+        HStack(spacing: layout.gap) {
             designToolGroup {
                 designTool("design-library", icon: "chevron.left", in: state)
-                designTool("object-library", icon: "square.grid.2x2", in: state, showLabel: !compact)
+                designTool("object-library", icon: "square.grid.2x2", in: state, showLabel: !layout.compact)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
@@ -453,7 +451,9 @@ private struct StudioWindow: View {
                         Label("Canvas Settings", systemImage: "slider.horizontal.3")
                             .labelStyle(.iconOnly)
                             .frame(width: 32, height: 29)
+                            .contentShape(.capsule)
                     }
+                    .modifier(StudioDesignHover(radius: 14))
                     .help("Canvas Settings")
                     .disabled(state.modal || !studio.online)
                     .popover(isPresented: $showingCanvasSettings, arrowEdge: .bottom) {
@@ -467,7 +467,9 @@ private struct StudioWindow: View {
                     Label("Connections", systemImage: studio.online ? "link" : "wifi.slash")
                         .labelStyle(.iconOnly)
                         .frame(width: 32, height: 29)
+                        .contentShape(.capsule)
                 }
+                .modifier(StudioDesignHover(radius: 14))
                 .help(studioTitle)
                 .disabled(state.modal || studio.opening)
                 Button { showDesignInspector.toggle() } label: {
@@ -475,7 +477,9 @@ private struct StudioWindow: View {
                         .labelStyle(.iconOnly)
                         .foregroundStyle(showDesignInspector ? Color.accentColor : Color.primary)
                         .frame(width: 32, height: 29)
+                        .contentShape(.capsule)
                 }
+                .modifier(StudioDesignHover(radius: 14))
                 .help(showDesignInspector ? "Hide Inspector" : "Show Inspector")
                 .accessibilityAddTraits(showDesignInspector ? .isSelected : [])
                 .disabled(state.modal)
@@ -483,8 +487,8 @@ private struct StudioWindow: View {
         }
         .buttonStyle(.borderless)
         .font(.system(size: 12, weight: .medium))
-        .padding(.horizontal, compact ? 12 : 21)
-        .frame(height: StudioDesignInspectorBridge.toolbarHeight)
+        .padding(.horizontal, layout.edgeInset)
+        .frame(height: layout.toolbarHeight)
         .environment(\.colorScheme, toolbarColorScheme(for: state))
     }
 
@@ -499,12 +503,28 @@ private struct StudioWindow: View {
         return luminance < 0.179 ? .dark : .light
     }
 
-    @ViewBuilder private func designToolGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let group = HStack(spacing: 1, content: content).padding(.horizontal, 5).padding(.vertical, 2)
+    private func designToolGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let group = HStack(spacing: 1, content: content)
+            .padding(.horizontal, 5)
+            .frame(height: DesignChromeLayout.groupHeight)
+        return designSurface(group, in: Capsule())
+    }
+
+    @ViewBuilder private func designSurface<Content: View, Surface: InsettableShape>(
+        _ content: Content, in shape: Surface
+    ) -> some View {
         if #available(macOS 26, *), !reduceTransparency {
-            group.glassEffect(.regular, in: .capsule)
+            content.glassEffect(.regular, in: shape)
         } else {
-            group.background(.regularMaterial, in: .capsule)
+            content.background {
+                if reduceTransparency {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                } else {
+                    shape.fill(.regularMaterial)
+                }
+            }
+            .overlay { shape.strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
+            .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
         }
     }
 
@@ -512,12 +532,16 @@ private struct StudioWindow: View {
                                         showLabel: Bool = false) -> some View {
         if let action = state.toolbar.first(where: { $0.id == id }) {
             Button { designInspector.send(id) } label: {
-                if showLabel {
-                    Label(action.label, systemImage: icon).padding(.horizontal, 8).frame(height: 29)
-                } else {
-                    Label(action.label, systemImage: icon).labelStyle(.iconOnly).frame(width: 32, height: 29)
+                Group {
+                    if showLabel {
+                        Label(action.label, systemImage: icon).padding(.horizontal, 8).frame(height: 29)
+                    } else {
+                        Label(action.label, systemImage: icon).labelStyle(.iconOnly).frame(width: 32, height: 29)
+                    }
                 }
+                .contentShape(.capsule)
             }
+            .modifier(StudioDesignHover(radius: 14))
             .foregroundStyle(action.selected ? Color.accentColor : Color.primary)
             .accessibilityAddTraits(action.selected ? .isSelected : [])
             .help(id == "design-regions" ? (action.selected ? "Hide Region Outlines" : "Show Region Outlines") : action.label)
