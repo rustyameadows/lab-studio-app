@@ -65,7 +65,7 @@ struct LabStudioApp: App {
         .defaultSize(width: 1280, height: 800)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…", action: updates.checkForUpdates)
+                Button("Check for Updates…") { updates.checkForUpdates() }
                     .disabled(!updates.canUseCheckCommand)
             }
             CommandMenu("Studio") {
@@ -103,7 +103,7 @@ struct LabStudioApp: App {
                 Section("Software updates") {
                     Toggle("Automatically check for updates", isOn: Binding(
                         get: { updates.automaticallyChecksForUpdates },
-                        set: updates.setAutomaticChecks
+                        set: { updates.setAutomaticChecks($0) }
                     ))
                     .disabled(!updates.isAvailable)
                     if !updates.isAvailable {
