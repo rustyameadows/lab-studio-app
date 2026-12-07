@@ -1763,21 +1763,24 @@ test("region actions isolate the picked volume and split its band on the clicked
       document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length === 1 &&
       !document.querySelector('.camera-cube [data-face="Front"]').hidden);
     const model = page.locator("#design-model");
-    const box = await model.boundingBox();
-    const scale = Math.min(box.width * .68 / before.width, box.height * .83 / Math.max(before.height, before.width * .85));
-    const position = {x:box.width / 2, y:box.height / 2 - (z - before.height / 2) * scale};
+    const position = async () => {
+      const {width, height} = await model.evaluate(el => ({width:el.clientWidth, height:el.clientHeight}));
+      const scale = Math.min(width * .68 / before.width, height * .83 / Math.max(before.height, before.width * .85));
+      // Aim at the center of the snapped layer so pointer pixel rounding cannot select its neighbor.
+      return {x:width / 2, y:height / 2 - (cut - before.height / 2) * scale};
+    };
     const menu = page.locator("#design-region-menu");
     let builds = 0;
     page.on("request", req => { if (req.url().endsWith("/design/preview")) builds++; });
-    await model.click({position});
+    await model.click({position:await position()});
     assert.ok(await page.locator("#design-show-all").isVisible());
-    await model.click({position, button:"right"});
+    await model.click({position:await position(), button:"right"});
     await menu.getByRole("button", {name:"Isolate band " + (band + 1)}).click();
     await page.locator(".design-guides").waitFor({state:"hidden"});
     assert.deepEqual(await recipe(), before);
     assert.equal(builds, 0);
     // The cap and exterior remain selectable when the rest of the object is hidden.
-    await model.click({position, button:"right"});
+    await model.click({position:await position(), button:"right"});
     await menu.getByRole("button", {name:"Add height band at " + cut + " mm"}).click();
     await ready();
     const after = await recipe();
@@ -1786,7 +1789,7 @@ test("region actions isolate the picked volume and split its band on the clicked
     await page.click("#design-undo");
     await ready();
     assert.deepEqual(await recipe(), before);
-    await model.click({position, button:"right"});
+    await model.click({position:await position(), button:"right"});
     await menu.getByRole("button", {name:"Change filament…"}).click();
     const list = page.getByRole("listbox", {name:"Color options"});
     const row = list.locator('[role=option][aria-selected=false]').last();
