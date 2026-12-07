@@ -62,12 +62,12 @@ export function editRegionSurface(pane, profile, region, filaments, context, { c
       : (settings.bindings?.[role] ?? profile.bindings?.[role]);
     const selected = region.surface_inks ? (binding || 0) : 0;
     const parent = role === "crest" ? "relief" : "ground";
-    colors[role] = library.get(selected)?.color || colors[parent];
+    const inherited = i === 0 ? baseColor : colors[parent];
+    colors[role] = library.get(selected)?.color || inherited;
     const inherit = i === 0 ? (library.has(region.filament) ? "Region · " + library.get(region.filament).name : "Region filament") : "Same as " + roles.find(([r]) => r === parent)[1].toLowerCase();
-    return `<label class="design-ink-row">${esc(label)}<span class="design-color-input">
-      <i style="--chip:${esc(colors[role])}"></i><select id="design-ink-${role}"><option value="0">${esc(inherit)}</option>
+    return `<label class="design-ink-row">${esc(label)}<color-select><select id="design-ink-${role}"><option value="0" data-colors="${esc(inherited)}">${esc(inherit)}</option>
       ${selected && !library.has(selected) ? `<option selected value="${selected}">Missing filament</option>` : ""}
-      ${filaments.map(f => `<option value="${f.id}" ${selected === f.id ? "selected" : ""}>${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></span></label>`;
+      ${filaments.map(f => `<option value="${f.id}" ${selected === f.id ? "selected" : ""}>${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></color-select></label>`;
   }).join("");
   const contour = isRelief(profile.kind) && !region.pattern && region.surface_inks &&
     ["relief","crest"].some(role => (settings.bindings?.[role] ?? profile.bindings?.[role]) > 0);

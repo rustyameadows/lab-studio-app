@@ -46,8 +46,8 @@ export function editColorRepeat(
     }
     <div class="repeat-sequence-head"><h3>Filament sequence</h3><div><button class="text-action" id="clear-repeat">Clear</button><button type="button" id="rotate-repeat" class="text-action">Rotate one step</button></div></div>
     <ol id="repeat-steps"></ol>
-    <div class="repeat-sources"><label>Add filament<select id="repeat-add"><option value="">Choose filament</option>${filaments.map((f) => `<option value="${f.id}">${esc([f.name, f.brand, f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></label>
-    ${palettes.length ? `<label>Use palette<select id="repeat-palette"><option value="">Choose palette</option>${palettes.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>` : ""}</div>
+    <div class="repeat-sources"><label>Add filament<color-select><select id="repeat-add"><option value="">Choose filament</option>${filaments.map((f) => `<option value="${f.id}">${esc([f.name, f.brand, f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></color-select></label>
+    ${palettes.length ? `<label>Use palette<color-select><select id="repeat-palette"><option value="">Choose palette</option>${palettes.map((p) => `<option value="${p.id}" data-colors="${esc(p.members.map(m => library.get(m.spool_id)?.color).filter(Boolean).join(" "))}">${esc(p.name)}</option>`).join("")}</select></color-select></label>` : ""}</div>
     <label class="repeat-replace" hidden><input type="checkbox" id="repeat-replace"> Replace pattern and surface colors</label>
     <div class="repeat-proof" aria-label="Sector colors"></div>
     ${filaments.length ? "" : "<p>Add a filament to your library to build a sequence.</p>"}
@@ -97,8 +97,7 @@ export function editColorRepeat(
       : "Remove repeat";
     steps.innerHTML = sequence
       .map((id, i) => {
-        const f = library.get(id);
-        return `<li><span class="repeat-number">${i + 1}</span><i style="--chip:${esc(f?.color || "#bbb")}"></i><select aria-label="Filament at step ${i + 1}" data-step="${i}">${filaments.map((item) => `<option value="${item.id}" ${id === item.id ? "selected" : ""}>${esc([item.name, item.brand, item.material].filter(Boolean).join(" · "))}</option>`).join("")}</select><button type="button" data-remove="${i}" aria-label="Remove step ${i + 1}">×</button></li>`;
+        return `<li><span class="repeat-number">${i + 1}</span><color-select><select aria-label="Filament at step ${i + 1}" data-step="${i}">${filaments.map((item) => `<option value="${item.id}" ${id === item.id ? "selected" : ""}>${esc([item.name, item.brand, item.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></color-select><button type="button" data-remove="${i}" aria-label="Remove step ${i + 1}">×</button></li>`;
       })
       .join("");
     q(".repeat-proof", body).innerHTML = targets

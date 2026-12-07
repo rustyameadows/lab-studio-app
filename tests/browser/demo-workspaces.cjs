@@ -981,7 +981,7 @@ test("Layered Check edits the continuous borders and exports a flush multicolor 
     const controls=page.locator(".surface-controls");
     await page.waitForFunction(()=>!document.querySelector("#dialog").open);
     await controls.locator('[name="warp_id"]').waitFor();
-    assert.match(await controls.locator('[name="warp_id"]').locator("..").innerText(),/^Column/);
+    assert.equal(await controls.getByRole("combobox", {name:/^Column/}).getAttribute("name"), "warp_id");
     await page.getByText("0.16 mm first and subsequent layers",{exact:false}).waitFor();
     assert.equal(await controls.locator('option[value=relief]').count(),0);
     const dl=page.waitForEvent("download");
@@ -1301,23 +1301,16 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     const ready = () => page.waitForFunction(() =>
       document.querySelector("#design-model canvas")?.width > 100 &&
       document.querySelector("#design-status").textContent === "");
-    const toggle = page.getByRole("button", { name: "Inspector", exact: true });
-    const back = page.getByRole("link", { name: "Back to Lab Studio Demo" });
+    const back = page.getByRole("link", { name: "Back", exact: true });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(url + "/#parts");
     await page.getByRole("link", { name: "Design", exact: true }).click();
     await ready();
     assert.ok(await page.locator(".rail").isHidden());
     assert.equal(await back.getAttribute("href"), "#parts");
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     const model = page.locator("#design-model");
-    const openWidth = (await model.boundingBox()).width;
-    await toggle.focus();
-    await toggle.press("Space");
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    assert.ok(await page.locator("#design-panel-body").isHidden());
-    assert.ok((await model.boundingBox()).width > openWidth + 200);
-    await toggle.press("Enter");
+    assert.ok(await page.getByRole("heading", {name: "Inspector"}).isVisible());
+    assert.ok(await page.locator(".design-panel-head #design-undo").isDisabled());
     await page.locator("#form-width").fill("29");
     await page.locator("#form-width").press("Enter");
     await ready();
@@ -1325,12 +1318,10 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     const touch = await page.context().newCDPSession(page);
     await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.waitForFunction(() => document.querySelector("#design-panel-toggle").getAttribute("aria-expanded") === "false");
     for (const cut of await page.locator(".design-cut").all()) {
       const hit = await cut.boundingBox();
       assert.ok(hit.width >= 44 && hit.x + hit.width <= 375);
     }
-    await toggle.click();
     assert.equal(await page.locator("#form-width").inputValue(), "29");
     const sheet = await page.locator(".design-panel").boundingBox();
     const drawing = await model.boundingBox();
@@ -1353,7 +1344,6 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     assert.ok(await page.locator(".rail").isVisible());
     await page.getByRole("link", { name: "Design", exact: true }).click();
     await ready();
-    await toggle.click();
     assert.equal(await page.locator("#form-width").inputValue(), "29");
   })
 );
@@ -1544,5 +1534,381 @@ test("the chip center can be picked, filled on either face, saved and inherited 
     await page.click("#face-back");
     await page.click("#design-face");
     assert.equal(await page.inputValue("#face-diameter"),"27.2");
+  })
+);
+
+test("Design aligns the footer type and lets a keyboard or touch user choose by filament swatch", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1545, height:1001});
+    await page.goto(url + "/#design");
+    await page.click("#object-library");
+    await page.getByRole("button", {name:/Herringbone knight/}).click();
+    await page.waitForFunction(() => document.querySelector("#design-title")?.textContent === "Herringbone knight" &&
+      !document.querySelector("dialog[open]") && document.querySelector("#design-status")?.textContent === "");
+    const ink = page.getByRole("combobox", {name:"Ink 1", exact:true});
+    const bounds = await page.evaluate(() => {
+      const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
+      return [innerHeight, bottom(".design-panel"), bottom("#design-title"), bottom("#design-measures")];
+    });
+    assert.equal(bounds[0] - bounds[1], 16);
+    assert.ok(Math.abs(bounds[2] - bounds[1]) < 1);
+    assert.ok(bounds[3] < bounds[2]);
+    const original = await ink.inputValue();
+    await ink.focus();
+    await ink.press("Space");
+    const list = page.getByRole("listbox");
+    await list.waitFor();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    assert.notEqual(await ink.inputValue(), original);
+    assert.ok(await ink.evaluate(el => el === document.activeElement));
+    await page.click("#design-undo");
+    assert.equal(await ink.inputValue(), original);
+
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Emulation.setTouchEmulationEnabled", {enabled:true,maxTouchPoints:1});
+    await page.setViewportSize({width:390, height:844});
+    await ink.scrollIntoViewIfNeeded();
+    const tap = async el => {
+      const box = await el.boundingBox();
+      await touch.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}]});
+      await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+    };
+    await tap(ink);
+    const choice = list.getByRole("option", {name:"Mint Green", exact:true});
+    await choice.scrollIntoViewIfNeeded();
+    const chip = await choice.locator("i").evaluate(i => getComputedStyle(i).backgroundColor);
+    await tap(choice);
+    assert.equal(await ink.locator("option:checked").textContent(), "Mint Green");
+    assert.equal(await ink.locator("..").locator(".choice-chip").evaluate(i => getComputedStyle(i).backgroundColor), chip);
+    assert.ok(await list.isHidden());
+  })
+);
+
+test("Design can flip past the poles and reset its canvas without changing the object", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.goto(url + "/#design");
+    const model = page.locator("#design-model");
+    await page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "" &&
+      document.querySelectorAll(".design-cut").length === 2);
+    const waitForBands = upright => page.waitForFunction(expected => {
+      const [lower, upper] = document.querySelectorAll(".design-cut");
+      if (!lower || !upper) return false;
+      const offset = lower.getBoundingClientRect().y - upper.getBoundingClientRect().y;
+      return expected ? offset > 0 : offset < 0;
+    }, upright);
+    const recipe = () => page.evaluate(() => sessionStorage.getItem("lab-object-design-v1"));
+    const before = await recipe();
+    await waitForBands(true);
+    await page.click("#design-regions");
+    assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
+    await model.focus();
+    for (let i = 0; i < 26; i++) await model.press("ArrowUp");
+    await waitForBands(false);
+    await page.click("#design-canvas-settings");
+    await page.selectOption("#canvas-pattern", "grid");
+    await page.locator("#canvas-color").fill("#263238");
+    await page.click("#design-fit");
+    await waitForBands(true);
+    assert.equal(await recipe(), before);
+    assert.ok(await page.locator("#design-undo").isDisabled());
+    await page.reload();
+    await page.waitForSelector('.design-workspace[data-pattern="grid"][data-dark]');
+    assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
+  })
+);
+
+test("Design camera snaps to six faces and isometric, and shares free orbit with the model", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1500, height:1008});
+    await page.goto(url + "/#design");
+    const picker = page.getByRole("combobox", {name:"Camera view", exact:true});
+    const model = page.locator("#design-model");
+    await page.waitForFunction(() => document.querySelector(".design-camera select")?.disabled === false);
+    const recipe = await page.evaluate(() => sessionStorage.getItem("lab-object-design-v1"));
+    for (const name of ["Front", "Rear", "Left", "Right", "Top", "Bottom", "Isometric"]) {
+      await picker.selectOption(name);
+      await page.waitForFunction(name => {
+        const faces = [...document.querySelectorAll(".camera-cube [data-face]:not([hidden])")];
+        if (name === "Isometric") return faces.map(f => f.dataset.face).sort().join() === "Front,Right,Top";
+        if (faces.length !== 1 || faces[0].dataset.face !== name) return false;
+        const m = new DOMMatrix(getComputedStyle(faces[0]).transform);
+        return [m.a - 1, m.b, m.c, m.d - 1, m.e, m.f].every(v => Math.abs(v) < 1e-6);
+      }, name);
+      assert.equal(await page.locator(".design-guides").isHidden(), ["Top","Bottom"].includes(name));
+    }
+    const face = page.locator('.camera-cube [data-face="Right"]');
+    await face.click();
+    await page.waitForFunction(() => document.querySelector(".design-camera select").value === "Right");
+    const cube = await page.locator(".camera-orbit").boundingBox();
+    await page.mouse.move(cube.x + cube.width/2, cube.y + cube.height/2);
+    await page.mouse.down();
+    await page.mouse.move(cube.x + cube.width/2 - 30, cube.y + cube.height/2 + 10, {steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector(".design-camera select").value === "");
+    await picker.selectOption("Top");
+    await page.waitForFunction(() => document.querySelector(".design-guides").hidden);
+    await model.press("ArrowDown");
+    await page.waitForFunction(() => document.querySelector(".design-camera select").value === "");
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("lab-object-design-v1")), recipe);
+    assert.ok(await page.locator("#design-undo").isDisabled());
+    await page.setViewportSize({width:390,height:844});
+    const layout = await page.evaluate(() => {
+      const rect = s => document.querySelector(s).getBoundingClientRect();
+      return [rect(".design-camera").bottom, rect(".design-panel").top,
+        rect("#design-title").right, rect(".design-camera").left, document.documentElement.scrollWidth];
+    });
+    assert.ok(layout[0] <= layout[1] && layout[2] <= layout[3] && layout[4] === 390);
+  })
+);
+
+test("Assisted and free orbit apply to both the canvas and cube and survive a reload", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1500,height:1008});
+    await page.goto(url + "/#design");
+    const picker = page.getByRole("combobox", {name:"Camera view", exact:true});
+    const stage = page.locator("#design-model");
+    const cube = page.locator(".camera-orbit");
+    const control = page.locator(".design-camera");
+    const faces = () => page.locator(".camera-cube").evaluate(async el => {
+      await new Promise(requestAnimationFrame);
+      return Object.fromEntries([...el.querySelectorAll("[data-face]:not([hidden])")].map(side => {
+        const {a,b,c,d} = new DOMMatrix(getComputedStyle(side).transform);
+        return [side.dataset.face, [a,b,c,d]];
+      }));
+    });
+    async function drag(target, path, axis) {
+      const box = await target.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      for (const [dx,dy] of path) await page.mouse.move(x+dx, y+dy);
+      assert.equal(await control.getAttribute("data-orbit-axis"), axis);
+      await page.mouse.up();
+      assert.equal(await control.getAttribute("data-orbit-axis"), null);
+      return faces();
+    }
+    const horizontal = [[2,-3], [6,4], [14,6], [52,-16], [32,21], [68,-18]];
+    const vertical = horizontal.map(([x,y]) => [y,-x]);
+    const assistedOption = page.getByRole("radio", {name:"Assisted", exact:true});
+    const freeOption = page.getByRole("radio", {name:"Free", exact:true});
+    await page.click("#design-canvas-settings");
+    assert.ok(await assistedOption.isChecked());
+    await page.keyboard.press("Escape");
+
+    for (const target of [stage, cube]) {
+      for (const [view, path, axis] of [
+        ["Front", horizontal, "horizontal"], ["Isometric", horizontal, "horizontal"],
+        ["Top", horizontal, "horizontal"], ["Front", vertical, "vertical"],
+      ]) {
+        await picker.selectOption(view);
+        const before = await faces();
+        const straight = await drag(target, path.map(([x,y]) => axis === "horizontal" ? [x,0] : [0,y]), axis);
+        await picker.selectOption(view);
+        const wobbly = await drag(target, path, axis);
+        assert.deepEqual(wobbly, straight);
+        assert.notDeepEqual(wobbly, before);
+        if (view === "Isometric") {
+          // The screen area of the top face measures the elevation above the plate.
+          const area = ([a,b,c,d]) => Math.abs(a*d - b*c);
+          assert.ok(Math.abs(area(before.Top) - area(wobbly.Top)) < .00001);
+        }
+      }
+      await picker.selectOption("Front");
+      const diagonal = await drag(target, [[6,-5],[13,-12],[26,-24]], null);
+      assert.ok(diagonal.Top || diagonal.Bottom);
+      assert.ok(diagonal.Left || diagonal.Right);
+    }
+    const pose = await faces();
+    await page.click("#design-canvas-settings");
+    await freeOption.check();
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await faces(), pose);
+    for (const target of [stage, cube]) {
+      await picker.selectOption("Front");
+      const free = await drag(target, horizontal, null);
+      assert.ok(free.Top || free.Bottom);
+      assert.ok(free.Left || free.Right);
+    }
+    await page.reload();
+    await page.click("#design-canvas-settings");
+    assert.ok(await freeOption.isChecked());
+    await page.keyboard.press("Escape");
+    await picker.selectOption("Front");
+    await drag(stage, vertical, null);
+    await page.click("#design-canvas-settings");
+    await assistedOption.check();
+    await page.keyboard.press("Escape");
+    await drag(stage, horizontal, "horizontal");
+    assert.ok(await page.locator("#design-undo").isDisabled());
+  })
+);
+
+test("region actions isolate the picked volume and split its band on the clicked print layer", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280, height:860});
+    await page.goto(url + "/#design");
+    const recipe = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    const ready = () => page.waitForFunction(() => document.querySelector(".design-camera select")?.disabled === false &&
+      document.querySelector("#design-status").textContent === "");
+    await ready();
+    const before = await recipe();
+    const z = 0.4 * before.height;
+    const cut = +(Math.round(z / before.layer) * before.layer).toFixed(4);
+    const band = before.cuts.findIndex(end => end > cut);
+    assert.ok(band > 0);
+    await page.getByRole("combobox", {name:"Camera view"}).selectOption("Front");
+    await page.waitForFunction(() =>
+      document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length === 1 &&
+      !document.querySelector('.camera-cube [data-face="Front"]').hidden);
+    const model = page.locator("#design-model");
+    const box = await model.boundingBox();
+    const scale = Math.min(box.width * .68 / before.width, box.height * .83 / Math.max(before.height, before.width * .85));
+    const position = {x:box.width / 2, y:box.height / 2 - (z - before.height / 2) * scale};
+    const menu = page.locator("#design-region-menu");
+    let builds = 0;
+    page.on("request", req => { if (req.url().endsWith("/design/preview")) builds++; });
+    await model.click({position});
+    assert.ok(await page.locator("#design-show-all").isVisible());
+    await model.click({position, button:"right"});
+    await menu.getByRole("button", {name:"Isolate band " + (band + 1)}).click();
+    await page.locator(".design-guides").waitFor({state:"hidden"});
+    assert.deepEqual(await recipe(), before);
+    assert.equal(builds, 0);
+    // The cap and exterior remain selectable when the rest of the object is hidden.
+    await model.click({position, button:"right"});
+    await menu.getByRole("button", {name:"Add height band at " + cut + " mm"}).click();
+    await ready();
+    const after = await recipe();
+    assert.deepEqual(after.cuts, [...before.cuts.slice(0,band), cut, ...before.cuts.slice(band)]);
+    assert.deepEqual(after.regions, [...before.regions.slice(0,band), before.regions[band], ...before.regions.slice(band)]);
+    await page.click("#design-undo");
+    await ready();
+    assert.deepEqual(await recipe(), before);
+    await model.click({position, button:"right"});
+    await menu.getByRole("button", {name:"Change filament…"}).click();
+    const list = page.getByRole("listbox", {name:"Color options"});
+    const row = list.locator('[role=option][aria-selected=false]').last();
+    await row.click();
+    const edited = await recipe();
+    assert.notEqual(edited.regions[band].filament, before.regions[band].filament);
+    assert.deepEqual(edited.regions.filter((_,i) => i !== band), before.regions.filter((_,i) => i !== band));
+    await page.locator("#design-show-all").click();
+    assert.ok(await page.locator("#design-show-all").isHidden());
+  })
+);
+
+test("resizing height bands retains irregular cuts, repeats and independent nested finish assignments", async () => {
+  const {planBands, resizeBands} = await import("../../labstudio/static/design-bands.js");
+  const doc = {height:40, layer:.2, cuts:[2,30], sectors:1, band_sectors:[1,2,1], band_repeats:[[],[2,3],[]],
+    regions:[{filament:1},{filament:2,surface:"7@1",surface_settings:{bindings:{relief:4}}},
+      {filament:3,pattern:"study-local-stripe"},{filament:5}]};
+  const layout = planBands(doc, 4);
+  assert.deepEqual(layout.map(s => s.to), [2,16,30,40]);
+  assert.deepEqual(layout.map(s => s.source.index), [0,1,1,2]);
+  resizeBands(doc, layout.slice(0,-1).map(s => s.to), layout.map(s => s.source), layout.map(s => s.source.count), 3);
+  assert.deepEqual(doc.band_sectors,[1,2,2,1]);
+  assert.deepEqual(doc.band_repeats,[[],[2,3],[2,3],[]]);
+  assert.deepEqual(doc.regions.slice(1,3),doc.regions.slice(3,5));
+  doc.regions[1].surface_settings.bindings.relief = 11;
+  assert.equal(doc.regions[3].surface_settings.bindings.relief,4);
+  assert.equal(planBands(doc,5,{index:1,z:2}),null);
+  assert.equal(planBands({...doc,cuts:[20],band_sectors:[48,48]},3),null);
+  const merged = planBands(doc,3);
+  assert.deepEqual(merged.map(s => s.to),[16,30,40]);
+  assert.equal(merged[0].source.index,1);
+});
+
+test("a sliced Design layer uses real path data, follows its printer profile, and restores the editable model", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280,height:860});
+    // Keep the browser regression independent of a host slicer installation.
+    // The parser test and the local CLI smoke test cover the actual slicer's output.
+    await page.route("**/api/v1/process-presets", route => route.fulfill({json:{
+      project_export:true, machines:{P1S:["Standard"],P2S:["Standard"]}, plates:["Textured PEI Plate"]}}));
+    const requests=[];
+    await page.route("**/api/v1/design/slice", route => {
+      requests.push(route.request().postDataJSON());
+      const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:4,tools:[1,2]}],bounds:[0,0,15,15],
+        channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85,
+        breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18}}};
+      const raw=Buffer.from(JSON.stringify(meta)), size=4*Math.ceil(raw.length/4);
+      const head=Buffer.alloc(size+4,32);head.writeUInt32LE(size);raw.copy(head,4);
+      const data=new Float32Array([0,0,.2,15,0,.2,.4,.2,1, 0,1,.4,15,15,.4,.4,.2,2, 15,15,.4,1,15,.4,.4,.2,1, 1,15,.4,14,2,.4,.4,.2,2]);
+      return route.fulfill({contentType:"application/octet-stream",body:Buffer.concat([head,Buffer.from(data.buffer)])});
+    });
+    await page.goto(url+"/#design");
+    await page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false);
+    const draft=()=>page.evaluate(()=>sessionStorage.getItem("lab-object-design-v1"));
+    const before=await draft();
+    await page.click("#design-slice");await page.locator(".show-roads").waitFor();
+    assert.equal(await page.locator("#slice-layer").inputValue(),"2");
+    await page.getByLabel("Single layer",{exact:true}).check();
+    const path = page.getByRole("slider", {name:"Toolpath",exact:true});
+    const current = page.locator(".slice-filaments li:has(.slice-current:visible)");
+    assert.ok(await page.getByRole("region",{name:"Object viewport"}).getByRole("slider",{name:"Preview layer"}).isVisible());
+    assert.equal(await page.locator("#slice-weight").textContent(),"3.75 g");
+    assert.equal(await page.locator("#slice-time").textContent(),"2 min");
+    assert.match(await page.locator(".slice-material").innerText(), /Color-change purge\s+750\s+0.94 g/);
+    await page.selectOption("#slice-scope","layer");
+    await page.selectOption("#slice-speed","4");
+    await page.getByRole("button",{name:"Play preview"}).click();
+    await page.waitForFunction(()=>+document.querySelector("#slice-path").value > 0);
+    assert.equal(await page.locator("#slice-layer").inputValue(),"2");
+    await page.getByRole("button",{name:"Pause preview"}).click();
+    const paused=await path.inputValue();
+    await page.waitForTimeout(100);
+    assert.equal(await path.inputValue(),paused);
+    await page.getByRole("button",{name:"Play preview"}).click();
+    await page.getByRole("button",{name:"Play preview"}).waitFor();
+    assert.equal(await path.inputValue(),"3");
+    await path.press("Home");
+    assert.equal(await path.inputValue(),"0");
+    assert.equal(await current.count(),0);
+    await path.press("ArrowRight");
+    assert.match(await current.textContent(),/Blue/);
+    await page.locator(".slice-path-tip").waitFor();
+    // The path tip is a fixed 3D landmark in both modes. Its screen position
+    // detects changes to zoom and framing as well as the camera's orientation.
+    const tip = page.locator(".slice-path-tip");
+    const projectedTip = () => tip.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return [el.style.left, el.style.top];
+    });
+    const camera = page.getByRole("combobox",{name:"Camera view"});
+    await camera.selectOption("Isometric");
+    const singleTip = await projectedTip();
+    await page.getByLabel("Build up",{exact:true}).check();
+    assert.deepEqual(await projectedTip(),singleTip);
+    assert.equal(await camera.inputValue(),"Isometric");
+    const model = page.locator("#design-model");
+    await model.press("ArrowLeft");
+    const orbitedTip = await projectedTip();
+    assert.notDeepEqual(orbitedTip,singleTip);
+    await model.dispatchEvent("wheel",{deltaY:-210});
+    const zoomedTip = await projectedTip();
+    assert.notDeepEqual(zoomedTip,orbitedTip);
+    await page.getByLabel("Single layer",{exact:true}).check();
+    assert.deepEqual(await projectedTip(),zoomedTip);
+    assert.equal(await camera.inputValue(),"");
+    await path.press("ArrowRight");
+    assert.match(await current.textContent(),/Mint/);
+    await path.press("End");
+    assert.match(await current.textContent(),/Blue/);
+    await page.locator(".slice-path-tip").waitFor({state:"hidden"});
+    await page.locator("#slice-range").press("Home");
+    assert.equal(await page.locator("#slice-height").textContent(),"0.2 mm");
+    assert.match(await page.locator(".slice-filaments li:not(.inactive)").textContent(),/Mint/);
+    assert.equal(requests.length,1);
+    const other=requests[0].standard_machine==="P1S"?"P2S":"P1S";
+    await page.selectOption("#design-slice-panel select",other);
+    await page.locator(".show-roads").waitFor();
+    assert.equal(requests[1].standard_machine,other);
+    assert.equal(await page.locator("#slice-height").textContent(),"0.2 mm");
+    await page.click("#design-slice");await page.click("#design-slice");
+    await page.locator(".show-roads").waitFor();assert.equal(requests.length,2);
+    await page.click("#design-slice");assert.ok(await page.locator("#design-inspector").isVisible());
+    assert.equal(await draft(),before);
   })
 );

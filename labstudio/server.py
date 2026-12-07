@@ -119,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/v1/spool-catalog", "/api/v1/filament-catalog"):
                 return self.reply(200, CATALOG)
             if path == "/api/v1/ui-build":
-                return self.reply(200, {"build": self.server.ui_build})
+                return self.reply(200, {"build": ui_build()})
             if path == "/api/v1/health":
                 return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo,
                                         "retry_safe_observations": True})
@@ -130,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
                 if asset.is_file():
                     content = asset.read_bytes()
                     if asset.name == "index.html":
-                        content = content.replace(b"__STUDIO_BUILD__", self.server.ui_build.encode())
+                        content = content.replace(b"__STUDIO_BUILD__", ui_build().encode())
                     if self.server.demo and asset.name == "index.html":
                         content = content.replace(b"<!--studio-mode-->", b" Demo")
                     return self.reply(200, content, mimetypes.guess_type(asset.name)[0])
@@ -393,7 +393,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class StudioServer(ThreadingHTTPServer):
-    closing = False
+    def __init__(self, server_address, RequestHandlerClass, bind_and_activate=True):
+        # TCPServer calls server_close() even when binding the socket fails.
+        self.design_lock = Lock()
+        self.design_pools = {}
+        self.closing = False
+        super().__init__(server_address, RequestHandlerClass, bind_and_activate)
 
     def build_design(self, data, *, preview):
         from .object_design import build_design
@@ -447,10 +452,7 @@ def _bind_server(database, address, *, demo):
     if address[0] != "127.0.0.1" and not demo:
         raise ValueError("A personal studio must use the loopback address.")
     server = StudioServer(address, Handler)
-    server.design_lock = Lock()
-    server.design_pools = {}
     try:
-        server.ui_build = ui_build()
         server.demo = demo
         server.database_lease = DatabaseLease(database)
         server.store = Store(database)

@@ -2,11 +2,14 @@ import {
   bandsOf,
   containingBand,
   resizeBands,
+  planBands,
   applySequences,
   writeSequences,
 } from "./design-bands.js";
 import { defaultChipInlay, editChipFace, inlaysFit } from "./design-face.js";
-import { isRelief } from "./surface-weave.js";
+import { openColorSelect } from "./color-select.js";
+import { openRegionMenu } from "./design-region-menu.js";
+import { isRelief, rolesFor } from "./surface-weave.js";
 import { editRegionSurface } from "./design-surface.js";
 import { editColorRepeat } from "./design-repeat.js";
 import { api, esc, icon, q, modal, notice } from "./ui.js";
@@ -14,10 +17,11 @@ import { saveResponse } from "./download.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { fromCheck, scoreForColor } from "./pattern-designer.js";
 import { bindStudy } from "./pattern-gallery.js";
+import { slicePanel, sliceInspector, sliceRails } from "./design-slice.js";
 import { designCanvas } from "./design-canvas.js";
 
 const key = "lab-object-design-v1";
-const panelChoices = new Map();
+
 let leave;
 export function leaveObjectDesign() {
   leave?.();
@@ -94,11 +98,11 @@ function newObject(obj, filaments, demo = false) {
 }
 export async function showObjectDesign(state, returnTo) {
   const main = q("#main");
-  const brand = esc(q(".brand").textContent.trim());
-  const back = `<a class="design-exit" href="${esc(returnTo)}" aria-label="Back to ${brand}">${icon("arrow", 16)}${brand}</a>`;
-  const compact = matchMedia("(max-width: 700px), (max-height: 500px)");
+  const back = `<a class="design-exit" href="${esc(returnTo)}">${icon("arrow", 16)}Back</a>`;
   let alive = true,
     canvas,
+    canvasMenuObserver,
+    slicing,
     seq = 0,
     timer,
     controller;
@@ -107,23 +111,10 @@ export async function showObjectDesign(state, returnTo) {
     seq++;
     clearTimeout(timer);
     controller?.abort();
-    compact.removeEventListener("change", syncPanel);
+    canvasMenuObserver?.disconnect();
+    slicing?.dispose();
     canvas?.dispose();
   };
-  function syncPanel() {
-    const panel = q(".design-panel", main);
-    if (!panel) return;
-    const open = panelChoices.get(compact.matches) ?? !compact.matches;
-    const trigger = q("#design-panel-toggle", panel);
-    if (
-      !open &&
-      q("#design-panel-body", panel).contains(document.activeElement)
-    )
-      trigger.focus({ preventScroll: true });
-    trigger.setAttribute("aria-expanded", String(open));
-    panel.toggleAttribute("data-open", open);
-    q("#design-panel-body", panel).hidden = !open;
-  }
   function message(markup) {
     main.innerHTML = `<section class="design-workspace design-pending" aria-label="Design editor">${back}${markup}</section>`;
   }
@@ -162,40 +153,55 @@ export async function showObjectDesign(state, returnTo) {
       doc = newObject(objects[0], filaments, true);
     let active = 0,
       dirty = sessionStorage.getItem(key + "-dirty") === "true";
-    let repeatPreview;
+    let repeatPreview, focusMode = null, focusScope = "region";
     const undo = [],
       redo = [];
     main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
           <div class="design-navigation">${back}<button id="object-library">${icon("design", 16)} Object library</button></div>
-          <div class="design-object-heading"><span id="design-collection"></span><h1 id="design-title"></h1></div>
+          <div class="design-view-tools">
+            <button id="design-show-all" hidden title="Show whole model">${icon("x", 15)}<span>Show all</span></button>
+            <button id="design-regions" aria-pressed="false" title="Show region boundaries">${icon("regions", 16)}<span>Regions</span></button>
+            <button id="design-slice" aria-pressed="false" title="Slice preview">${icon("bench",16)}<span>Slice preview</span></button>
+            <button id="design-canvas-settings" popovertarget="canvas-settings" title="Canvas settings">${icon("sliders", 16)}<span>Canvas</span></button>
+            <div id="canvas-settings" popover role="group" aria-label="Canvas settings">
+              <div class="canvas-orbit-mode" role="radiogroup" aria-labelledby="canvas-orbit-label">
+                <span id="canvas-orbit-label">Orbit</span>
+                <div class="canvas-orbit-options">
+                  <label><input type="radio" name="canvas-orbit" value="assisted" checked><span>Assisted</span></label>
+                  <label><input type="radio" name="canvas-orbit" value="free"><span>Free</span></label>
+                </div>
+              </div>
+              <label>Background<input id="canvas-color" type="color" value="#f7f7f5"></label>
+              <label>Pattern<select id="canvas-pattern"><option value="dots">Dots</option><option value="grid">Grid</option><option value="plain">Plain</option></select></label>
+              <button id="design-fit">${icon("rotate", 15)} Reset view</button>
+            </div>
+          </div>
         </header>
-        <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."></div>
-        <div class="design-stage-foot"><span id="design-measures"></span><div class="design-history">
-          <button id="design-undo" aria-label="Undo" title="Undo">↶</button><button id="design-redo" aria-label="Redo" title="Redo">↷</button>
-          <button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)} Fit view</button></div></div>
-        <output id="design-status" role="status"></output>
+        <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click to highlight a region. Right-click for region actions."><output id="design-status" role="status"></output></div>
+        <div id="design-region-menu" popover role="group" aria-label="Region actions"></div>
+        ${sliceRails}
+        <footer class="design-stage-foot">
+          <div class="design-caption"><div class="design-readout"><span id="design-measures"></span><span id="design-focus-caption" role="status"></span></div><h1 id="design-title"></h1></div>
+          <div class="design-camera" role="group" aria-label="Camera controls"></div>
+        </footer>
       </section>
       <aside class="design-panel" aria-label="Object properties">
-        <button id="design-panel-toggle" aria-controls="design-panel-body">${icon("sliders", 16)} Inspector<span class="panel-indicator" aria-hidden="true"></span></button>
-        <div id="design-panel-body" hidden>
-          <div id="design-inspector"></div>
+        <header class="design-panel-head"><h2>Inspector</h2>
+          <div class="design-history">
+            <button id="design-undo" aria-label="Undo" title="Undo">${icon("undo", 17)}</button>
+            <button id="design-redo" aria-label="Redo" title="Redo">${icon("redo", 17)}</button>
+          </div>
+        </header>
+        <div id="design-panel-body">
+          <div id="design-inspector"></div>${sliceInspector}
           <footer class="design-panel-actions"><button id="design-save" class="secondary">Save design</button>
           <button id="design-export" class="primary">Export 3MF</button></footer>
         </div>
       </aside></div>`;
     const pane = q("#design-inspector"),
       status = q("#design-status");
-    syncPanel();
-    compact.addEventListener("change", syncPanel);
-    q("#design-panel-toggle").onclick = (event) => {
-      panelChoices.set(
-        compact.matches,
-        event.currentTarget.getAttribute("aria-expanded") !== "true",
-      );
-      syncPanel();
-    };
     async function readMesh(recipe, signal) {
       const res = await fetch("/api/v1/design/preview", {
         method: "POST",
@@ -208,12 +214,12 @@ export async function showObjectDesign(state, returnTo) {
     }
     canvas = designCanvas(
       q("#design-model"),
-      (i, face) => {
+      q(".design-camera", main),
+      hit => {
         if (status.textContent) return;
-        editingFace = face;
-        editingSurface = false;
-        if (i >= 0) active = Math.min(i, doc.regions.length - 1);
-        inspector();
+        if (!hit) { clearFocus(); return; }
+        selectHit(hit);
+        setFocus(focusMode || "highlight", editingFace && doc.face_inlays?.[editingFace] ? "face" : "region");
       },
       (i, z) => {
         if (i < doc.cuts.length) change(() => (doc.cuts[i] = z));
@@ -229,7 +235,60 @@ export async function showObjectDesign(state, returnTo) {
         if (input) input.value = value;
       },
       readMesh,
+      (hit, event) => {
+        if (status.textContent || !hit) return;
+        const keepBand = focusScope === "band" && focusMode === "isolate";
+        selectHit(hit);
+        setFocus(focusMode || "highlight", editingFace && doc.face_inlays?.[editingFace] ? "face" :
+          keepBand ? "band" : "region");
+        regionMenu({x:event.clientX, y:event.clientY}, hit.z);
+      },
     );
+    const workspace = q(".design-workspace", main);
+    slicing = slicePanel(workspace, canvas, state, () => doc);
+    const regionButton = q("#design-regions", main);
+    const background = q("#canvas-color", main);
+    const pattern = q("#canvas-pattern", main);
+    const orbitOptions = q(".canvas-orbit-options", main);
+    const freeOrbit = q('input[value="free"]', orbitOptions);
+    let viewPrefs = {};
+    try { viewPrefs = JSON.parse(localStorage.getItem("lab-design-canvas")) || {}; } catch {}
+    if (/^#[0-9a-f]{6}$/i.test(viewPrefs.color)) background.value = viewPrefs.color;
+    if (["dots", "grid", "plain"].includes(viewPrefs.pattern)) pattern.value = viewPrefs.pattern;
+    freeOrbit.checked = viewPrefs.orbit === "free";
+    function applyCanvas() {
+      const hex = background.value;
+      const [r,g,b] = rgb(hex);
+      workspace.style.setProperty("--canvas-color", hex);
+      workspace.toggleAttribute("data-dark", .299*r + .587*g + .114*b < 140);
+      workspace.dataset.pattern = pattern.value;
+      regionButton.setAttribute("aria-pressed", String(viewPrefs.regions === true));
+      canvas.setOrbitAssisted(!freeOrbit.checked);
+      canvas.showRegions(viewPrefs.regions === true);
+    }
+    function saveCanvas() {
+      viewPrefs = {color:background.value, pattern:pattern.value, regions:viewPrefs.regions === true,
+        orbit:freeOrbit.checked ? "free" : "assisted"};
+      try { localStorage.setItem("lab-design-canvas", JSON.stringify(viewPrefs)); } catch {}
+      applyCanvas();
+    }
+    applyCanvas();
+    background.oninput = applyCanvas;
+    background.onchange = pattern.onchange = orbitOptions.onchange = saveCanvas;
+    regionButton.onclick = () => { viewPrefs.regions = !viewPrefs.regions; saveCanvas(); };
+    const settings = q("#canvas-settings", main);
+    function positionCanvasMenu() {
+      const rect = q("#design-canvas-settings", main).getBoundingClientRect();
+      settings.style.top = rect.bottom + 4 + "px";
+      settings.style.right = Math.max(8, document.documentElement.clientWidth - rect.right) + "px";
+    }
+    settings.addEventListener("beforetoggle", e => {
+      if (e.newState === "open") positionCanvasMenu();
+    });
+    canvasMenuObserver = new ResizeObserver(() => {
+      if (settings.matches(":popover-open")) positionCanvasMenu();
+    });
+    canvasMenuObserver.observe(workspace);
     function persist() {
       try {
         sessionStorage.setItem(key, JSON.stringify(doc));
@@ -281,14 +340,13 @@ export async function showObjectDesign(state, returnTo) {
       timer = setTimeout(() => { meshReady = true; buildPreview(); }, 80);
     }
     function refresh(rebuild = true, rebuildInspector = true) {
-      const obj = objects.find((o) => o.key === doc.form);
-      q("#design-collection").textContent = obj.group.replace(" / ", "  /  ");
       q("#design-title").textContent = doc.name;
       q("#design-measures").textContent =
         `${doc.width} × ${doc.height} mm　·　${doc.regions.length} ${doc.regions.length === 1 ? "region" : "regions"}`;
       q("#design-undo").disabled = !undo.length;
       q("#design-redo").disabled = !redo.length;
       active = Math.max(0, Math.min(active, doc.regions.length - 1));
+      syncFocus();
       if (rebuildInspector) inspector();
       persist();
       if (rebuild) preview();
@@ -310,33 +368,36 @@ export async function showObjectDesign(state, returnTo) {
       if (!from.length) return;
       lastEditGroup = null;
       to.push(JSON.stringify(doc));
+      const previousLayout = bandsOf(doc).map(band => band.count);
       doc = JSON.parse(from.pop());
+      const layout = bandsOf(doc);
+      if (layout.length !== previousLayout.length || layout.some((band, i) => band.count !== previousLayout[i]))
+        focusMode = null;
       dirty = true;
       refresh();
     }
     function replaceDoc(next) {
+      slicing.close();
       undo.length = redo.length = 0;
       dirty = false;
       active = 0;
       editingSurface = false;
       editingFace = null;
       doc = next;
+      focusMode = null;
       canvas.reset();
       q("#dialog").close();
       refresh();
     }
     function reshape(number, allSectors, selectedBand, localSectors) {
-      const old = bandsOf(doc);
-      const cuts =
-        number === old.length
-          ? doc.cuts
-          : Array.from({ length: number - 1 }, (_, i) =>
-              snap(((i + 1) * doc.height) / number, doc.layer),
-            );
-      const sources = [...cuts, doc.height].map((to, i) => {
-        const middle = ((cuts[i - 1] || 0) + to) / 2;
-        return old.find((b) => b.to > middle) || old[old.length - 1];
-      });
+      const spans = planBands(doc, number);
+      if (!spans) {
+        notice("Each band needs at least one print layer. The model can have up to 96 regions.");
+        inspector();
+        return;
+      }
+      const cuts = spans.slice(0, -1).map(span => span.to);
+      const sources = spans.map(span => span.source);
       const counts = sources.map(
         (source, i) =>
           allSectors ?? (i === selectedBand ? localSectors : source.count),
@@ -353,11 +414,104 @@ export async function showObjectDesign(state, returnTo) {
         active = resizeBands(doc, cuts, sources, counts, active);
       });
     }
+    const menu = q("#design-region-menu", main);
+    const restore = q("#design-show-all", main);
+    const stage = q("#design-model", main);
+    function selectHit({region, face, z}) {
+      editingFace = face;
+      editingSurface = false;
+      active = region >= 0 ? region : (bandsOf(doc).find(b => z <= b.to) || bandsOf(doc).at(-1)).start;
+      inspector();
+    }
+    function syncFocus() {
+      const band = containingBand(bandsOf(doc), active);
+      if (focusScope === "face" && !doc.face_inlays?.[editingFace]) focusMode = null;
+      if (focusMode && focusScope !== "face" && !Object.keys(doc.face_inlays || {}).length &&
+          (doc.regions.length === 1 || (focusScope === "band" && !doc.cuts.length))) focusMode = null;
+      const id = focusScope === "face" ? (editingFace === "front" ? -1 : -2) : active;
+      const range = focusScope === "band" ? [band.start, band.start + band.count] : [id, id + 1];
+      canvas.setFocus(focusMode, focusMode ? range : null);
+      restore.hidden = !focusMode;
+      const name = focusScope === "face" ? editingFace + " inlay" :
+        focusScope === "band" || band.count === 1 ? "band " + (band.index + 1) :
+        "band " + (band.index + 1) + ", sector " + (active - band.start + 1);
+      const caption = q("#design-focus-caption", main);
+      caption.textContent = focusMode ? name[0].toUpperCase() + name.slice(1) +
+        (focusMode === "isolate" ? " isolated" : " highlighted") : "";
+    }
+    function setFocus(mode, scope) {
+      focusMode = mode;
+      focusScope = scope;
+      syncFocus();
+    }
+    function clearFocus() { setFocus(null, "region"); }
+    restore.onclick = () => { clearFocus(); stage.focus({preventScroll:true}); };
+    workspace.addEventListener("keydown", e => {
+      if (workspace.hasAttribute("data-slicing")) return;
+      if (e.key === "Escape" && focusMode && !e.defaultPrevented && !main.querySelector(":popover-open") &&
+          !e.target.closest("input,select") && !main.querySelector(".design-cut.moving")) {
+        clearFocus();
+      }
+      if (e.target === stage && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
+        e.preventDefault();
+        const rect = stage.getBoundingClientRect();
+        regionMenu({x:rect.x + rect.width/2, y:rect.y + rect.height/2});
+      }
+    });
+    function regionMenu(anchor, z) {
+      const band = containingBand(bandsOf(doc), active);
+      const sector = active - band.start;
+      const region = doc.regions[active];
+      const face = editingFace;
+      const hasFace = face && doc.face_inlays?.[face];
+      const bandName = "Band " + (band.index + 1);
+      const sectorName = "Sector " + (sector + 1);
+      const faceName = face === "front" ? "Front inlay" : "Back inlay";
+      const scopes = hasFace ? [["face", faceName]] : band.count === 1 ? [["region", bandName]] :
+        [["region", sectorName], ["band", bandName]];
+      const height = snap(z ?? (band.from + band.to) / 2, doc.layer);
+      const spans = planBands(doc, doc.cuts.length + 2, {index:band.index, z:height});
+      const pattern = doc.pattern_specs[region.pattern] || patterns.find(p => ref(p) === region.pattern);
+      const profile = revisions.get(region.surface);
+      let inks = [{label:"Change filament…", selector:face ? "#face-filament" : "#region-filament"}];
+      if (!face && pattern) inks = pattern.palette.map((_, i) =>
+        ({label:"Change ink " + (i + 1) + "…", selector:'[data-ink="' + i + '"]'}));
+      else if (!face && region.surface_inks && profile) inks = rolesFor(profile).map(([role, label]) =>
+        ({label:"Change " + label.toLowerCase() + " filament…", selector:"#design-ink-" + role, surface:true}));
+      openRegionMenu(menu, anchor, {
+        heading:face ? faceName : bandName + (band.count > 1 ? " · " + sectorName : ""),
+        scopes, mode:focusMode, scope:focusScope, inks,
+        split:{z:height, allowed:!!spans, reason:doc.cuts.length >= 47 || doc.regions.length + band.count > 96 ?
+          "The model limit is 48 bands and 96 regions." : "Choose a point at least one print layer inside the band."},
+        focus:(mode, scope) => { setFocus(mode, scope); stage.focus({preventScroll:true}); },
+        choose:ink => {
+          editingSurface = !!ink.surface;
+          inspector();
+          const field = q(ink.selector, pane);
+          if (!field) return;
+          field.scrollIntoView({block:"nearest", behavior:"instant"});
+          requestAnimationFrame(() => { if (field.isConnected) openColorSelect(field); });
+        },
+        divide:() => {
+          if (!spans) return;
+          change(() => {
+            const cuts = spans.slice(0,-1).map(span => span.to);
+            resizeBands(doc, cuts, spans.map(span => span.source), spans.map(span => span.source.count), active);
+            active = band.start + band.count + sector;
+            editingFace = null;
+            editingSurface = false;
+            focusMode = focusMode || "highlight";
+            focusScope = "band";
+          });
+        },
+      });
+    }
     const colorOf = (r) => library.get((r.surface_inks && r.surface_settings?.bindings?.ground) || r.filament)?.color || "#C4C0B8";
     function inspector() {
       if (editingFace && doc.form === "poker-chip") {
         editChipFace(pane, doc, editingFace, filaments, change, side => {
           editingFace = side;
+          setFocus(side && doc.face_inlays?.[side] ? (focusMode || "highlight") : null, side ? "face" : "region");
           inspector();
           q(side ? "#face-filament" : "#design-face", pane)?.focus({preventScroll:true});
         });
@@ -433,16 +587,16 @@ export async function showObjectDesign(state, returnTo) {
         ${bands.some((b) => b.count > 1) ? num("form-angle", "Sector rotation · °", doc.rotation, -180, 180, 1) : ""}
         ${bands.length > 1 ? `<div class="design-band-fields design-pair"><label>Height band<select id="design-band">${bands.map((b) => option(b.index, `Band ${b.index + 1} of ${bands.length}`, band)).join("")}</select></label>${num("band-sectors", "Sectors in band", current.count, 1, 48)}</div>` : ""}
         ${current.count > 1 ? `<div class="region-list" aria-label="Select sector">${swatches}</div>` : ""}</section>
-        <section><h3>${current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span>${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}</span></h3>
+        <section><h3>${current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span class="region-heading-tools">${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}<button id="region-actions" type="button" class="text-action" aria-label="Region actions" title="Region actions">•••</button></span></h3>
         ${doc.cuts.length ? `<div class="design-pair design-boundaries">${band > 0 ? num("band-from", "From · mm", doc.cuts[band - 1], doc.layer, doc.height - doc.layer, doc.layer) : "<label>From · mm<output>0</output></label>"}${band < doc.cuts.length ? num("band-to", "To · mm", doc.cuts[band], doc.layer, doc.height - doc.layer, doc.layer) : `<label>To · mm<output>${doc.height}</output></label>`}</div>` : ""}
-        <label>Filament<div class="design-color-input"><i style="--chip:${esc(library.get(r.filament)?.color || "#C4C0B8")}"></i><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></div></label>
+        <label>Filament<color-select><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></color-select></label>
         <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !finishes.some(p => ref(p) === r.surface) ? option(r.surface, surf ? surf.name + " · rev " + surf.revision : "Saved finish", r.surface) : ""}</select></label>
         ${editable ? `<div class="design-adjust-row"><small>${r.surface_settings?.pitch ?? surf.pitch} mm spacing</small><button class="text-action" id="adjust-region-surface">Adjust surface</button></div>` : ""}
         <label>Print pattern<select id="region-pattern">${option("", "Solid filament", r.surface_inks ? "finish" : r.pattern)}${editable ? option("finish", "Surface filaments", r.surface_inks ? "finish" : r.pattern) : ""}${oldOption}${checks.length ? `<optgroup label="Layered surfaces">${checks.map((p) => option(p.key, p.spec.name, r.pattern)).join("")}</optgroup>` : ""}${savedOptions ? `<optgroup label="Saved patterns">${savedOptions}</optgroup>` : ""}<optgroup label="Pattern collection">${studies
           .filter((p) => p.inks.length <= filaments.length)
           .map((p) => option("study-" + p.slug, p.name, r.pattern))
           .join("")}</optgroup></select></label>
-        ${selectedPattern ? `<div class="design-inks">${selectedPattern.palette.map((k, i) => `<label>Ink ${i + 1}<select data-ink="${i}">${filaments.map((f) => option(f.id, f.name, k)).join("")}</select></label>`).join("")}</div>` : ""}
+        ${selectedPattern ? `<div class="design-inks">${selectedPattern.palette.map((k, i) => `<label>Ink ${i + 1}<color-select><select data-ink="${i}">${filaments.map((f) => option(f.id, f.name, k)).join("")}</select></color-select></label>`).join("")}</div>` : ""}
         ${
           current.count > 1 &&
           doc.regions
@@ -458,9 +612,14 @@ export async function showObjectDesign(state, returnTo) {
             : ""
         }
         </section>`;
+      q("#region-actions", pane).onclick = e => {
+        const box = e.currentTarget.getBoundingClientRect();
+        regionMenu({x:box.left, y:box.bottom + 4});
+      };
       const face = q("#design-face", pane);
       if (face) face.onclick = () => {
         editingFace = "front";
+        setFocus(doc.face_inlays?.front ? (focusMode || "highlight") : null, "face");
         inspector();
         q("#face-filament", pane)?.focus({preventScroll:true});
       };
@@ -502,6 +661,7 @@ export async function showObjectDesign(state, returnTo) {
         bandSelect.onchange = () => {
           const next = bands[+bandSelect.value];
           active = next.start + Math.min(sector, next.count - 1);
+          setFocus(focusMode || "highlight", next.count > 1 ? "band" : "region");
           inspector();
           q("#design-band", pane).focus({ preventScroll: true });
         };
@@ -539,6 +699,7 @@ export async function showObjectDesign(state, returnTo) {
         (b) =>
           (b.onclick = () => {
             active = +b.dataset.region;
+            setFocus(focusMode || "highlight", "region");
             inspector();
           }),
       );
@@ -738,7 +899,11 @@ export async function showObjectDesign(state, returnTo) {
     q("#object-library").onclick = objectLibrary;
     q("#design-undo").onclick = () => historyStep(undo, redo);
     q("#design-redo").onclick = () => historyStep(redo, undo);
-    q("#design-fit").onclick = canvas.reset;
+    q("#design-fit").onclick = () => {
+      canvas.reset();
+      settings.hidePopover();
+      q("#design-model").focus({preventScroll:true});
+    };
     q("#design-save").onclick = () => {
       modal(
         "Save design",
@@ -781,7 +946,7 @@ export async function showObjectDesign(state, returnTo) {
         download = q("#design-download"),
         open = q("#design-open");
       q("[data-close]").onclick = () => q("#dialog").close();
-      swatchProfile(q("#design-profile"), state, true, null).finally(
+      swatchProfile(q("#design-profile"), state, true, slicing.selectedProfile()).finally(
         () => (download.disabled = false),
       );
       json("slicer")

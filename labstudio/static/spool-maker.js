@@ -12,8 +12,8 @@ function prepare(design, state) {
     <div class="dialog-body"><p>Two plates, one spool half per plate. Both print with the flat flange down.</p>
     <div class="spool-print-fields">
     <label><span id="spool-printer-label">Printer</span><select name="printer" aria-labelledby="spool-printer-label">${options.map((d, i) => `<option value="${i}">${esc(d.name)}</option>`).join("")}</select></label>
-    <label><span id="spool-filament-label">Filament</span><select name="filament" aria-labelledby="spool-filament-label"><option value="0">Generic PLA</option>${filaments.map(f =>
-      `<option value="${f.id}" ${f.id === preferred?.id ? "selected" : ""}>${esc([f.name, f.brand, f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></label></div>
+    <label><span id="spool-filament-label">Filament</span><color-select><select name="filament" aria-labelledby="spool-filament-label"><option value="0">Generic PLA</option>${filaments.map(f =>
+      `<option value="${f.id}" ${f.id === preferred?.id ? "selected" : ""}>${esc([f.name, f.brand, f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></color-select></label></div>
     <p class="error" role="alert"></p></div>
     <div class="dialog-foot"><button class="${printers.length ? 'secondary' : 'primary'}" type="submit" value="download">Download 3MF</button>
     <button hidden class="secondary" type="submit" value="open">Open in slicer</button>

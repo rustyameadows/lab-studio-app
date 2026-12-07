@@ -38,7 +38,7 @@ async function importFile(file, sidecar) {
 
 const markingNames = { brand: "Brand", material: "Material line", color: "Color name", id: "Filament ID" };
 
-function markingRow(style, filaments) {
+function markingRow(style, filaments, sampleColor) {
   const fields = style.fields || (style.label ? ["id"] : []);
   return `<div class="swatch-markings"><fieldset><legend>Lettering</legend><div class="mark-options">
     ${Object.entries(markingNames).map(([key, name]) => `<label><input type="checkbox" name="mark" value="${key}" ${fields.includes(key) ? "checked" : ""}>${name}</label>`).join("")}
@@ -46,9 +46,9 @@ function markingRow(style, filaments) {
       <label><span id="face-label">Face</span> <select name="mark_face" aria-labelledby="face-label"><option value="front">Front · top</option><option value="back" ${style.mark_face === "back" ? "selected" : ""}>Back · build plate</option></select></label>
       <label><span id="relief-label">Relief</span> <select name="mark_relief" aria-labelledby="relief-label"><option value="raised">Raised</option><option value="recessed" ${style.mark_relief === "recessed" ? "selected" : ""}>Recessed</option><option value="channel" ${style.mark_relief === "channel" ? "selected" : ""}>Recessed channel</option></select></label>
     </div><label class="swatch-setting text-filament" ${fields.length ? "" : "hidden"}>Text filament
-      <select name="text_filament"><option value="same">Same as swatch</option>
+      <color-select><select name="text_filament"><option value="same" data-colors="${esc(sampleColor)}">Same as swatch</option>
       <option value="slicer" ${style.text_filament === "slicer" ? "selected" : ""}>Choose in slicer</option>
-      ${filaments.map(row => `<option value="${row.id}" ${style.text_filament === row.id ? "selected" : ""}>${esc([row.name, row.material, row.brand].filter(Boolean).join(" · "))} · ${idLabel(row.id)}</option>`).join("")}</select></label>
+      ${filaments.map(row => `<option value="${row.id}" ${style.text_filament === row.id ? "selected" : ""}>${esc([row.name, row.material, row.brand].filter(Boolean).join(" · "))} · ${idLabel(row.id)}</option>`).join("")}</select></color-select></label>
     <small class="text-filament-help" hidden></small>
     <label class="recess-option"><input type="checkbox" name="sticker" ${style.sticker ? "checked" : ""}>Sticker recess <small>24 × 10 mm</small></label>
     </div><div class="marking-proof" aria-live="polite"></div>`;
@@ -139,7 +139,7 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     <div class="shape-import"><button id="import-stl" class="secondary" type="button">Import STL…</button>
       <input type="file" name="models" accept=".stl,.json" multiple hidden>
       <span>Leave a flat face for lettering. <a href="/swatch-guide.html" target="_blank" rel="noopener">File guide</a></span></div>
-    ${markingRow(draft, state.filaments)}<p class="error" role="alert"></p></div>
+    ${markingRow(draft, state.filaments, row?.color || "#adadad")}<p class="error" role="alert"></p></div>
     <div class="dialog-foot">
       <button type="button" class="secondary" id="style-compare">Print comparison</button>
       <button class="primary" type="submit">Save swatch style</button></div></form>`);
@@ -283,9 +283,9 @@ function printComparison(state, download, style, back) {
   const initialShapes = shapes[style.style].custom ? [style.style] : Object.keys(builtins);
   const initial = state.filaments.find(s => s.id === state.selected) || state.filaments[0];
   modal("Print comparison", `<form id="comparison-form"><div class="dialog-body">
-    <div class="swatch-setting"><label for="plate-filament">Filament</label><select id="plate-filament" name="filament">${state.filaments.map(s =>
+    <div class="swatch-setting"><label for="plate-filament">Filament</label><color-select><select id="plate-filament" name="filament">${state.filaments.map(s =>
       `<option value="${s.id}" ${s.id === initial?.id ? "selected" : ""}>${esc([s.name, s.material, s.brand].filter(Boolean).join(" · "))} · ${idLabel(s.id)}</option>`
-    ).join("") || '<option value="0">Sample filament</option>'}</select></div>
+    ).join("") || '<option value="0">Sample filament</option>'}</select></color-select></div>
     <fieldset class="plate-shapes"><legend>Shapes on plate</legend>${Object.entries(shapes).map(([key, s]) =>
       `<label><input type="checkbox" name="shape" value="${key}" ${initialShapes.includes(key) ? "checked" : ""}>${esc(s.name)}</label>`).join("")}</fieldset>
     <div class="swatch-profile"></div>

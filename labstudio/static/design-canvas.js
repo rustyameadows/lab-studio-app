@@ -1,24 +1,38 @@
+import { cameraBasis, cameraControl } from "./design-camera.js";
 import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
+import { sliceRenderer } from "./slice-renderer.js";
 import { surfaceRenderer } from "./surface-renderer.js";
-import { pickSurface } from "./surface-pick.js";
+import { pickSurface, regionVisible } from "./surface-pick.js";
 
 // Show the face of the chip and the open mouths of the vessel starters.
 const stockElevation = new Map([
   ["poker-chip", 0.56], ["vase", 0.32], ["espresso-cup", 0.42], ["pencil-cup", 0.42],
 ]);
 
-export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
+export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh, onContext) {
   let mesh,
     document,
-    colors,
+    colors, baseColors, focusRange, focusMode,
     view,
     frame = 0,
-    pointer,
-    moved = false;
-  let az = -0.24,
-    el = 0.19,
-    zoom = 1;
+    pointer;
+  let basis, viewName = "", zoom = 1, showRegions = false, orbitAssisted = true;
+  const camera = cameraControl(cameraRoot, (next, name) => {
+    if (draggingCut || pointer) return;
+    basis = next;
+    viewName = name;
+    draw();
+  });
+  // Rotate about the screen axes. They stay independent even at the poles.
+  function turn(a, b, angle) {
+    viewName = "";
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const first = basis[a], second = basis[b];
+    basis[a] = first.map((v, i) => c*v - s*second[i]);
+    basis[b] = second.map((v, i) => c*v + s*first[i]);
+  }
+  let roads, slice, editingCamera;
   let engine = surfaceRenderer(stage, fallback, false, true);
   const reference = window.document.createElement("div");
   reference.className = "design-cut-reference";
@@ -49,17 +63,30 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   function guidePositions() {
     if (!view || !document) return;
     const active = activeCut();
-    reference.hidden = !active;
-    const yFor = (z) =>
-      view.height / 2 - (z - document.height / 2) * view.scale * view.up[2];
-    if (active) reference.style.top = yFor(active.value) + "px";
-    const left = Math.min(
-      view.width - 32,
-      view.width / 2 + document.width * view.scale * 0.54 + 12,
-    );
+    const sx = view.right[2], sy = -view.up[2];
+    const length = Math.hypot(sx, sy);
+    // At an end-on view, heights coincide on screen. Inspector fields remain available.
+    guides.hidden = length < 0.14 || focusMode === "isolate";
+    reference.hidden = !active || guides.hidden;
+    if (guides.hidden) return;
+    const sign = sy > 0 ? -1 : 1;
+    const nx = -sy * sign / length, ny = sx * sign / length;
+    const midpoint = z => {
+      const d = (z - document.height / 2) * view.scale;
+      return [view.width / 2 + sx*d, view.height / 2 + sy*d];
+    };
+    if (active) {
+      const [x, y] = midpoint(active.value);
+      const width = Math.hypot(view.width, view.height)*2;
+      Object.assign(reference.style, {top:y+"px", left:(x-width/2)+"px",
+        width:width+"px", transform:"rotate("+Math.atan2(ny,nx)+"rad)"});
+    }
+    const offset = document.width * view.scale * .54 + 12;
     for (const [i, button] of Array.from(guides.children).entries()) {
       const z = active?.index === i ? active.value : cuts[i];
-      button.style.top = yFor(z) + "px";
+      const [x, y] = midpoint(z);
+      const left = Math.max(3, x + offset*nx);
+      button.style.top = Math.max(12, Math.min(view.height-12, y + offset*ny)) + "px";
       button.style.left = `min(${left}px, calc(100% - var(--cut-width) - 4px))`;
       button.dataset.label = z + " mm";
       button.toggleAttribute("data-inset", left > view.width - 90);
@@ -196,7 +223,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       draggingCut = {
         index,
         pointerId: e.pointerId,
-        origin: e.clientY,
+        x: e.clientX, y: e.clientY,
         start: cuts[index],
         value: cuts[index],
         detailed:
@@ -210,7 +237,8 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       const drag = draggingCut;
       if (drag?.index !== index || drag.pointerId !== e.pointerId) return;
       const z = limit(
-        drag.start + (drag.origin - e.clientY) / (view.scale * view.up[2]),
+        drag.start + ((e.clientX-drag.x)*view.right[2] - (e.clientY-drag.y)*view.up[2]) /
+          (view.scale * (view.right[2]**2 + view.up[2]**2)),
       );
       if (z !== drag.value) {
         drag.value = z;
@@ -262,7 +290,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   window.addEventListener("blur", cancelTracking);
   function section() {
     const active = activeCut();
-    if (!active || renderedCuts[active.index] == null) return null;
+    if (focusMode === "isolate" || !active || renderedCuts[active.index] == null) return null;
     const { index, value } = active,
       from = renderedCuts[index];
     const bands = bandsOf(document);
@@ -299,27 +327,13 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     const width = stage.clientWidth,
       height = stage.clientHeight;
     if (!width || !height) return;
-    const ca = Math.cos(az),
-      sa = Math.sin(az),
-      ce = Math.cos(el),
-      se = Math.sin(el);
-    const key = [
-      width,
-      height,
-      az,
-      el,
-      zoom,
-      document.width,
-      document.height,
-    ].join("/");
+    const key = [width, height, ...basis.right, ...basis.up, viewName, zoom, showRegions,
+      focusMode === "isolate" ? focusRange : "", document.width, document.height].join("/");
     if (key !== cameraKey) {
       cameraKey = key;
+      camera.update(basis, viewName);
       view = {
-        width,
-        height,
-        right: [ca, sa, 0],
-        up: [-sa * se, ca * se, ce],
-        eye: [sa * ce, -ca * ce, se],
+        width, height, zoom, showRegions, ...basis, isolate:focusMode === "isolate" ? focusRange : null,
         scale:
           zoom *
           Math.min(
@@ -328,6 +342,10 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
           ),
       };
     }
+    if (slice) {
+      roads.draw(view, slice.level, slice.end, slice.single, document.height);
+      return;
+    }
     engine.draw(mesh, 1, view, colors, section());
     guidePositions();
   }
@@ -335,48 +353,87 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     if (!frame) frame = requestAnimationFrame(paint);
   }
   function reset() {
-    az = -0.24;
-    el = stockElevation.get(document?.form) ?? 0.19;
+    basis = slice?.single ? cameraBasis(0,Math.PI/2) : cameraBasis(-.24, stockElevation.get(document?.form) ?? .19);
+    viewName = slice?.single ? "Top" : "";
     zoom = 1;
     draw();
   }
-  stage.onpointerdown = (e) => {
-    if (!mesh || pointer || draggingCut || e.button !== 0) return;
-    stage.setPointerCapture(e.pointerId);
-    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, az, el };
-    moved = false;
-  };
-  stage.onpointermove = (e) => {
-    if (e.pointerId !== pointer?.id) return;
-    const dx = e.clientX - pointer.x,
-      dy = e.clientY - pointer.y;
-    if (Math.hypot(dx, dy) > 4) moved = true;
-    if (moved) {
-      az = pointer.az - dx * 0.009;
-      el = Math.max(-1.35, Math.min(1.35, pointer.el + dy * 0.008));
+  function spinAroundBuildPlate(angle) {
+    // Rotate every camera axis around model Z. Keeping each Z component
+    // fixed preserves elevation and roll even when starting from isometric.
+    const c = Math.cos(angle), s = Math.sin(angle);
+    for (const axis of ["right", "up", "eye"]) {
+      const [x, y, z] = basis[axis];
+      basis[axis] = [c*x - s*y, s*x + c*y, z];
+    }
+    viewName = "";
+  }
+  function endOrbit() {
+    pointer = null;
+    delete cameraRoot.dataset.orbitAxis;
+  }
+  window.addEventListener("blur", endOrbit);
+  function bindOrbit(target, speed, onTap) {
+    target.onpointerdown = (e) => {
+      if (!mesh || pointer || draggingCut || e.button !== 0) return;
+      pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false,
+        direction:orbitAssisted ? null : "free", face:e.target.dataset.face};
+      target.setPointerCapture(e.pointerId);
+    };
+    function move(e) {
+      if (e.pointerId !== pointer?.id) return;
+      const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
+      const distance = Math.hypot(dx, dy);
+      if (!pointer.moved && distance <= 4) return;
+      pointer.moved = true;
+      if (!pointer.direction) {
+        // Keep the press origin until there is enough travel to distinguish
+        // intent from hand jitter. Latch once, including a deliberate diagonal.
+        if (distance < 10) return;
+        const x = Math.abs(dx), y = Math.abs(dy);
+        if (x >= y * 1.6) pointer.direction = "horizontal";
+        else if (y >= x * 1.6) pointer.direction = "vertical";
+        else if (distance >= 16) pointer.direction = "free";
+        else return;
+        if (pointer.direction !== "free") cameraRoot.dataset.orbitAxis = pointer.direction;
+      }
+      if (pointer.direction === "horizontal") {
+        spinAroundBuildPlate(-dx * speed * .009);
+      } else {
+        if (pointer.direction === "free") turn("right", "eye", -dx * speed * .009);
+        turn("up", "eye", dy * speed * .008);
+      }
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
       draw();
     }
-  };
-  stage.onpointerup = (e) => {
-    if (pointer?.id !== e.pointerId) return;
-    pointer = null;
-    if (!moved && mesh && view) {
-      const rect = stage.getBoundingClientRect();
-      const hit = pickSurface(
-        mesh,
-        view,
-        1,
-        e.clientX - rect.left,
-        e.clientY - rect.top,
-      );
-      if (hit) {
-        const region = mesh.groups[hit.role].region;
-        onPick(region, chipFaceAt(document, region, hit.point));
-      }
-    }
-  };
-  stage.onlostpointercapture = stage.onpointercancel = () => {
-    pointer = null;
+    target.onpointermove = move;
+    target.onpointerup = (e) => {
+      if (e.pointerId !== pointer?.id) return;
+      move(e);
+      const {moved, face} = pointer;
+      endOrbit();
+      if (!moved) onTap(e, face);
+    };
+    target.onlostpointercapture = target.onpointercancel = (e) => {
+      if (pointer?.id === e.pointerId) endOrbit();
+    };
+  }
+  bindOrbit(camera.orbit, 2, (_e, face) => camera.snap(face));
+  function hitAt(e) {
+    if (!mesh || !view || stage.closest("[data-slicing]")) return null;
+    const rect = stage.getBoundingClientRect();
+    const hit = pickSurface(mesh, view, 1, e.clientX - rect.left, e.clientY - rect.top);
+    if (!hit) return null;
+    const region = mesh.groups[hit.role].region;
+    return {region, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
+  }
+  bindOrbit(stage, 1, e => { if (!stage.closest("[data-slicing]")) onPick(hitAt(e)); });
+  stage.oncontextmenu = e => {
+    e.preventDefault();
+    if (draggingCut || e.target.closest(".design-cut")) return;
+    endOrbit();
+    onContext(hitAt(e), e);
   };
   stage.onwheel = (e) => {
     e.preventDefault();
@@ -385,11 +442,12 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     draw();
   };
   stage.onkeydown = (e) => {
+    if (!mesh || draggingCut) return;
     if (e.key === "Home") reset();
-    else if (e.key === "ArrowLeft") az -= 0.18;
-    else if (e.key === "ArrowRight") az += 0.18;
-    else if (e.key === "ArrowUp") el = Math.min(1.35, el + 0.12);
-    else if (e.key === "ArrowDown") el = Math.max(-1.35, el - 0.12);
+    else if (e.key === "ArrowLeft") turn("right", "eye", -.18);
+    else if (e.key === "ArrowRight") turn("right", "eye", .18);
+    else if (e.key === "ArrowUp") turn("up", "eye", .12);
+    else if (e.key === "ArrowDown") turn("up", "eye", -.12);
     else return;
     e.preventDefault();
     draw();
@@ -399,6 +457,13 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   function filamentColor(id) {
     const hex = library.get(id)?.color || "#C4C0B8";
     return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  }
+  function focusColors() {
+    if (!baseColors) return;
+    colors = focusMode === "highlight" ? baseColors.map((rgb, i) =>
+      regionVisible(mesh.groups[i].region, focusRange) ? rgb : [...rgb.map(c => .30 + c * .34), .48]
+    ) : baseColors;
+    draw();
   }
   function tint(doc, filaments) {
     if (!mesh) return;
@@ -413,7 +478,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       document.pattern_specs = doc.pattern_specs;
       document.face_inlays = doc.face_inlays;
     }
-    colors = mesh.groups.map((g) => {
+    baseColors = mesh.groups.map((g) => {
       const r = doc.regions[g.region];
       if (g.region < 0) {
         const face = g.region === -1 ? "front" : "back";
@@ -430,7 +495,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
         r && !r.pattern && !r.surface_inks ? r.filament : g.filament,
       );
     });
-    draw();
+    focusColors();
   }
   function decode(bytes) {
     const n = new DataView(bytes).getUint32(0, true);
@@ -458,10 +523,35 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     },
     tint,
     reset,
+    showSlice(study, level, end, single) {
+      if (!slice) editingCamera={basis:structuredClone(basis),viewName,zoom};
+      slice={level,end,single};
+      roads??=sliceRenderer(stage,draw);
+      roads.load(study);
+      stage.classList.add("show-roads");
+      draw();
+    },
+    clearSlice() {
+      if (!slice) return;
+      slice=null;
+      ({basis,viewName,zoom}=editingCamera);
+      stage.classList.remove("show-roads");
+      draw();
+    },
+    setFocus(mode, range) {
+      if (focusMode === mode && focusRange?.[0] === range?.[0] && focusRange?.[1] === range?.[1]) return;
+      focusMode = mode;
+      focusRange = range;
+      focusColors();
+    },
+    setOrbitAssisted(value) { orbitAssisted = value; },
+    showRegions(value) { showRegions = value; draw(); },
     dispose() {
+      roads?.dispose();
       stopTracking();
       window.removeEventListener("keydown", escape);
       window.removeEventListener("blur", cancelTracking);
+      window.removeEventListener("blur", endOrbit);
       observer.disconnect();
       cancelAnimationFrame(frame);
       engine.dispose();

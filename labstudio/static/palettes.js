@@ -145,7 +145,7 @@ function editPalette(state, row, reload) {
           i +
           '"><label class="member-spool"><span>Spool ' +
           (i + 1) +
-          '</span><select data-key="spool_id">' +
+          '</span><color-select><select data-key="spool_id">' +
           spools
             .map(
               (s) =>
@@ -166,7 +166,7 @@ function editPalette(state, row, reload) {
                 "</option>",
             )
             .join("") +
-          "</select></label>" +
+          "</select></color-select></label>" +
           '<label><span>Role</span><input data-key="role" maxlength="120" placeholder="e.g. accent" value="' +
           esc(m.role) +
           '"></label>' +
