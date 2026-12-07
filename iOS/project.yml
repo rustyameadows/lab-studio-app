@@ -33,6 +33,34 @@ targets:
         buildPhase: resources
       - path: ../labstudio/static/reels.js
         buildPhase: resources
+      - path: ../labstudio/static/design-bishop.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-cube.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-cylinder.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-espresso-cup.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-king.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-knight.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-pawn.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-pencil-cup.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-pocket-monster.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-poker-chip.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-queen.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-rook.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-sphere.png
+        buildPhase: resources
+      - path: ../labstudio/static/design-vase.png
+        buildPhase: resources
       - path: ../labstudio/static/p1s.glb
         buildPhase: resources
       - path: ../labstudio/static/p2s.glb
