@@ -133,6 +133,20 @@
   -webkit-user-select: none;
 }
 .camera-orbit:active { cursor: grabbing; }
+.design-camera[data-orbit-axis="horizontal"] .camera-orbit { cursor: ew-resize; }
+.design-camera[data-orbit-axis="vertical"] .camera-orbit { cursor: ns-resize; }
+.design-camera[data-orbit-axis] select { opacity: 0; }
+.design-camera[data-orbit-axis]::after {
+  content: attr(data-orbit-axis);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  text-transform: capitalize;
+  font-size: 12px;
+  font-weight: 600;
+}
 .camera-cube {
   position: relative;
   width: var(--side);

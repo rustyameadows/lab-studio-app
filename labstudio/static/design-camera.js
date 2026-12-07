@@ -22,7 +22,7 @@ export function cameraBasis(azimuth, elevation) {
 
 export function cameraControl(root, setView) {
   const names = [...views.keys()];
-  root.innerHTML = `<div class="camera-orbit" aria-hidden="true" title="Click a face to snap. Drag to orbit.">
+  root.innerHTML = `<div class="camera-orbit" aria-hidden="true" title="Click a face to snap. Drag horizontally to spin, vertically to tilt, or diagonally to orbit.">
     <div class="camera-cube">${Object.keys(faces)
       .map(name => `<span hidden data-face="${name}">${name}</span>`).join("")}</div></div>
     <select aria-label="Camera view" title="Camera view" disabled>

@@ -352,19 +352,52 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     zoom = 1;
     draw();
   }
+  function spinAroundBuildPlate(angle) {
+    // Rotate every camera axis around model Z. Keeping each Z component
+    // fixed preserves elevation and roll even when starting from isometric.
+    const c = Math.cos(angle), s = Math.sin(angle);
+    for (const axis of ["right", "up", "eye"]) {
+      const [x, y, z] = basis[axis];
+      basis[axis] = [c*x - s*y, s*x + c*y, z];
+    }
+    viewName = "";
+  }
+  function endOrbit() {
+    pointer = null;
+    delete cameraRoot.dataset.orbitAxis;
+  }
+  window.addEventListener("blur", endOrbit);
   function bindOrbit(target, speed, onTap) {
+    const guided = target === camera.orbit;
     target.onpointerdown = (e) => {
       if (!mesh || pointer || draggingCut || e.button !== 0) return;
-      pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false, face:e.target.dataset.face};
+      pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false,
+        direction:guided ? null : "free", face:e.target.dataset.face};
       target.setPointerCapture(e.pointerId);
     };
     function move(e) {
       if (e.pointerId !== pointer?.id) return;
       const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
-      if (!pointer.moved && Math.hypot(dx, dy) <= 4) return;
+      const distance = Math.hypot(dx, dy);
+      if (!pointer.moved && distance <= 4) return;
       pointer.moved = true;
-      turn("right", "eye", -dx * speed * .009);
-      turn("up", "eye", dy * speed * .008);
+      if (!pointer.direction) {
+        // Keep the press origin until there is enough travel to distinguish
+        // intent from hand jitter. Latch once, including a deliberate diagonal.
+        if (distance < 10) return;
+        const x = Math.abs(dx), y = Math.abs(dy);
+        if (x >= y * 1.6) pointer.direction = "horizontal";
+        else if (y >= x * 1.6) pointer.direction = "vertical";
+        else if (distance >= 16) pointer.direction = "free";
+        else return;
+        if (pointer.direction !== "free") cameraRoot.dataset.orbitAxis = pointer.direction;
+      }
+      if (pointer.direction === "horizontal") {
+        spinAroundBuildPlate(-dx * speed * .009);
+      } else {
+        if (pointer.direction === "free") turn("right", "eye", -dx * speed * .009);
+        turn("up", "eye", dy * speed * .008);
+      }
       pointer.x = e.clientX;
       pointer.y = e.clientY;
       draw();
@@ -374,11 +407,11 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       if (e.pointerId !== pointer?.id) return;
       move(e);
       const {moved, face} = pointer;
-      pointer = null;
+      endOrbit();
       if (!moved) onTap(e, face);
     };
     target.onlostpointercapture = target.onpointercancel = (e) => {
-      if (pointer?.id === e.pointerId) pointer = null;
+      if (pointer?.id === e.pointerId) endOrbit();
     };
   }
   bindOrbit(camera.orbit, 2, (_e, face) => camera.snap(face));
@@ -484,6 +517,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       stopTracking();
       window.removeEventListener("keydown", escape);
       window.removeEventListener("blur", cancelTracking);
+      window.removeEventListener("blur", endOrbit);
       observer.disconnect();
       cancelAnimationFrame(frame);
       engine.dispose();
