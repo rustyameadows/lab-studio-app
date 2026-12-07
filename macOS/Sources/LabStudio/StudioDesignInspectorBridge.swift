@@ -20,10 +20,12 @@ struct StudioDesignInspectorState: Decodable, Equatable {
         let minimum: Double?
         let maximum: Double?
         let step: Double?
+        var sliderStep: Double? = nil
         let placeholder: String?
         let disabled: Bool
         let selected: Bool
         let color: String?
+        var validationMessage: String? = nil
     }
 
     struct Section: Decodable, Equatable, Identifiable {
@@ -84,10 +86,11 @@ final class StudioDesignInspectorBridge {
                                in: nil, in: Self.world, completionHandler: nil)
     }
 
-    func send(_ id: String, value: String? = nil) {
+    func send(_ id: String, value: String? = nil, continuously: Bool = false) {
         guard let state, let webView, !state.modal else { return }
-        webView.callAsyncJavaScript("return window.labStudioDesignCommand(id, value, generation)",
-                                    arguments: ["id": id, "value": value as Any? ?? NSNull(), "generation": state.generation],
+        webView.callAsyncJavaScript("return window.labStudioDesignCommand(id, value, generation, continuously)",
+                                    arguments: ["id": id, "value": value as Any? ?? NSNull(), "generation": state.generation,
+                                                "continuously": continuously],
                                     in: nil, in: Self.world, completionHandler: nil)
     }
 
@@ -211,6 +214,7 @@ final class StudioDesignInspectorBridge {
         let label = labelOverride || node.getAttribute("aria-label") || labelText(node.labels?.[0] || node.closest("label"));
         if (!label || isButton && !labelOverride && !node.getAttribute("aria-label")) label = text(node);
         if (isNumber && node.parentElement?.querySelector("small")) label += " · " + text(node.parentElement.querySelector("small"));
+        const slider = isNumber && node.id ? document.getElementById(`${node.id}-range`) : null;
         if (kind !== "readout") targets.set(id, node);
         const options = new Map();
         if (isSelect) for (const option of node.options) {
@@ -223,8 +227,10 @@ final class StudioDesignInspectorBridge {
           value: isCheckbox ? String(node.checked) : kind === "readout" ? text(node) : node.value || "",
           options: Array.from(options.values()),
           minimum: attrNumber(node, "min"), maximum: attrNumber(node, "max"), step: attrNumber(node, "step"),
+          sliderStep: slider?.type === "range" ? attrNumber(slider, "step") : null,
           placeholder: node.getAttribute("placeholder"), disabled: !!node.disabled,
           selected: node.getAttribute("aria-pressed") === "true",
+          validationMessage: node.validity?.customError ? node.validationMessage : null,
           color: (node.style.getPropertyValue("--chip") || node.closest(".design-color-input")?.querySelector("i")?.style.getPropertyValue("--chip") || "").trim() || null
         };
       }
@@ -307,7 +313,7 @@ final class StudioDesignInspectorBridge {
         applyAppearance();
       };
 
-      window.labStudioDesignCommand = (id, value, expected) => {
+      window.labStudioDesignCommand = (id, value, expected, continuously = false) => {
         const documentAction = value === null && ["design-save", "design-export", "design-library", "object-library", "design-undo", "design-redo", "design-fit"].includes(id);
         if ((!documentAction && expected !== generation) || document.documentElement.inert || document.querySelector("#dialog[open]")) return false;
         const node = targets.get(id);
@@ -317,6 +323,7 @@ final class StudioDesignInspectorBridge {
           const old = node.value;
           if (node.type === "checkbox") node.checked = value === "true";
           else {
+            if (node.type === "number") node.setCustomValidity("");
             node.value = value;
             if (node.type === "number" && (!node.value || !node.checkValidity()) || node.tagName === "SELECT" && node.selectedIndex < 0) {
               node.value = old;
@@ -324,7 +331,12 @@ final class StudioDesignInspectorBridge {
             }
           }
           node.dispatchEvent(new Event("input", { bubbles: true }));
-          if (node.isConnected) node.dispatchEvent(new Event("change", { bubbles: true }));
+          if (!continuously && node.isConnected) node.dispatchEvent(new Event("change", { bubbles: true }));
+          if (node.type === "number" && node.isConnected && node.validity.customError) {
+            node.value = old;
+            schedule();
+            return false;
+          }
         }
         schedule();
         return true;

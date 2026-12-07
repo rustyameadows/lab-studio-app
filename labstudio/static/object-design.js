@@ -723,7 +723,7 @@ export async function showObjectDesign(state, returnTo) {
         reader.onload = async () => {
           try {
             const obj = await json("design/objects", "POST", {
-              name: file.name.replace(/\.stl$/i, "").slice(0, 80),
+              name: Array.from(file.name.replace(/\.stl$/i, "")).slice(0, 80).join(""),
               stl_base64: reader.result.split(",")[1],
             });
             if (!objects.some((o) => o.key === obj.key)) objects.push(obj);
@@ -742,13 +742,20 @@ export async function showObjectDesign(state, returnTo) {
     q("#design-save").onclick = () => {
       modal(
         "Save design",
-        `<form id="object-save-form"><div class="dialog-body"><label class="field">Name<input name="name" maxlength="80" required value="${esc(doc.name)}"></label></div><div class="dialog-foot"><button type="button" class="secondary" data-close>Cancel</button><div class="design-actions">${doc.id ? '<button class="secondary" value="copy">Save a copy</button>' : ""}<button class="primary">Save design</button></div></div></form>`,
+        `<form id="object-save-form"><div class="dialog-body"><label class="field">Name<input name="name" required value="${esc(doc.name)}"></label></div><div class="dialog-foot"><button type="button" class="secondary" data-close>Cancel</button><div class="design-actions">${doc.id ? '<button class="secondary" value="copy">Save a copy</button>' : ""}<button class="primary">Save design</button></div></div></form>`,
       );
       q("[data-close]").onclick = () => q("#dialog").close();
-      q("#object-save-form").onsubmit = async (e) => {
+      const saveForm = q("#object-save-form"), nameField = saveForm.elements.name;
+      nameField.oninput = () => nameField.setCustomValidity("");
+      saveForm.onsubmit = async (e) => {
         e.preventDefault();
         const data = { ...doc, name: e.target.elements.name.value.trim() },
           id = e.submitter?.value === "copy" ? 0 : doc.id;
+        if (Array.from(data.name).length > 80) {
+          nameField.setCustomValidity("Use up to 80 characters for the design name.");
+          nameField.reportValidity();
+          return;
+        }
         e.submitter.disabled = true;
         try {
           doc = await json(

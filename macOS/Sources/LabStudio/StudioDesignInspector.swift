@@ -21,6 +21,8 @@ struct StudioDesignInspector: View {
 
     let state: StudioDesignInspectorState
     let maxHeight: CGFloat
+    let filamentColors: [String: String]
+    let adjustContinuously: (String, String) -> Void
     let send: (String, String?) -> Void
 
     @Environment(\.locale) private var locale
@@ -29,6 +31,7 @@ struct StudioDesignInspector: View {
     @State private var numberDrafts: [String: String] = [:]
     @State private var numberIssues: [String: String] = [:]
     @State private var draftGeneration: Int?
+    @State private var sliderEdit: (id: String, value: Double)?
     @FocusState private var numberFocus: String?
 
     private var controls: [Control] { state.sections.flatMap(\.controls) }
@@ -36,7 +39,7 @@ struct StudioDesignInspector: View {
     private var strongContrast: Bool { contrast == .increased }
 
     private var visibleSections: [InspectorSection] {
-        state.sections.compactMap { section in
+        let sections: [InspectorSection] = state.sections.compactMap { section in
             let fields = if let editor {
                 section.controls.filter { $0.id != editor.rawValue }
             } else {
@@ -48,6 +51,19 @@ struct StudioDesignInspector: View {
             }
             return InspectorSection(id: section.id, title: section.title, detail: detail, controls: fields)
         }
+        guard editor == nil, scope == .finish,
+              let finish = sections.first(where: { section in
+                  section.controls.contains { $0.id == "region-filament" }
+              }) else { return sections }
+        let selection = controls.filter { $0.id == "design-band" }
+            + controls.filter { $0.id == "design-repeat" || $0.kind == .sector }
+        let target = [finish.detail, finish.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return [InspectorSection(id: "finish-target", title: "Editing region", detail: target, controls: selection)]
+            + sections.map { section in
+                section.id == finish.id
+                    ? InspectorSection(id: section.id, title: "Materials & finish", detail: nil, controls: section.controls)
+                    : section
+            }
     }
 
     private func scopeForControl(_ control: Control, in section: InspectorSection) -> Scope {
@@ -97,6 +113,7 @@ struct StudioDesignInspector: View {
             numberIssues = numberIssues.filter { visible.contains($0.key) }
         }
         .onChange(of: state.generation) { _, generation in
+            sliderEdit = nil
             if draftGeneration != generation {
                 numberDrafts.removeAll()
                 numberIssues.removeAll()
@@ -189,7 +206,16 @@ struct StudioDesignInspector: View {
         case .number:
             numberRow(control)
         case .select:
-            selectRow(control)
+            VStack(alignment: .leading, spacing: 4) {
+                selectRow(control)
+                if control.id == "region-filament", control.disabled {
+                    Text("Edit the Ink colors below, or choose Solid filament under Print pattern to use one spool.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 3)
+                }
+            }
         case .button:
             Button {
                 perform(control.id)
@@ -228,8 +254,9 @@ struct StudioDesignInspector: View {
 
     private func numberRow(_ control: Control) -> some View {
         let parts = labelAndUnit(control.label)
+        let issue = numberIssues[control.id] ?? (numberDrafts[control.id] == nil ? control.validationMessage : nil)
         let outline: Color
-        if numberIssues[control.id] != nil {
+        if issue != nil {
             outline = Color(nsColor: .systemRed)
         } else if numberFocus == control.id {
             outline = .accentColor
@@ -276,7 +303,11 @@ struct StudioDesignInspector: View {
                 }
                 .disabled(control.disabled)
             }
-            if let issue = numberIssues[control.id] {
+            if let min = control.minimum, let max = control.maximum, let step = control.sliderStep,
+               min < max, step > 0 {
+                surfaceSlider(control, range: min...max, step: step)
+            }
+            if let issue {
                 Text(issue)
                     .font(.caption)
                     .foregroundStyle(Color(nsColor: .systemRed))
@@ -285,58 +316,45 @@ struct StudioDesignInspector: View {
         }
     }
 
+    private func surfaceSlider(_ control: Control, range: ClosedRange<Double>, step: Double) -> some View {
+        let current = Double(control.value) ?? range.lowerBound
+        let displayed = sliderEdit?.id == control.id ? sliderEdit?.value ?? current : current
+        return Slider(value: Binding(
+            get: { min(range.upperBound, max(range.lowerBound, displayed)) },
+            set: { value in
+                if sliderEdit?.id == control.id {
+                    sliderEdit = (control.id, value)
+                    adjustContinuously(control.id, String(format: "%.8g", value))
+                } else {
+                    perform(control.id, String(format: "%.8g", value))
+                }
+            }
+        ), in: range, step: step, onEditingChanged: { active in
+            if active {
+                numberFocus = nil
+                sliderEdit = (control.id, displayed)
+            } else if let edit = sliderEdit, edit.id == control.id {
+                sliderEdit = nil
+                send(control.id, String(format: "%.8g", edit.value))
+            }
+        })
+        .controlSize(.small)
+        .accessibilityLabel("\(control.label) slider")
+        .disabled(control.disabled)
+        .padding(.bottom, 4)
+    }
+
     private func selectRow(_ control: Control) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Text(control.label)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityHidden(true)
             Spacer(minLength: 3)
-            HStack(spacing: 5) {
-                if let color = control.color { swatch(color) }
-                Picker(control.label, selection: Binding(
-                    get: { control.value },
-                    set: { perform(control.id, $0) }
-                )) {
-                    if !control.options.contains(where: { $0.id == control.value }) {
-                        Text(control.placeholder ?? "Unavailable").tag(control.value)
-                    }
-                    ForEach(optionGroups(control.options)) { group in
-                        if let title = group.title {
-                            Section(title) { optionRows(group.options) }
-                        } else {
-                            optionRows(group.options)
-                        }
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(minWidth: 96, maxWidth: 132, alignment: .trailing)
-            }
-            .disabled(control.disabled)
-            .help(control.options.first(where: { $0.id == control.value })?.title ?? control.label)
-        }
-    }
-
-    private struct OptionGroup: Identifiable {
-        let id: Int
-        let title: String?
-        var options: [StudioDesignInspectorState.Choice]
-    }
-
-    private func optionGroups(_ options: [StudioDesignInspectorState.Choice]) -> [OptionGroup] {
-        var groups: [OptionGroup] = []
-        for option in options {
-            if let last = groups.indices.last, groups[last].title == option.group {
-                groups[last].options.append(option)
-            } else {
-                groups.append(OptionGroup(id: groups.count, title: option.group, options: [option]))
+            StudioInspectorChoiceButton(control: control, filamentColors: filamentColors,
+                                        prepare: commitNumbers) { value in
+                perform(control.id, value)
             }
         }
-        return groups
-    }
-
-    private func optionRows(_ choices: [StudioDesignInspectorState.Choice]) -> some View {
-        ForEach(choices) { option in Text(option.title).tag(option.id) }
     }
 
     private func sectorGrid(_ controls: [Control]) -> some View {
@@ -357,7 +375,7 @@ struct StudioDesignInspector: View {
     private func sectorButton(_ control: Control, text: String) -> some View {
         Button { perform(control.id) } label: {
             HStack(spacing: 4) {
-                if let color = control.color { swatch(color) }
+                if let color = control.color { StudioInspectorColorChip(hex: color, selected: false, size: 12) }
                 Text(text).monospacedDigit()
             }
             .frame(maxWidth: .infinity)
@@ -366,14 +384,6 @@ struct StudioDesignInspector: View {
         .accessibilityAddTraits(control.selected ? .isSelected : [])
         .disabled(control.disabled)
         .help(control.label)
-    }
-
-    private func swatch(_ hex: String) -> some View {
-        RoundedRectangle(cornerRadius: 3)
-            .fill(Color(studioHex: hex))
-            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.primary.opacity(0.20), lineWidth: 1))
-            .frame(width: 11, height: 11)
-            .accessibilityHidden(true)
     }
 
     private func unitLabel(_ unit: String) -> some View {
@@ -467,6 +477,281 @@ struct StudioDesignInspector: View {
         numberIssues.removeValue(forKey: id)
         if number != Double(control.value) { send(id, String(number)) }
         return true
+    }
+}
+
+private struct StudioInspectorChoiceButton: View {
+    typealias Control = StudioDesignInspectorState.Control
+    typealias Choice = StudioDesignInspectorState.Choice
+
+    let control: Control
+    let filamentColors: [String: String]
+    let prepare: () -> Bool
+    let choose: (String) -> Void
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var showingOptions = false
+
+    private var usesFilamentColors: Bool {
+        control.color != nil || control.id.contains("filament")
+            || control.id.hasPrefix("ink-") || control.id.hasPrefix("design-ink-")
+    }
+
+    private var currentTitle: String {
+        control.options.first { $0.id == control.value }?.title ?? control.placeholder ?? "Choose…"
+    }
+
+    private func color(for id: String) -> String? {
+        guard usesFilamentColors else { return nil }
+        return filamentColors[id] ?? (id == control.value ? control.color : nil)
+    }
+
+    var body: some View {
+        Button {
+            if prepare() { showingOptions.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                if usesFilamentColors {
+                    StudioInspectorColorChip(hex: color(for: control.value), selected: false, size: 14)
+                }
+                Text(currentTitle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 7)
+            .frame(width: 148, height: 25)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.80), in: RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(showingOptions ? Color.accentColor : .primary.opacity(contrast == .increased ? 0.38 : 0.16),
+                                  lineWidth: showingOptions ? 1.5 : 1)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .disabled(control.disabled || control.options.isEmpty)
+        .accessibilityLabel(control.label)
+        .accessibilityValue(currentTitle)
+        .help(currentTitle)
+        .popover(isPresented: $showingOptions, arrowEdge: .trailing) {
+            StudioInspectorChoices(label: control.label, options: control.options, selected: control.value,
+                                   showsColors: usesFilamentColors, color: color, close: { showingOptions = false }) { id in
+                showingOptions = false
+                if id != control.value { choose(id) }
+            }
+        }
+    }
+}
+
+private struct StudioInspectorChoices: View {
+    typealias Choice = StudioDesignInspectorState.Choice
+
+    private enum Focus: Hashable { case search, choices }
+
+    let label: String
+    let options: [Choice]
+    let selected: String
+    let showsColors: Bool
+    let color: (String) -> String?
+    let close: () -> Void
+    let choose: (String) -> Void
+
+    @State private var query = ""
+    @State private var highlighted: String?
+    @State private var hovered: String?
+    @FocusState private var focus: Focus?
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var searchable: Bool { options.count > 10 }
+    private var matches: [Choice] {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return options.filter { option in
+            words.allSatisfy { word in
+                option.title.localizedStandardContains(String(word))
+                    || option.group?.localizedStandardContains(String(word)) == true
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(label)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if searchable {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Search options", text: $query)
+                        .textFieldStyle(.plain)
+                        .focused($focus, equals: .search)
+                        .onKeyPress(.downArrow) { enterChoices() }
+                        .onSubmit { confirmHighlighted() }
+                    if !query.isEmpty {
+                        Button("Clear Search", systemImage: "xmark.circle.fill") { query = "" }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(.primary.opacity(contrast == .increased ? 0.12 : 0.065), in: RoundedRectangle(cornerRadius: 7))
+            }
+            if matches.isEmpty {
+                Text("No matching options")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+            } else {
+                choiceList
+            }
+        }
+        .padding(12)
+        .frame(width: 276)
+        .onAppear {
+            highlighted = options.contains(where: { $0.id == selected }) ? selected : options.first?.id
+            focus = searchable ? .search : .choices
+        }
+        .onChange(of: query) {
+            highlighted = matches.contains(where: { $0.id == selected }) ? selected : matches.first?.id
+        }
+        .onExitCommand(perform: close)
+    }
+
+    private var choiceList: some View {
+        let items = matches
+        let groupHeadings = items.indices.filter { showsGroup(at: $0, in: items) }.count
+        let height = min(CGFloat(284), CGFloat(items.count * 32 + groupHeadings * 24 + 4))
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, option in
+                        if showsGroup(at: index, in: items), let group = option.group {
+                            Text(group)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 6)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        optionRow(option)
+                            .id(option.id)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(height: height)
+            .focusable()
+            .focused($focus, equals: .choices)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.downArrow) { move(1) }
+            .onKeyPress(.return) { confirmHighlighted(); return .handled }
+            .onChange(of: highlighted, initial: true) { _, id in
+                if let id { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private func showsGroup(at index: Int, in choices: [Choice]) -> Bool {
+        choices[index].group != nil && (index == 0 || choices[index - 1].group != choices[index].group)
+    }
+
+    private func optionRow(_ option: Choice) -> some View {
+        let current = selected == option.id
+        let keyboard = focus == .choices && highlighted == option.id
+        return Button { choose(option.id) } label: {
+            HStack(spacing: 8) {
+                if showsColors {
+                    StudioInspectorColorChip(hex: color(option.id), selected: current, size: 18)
+                }
+                Text(option.title)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 3)
+                if current {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background {
+                if current || keyboard || hovered == option.id {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(keyboard || current ? Color.accentColor.opacity(0.13) : .primary.opacity(0.08))
+                }
+            }
+            .overlay {
+                if keyboard {
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(Color.accentColor.opacity(contrast == .increased ? 1 : 0.6), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .onHover { inside in
+            if inside { hovered = option.id }
+            else if hovered == option.id { hovered = nil }
+        }
+    }
+
+    private func enterChoices() -> KeyPress.Result {
+        guard !matches.isEmpty else { return .ignored }
+        focus = .choices
+        return .handled
+    }
+
+    private func move(_ offset: Int) -> KeyPress.Result {
+        let items = matches
+        guard !items.isEmpty else { return .ignored }
+        let index = highlighted.flatMap { id in items.firstIndex { $0.id == id } } ?? 0
+        highlighted = items[min(items.count - 1, max(0, index + offset))].id
+        return .handled
+    }
+
+    private func confirmHighlighted() {
+        if let highlighted, matches.contains(where: { $0.id == highlighted }) { choose(highlighted) }
+    }
+}
+
+private struct StudioInspectorColorChip: View {
+    let hex: String?
+    let selected: Bool
+    let size: CGFloat
+
+    private var color: Color? {
+        guard let hex else { return nil }
+        let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard [3, 6].contains(digits.count), UInt32(digits, radix: 16) != nil else { return nil }
+        let full = digits.count == 3 ? digits.map { "\($0)\($0)" }.joined() : digits
+        return Color(studioHex: full)
+    }
+
+    var body: some View {
+        Circle()
+            .fill(color ?? .clear)
+            .overlay { Circle().strokeBorder(.primary.opacity(color == nil ? 0.28 : 0.18), lineWidth: 1) }
+            .padding(selected ? 3 : 1)
+            .overlay {
+                if selected { Circle().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

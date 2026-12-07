@@ -340,12 +340,14 @@ private struct StudioWindow: View {
                         webWorkspace(origin, current: current, requestedPrinter: requestedPrinter, showNative: showNative)
                     }
                     if let design {
-                        if showDesignInspector && !design.modal {
-                            designPanel(design, width: panelWidth, height: panelHeight)
-                                .padding(.top, 22)
-                                .padding(.trailing, 22)
-                                .frame(maxWidth: .infinity, alignment: .topTrailing)
-                        }
+                        let inspectorVisible = showDesignInspector && !design.modal
+                        designPanel(design, width: panelWidth, height: panelHeight)
+                            .padding(.top, 22)
+                            .padding(.trailing, 22)
+                            .frame(maxWidth: .infinity, alignment: .topTrailing)
+                            .opacity(inspectorVisible ? 1 : 0)
+                            .allowsHitTesting(inspectorVisible)
+                            .accessibilityHidden(!inspectorVisible)
                         if !design.status.isEmpty {
                             designStatus(design.status)
                                 .padding(22)
@@ -398,7 +400,15 @@ private struct StudioWindow: View {
 
     private func designPanel(_ state: StudioDesignInspectorState, width: CGFloat, height: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        return StudioDesignInspector(state: state, maxHeight: height) { id, value in designInspector.send(id, value: value) }
+        let filamentColors = Dictionary(studio.records("filaments").compactMap { record in
+            record.fields["color"]?.string.map { (record.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        return StudioDesignInspector(state: state, maxHeight: height, filamentColors: filamentColors,
+                                     adjustContinuously: { id, value in
+            designInspector.send(id, value: value, continuously: true)
+        }) { id, value in
+            designInspector.send(id, value: value)
+        }
             .frame(width: width)
             .background {
                 if reduceTransparency {
