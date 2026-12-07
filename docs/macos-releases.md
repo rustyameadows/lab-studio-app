@@ -1,6 +1,6 @@
 # Lab Studio Mac releases
 
-The Mac app uses Sparkle 2 for **Lab Studio → Check for Updates…** and the automatic-check preference in Settings. Ordinary developer builds embed Sparkle and keep update checks unavailable until a signed release configures a feed. The build downloads the official checksum-pinned Sparkle binary anonymously. When using SwiftPM directly, run `swift build --disable-keychain --disable-netrc` or `swift test --disable-keychain --disable-netrc` to keep dependency downloads anonymous.
+The Mac app uses Sparkle 2 for **Lab Studio → Check for Updates…** and the automatic-check preference in Settings. Ordinary developer builds embed Sparkle and keep update checks unavailable until a signed release configures a feed. The build downloads the official checksum-pinned Sparkle binary anonymously. When using SwiftPM directly, run `swift build --disable-keychain --disable-netrc` to keep dependency downloads anonymous. Run `swift test --disable-keychain --disable-netrc` with the full Xcode toolchain for the Mac test suite.
 
 ## Release credentials and versions
 
