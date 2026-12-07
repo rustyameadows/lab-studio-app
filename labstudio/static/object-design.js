@@ -490,7 +490,11 @@ export async function showObjectDesign(state, returnTo) {
           const field = q(ink.selector, pane);
           if (!field) return;
           field.scrollIntoView({block:"nearest", behavior:"instant"});
-          requestAnimationFrame(() => { if (field.isConnected) openColorSelect(field); });
+          requestAnimationFrame(() => {
+            if (!field.isConnected) return;
+            if (field.getClientRects().length) openColorSelect(field);
+            else openColorSelect(field, {anchor, returnFocus:stage});
+          });
         },
         divide:() => {
           if (!spans) return;
@@ -614,7 +618,11 @@ export async function showObjectDesign(state, returnTo) {
         </section>`;
       q("#region-actions", pane).onclick = e => {
         const box = e.currentTarget.getBoundingClientRect();
-        regionMenu({x:box.left, y:box.bottom + 4});
+        if (box.width) regionMenu({x:box.left, y:box.bottom + 4});
+        else {
+          const viewport = stage.getBoundingClientRect();
+          regionMenu({x:viewport.left + viewport.width / 2, y:viewport.top + 12});
+        }
       };
       const face = q("#design-face", pane);
       if (face) face.onclick = () => {

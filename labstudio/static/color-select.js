@@ -18,11 +18,13 @@ function paint(option) {
 let active = null;
 function close() {
   if (!active) return;
+  const restoreFocus = document.activeElement === active.menu ? active.returnFocus : null;
   active.select.setAttribute("aria-expanded", "false");
   active.select.removeAttribute("aria-controls");
   active.select.removeAttribute("aria-activedescendant");
   active.menu.remove();
   active = null;
+  restoreFocus?.focus({preventScroll:true});
 }
 function highlight(index) {
   const row = active?.menu.querySelector('[data-index="' + index + '"]');
@@ -30,7 +32,7 @@ function highlight(index) {
   active.menu.querySelector("[data-active]")?.removeAttribute("data-active");
   row.setAttribute("data-active", "");
   active.index = index;
-  active.select.setAttribute("aria-activedescendant", row.id);
+  (active.returnFocus ? active.menu : active.select).setAttribute("aria-activedescendant", row.id);
   row.scrollIntoView({block:"nearest"});
 }
 function choose(index) {
@@ -49,7 +51,7 @@ function choose(index) {
     replacement?.focus?.({preventScroll:true});
   }
 }
-export function openColorSelect(select) {
+export function openColorSelect(select, {anchor, returnFocus} = {}) {
   close();
   if (select.disabled || !select.options.length) return;
   const menu = document.createElement("div");
@@ -81,12 +83,13 @@ export function openColorSelect(select) {
     row.append(chip, document.createTextNode(option.label));
     menu.append(row);
   }
-  select.focus({preventScroll:true});
+  if (!anchor) select.focus({preventScroll:true});
   (select.closest("dialog[open]") || document.body).append(menu);
-  active = {select, menu, index: -1, prefix:"", typedAt:0};
+  active = {select, menu, returnFocus, index: -1, prefix:"", typedAt:0};
   select.setAttribute("aria-controls", menu.id);
   select.setAttribute("aria-expanded", "true");
-  const box = select.getBoundingClientRect(), gap = 4, edge = 8;
+  const box = anchor ? {left:anchor.x, top:anchor.y, bottom:anchor.y, width:220} : select.getBoundingClientRect();
+  const gap = 4, edge = 8;
   menu.style.minWidth = Math.min(box.width, innerWidth - 2 * edge) + "px";
   const below = innerHeight - box.bottom - edge - gap, above = box.top - edge - gap;
   const upwards = below < menu.offsetHeight && above > below;
@@ -98,6 +101,11 @@ export function openColorSelect(select) {
     const row = e.target.closest("[data-index]");
     if (row) choose(+row.dataset.index);
   };
+  if (anchor) {
+    menu.tabIndex = -1;
+    menu.onkeydown = event => keydown(event, select);
+    menu.focus({preventScroll:true});
+  }
   highlight(select.selectedIndex);
 }
 

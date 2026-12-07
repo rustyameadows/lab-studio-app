@@ -343,12 +343,15 @@ private struct StudioWindow: View {
             let chrome = DesignChromeLayout(compact: geometry.size.width < 760)
             let reserveWidth = design != nil && showDesignInspector && !chrome.compact ? Int(chrome.inspectorWidth + 30) : 0
             let panelHeight = max(0, min(geometry.size.height - chrome.inspectorTop - chrome.edgeInset, 654))
+            let canvasLayout = StudioDesignInspectorBridge.CanvasLayout(
+                inset: reserveWidth, dark: colorScheme == .dark, showInspector: showDesignInspector
+            )
             ZStack(alignment: .top) {
                 if let origin {
                     webWorkspace(origin, current: current, requestedPrinter: requestedPrinter, showNative: showNative)
                 }
                 if let design {
-                    let inspectorVisible = showDesignInspector && !design.modal
+                    let inspectorVisible = showDesignInspector && !design.modal && !design.slicing
                     designPanel(design, width: chrome.inspectorWidth, height: panelHeight)
                         .padding(.top, chrome.inspectorTop)
                         .padding(.trailing, chrome.edgeInset)
@@ -356,7 +359,7 @@ private struct StudioWindow: View {
                         .opacity(inspectorVisible ? 1 : 0)
                         .allowsHitTesting(inspectorVisible)
                         .accessibilityHidden(!inspectorVisible)
-                    if !design.status.isEmpty {
+                    if !design.slicing && !design.status.isEmpty {
                         designStatus(design.status)
                             .padding(22)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -382,11 +385,8 @@ private struct StudioWindow: View {
                         }
                 }
             }
-            .onChange(of: reserveWidth, initial: true) { _, inset in
-                designInspector.updateCanvas(inset: inset, dark: colorScheme == .dark)
-            }
-            .onChange(of: colorScheme) { _, scheme in
-                designInspector.updateCanvas(inset: reserveWidth, dark: scheme == .dark)
+            .onChange(of: canvasLayout, initial: true) { _, layout in
+                designInspector.updateCanvas(layout)
             }
             .onChange(of: design?.modal) { _, modal in
                 if modal != false { showingCanvasSettings = false }
@@ -440,13 +440,19 @@ private struct StudioWindow: View {
             }
             Spacer(minLength: 4)
             designToolGroup {
-                designTool("design-undo", icon: "arrow.uturn.backward", in: state)
-                designTool("design-redo", icon: "arrow.uturn.forward", in: state)
+                if !state.slicing {
+                    designTool("design-undo", icon: "arrow.uturn.backward", in: state)
+                    designTool("design-redo", icon: "arrow.uturn.forward", in: state)
+                }
                 designTool("design-fit", icon: "arrow.up.left.and.arrow.down.right", in: state)
             }
             if let pattern = state.canvasPattern, let background = state.canvasColor {
                 designToolGroup {
-                    designTool("design-regions", icon: "square.dashed", in: state)
+                    if !state.slicing {
+                        designTool("design-show-all", icon: "viewfinder", in: state)
+                        designTool("design-regions", icon: "square.dashed", in: state)
+                    }
+                    designTool("design-slice", icon: "square.3.layers.3d", in: state, showLabel: !layout.compact)
                     Button { showingCanvasSettings.toggle() } label: {
                         Label("Canvas Settings", systemImage: "slider.horizontal.3")
                             .labelStyle(.iconOnly)
@@ -457,7 +463,7 @@ private struct StudioWindow: View {
                     .help("Canvas Settings")
                     .disabled(state.modal || !studio.online)
                     .popover(isPresented: $showingCanvasSettings, arrowEdge: .bottom) {
-                        canvasSettings(background: background, pattern: pattern)
+                        canvasSettings(background: background, pattern: pattern, orbit: state.canvasOrbit)
                             .environment(\.colorScheme, colorScheme)
                     }
                 }
@@ -549,7 +555,7 @@ private struct StudioWindow: View {
         }
     }
 
-    private func canvasSettings(background: String, pattern: StudioDesignInspectorState.Control) -> some View {
+    private func canvasSettings(background: String, pattern: StudioDesignInspectorState.Control, orbit: String?) -> some View {
         let usingSystem = background.lowercased() == StudioDesignInspectorBridge.defaultCanvasColor
         return VStack(alignment: .leading, spacing: 14) {
             Text("Canvas").font(.headline).accessibilityAddTraits(.isHeader)
@@ -582,6 +588,21 @@ private struct StudioWindow: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            if let orbit {
+                HStack {
+                    Text("Orbit").font(.callout)
+                    Spacer()
+                    Picker("Orbit", selection: Binding(
+                        get: { orbit }, set: { designInspector.send("canvas-orbit", value: $0) }
+                    )) {
+                        Text("Assisted").tag("assisted")
+                        Text("Free").tag("free")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 148)
+                }
+            }
             Divider()
             HStack {
                 Button("Reset View") {

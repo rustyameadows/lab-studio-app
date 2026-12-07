@@ -41,11 +41,13 @@ struct StudioDesignInspectorState: Decodable, Equatable {
     let detail: String
     let status: String
     let modal: Bool
+    let slicing: Bool
     let sections: [Section]
     let actions: [Control]
     let toolbar: [Control]
     let canvasColor: String?
     let canvasPattern: Control?
+    let canvasOrbit: String?
 }
 
 @Observable
@@ -62,12 +64,18 @@ final class StudioDesignInspectorBridge {
         let color: String
         let pattern: String
         let regions: Bool
+        let orbit: String?
+    }
+
+    struct CanvasLayout: Equatable {
+        var inset = 0
+        var dark = false
+        var showInspector = true
     }
 
     private(set) var state: StudioDesignInspectorState?
     @ObservationIgnored private weak var webView: WKWebView?
-    @ObservationIgnored private var viewportInset = 0
-    @ObservationIgnored private var darkAppearance = false
+    @ObservationIgnored private var layout = CanvasLayout()
 
     func receive(_ value: String, from web: WKWebView) {
         if value == "null" {
@@ -89,7 +97,7 @@ final class StudioDesignInspectorBridge {
     private func saveCanvas(from state: StudioDesignInspectorState) {
         guard let color = state.canvasColor, let pattern = state.canvasPattern?.value,
               let outlines = state.toolbar.first(where: { $0.id == "design-regions" }) else { return }
-        let value = CanvasPreferences(color: color, pattern: pattern, regions: outlines.selected)
+        let value = CanvasPreferences(color: color, pattern: pattern, regions: outlines.selected, orbit: state.canvasOrbit)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard let data = try? encoder.encode(value) else { return }
@@ -102,15 +110,14 @@ final class StudioDesignInspectorBridge {
         webView = nil
     }
 
-    func updateCanvas(inset: Int, dark: Bool) {
-        guard viewportInset != inset || darkAppearance != dark else { return }
-        viewportInset = inset
-        darkAppearance = dark
+    func updateCanvas(_ layout: CanvasLayout) {
+        guard self.layout != layout else { return }
+        self.layout = layout
         if let webView { setViewport(in: webView) }
     }
 
     private func setViewport(in web: WKWebView) {
-        web.evaluateJavaScript("window.labStudioUseNativeInspector?.(\(viewportInset), \(darkAppearance), \(Self.toolbarHeight))",
+        web.evaluateJavaScript("window.labStudioUseNativeInspector?.(\(layout.inset), \(layout.dark), \(Self.toolbarHeight), \(layout.showInspector))",
                                in: nil, in: Self.world, completionHandler: nil)
     }
 
@@ -159,6 +166,8 @@ final class StudioDesignInspectorBridge {
         }
         #main .design-workspace[data-mac-inspector] {
           display: block;
+          --mac-panel-edge: 21px;
+          --mac-panel-top: calc(var(--lab-toolbar-inset, 55px) + 5px);
           --mac-design-texture: radial-gradient(circle, var(--mac-design-canvas-dots) .8px, transparent 1px) 0 0 / 22px 22px;
           background:
             var(--mac-design-texture),
@@ -186,14 +195,96 @@ final class StudioDesignInspectorBridge {
           --mac-design-ruler: #67748a;
           --mac-design-guide: #66759080;
         }
+        #main .design-workspace[data-mac-inspector][data-lab-dark]:not([data-mac-canvas-color]) {
+          --canvas-color: #343944 !important;
+          --canvas-ink: #e8edf6;
+          --grid-ink: #dae5fe36;
+        }
         .design-workspace[data-mac-inspector] .design-stage {
-          height: 100%; grid-template-rows: minmax(0, 1fr); box-sizing: border-box;
+          height: 100%; box-sizing: border-box;
           --toolbar-clearance: var(--lab-toolbar-inset, 0px);
           padding: calc(var(--toolbar-clearance) + clamp(24px, calc(5dvh - var(--toolbar-clearance) * .05), 48px))
             calc(22px + var(--lab-inspector-inset, 0px))
             clamp(30px, calc(5.5dvh - var(--toolbar-clearance) * .055), 54px) 22px;
         }
-        .design-workspace[data-mac-inspector] :is(.design-panel, .design-stage-head, .design-stage-foot, #design-status) { display: none; }
+        .design-workspace[data-mac-inspector]:not([data-slice-ready]) .design-stage {
+          grid-template-rows: minmax(0, 1fr) auto;
+        }
+        .design-workspace[data-mac-inspector] :is(.design-stage-head, #design-title, #design-measures, #design-status) { display: none; }
+        .design-workspace[data-mac-inspector] .design-stage-foot {
+          padding: 0 0 0 6px;
+          grid-template-columns: minmax(0, 1fr) auto;
+        }
+        .design-workspace[data-mac-inspector] .design-camera { grid-column: 2; }
+        .design-workspace[data-mac-inspector] .design-camera select { border-radius: 7px; }
+        .design-workspace[data-mac-inspector][data-slice-ready] .design-stage {
+          padding-top: var(--mac-panel-top);
+          padding-bottom: 12px;
+        }
+        .design-workspace[data-mac-inspector][data-slice-ready] .slice-path-rail { grid-row: 4; }
+        .design-workspace[data-mac-inspector][data-slice-ready] .design-stage-foot { grid-row: 5; }
+        .design-workspace[data-mac-inspector]:not([data-slicing][data-mac-panel]) .design-panel { display: none; }
+        .design-workspace[data-mac-inspector][data-slicing][data-mac-panel] .design-panel {
+          position: absolute; margin: 0; height: auto;
+          top: var(--mac-panel-top); bottom: var(--mac-panel-edge); right: var(--mac-panel-edge);
+          width: 326px; max-height: min(654px, calc(100% - var(--mac-panel-top) - var(--mac-panel-edge)));
+          border-radius: 22px; overflow: hidden;
+          background: var(--mac-design-dialog-surface); color: var(--mac-design-dialog-ink);
+          color-scheme: var(--mac-design-dialog-scheme);
+          border-color: var(--mac-design-dialog-border); box-shadow: 0 5px 12px #0002;
+        }
+        .design-workspace[data-mac-inspector] .design-panel :is(#design-panel-body, .design-panel-actions, .slice-material thead th) {
+          border-color: var(--mac-design-dialog-border);
+        }
+        .design-workspace[data-mac-inspector] .design-panel :is(.slice-estimate dt, .slice-filaments small, .slice-material thead th) {
+          color: var(--mac-design-dialog-muted);
+        }
+        .design-workspace[data-mac-inspector] .design-panel .slice-current { color: var(--mac-design-dialog-ink); }
+        .design-workspace[data-mac-inspector] .design-panel :is(button, select) {
+          color: inherit; background-color: var(--mac-design-dialog-control);
+          border-color: var(--mac-design-dialog-border); border-radius: 7px;
+        }
+        .design-workspace[data-mac-inspector] :is(.slice-transport button, .slice-transport select, .slice-views) { border-radius: 7px; }
+        .design-workspace[data-mac-inspector] .slice-views { overflow: clip; }
+        .design-workspace[data-mac-inspector] .slice-views input:focus-visible + span { outline-offset: -2px; }
+        .design-workspace[data-mac-inspector] .slice-tools { margin-inline: 0; }
+        .design-workspace[data-mac-inspector] .slice-path-rail { margin-inline: 0; }
+        .design-workspace[data-mac-inspector] #design-region-menu {
+          color-scheme: var(--mac-design-dialog-scheme);
+          color: var(--mac-design-dialog-ink); background: var(--mac-design-dialog-surface);
+          border-color: var(--mac-design-dialog-border); border-radius: 10px;
+        }
+        .design-workspace[data-mac-inspector] #design-region-menu button:is(:hover,:focus-visible):enabled {
+          background: var(--mac-design-dialog-control); border-radius: 5px;
+        }
+        body:has(.design-workspace[data-mac-inspector]) > .color-options {
+          color-scheme: var(--mac-design-dialog-scheme);
+          color: var(--mac-design-dialog-ink); background: var(--mac-design-dialog-surface);
+          border-color: var(--mac-design-dialog-border); border-radius: 10px;
+        }
+        body:has(.design-workspace[data-mac-inspector]) > .color-options [role=option]:is(:hover,[data-active]) {
+          background: var(--mac-design-dialog-control); border-radius: 5px;
+        }
+        @media (max-width: 759px) {
+          #main .design-workspace[data-mac-inspector] {
+            --mac-panel-edge: 12px;
+            --mac-panel-top: calc(var(--lab-toolbar-inset, 55px) - 1px);
+            --mac-compact-slice-height: clamp(145px, 29dvh, 216px);
+          }
+          .design-workspace[data-mac-inspector][data-slicing][data-mac-panel] .design-panel {
+            top: auto; left: var(--mac-panel-edge); width: auto; max-height: none;
+            height: var(--mac-compact-slice-height);
+          }
+          .design-workspace[data-mac-inspector][data-slicing][data-mac-panel] .design-stage {
+            padding-bottom: calc(var(--mac-compact-slice-height) + 2 * var(--mac-panel-edge));
+          }
+          .design-workspace[data-mac-inspector]:not([data-slicing]) .design-stage-foot {
+            grid-template-columns: auto minmax(0, 1fr);
+          }
+          .design-workspace[data-mac-inspector]:not([data-slicing]) .design-camera {
+            grid-column: 1; grid-row: 1; justify-self: start;
+          }
+        }
         .design-workspace[data-mac-inspector] .design-cut::before { border-color: var(--mac-design-ruler); }
         .design-workspace[data-mac-inspector] .design-cut-reference { border-color: var(--mac-design-guide); }
         body:has(.design-workspace[data-mac-inspector]) #dialog {
@@ -260,7 +351,8 @@ final class StudioDesignInspectorBridge {
         return value && Number.isFinite(Number(value)) ? Number(value) : null;
       };
 
-      let shell, pane, firstField, generation = 0, scheduled = false, native = false, inset = 0, toolbarInset = 0, dark = false, previous = "";
+      let shell, pane, firstField, generation = 0, scheduled = false, native = false, inset = 0, toolbarInset = 0,
+          dark = false, showInspector = true, previous = "";
       let targets = new Map();
       const scoped = new MutationObserver(schedule);
 
@@ -340,6 +432,7 @@ final class StudioDesignInspectorBridge {
           const modal = document.getElementById("dialog");
           if (modal) scoped.observe(modal, {attributes: true, attributeFilter: ["open"]});
           if (pane) {
+            scoped.observe(shell, {attributes: true, attributeFilter: ["data-slicing"]});
             const options = {childList: true, subtree: true, characterData: true, attributes: true,
                              attributeFilter: ["hidden", "disabled", "aria-pressed", "min", "max"]};
             for (const node of [pane, shell.querySelector(".design-panel-head"), shell.querySelector(".design-panel-actions"), shell.querySelector(".design-stage-head"),
@@ -367,13 +460,17 @@ final class StudioDesignInspectorBridge {
         };
         const backdrop = shell.querySelector("#canvas-color");
         if (backdrop) targets.set("canvas-color", backdrop);
+        const restore = shell.querySelector("#design-show-all:not([hidden])");
         publish({
           generation, title: text(shell.querySelector("#design-title")), detail: text(shell.querySelector("#design-measures")),
           status: text(shell.querySelector("#design-status")), modal: !!document.querySelector("#dialog[open]"), sections,
+          slicing: shell.hasAttribute("data-slicing"),
           actions: [action("design-save"), action("design-export")].filter(Boolean),
           canvasColor: backdrop?.value || null, canvasPattern: action("canvas-pattern", "Background pattern"),
+          canvasOrbit: shell.querySelector("input[name=canvas-orbit]:checked")?.value || null,
           toolbar: [action("design-library", "Studio"), action("object-library", "Object Library"), action("design-undo", "Undo"),
-                    action("design-redo", "Redo"), action("design-fit", "Fit View"), action("design-regions", "Region Outlines")].filter(Boolean)
+                    action("design-redo", "Redo"), action("design-fit", "Fit View"), action("design-regions", "Region Outlines"),
+                    action("design-slice", "Slice Preview"), restore && action("design-show-all", "Show All")].filter(Boolean)
         });
       }
 
@@ -381,24 +478,33 @@ final class StudioDesignInspectorBridge {
         if (!pane?.firstElementChild) return;
         shell.setAttribute("data-mac-inspector", "");
         shell.toggleAttribute("data-lab-dark", dark);
+        shell.toggleAttribute("data-mac-panel", showInspector);
         const color = shell.querySelector("#canvas-color")?.value;
         shell.toggleAttribute("data-mac-canvas-color", !!color && color.toLowerCase() !== "#f7f7f5");
         shell.style.setProperty("--lab-inspector-inset", `${inset}px`);
         shell.style.setProperty("--lab-toolbar-inset", `${toolbarInset}px`);
       }
 
-      window.labStudioUseNativeInspector = (width = 0, useDark = false, toolbar = 0) => {
+      window.labStudioUseNativeInspector = (width = 0, useDark = false, toolbar = 0, inspector = true) => {
         native = true;
         inset = Math.max(0, Number(width) || 0);
         toolbarInset = Math.max(0, Number(toolbar) || 0);
         dark = !!useDark;
+        showInspector = !!inspector;
         applyAppearance();
       };
 
       window.labStudioDesignCommand = (id, value, expected, continuously = false) => {
         const documentAction = ["design-save", "design-export", "design-library", "object-library", "design-undo", "design-redo", "design-fit",
-                                "design-regions", "canvas-color", "canvas-pattern"].includes(id);
+                                "design-regions", "design-slice", "design-show-all", "canvas-color", "canvas-pattern", "canvas-orbit"].includes(id);
         if ((!documentAction && expected !== generation) || document.documentElement.inert || document.querySelector("#dialog[open]")) return false;
+        if (id === "canvas-orbit") {
+          const option = Array.from(shell?.querySelectorAll("input[name=canvas-orbit]") || []).find(node => node.value === value);
+          if (!option || option.disabled) return false;
+          option.click();
+          schedule();
+          return true;
+        }
         const node = targets.get(id);
         if (!node?.isConnected || node.disabled) return false;
         if (value === null) node.click();

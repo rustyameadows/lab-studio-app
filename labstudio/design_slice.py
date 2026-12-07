@@ -2,7 +2,6 @@
 
 import json
 import math
-import shutil
 import struct
 import sys
 from array import array
@@ -14,6 +13,7 @@ from zipfile import ZipFile
 
 from .plate_preview import arc_points
 from .print_plate import number, read_plates, slice_project_report
+from .print_profiles import bambu_executable
 
 # Slicing is independent of the geometry-preview worker and printer queue.
 slice_slot = BoundedSemaphore(1)
@@ -250,7 +250,7 @@ def preview_plate(blob, machine, reports=None):
 
 
 def design_slice(server, data):
-    if not shutil.which("bambu-studio"):
+    if not bambu_executable():
         raise ValueError(
             "Install Bambu Studio on the Studio host to preview sliced layers."
         )
