@@ -15,7 +15,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from labstudio.design_slice import MAX_SLICE_BYTES
 from labstudio.phone_gateway import MAX_BODY, PAIR_PREFIX, Gateway, create_identity, listen_address, load_identity
+from labstudio.server import MAX_BODY as STUDIO_MAX_BODY
 from labstudio.server import make_server
 
 
@@ -153,6 +155,77 @@ class PhoneGatewayTest(unittest.TestCase):
             status, _, body = self.request(gateway, "GET", "/api/v1/printer-status")
             self.assertEqual(status, 200)
             self.assertTrue(json.loads(body)[str(device["id"])]["token"])
+
+    def test_design_slice_requires_pairing_and_preserves_bounded_binary_responses(self):
+        requests = []
+        payload = bytes(range(256)) * 512
+        route = "/api/v1/design/slice"
+        data = {"form": "pawn", "standard_machine": "P1S"}
+        studio_id = str(uuid4())
+
+        class SliceHost(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                requests.append((self.path, self.headers.get("Authorization"), self.headers.get("X-Lab-Studio-ID"),
+                                 self.headers.get_content_type(), json.loads(body)))
+                if self.path.endswith("?timeout"):
+                    release.wait(5)
+                    return
+                if self.path.endswith("?unavailable"):
+                    detail = b'{"error":"Install Bambu Studio."}'
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(detail)))
+                    self.end_headers()
+                    self.wfile.write(detail)
+                    return
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                if not self.path.endswith("?unsized"):
+                    size = MAX_SLICE_BYTES + 1 if self.path.endswith("?large") else len(payload)
+                    self.send_header("Content-Length", str(size))
+                self.end_headers()
+                if self.path == route:
+                    self.wfile.write(payload)
+
+        release = threading.Event()
+        with ThreadingHTTPServer(("127.0.0.1", 0), SliceHost) as upstream, running(upstream), Gateway(
+            "127.0.0.1", 0, upstream.server_port, self.identity
+        ) as gateway, running(gateway):
+            self.assertEqual(self.request(gateway, "POST", route, authenticated=False)[0], 401)
+            status_token = gateway.printer_status_authorization.decode("ascii")
+            self.assertEqual(self.request(gateway, "POST", route, authenticated=False,
+                                          headers={"Authorization": status_token})[0], 401)
+            for resource in ("preview", "export", "slice"):
+                blocked = self.request(gateway, "POST", "/api/v1/design/" + resource,
+                                       headers={"Content-Length": str(STUDIO_MAX_BODY + 1)})
+                self.assertEqual(blocked[0], 413)
+            self.assertEqual(requests, [])
+
+            status, headers, body = self.request(gateway, "POST", route, data=data,
+                                                 headers={"X-Lab-Studio-ID": studio_id})
+            self.assertEqual((status, headers.get_content_type(), body), (200, "application/octet-stream", payload))
+            self.assertEqual(int(headers["Content-Length"]), len(payload))
+            self.assertEqual(requests[0], (route, None, studio_id, "application/json", data))
+
+            status, headers, body = self.request(gateway, "POST", route + "?unavailable", data=data)
+            self.assertEqual((status, headers.get_content_type()), (400, "application/json"))
+            self.assertEqual(json.loads(body)["error"], "Install Bambu Studio.")
+            for mode, message in (("large", "too large"), ("unsized", "invalid sliced preview")):
+                status, headers, body = self.request(gateway, "POST", route + "?" + mode, data=data)
+                self.assertEqual((status, headers.get_content_type()), (502, "application/json"))
+                self.assertIn(message, json.loads(body)["error"])
+            try:
+                with patch("labstudio.phone_gateway.SLICE_TIMEOUT", 0.25):
+                    status, _, body = self.request(gateway, "POST", route + "?timeout", data=data)
+                self.assertEqual(status, 504)
+                self.assertIn("took too long", json.loads(body)["error"])
+            finally:
+                release.set()
 
     def test_rejects_unauthenticated_requests_wrong_origin_and_non_api_routes(self):
         with ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as upstream, Gateway(

@@ -11,9 +11,13 @@ Use **Catalog material** to relink a saved spool. Choose whether to apply a veri
 | Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, printer loads, and Spool maker |
 | Palettes | Color proportions and filament roles, recorded and matched printer slots, joined or separate Metal previews, and 3MF plate export |
 | Bench | Print queue, editable swatch lettering, draft stand previews and comparison plates, batch STL imports with marking guides, and print exports |
-| Studio | Parts inventory with size and kit search, surface recipes and printed samples, Print Queue and history, printer monitoring and AMS confirmation, print profiles, and backups |
+| Studio | Design and Slice Preview, parts inventory with size and kit search, surface recipes and printed samples, Print Queue and history, printer monitoring and AMS confirmation, print profiles, and backups |
 
 The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
+
+Open **Studio → Design** to edit an object or a saved recipe with the native Metal viewport. Import STL files from Files. Use **Regions** to split or merge bands, set the cut height, and highlight or isolate a selection. **Finish** includes Layered Check profiles, saved patterns and their editable ink assignments. **Canvas** sets the background and toggles region outlines.
+
+**Slice Preview** sends the current draft and a standard P1S or P2S profile or a saved print profile to the connected Studio. Install Bambu Studio and its printer presets on that Mac or Linux host. The iPhone displays the returned extrusion paths in Metal. Drag to orbit, pinch to zoom, and use **Camera** to snap to a face. Scrub the layer and toolpath, tap the layer number to jump, or play the whole toolpath, current layer, or a layer-by-layer buildup. Switch between **Build up** and **Single layer** while keeping the camera pose. The plate estimate reports time, filament weight, purge and prime-tower usage. Slice Preview leaves the draft and print queue untouched.
 
 Use the iPhone Share Sheet to save or send an export. A connected Studio can also offer **Open in slicer on Studio host**. That action opens the prepared project on the host’s desktop using its installed slicer.
 
@@ -124,6 +128,14 @@ The widget freshness check runs without a simulator.
 swiftc -swift-version 6 -default-isolation MainActor iOS/Shared/StudioWidgetSnapshot.swift \
   tests/native/widget-freshness-smoke.swift -o /tmp/lab-studio-widget-smoke
 /tmp/lab-studio-widget-smoke
+```
+
+Check the slice decoder, layer ranges and playback distances with the Swift Command Line Tools.
+
+```sh
+swiftc -swift-version 6 -default-isolation MainActor iOS/LabStudio/StudioDesignToolpath.swift \
+  tests/native/design-toolpath-smoke.swift -o /tmp/lab-studio-toolpath-smoke
+/tmp/lab-studio-toolpath-smoke
 ```
 
 The label scan check runs Vision against a generated test label on the Mac.

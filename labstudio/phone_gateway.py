@@ -23,8 +23,10 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .design_slice import MAX_SLICE_BYTES
 from .phone_demo import listen_address
 from .print_profiles import MAX_MODEL
+from .server import MAX_BODY as STUDIO_MAX_BODY
 from .server import STUDIO_ID
 
 MAX_BODY = 4 * ((MAX_MODEL + 2) // 3) + 4096
@@ -32,6 +34,9 @@ PAIR_PREFIX = "labstudio-pair-v1:"
 STATE_FILE = "pairing.json"
 API_PATH = re.compile(r"/api/v1/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*")
 PRINTER_STATUS_PATH = "/api/v1/sync/printer-status"
+DESIGN_SLICE_PATH = "/api/v1/design/slice"
+DESIGN_TRANSFERS = {DESIGN_SLICE_PATH, "/api/v1/design/preview", "/api/v1/design/export"}
+SLICE_TIMEOUT = 240
 RESPONSE_HEADERS = ("Content-Type", "Content-Disposition", "Content-Length", "X-Lab-Studio-ID",
                     "X-Stand-Size", "X-Stand-Preview-Radius")
 
@@ -213,7 +218,10 @@ class GatewayRequest(BaseHTTPRequestHandler):
         if len(lengths) > 1 or (lengths and not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})", lengths[0])):
             return self.reply_error(400, "Use a valid content length.")
         length = int(lengths[0]) if lengths else 0
-        if length > MAX_BODY:
+        route = destination.path
+        design_transfer = self.command == "POST" and route in DESIGN_TRANSFERS
+        slicing = design_transfer and route == DESIGN_SLICE_PATH
+        if length > (STUDIO_MAX_BODY if design_transfer else MAX_BODY):
             return self.reply_error(413, "This request is too large.")
         if self.command == "GET" and length:
             return self.reply_error(400, "GET requests do not accept a body.")
@@ -224,10 +232,12 @@ class GatewayRequest(BaseHTTPRequestHandler):
         if len(identities) > 1 or (identities and not STUDIO_ID.fullmatch(identities[0])):
             return self.reply_error(400, "Use a valid Studio identity.")
 
-        upstream = http.client.HTTPConnection("127.0.0.1", self.server.upstream_port, timeout=120)
+        upstream = http.client.HTTPConnection(
+            "127.0.0.1", self.server.upstream_port, timeout=SLICE_TIMEOUT if slicing else 120
+        )
         replied = False
         try:
-            resource = destination.path
+            resource = route
             if destination.query:
                 resource += "?" + destination.query
             upstream.putrequest(self.command, resource, skip_accept_encoding=True)
@@ -249,6 +259,13 @@ class GatewayRequest(BaseHTTPRequestHandler):
             response = upstream.getresponse()
             if 300 <= response.status < 400:
                 return self.reply_error(502, "The Studio host returned an unexpected redirect.")
+            if slicing and response.status == 200:
+                sizes = response.headers.get_all("Content-Length", [])
+                if (response.chunked or len(sizes) != 1 or not re.fullmatch(r"[1-9][0-9]{0,7}", sizes[0])
+                        or response.headers.get_content_type() != "application/octet-stream"):
+                    return self.reply_error(502, "The Studio host returned an invalid sliced preview.")
+                if int(sizes[0]) > MAX_SLICE_BYTES:
+                    return self.reply_error(502, "This slice is too large for the preview. Open the 3MF in your slicer.")
             self.send_response(response.status)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -261,9 +278,12 @@ class GatewayRequest(BaseHTTPRequestHandler):
             self.end_headers()
             replied = True
             shutil.copyfileobj(response, self.wfile, length=64 * 1024)
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException) as error:
             if not replied:
-                self.reply_error(502, "The local Lab Studio host could not be reached.")
+                if slicing and isinstance(error, TimeoutError):
+                    self.reply_error(504, "The Studio host took too long to slice this design.")
+                else:
+                    self.reply_error(502, "The local Lab Studio host could not be reached.")
         finally:
             upstream.close()
 

@@ -6,6 +6,18 @@ nonisolated struct StudioProcessPresets: Decodable, Sendable {
 
     let machines: [String: [String]]
     let plates: [String]
+    let projectExport: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case machines, plates
+        case projectExport = "project_export"
+    }
+
+    init(machines: [String: [String]], plates: [String], projectExport: Bool? = nil) {
+        self.machines = machines
+        self.plates = plates
+        self.projectExport = projectExport
+    }
 
     static func preferredModel(scope: String, printers: [StudioRecord]) -> String {
         let scope = scope.trimmingCharacters(in: .whitespacesAndNewlines)

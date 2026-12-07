@@ -1,0 +1,57 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct PhoneDesignImportButton: View {
+    @Environment(PhoneStudio.self) private var studio
+    let connection: UUID
+    let didImport: () -> Void
+    @State private var choosing = false
+    @State private var file: URL?
+    @State private var issue: String?
+
+    var body: some View {
+        Button("Import STL", systemImage: "square.and.arrow.down") { choosing = true }
+            .disabled(file != nil || studio.connectionID != connection || !studio.online)
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: "stl") ?? .data]) { result in
+                switch result {
+                case .success(let url): file = url
+                case .failure(let error): issue = error.localizedDescription
+                }
+            }
+            .task(id: file) {
+                if let file { await upload(file) }
+            }
+            .alert("Import STL", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+                Button("OK", role: .cancel) { issue = nil }
+            } message: {
+                Text(issue ?? "")
+            }
+    }
+
+    private func upload(_ url: URL) async {
+        defer { file = nil }
+        guard studio.connectionID == connection, studio.online, !studio.opening, let api = studio.api else {
+            issue = "Reconnect to the original Studio to import this object."
+            return
+        }
+        do {
+            try await Self.send(url, to: api.pinned(to: studio.studioID))
+            try Task.checkCancellation()
+            if studio.connectionID == connection && !studio.opening { didImport() }
+        } catch where !Task.isCancelled && studio.connectionID == connection {
+            issue = error.localizedDescription
+        } catch {}
+    }
+
+    @concurrent private static func send(_ url: URL, to api: StudioAPI) async throws {
+        guard url.pathExtension.caseInsensitiveCompare("stl") == .orderedSame else {
+            throw StudioAPIError.http(400, "Choose an STL file.")
+        }
+        let data = try await PhoneLocalFile.read(url, maximumBytes: 8 * 1024 * 1024, limitMessage: "Choose an STL up to 8 MiB.")
+        let name = String(url.deletingPathExtension().lastPathComponent.unicodeScalars.prefix(80))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let body: StudioFields = ["name": .string(name.isEmpty ? "Imported object" : name),
+                                  "stl_base64": .string(data.base64EncodedString())]
+        let _: StudioFields = try await api.write("design/objects", method: "POST", body: body, timeout: 110)
+    }
+}

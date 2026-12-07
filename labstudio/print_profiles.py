@@ -97,7 +97,7 @@ def preset_choices():
         except (OSError, ValueError, KeyError):
             continue
     return {"machines": {key: sorted(names) for key, names in choices.items()}, "plates": PLATES,
-            "project_export": bool(shutil.which("bambu-studio"))}
+            "project_export": bool(bambu_executable())}
 
 
 def filament_preset(row, machine, files):

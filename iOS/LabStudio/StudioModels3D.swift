@@ -108,6 +108,63 @@ struct StudioSTLPreview: View {
     }
 }
 
+nonisolated enum StudioDesignCamera: String, CaseIterable, Identifiable {
+    case orbit, top, front, back, left, right, bottom
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+
+    fileprivate var pose: SIMD3<Float>? {
+        switch self {
+        case .orbit: nil
+        case .top: [0, .pi / 2, 0]
+        case .front: .zero
+        case .back: [.pi, 0, 0]
+        case .left: [.pi / 2, 0, 0]
+        case .right: [-.pi / 2, 0, 0]
+        case .bottom: [0, -.pi / 2, 0]
+        }
+    }
+}
+
+nonisolated enum StudioDesignVisibility: Hashable {
+    case all
+    case highlight(Int)
+    case isolate(Int)
+}
+
+struct StudioDesignPreview: View {
+    let data: Data
+    let filamentColors: [Int: String]
+    var visibility = StudioDesignVisibility.all
+    var camera = StudioDesignCamera.orbit
+    var freeOrbit = false
+    var showRegionOutlines = false
+    @State private var geometry: StudioDesignGeometry?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let geometry {
+                StudioModelSurface(model: .design(geometry, filamentColors, visibility), interactive: true,
+                                   label: "3D design preview", previewPose: camera.pose,
+                                   motion: StudioReelPreviewMotion(turnDuration: StudioReelMotion.turnDuration, freeOrbit: freeOrbit),
+                                   showRegionOutlines: showRegionOutlines)
+            } else if failed {
+                ContentUnavailableView("Design mesh unavailable", systemImage: "cube.transparent")
+                    .font(.caption)
+            } else {
+                ProgressView("Rendering design")
+            }
+        }
+        .task(id: data) {
+            let preview = await StudioGeometryWorker.shared.design(data)
+            guard !Task.isCancelled else { return }
+            if let preview { geometry = preview }
+            failed = preview == nil
+        }
+    }
+}
+
 nonisolated struct StudioPrinterReel: Equatable, Sendable {
     let filamentHex: String
     let carrierHex: String?
@@ -160,6 +217,7 @@ private struct StudioModelSurface: View {
     let label: String
     var previewPose: SIMD3<Float>? = nil
     var motion = StudioReelPreviewMotion()
+    var showRegionOutlines = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var resetRequest = 0
@@ -180,7 +238,8 @@ private struct StudioModelSurface: View {
             if let renderer = StudioMetalResources.shared {
                 StudioMetalSurface(model: model, interactive: interactive, reduceMotion: reduceMotion,
                                    label: label, resources: renderer, previewPose: previewPose,
-                                   motion: motion, active: scenePhase == .active, resetRequest: resetRequest)
+                                   motion: motion, active: scenePhase == .active, resetRequest: resetRequest,
+                                   showRegionOutlines: showRegionOutlines)
                     .allowsHitTesting(interactive)
             } else {
                 ContentUnavailableView("3D preview unavailable", systemImage: "cube")
@@ -208,6 +267,7 @@ private struct StudioModelSurface: View {
 
 private enum StudioRenderModel: Equatable {
     case stl(Data, String, [String])
+    case design(StudioDesignGeometry, [Int: String], StudioDesignVisibility)
     case printer(StudioPrinterAssets, [String: StudioPrinterReel])
     case catalogSpool(StudioCatalogReel, String, String)
 
@@ -215,6 +275,7 @@ private enum StudioRenderModel: Equatable {
         switch self {
         case .catalogSpool: return [-0.58, -0.24]
         case .stl: return [-0.47, 0.32]
+        case .design: return [-0.47, 0.32]
         case .printer: return [-0.44, 0.17]
         }
     }
@@ -231,6 +292,7 @@ private struct StudioMetalSurface: UIViewRepresentable {
     let motion: StudioReelPreviewMotion
     let active: Bool
     let resetRequest: Int
+    let showRegionOutlines: Bool
 
     func makeUIView(context: Context) -> StudioMetalViewport {
         StudioMetalViewport(resources: resources)
@@ -238,7 +300,8 @@ private struct StudioMetalSurface: UIViewRepresentable {
 
     func updateUIView(_ view: StudioMetalViewport, context: Context) {
         view.configure(model: model, interactive: interactive, reduceMotion: reduceMotion, label: label,
-                       previewPose: previewPose, motion: motion, active: active, resetRequest: resetRequest)
+                       previewPose: previewPose, motion: motion, active: active, resetRequest: resetRequest,
+                       showRegionOutlines: showRegionOutlines)
     }
 
     static func dismantleUIView(_ view: StudioMetalViewport, coordinator: ()) {
@@ -252,6 +315,9 @@ private final class StudioMetalViewport: MTKView {
     private var model: StudioRenderModel?
     private var sceneModel: StudioRenderModel?
     private var scene: [StudioDraw] = []
+    private var showRegionOutlines = false
+    private var hasRegionBoundaries = false
+    private var regionTargets: StudioRegionTargets?
     private var pose: SIMD3<Float> = .zero
     private var zoom: Float = 1
     private var previewPose: SIMD3<Float>?
@@ -304,11 +370,15 @@ private final class StudioMetalViewport: MTKView {
     }
 
     func configure(model: StudioRenderModel, interactive: Bool, reduceMotion: Bool, label: String,
-                   previewPose: SIMD3<Float>?, motion: StudioReelPreviewMotion, active: Bool, resetRequest: Int) {
+                   previewPose: SIMD3<Float>?, motion: StudioReelPreviewMotion, active: Bool,
+                   resetRequest: Int, showRegionOutlines: Bool) {
         let previous = self.motion
         let now = CACurrentMediaTime()
         let motionPreferenceChanged = self.reduceMotion != reduceMotion
         let activityChanged = self.active != active
+        let outlinesChanged = self.showRegionOutlines != showRegionOutlines
+        self.showRegionOutlines = showRegionOutlines
+        if !showRegionOutlines { regionTargets = nil }
         let interactionChanged = self.interactive != interactive
         self.active = active
         self.interactive = interactive
@@ -358,7 +428,8 @@ private final class StudioMetalViewport: MTKView {
         }
         motion.reference?.update(pose: pose, zoom: zoom)
         updateDrawLoop()
-        if modelChanged || poseChanged || revealChanged || motionPreferenceChanged || previous.zoom != motion.zoom || previous.suspended != motion.suspended || activityChanged {
+        if modelChanged || poseChanged || revealChanged || motionPreferenceChanged || previous.zoom != motion.zoom
+            || previous.suspended != motion.suspended || activityChanged || outlinesChanged {
             setNeedsDisplay()
         }
     }
@@ -390,6 +461,8 @@ private final class StudioMetalViewport: MTKView {
         sceneTask?.cancel()
         sceneTask = nil
         scene = []
+        hasRegionBoundaries = false
+        regionTargets = nil
         sceneModel = nil
         model = nil
         pendingReveal = nil
@@ -402,14 +475,25 @@ private final class StudioMetalViewport: MTKView {
         sceneTask = nil
         if sceneModel == model { return }
         // Keep the current hero visible while its replacement is built off the main actor.
-        if motion.reveal == nil {
+        let isReplacingDesign: Bool
+        if case .design = model, case .design? = sceneModel { isReplacingDesign = true }
+        else { isReplacingDesign = false }
+        if motion.reveal == nil && !isReplacingDesign {
             scene = []
+            hasRegionBoundaries = false
+            regionTargets = nil
             sceneModel = nil
         }
         sceneTask = Task { [weak self, resources] in
             let draws = await resources.scene(for: model)
             guard !Task.isCancelled, let self, self.model == model else { return }
             scene = draws
+            if let first = draws.first?.regionID {
+                hasRegionBoundaries = draws.contains { $0.regionID != nil && $0.regionID != first }
+            } else {
+                hasRegionBoundaries = false
+            }
+            if !hasRegionBoundaries { regionTargets = nil }
             sceneModel = draws.isEmpty ? nil : model
             sceneTask = nil
             if draws.isEmpty { pendingReveal = nil }
@@ -493,8 +577,12 @@ private final class StudioMetalViewport: MTKView {
 
     private func rotate(_ delta: SIMD2<Float>) {
         pose.x = (pose.x + delta.x).truncatingRemainder(dividingBy: 2 * .pi)
-        let pitchLimit = max(1.45, min(.pi / 2, abs(previewPose?.y ?? 0)))
-        pose.y = min(pitchLimit, max(-pitchLimit, pose.y + delta.y))
+        if motion.freeOrbit {
+            pose.y = (pose.y + delta.y).truncatingRemainder(dividingBy: 2 * .pi)
+        } else {
+            let pitchLimit = max(1.45, min(.pi / 2, abs(previewPose?.y ?? 0)))
+            pose.y = min(pitchLimit, max(-pitchLimit, pose.y + delta.y))
+        }
         motion.reference?.update(pose: pose, zoom: zoom)
         if !isCoasting { setNeedsDisplay() }
     }
@@ -542,8 +630,7 @@ private final class StudioMetalViewport: MTKView {
         }
         guard drawableSize.width >= 1, drawableSize.height >= 1,
               let drawable = currentDrawable, let pass = currentRenderPassDescriptor,
-              let command = resources.queue.makeCommandBuffer(),
-              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let command = resources.queue.makeCommandBuffer() else { return }
         let now = CACurrentMediaTime()
         startReadyReveal(at: now)
         let elapsed = Float(min(max(0, now - (lastFrameTime ?? now)), 0.040))
@@ -560,8 +647,23 @@ private final class StudioMetalViewport: MTKView {
         motion.reference?.update(pose: pose, zoom: zoom)
         lastFrameTime = now
         updateDrawLoop()
-        resources.encode(scene, in: encoder, aspect: Float(drawableSize.width / drawableSize.height),
-                         pose: pose, zoom: zoom)
+        let transforms = resources.transforms(aspect: Float(drawableSize.width / drawableSize.height), pose: pose, zoom: zoom)
+        var mask: MTLTexture?
+        if showRegionOutlines, hasRegionBoundaries, let outlines = resources.outlines {
+            let width = drawable.texture.width, height = drawable.texture.height
+            if regionTargets?.region.width != width || regionTargets?.region.height != height {
+                regionTargets = StudioRegionTargets(device: resources.device, width: width, height: height)
+            }
+            if let regionTargets, outlines.encodeMask(scene, transforms: transforms, targets: regionTargets,
+                                                      depth: resources.depth, in: command) {
+                mask = regionTargets.region
+            }
+        }
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        resources.encode(scene, in: encoder, transforms: transforms)
+        if let mask, let outlines = resources.outlines {
+            outlines.encodeComposite(mask, pixelRatio: Float(drawableSize.width / max(bounds.width, 1)), in: encoder)
+        }
         encoder.endEncoding()
         command.present(drawable)
         command.commit()
@@ -575,6 +677,92 @@ private nonisolated struct StudioVertex: Sendable {
     init(_ p: SIMD3<Float>, _ n: SIMD3<Float>) {
         position = [p.x, p.y, p.z, 1]
         normal = [n.x, n.y, n.z, 0]
+    }
+}
+
+private nonisolated struct StudioDesignGeometry: Equatable, Sendable {
+    struct Group: Decodable, Sendable {
+        let region: Int
+        let filament: Int
+        let offset: Int
+        let count: Int
+    }
+
+    private struct Header: Decodable {
+        let vertices: Int
+        let groups: [Group]
+    }
+
+    let id = UUID()
+    let vertices: [StudioVertex]
+    let indices: [UInt32]
+    let groups: [Group]
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+
+    static func decode(_ data: Data) -> Self? {
+        guard (8...64 * 1024 * 1024).contains(data.count) else { return nil }
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            func word(_ offset: Int) -> UInt32 {
+                UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+            }
+            func vector(_ offset: Int) -> SIMD3<Float> {
+                let x = Float(bitPattern: word(offset))
+                let y = Float(bitPattern: word(offset + 4))
+                let z = Float(bitPattern: word(offset + 8))
+                // The host's vertical axis is Z. Rotate it to Metal's Y-up view.
+                return [x, z, -y]
+            }
+            let length = Int(word(0))
+            guard length > 0, length.isMultiple(of: 4), length <= 1024 * 1024, length <= data.count - 4,
+                  let header = try? JSONDecoder().decode(Header.self, from: data.dropFirst(4).prefix(length)),
+                  (3...1_200_000).contains(header.vertices), (1...2048).contains(header.groups.count) else { return nil }
+            let verticesStart = 4 + length
+            let indicesStart = verticesStart + header.vertices * 24
+            guard indicesStart <= bytes.count else { return nil }
+            var count = 0
+            for part in header.groups {
+                guard part.offset == count, part.count > 0, part.count.isMultiple(of: 3),
+                      part.count <= 4_000_000 - count, (-2...95).contains(part.region), part.filament >= 0 else { return nil }
+                count += part.count
+            }
+            guard bytes.count - indicesStart == count * 4 else { return nil }
+
+            var low = SIMD3<Float>(repeating: .infinity)
+            var high = -low
+            for index in 0..<header.vertices {
+                if index.isMultiple(of: 4096), Task.isCancelled { return nil }
+                let position = vector(verticesStart + index * 24)
+                guard position.x.isFinite, position.y.isFinite, position.z.isFinite,
+                      max(abs(position.x), abs(position.y), abs(position.z)) < 1.0e6 else { return nil }
+                low = simd_min(low, position)
+                high = simd_max(high, position)
+            }
+            let extent = high - low
+            let radius = max(max(extent.x, extent.y, extent.z) * 0.5, simd_length(extent) * 0.43)
+            guard radius > 1e-6 else { return nil }
+            let center = (high + low) / 2
+            var vertices: [StudioVertex] = []
+            vertices.reserveCapacity(header.vertices)
+            for index in 0..<header.vertices {
+                if index.isMultiple(of: 4096), Task.isCancelled { return nil }
+                let offset = verticesStart + index * 24
+                let normal = vector(offset + 12)
+                let length = simd_length_squared(normal)
+                guard length.isFinite else { return nil }
+                let direction = length > 1e-12 ? simd_normalize(normal) : SIMD3<Float>(0, 1, 0)
+                vertices.append(StudioVertex((vector(offset) - center) / radius, direction))
+            }
+            var indices: [UInt32] = []
+            indices.reserveCapacity(count)
+            for index in 0..<count {
+                if index.isMultiple(of: 4096), Task.isCancelled { return nil }
+                let vertex = word(indicesStart + index * 4)
+                guard vertex < header.vertices else { return nil }
+                indices.append(vertex)
+            }
+            return Self(vertices: vertices, indices: indices, groups: header.groups)
+        }
     }
 }
 
@@ -635,6 +823,101 @@ private struct StudioDraw {
     let mesh: StudioGPUBuffer
     let material: StudioMaterial
     var faceMapID: String? = nil
+    var indices: StudioDrawIndices? = nil
+    var regionID: UInt32? = nil
+
+    func encodeGeometry(in encoder: MTLRenderCommandEncoder) {
+        encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
+        if let indices {
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.count, indexType: .uint32,
+                                          indexBuffer: indices.buffer, indexBufferOffset: indices.offset)
+        } else {
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.count)
+        }
+    }
+}
+
+private struct StudioRegionTargets {
+    let region: MTLTexture
+    let depth: MTLTexture
+
+    init?(device: MTLDevice, width: Int, height: Int) {
+        let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint, width: width, height: height,
+                                                                    mipmapped: false)
+        description.storageMode = .private
+        description.usage = [.renderTarget, .shaderRead]
+        guard let region = device.makeTexture(descriptor: description) else { return nil }
+        description.pixelFormat = .depth32Float
+        description.usage = .renderTarget
+        guard let depth = device.makeTexture(descriptor: description) else { return nil }
+        self.region = region
+        self.depth = depth
+    }
+}
+
+private struct StudioRegionOutlines {
+    let maskPipeline: MTLRenderPipelineState
+    let overlayPipeline: MTLRenderPipelineState
+
+    init(device: MTLDevice, library: MTLLibrary, samples: Int) throws {
+        let description = MTLRenderPipelineDescriptor()
+        description.colorAttachments[0].pixelFormat = .r16Uint
+        description.depthAttachmentPixelFormat = .depth32Float
+        description.vertexFunction = library.makeFunction(name: "studio_region_vertex")
+        description.fragmentFunction = library.makeFunction(name: "studio_region_fragment")
+        maskPipeline = try device.makeRenderPipelineState(descriptor: description)
+
+        description.rasterSampleCount = samples
+        description.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
+        description.colorAttachments[0].isBlendingEnabled = true
+        description.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        description.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        description.colorAttachments[0].sourceAlphaBlendFactor = .one
+        description.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        description.vertexFunction = library.makeFunction(name: "studio_region_overlay_vertex")
+        description.fragmentFunction = library.makeFunction(name: "studio_region_overlay_fragment")
+        overlayPipeline = try device.makeRenderPipelineState(descriptor: description)
+    }
+
+    func encodeMask(_ draws: [StudioDraw], transforms: StudioTransforms, targets: StudioRegionTargets,
+                    depth: MTLDepthStencilState, in command: MTLCommandBuffer) -> Bool {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = targets.region
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = targets.depth
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.loadAction = .clear
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        encoder.setRenderPipelineState(maskPipeline)
+        encoder.setDepthStencilState(depth)
+        var transforms = transforms
+        encoder.setVertexBytes(&transforms, length: MemoryLayout<StudioTransforms>.stride, index: 1)
+        for draw in draws {
+            guard var id = draw.regionID else { continue }
+            encoder.setFragmentBytes(&id, length: MemoryLayout<UInt32>.size, index: 0)
+            draw.encodeGeometry(in: encoder)
+        }
+        encoder.endEncoding()
+        return true
+    }
+
+    func encodeComposite(_ mask: MTLTexture, pixelRatio: Float, in encoder: MTLRenderCommandEncoder) {
+        var pixelRatio = pixelRatio
+        encoder.setRenderPipelineState(overlayPipeline)
+        encoder.setDepthStencilState(nil)
+        encoder.setCullMode(.none)
+        encoder.setFragmentTexture(mask, index: 0)
+        encoder.setFragmentBytes(&pixelRatio, length: MemoryLayout<Float>.size, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    }
+}
+
+private struct StudioDrawIndices {
+    let buffer: MTLBuffer
+    let count: Int
+    let offset: Int
 }
 
 // MetalKit has finished uploading this texture before handing it to the callback.
@@ -659,6 +942,7 @@ private final class StudioMetalResources {
     let pipeline: MTLRenderPipelineState
     let samples: Int
     let whiteMap: MTLTexture
+    let outlines: StudioRegionOutlines?
     private var catalogMeshes: [StudioCatalogReel: [(Int, StudioGPUBuffer)]] = [:]
     private var catalogMeshBytes = 0
     private let catalogMeshBudget = 48 * 1024 * 1024
@@ -669,6 +953,7 @@ private final class StudioMetalResources {
     private var faceMapWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private let viewports = NSHashTable<StudioMetalViewport>.weakObjects()
     private var printerMeshes: [StudioPrinterAssets: [StudioPrinterDraw]] = [:]
+    private var designMesh: (id: UUID, vertices: StudioGPUBuffer, indices: MTLBuffer)?
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
@@ -699,6 +984,7 @@ private final class StudioMetalResources {
             pipeline.vertexFunction = library.makeFunction(name: "studio_vertex")
             pipeline.fragmentFunction = library.makeFunction(name: "studio_fragment")
             self.pipeline = try device.makeRenderPipelineState(descriptor: pipeline)
+            self.outlines = try? StudioRegionOutlines(device: device, library: library, samples: samples)
         } catch {
             NSLog("Lab Studio Metal pipeline unavailable: %@", String(describing: error))
             return nil
@@ -711,7 +997,7 @@ private final class StudioMetalResources {
         self.whiteMap = whiteMap
     }
 
-    func encode(_ draws: [StudioDraw], in encoder: MTLRenderCommandEncoder, aspect: Float, pose: SIMD3<Float>, zoom: Float) {
+    func transforms(aspect: Float, pose: SIMD3<Float>, zoom: Float) -> StudioTransforms {
         let yaw = simd_quatf(angle: pose.x, axis: [0, 1, 0])
         let pitch = simd_quatf(angle: pose.y, axis: [1, 0, 0])
         let roll = simd_quatf(angle: -pose.z, axis: [0, 0, 1])
@@ -727,7 +1013,15 @@ private final class StudioMetalResources {
             [0, 0, -projectionDepth, -1],
             [0, 0, distance * projectionDepth - near * projectionDepth, distance]
         ))
-        var transforms = StudioTransforms(projection: projection * rotation, rotation: rotation)
+        return StudioTransforms(projection: projection * rotation, rotation: rotation)
+    }
+
+    func encode(_ draws: [StudioDraw], in encoder: MTLRenderCommandEncoder, aspect: Float, pose: SIMD3<Float>, zoom: Float) {
+        encode(draws, in: encoder, transforms: transforms(aspect: aspect, pose: pose, zoom: zoom))
+    }
+
+    func encode(_ draws: [StudioDraw], in encoder: MTLRenderCommandEncoder, transforms: StudioTransforms) {
+        var transforms = transforms
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&transforms, length: MemoryLayout<StudioTransforms>.stride, index: 1)
         for draw in draws {
@@ -741,9 +1035,8 @@ private final class StudioMetalResources {
                 material.catalog.z = 0
             }
             encoder.setFragmentTexture(face ?? whiteMap, index: 0)
-            encoder.setVertexBuffer(draw.mesh.vertices, offset: 0, index: 0)
             encoder.setFragmentBytes(&material, length: MemoryLayout<StudioMaterial>.stride, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: draw.mesh.count)
+            draw.encodeGeometry(in: encoder)
         }
     }
 
@@ -937,6 +1230,8 @@ private final class StudioMetalResources {
                 let partColor: String = if parts.indices.contains(part - 1) { parts[part - 1] } else { color }
                 return StudioDraw(mesh: mesh, material: StudioMaterial(partColor, roughness: 0.56, kind: 3))
             }
+        case let .design(geometry, colors, visibility):
+            return designScene(geometry, colors: colors, visibility: visibility)
         case let .printer(assets, loads):
             if printerMeshes[assets] == nil {
                 let parts = await StudioGeometryWorker.shared.printer(assets)
@@ -964,6 +1259,30 @@ private final class StudioMetalResources {
                 return StudioDraw(mesh: piece.draw.mesh, material: piece.draw.material.tinted(shade))
             } ?? []
             return visible.filter { $0.material.properties.z >= 1 } + visible.filter { $0.material.properties.z < 1 }
+        }
+    }
+
+    private func designScene(_ geometry: StudioDesignGeometry, colors: [Int: String],
+                             visibility: StudioDesignVisibility) -> [StudioDraw] {
+        if designMesh?.id != geometry.id {
+            guard let vertices = buffer(geometry.vertices), let indices = geometry.indices.withUnsafeBytes({ bytes -> MTLBuffer? in
+                guard let base = bytes.baseAddress else { return nil }
+                return device.makeBuffer(bytes: base, length: bytes.count, options: .storageModeShared)
+            }) else { return [] }
+            designMesh = (geometry.id, vertices, indices)
+        }
+        guard let designMesh else { return [] }
+        return geometry.groups.compactMap { group in
+            if case .isolate(let selected) = visibility, group.region != selected { return nil }
+            let physical = StudioMaterial(colors[group.filament] ?? "#C4C0B8", roughness: 0.56, kind: 3)
+            let material: StudioMaterial = if case .highlight(let selected) = visibility, group.region != selected {
+                StudioMaterial(mixing: physical, with: StudioMaterial("#888C83", roughness: 0.68),
+                               share: 0.68, roughness: 0.68)
+            } else { physical }
+            return StudioDraw(mesh: designMesh.vertices, material: material,
+                              indices: StudioDrawIndices(buffer: designMesh.indices, count: group.count,
+                                                        offset: group.offset * MemoryLayout<UInt32>.stride),
+                              regionID: UInt32(group.region + 3))
         }
     }
 
@@ -1091,6 +1410,41 @@ private extension StudioMetalResources {
         out.axisY = t.rotation[1].xyz;
         out.axisZ = t.rotation[2].xyz;
         return out;
+    }
+
+    vertex float4 studio_region_vertex(uint index [[vertex_id]], device const Vertex *mesh [[buffer(0)]],
+                                       constant Transforms &t [[buffer(1)]]) {
+        return t.projection * mesh[index].position;
+    }
+
+    fragment uint studio_region_fragment(constant uint &region [[buffer(0)]]) {
+        return region;
+    }
+
+    vertex float4 studio_region_overlay_vertex(uint index [[vertex_id]]) {
+        return index == 0 ? float4(-1, -1, 0, 1) :
+               index == 1 ? float4(3, -1, 0, 1) : float4(-1, 3, 0, 1);
+    }
+
+    fragment float4 studio_region_overlay_fragment(float4 p [[position]], texture2d<uint, access::read> mask [[texture(0)]],
+                                                    constant float &pixelRatio [[buffer(0)]]) {
+        int2 limit = int2(mask.get_width(), mask.get_height()) - 1;
+        int2 at = int2(p.xy);
+        uint region = mask.read(uint2(at)).r;
+        if (region == 0) discard_fragment();
+        int stride = max(1, int(round(pixelRatio)));
+        const int2 offsets[] = {int2(stride, 0), int2(-stride, 0), int2(0, stride), int2(0, -stride)};
+        for (uint i = 0; i < 4; i++) {
+            uint adjacent = mask.read(uint2(clamp(at + offsets[i], int2(0), limit))).r;
+            if (adjacent != 0 && adjacent != region) {
+                // Metal's pixel origin is top-left; the browser's is bottom-left.
+                float dashAt = (p.x - 0.37 * (float(mask.get_height()) - p.y)) / max(1.0, pixelRatio);
+                float dash = step(6.0, fmod(fmod(dashAt, 10.0) + 10.0, 10.0));
+                return float4(float3(mix(0.9331, 0.0072, dash)), 0.85);
+            }
+        }
+        discard_fragment();
+        return float4(0);
     }
 
     float hash21(float2 point) {
@@ -1463,6 +1817,7 @@ struct StudioReelPreviewMotion {
     var reference: StudioReelViewportReference? = nil
     var onInteraction: (() -> Void)? = nil
     var reveal: StudioReelReveal? = nil
+    var freeOrbit = false
 }
 
 nonisolated struct StudioReelReveal {
@@ -1507,6 +1862,10 @@ private actor StudioGeometryWorker {
 
     func stl(_ data: Data) -> [Int: [StudioVertex]] {
         Task.isCancelled ? [:] : StudioGeometry.stl(data)
+    }
+
+    func design(_ data: Data) -> StudioDesignGeometry? {
+        Task.isCancelled ? nil : StudioDesignGeometry.decode(data)
     }
 
     func printerAssets(_ request: StudioPrinterRequest, name: String) throws -> StudioPrinterAssets {

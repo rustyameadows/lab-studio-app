@@ -195,12 +195,13 @@ def slice_project(project, filename, *, all_plates=False):
 def slice_project_report(project, filename, *, all_plates=False):
     """Keep the CLI report alongside its sliced plate for clients that inspect the slice."""
     import os
-    import shutil
     import subprocess
     import tempfile
     from pathlib import Path
 
-    executable = shutil.which("bambu-studio")
+    from .print_profiles import bambu_executable
+
+    executable = bambu_executable()
     if not executable:
         raise ValueError("Install Bambu Studio on the host, or import a sliced plate.")
     with tempfile.TemporaryDirectory(prefix="lab-queue-slice-") as temp:

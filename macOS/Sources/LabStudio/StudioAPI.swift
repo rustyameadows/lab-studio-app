@@ -260,25 +260,63 @@ nonisolated struct StudioAPI: Sendable {
 
     func transfer(_ resource: String, method: String = "GET", query: [URLQueryItem] = [],
                   body: Data? = nil, timeout: TimeInterval? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
-        let url = endpoint(resource, query: query)
+        let request = makeRequest(endpoint(resource, query: query), method: method, body: body, timeout: timeout)
+        let (data, response) = try await session.data(for: request)
+        let http = try responseForRequest(response, request)
+        guard (200...299).contains(http.statusCode) else { throw responseError(http, data: data) }
+        return (data, http)
+    }
+
+    func downloadBinary(_ resource: String, body: some Encodable, timeout: TimeInterval, maximumBytes: Int) async throws -> Data {
+        let request = makeRequest(endpoint(resource), method: "POST", body: try JSONEncoder().encode(body), timeout: timeout)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = timeout
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        if pairing != nil { configuration.urlCredentialStorage = nil }
+        let downloadSession = URLSession(configuration: configuration,
+                                         delegate: StudioSessionPolicy(origin: origin, fingerprint: pairing?.fingerprint),
+                                         delegateQueue: nil)
+        defer { downloadSession.finishTasksAndInvalidate() }
+        let (file, response) = try await downloadSession.download(for: request)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let http = try responseForRequest(response, request)
+        guard (200...299).contains(http.statusCode) else {
+            let reader = try FileHandle(forReadingFrom: file)
+            defer { try? reader.close() }
+            throw responseError(http, data: try reader.read(upToCount: 65_536) ?? Data())
+        }
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= maximumBytes else {
+            throw StudioAPIError.http(413, "This slice is too large to preview on iPhone.")
+        }
+        guard size > 0, http.mimeType == "application/octet-stream" else { throw StudioAPIError.response }
+        try Task.checkCancellation()
+        return try Data(contentsOf: file, options: .mappedIfSafe)
+    }
+
+    private func makeRequest(_ url: URL, method: String, body: Data?, timeout: TimeInterval?) -> URLRequest {
         var request = URLRequest(url: url)
-        if let timeout { request.timeoutInterval = timeout }
         request.httpMethod = method
         request.httpBody = body
         if let timeout { request.timeoutInterval = timeout }
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if method != "GET", let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
         if let pairing { request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization") }
-        let (data, response) = try await session.data(for: request)
+        return request
+    }
+
+    private func responseForRequest(_ response: URLResponse, _ request: URLRequest) throws -> HTTPURLResponse {
+        guard let url = request.url else { throw StudioAPIError.response }
         guard let http = response as? HTTPURLResponse,
               http.url?.scheme == url.scheme, http.url?.host == url.host, http.url?.port == url.port,
               http.url?.path == url.path else { throw StudioAPIError.response }
-        guard (200...299).contains(http.statusCode) else {
-            let detail = try? JSONDecoder().decode([String: String].self, from: data)
-            if detail?["code"] == "studio_changed" { throw StudioAPIError.studioChanged }
-            throw StudioAPIError.http(http.statusCode, detail?["error"] ?? "Studio request failed (\(http.statusCode)).")
-        }
-        return (data, http)
+        return http
+    }
+
+    private func responseError(_ response: HTTPURLResponse, data: Data) -> StudioAPIError {
+        let detail = try? JSONDecoder().decode([String: String].self, from: data)
+        if detail?["code"] == "studio_changed" { return .studioChanged }
+        return .http(response.statusCode, detail?["error"] ?? "Studio request failed (\(response.statusCode)).")
     }
 
     func read<T: Decodable>(_ resource: String, as type: T.Type = T.self,

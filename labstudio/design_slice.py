@@ -2,7 +2,6 @@
 
 import json
 import math
-import shutil
 import struct
 import sys
 from array import array
@@ -14,10 +13,12 @@ from zipfile import ZipFile
 
 from .plate_preview import arc_points
 from .print_plate import number, read_plates, slice_project_report
+from .print_profiles import bambu_executable
 
 # Slicing is independent of the geometry-preview worker and printer queue.
 slice_slot = BoundedSemaphore(1)
 STRIDE = 9
+MAX_SLICE_BYTES = 64 * 1024**2
 
 
 def deposition(source, channels):
@@ -244,13 +245,15 @@ def preview_plate(blob, machine, reports=None):
         allow_nan=False,
     ).encode()
     header += b" " * (-len(header) % 4)
+    if 4 + len(header) + len(paths) * paths.itemsize > MAX_SLICE_BYTES:
+        raise ValueError("This slice is too large for the canvas. Open the 3MF in your slicer.")
     if sys.byteorder != "little":
         paths.byteswap()
     return b"".join((struct.pack("<I", len(header)), header, paths.tobytes()))
 
 
 def design_slice(server, data):
-    if not shutil.which("bambu-studio"):
+    if not bambu_executable():
         raise ValueError(
             "Install Bambu Studio on the Studio host to preview sliced layers."
         )
