@@ -1479,15 +1479,15 @@ test("Design camera snaps to six faces and isometric, and shares free orbit with
     const model = page.locator("#design-model");
     await page.waitForFunction(() => document.querySelector(".design-camera select")?.disabled === false);
     const recipe = await page.evaluate(() => sessionStorage.getItem("lab-object-design-v1"));
-    // The direction pointing toward the viewer in CSS cube coordinates (right, down, front).
-    const axes = {Front:[0,0,1], Rear:[0,0,-1], Left:[-1,0,0], Right:[1,0,0],
-      Top:[0,-1,0], Bottom:[0,1,0], Isometric:[1,-1,1].map(x => x / Math.sqrt(3))};
-    for (const [name, axis] of Object.entries(axes)) {
+    for (const name of ["Front", "Rear", "Left", "Right", "Top", "Bottom", "Isometric"]) {
       await picker.selectOption(name);
-      await page.waitForFunction(expected => {
-        const m = new DOMMatrix(getComputedStyle(document.querySelector(".camera-cube")).transform);
-        return [m.m13, m.m23, m.m33].every((v,i) => Math.abs(v - expected[i]) < .0001);
-      }, axis);
+      await page.waitForFunction(name => {
+        const faces = [...document.querySelectorAll(".camera-cube [data-face]:not([hidden])")];
+        if (name === "Isometric") return faces.map(f => f.dataset.face).sort().join() === "Front,Right,Top";
+        if (faces.length !== 1 || faces[0].dataset.face !== name) return false;
+        const m = new DOMMatrix(getComputedStyle(faces[0]).transform);
+        return [m.a - 1, m.b, m.c, m.d - 1, m.e, m.f].every(v => Math.abs(v) < 1e-6);
+      }, name);
       assert.equal(await page.locator(".design-guides").isHidden(), ["Top","Bottom"].includes(name));
     }
     const face = page.locator('.camera-cube [data-face="Right"]');

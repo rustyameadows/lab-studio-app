@@ -137,7 +137,6 @@
   position: relative;
   width: var(--side);
   height: var(--side);
-  transform-style: preserve-3d;
 }
 .camera-cube [data-face] {
   position: absolute;
@@ -149,15 +148,11 @@
   color: var(--canvas-ink);
   font-size: 9px;
   font-weight: 650;
-  backface-visibility: hidden;
-  transform: var(--turn) translateZ(calc(var(--side) / 2));
 }
-.camera-cube [data-face="Front"]  { --turn: rotateY(0deg); }
-.camera-cube [data-face="Rear"]   { --turn: rotateY(180deg); }
-.camera-cube [data-face="Right"]  { --turn: rotateY(90deg); --shade: 15%; }
-.camera-cube [data-face="Left"]   { --turn: rotateY(-90deg); --shade: 15%; }
-.camera-cube [data-face="Top"]    { --turn: rotateX(90deg); --shade: 0%; }
-.camera-cube [data-face="Bottom"] { --turn: rotateX(-90deg); --shade: 20%; }
+.camera-cube [hidden] { display: none; }
+.camera-cube :is([data-face="Right"], [data-face="Left"]) { --shade: 15%; }
+.camera-cube [data-face="Top"] { --shade: 0%; }
+.camera-cube [data-face="Bottom"] { --shade: 20%; }
 @media (hover: hover) and (pointer: fine) {
   .camera-cube [data-face]:hover { border-color: var(--canvas-ink); background: var(--canvas-ink); color: var(--canvas-color); }
 }
