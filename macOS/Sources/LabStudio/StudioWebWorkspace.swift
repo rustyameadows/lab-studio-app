@@ -11,9 +11,12 @@ struct StudioWebWorkspace: NSViewRepresentable {
     var active = true
     var studioID: String?
     var navigationRequestID: UUID?
+    let designInspector: StudioDesignInspectorBridge
     var onRoute: (String) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(origin: origin, demo: demo, onRoute: onRoute) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(origin: origin, demo: demo, designInspector: designInspector, onRoute: onRoute)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -21,6 +24,10 @@ struct StudioWebWorkspace: NSViewRepresentable {
         let controller = configuration.userContentController
         controller.add(context.coordinator, name: "studioRoute")
         controller.add(context.coordinator, contentWorld: .page, name: "studioSlicer")
+        controller.add(context.coordinator as WKScriptMessageHandler, contentWorld: StudioDesignInspectorBridge.world,
+                       name: StudioDesignInspectorBridge.messageName)
+        controller.addUserScript(WKUserScript(source: StudioDesignInspectorBridge.script,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: StudioDesignInspectorBridge.world))
         let initialView = context.coordinator.savedLibraryView ?? ""
         let routeObserver = """
         const studioViewKey = "lab-studio.library-view";
@@ -137,6 +144,7 @@ struct StudioWebWorkspace: NSViewRepresentable {
         var active = true
         var studioID: String?
         var navigationRequestID: UUID?
+        private let designInspector: StudioDesignInspectorBridge
         private let libraryViews = ["spools", "shelf", "wheel", "swatches", "colors", "list"]
 
         var savedLibraryView: String? {
@@ -145,16 +153,22 @@ struct StudioWebWorkspace: NSViewRepresentable {
             }
         }
 
-        init(origin: URL, demo: Bool, onRoute: @escaping (String) -> Void) {
+        init(origin: URL, demo: Bool, designInspector: StudioDesignInspectorBridge, onRoute: @escaping (String) -> Void) {
             self.origin = origin
             self.demo = demo
+            self.designInspector = designInspector
             self.onRoute = onRoute
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame,
-                  let url = message.frameInfo.request.url, belongsToStudio(url),
-                  let values = message.body as? [String: Any] else { return }
+                  let url = message.frameInfo.request.url, belongsToStudio(url) else { return }
+            if message.name == StudioDesignInspectorBridge.messageName,
+               let value = message.body as? String, let web = message.webView {
+                designInspector.receive(value, from: web)
+                return
+            }
+            guard let values = message.body as? [String: Any] else { return }
             if let view = values["libraryView"] as? String, libraryViews.contains(view) {
                 UserDefaults.standard.set(view, forKey: "studioLibraryView")
             }

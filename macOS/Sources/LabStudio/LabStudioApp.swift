@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum StudioPage: String, Identifiable, CaseIterable {
-    case library, catalog, parts, palettes, surfaces, bench, devices, preferences
+    case library, catalog, parts, palettes, surfaces, bench, devices, preferences, design
 
     var id: String { rawValue }
     var title: String {
@@ -15,6 +15,7 @@ enum StudioPage: String, Identifiable, CaseIterable {
         case .bench: "Swatch bench"
         case .devices: "Devices"
         case .preferences: "Print preferences"
+        case .design: "Design"
         }
     }
 
@@ -28,6 +29,7 @@ enum StudioPage: String, Identifiable, CaseIterable {
         case .bench: "square.stack.3d.up"
         case .devices: "printer"
         case .preferences: "slider.horizontal.3"
+        case .design: "cube.transparent"
         }
     }
 
@@ -144,6 +146,10 @@ private struct StudioWindow: View {
     @State private var webConnection: UUID?
     @State private var lastWebPage: StudioPage = .library
     @State private var workOffline = false
+    @State private var designInspector = StudioDesignInspectorBridge()
+    @AppStorage("showMacDesignInspector") private var showDesignInspector = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(StudioConnectionStartup.addressKey) private var lastAddress = ""
     @AppStorage(StudioConnectionStartup.sshKey) private var lastSSH = Data()
     @AppStorage(StudioConnectionStartup.remoteMethodKey) private var lastRemoteMethod = ""
@@ -222,6 +228,7 @@ private struct StudioWindow: View {
             if webConnection != studio.connectionID { webOrigin = nil }
             if rememberAfterReconnect != studio.connectionID { rememberAfterReconnect = nil }
             workOffline = false
+            designInspector.reset()
         }
         .onChange(of: studio.online, initial: true) {
             rememberWebConnection()
@@ -273,8 +280,10 @@ private struct StudioWindow: View {
 
     private var openedStudio: some View {
         VStack(spacing: 0) {
-            studioStatus
-            Divider()
+            if !hasDesignChrome {
+                studioStatus
+                Divider()
+            }
             if !studio.online && !studio.opening {
                 connectionBanner
                 Divider()
@@ -283,6 +292,8 @@ private struct StudioWindow: View {
         }
         .navigationTitle("Lab Studio")
     }
+
+    private var hasDesignChrome: Bool { page == .design && !workOffline && designInspector.state != nil }
 
     private var studioStatus: some View {
         HStack(spacing: 12) {
@@ -313,39 +324,173 @@ private struct StudioWindow: View {
         let current = page ?? .library
         let requestedPrinter = current == .devices ? studio.printerNavigation : nil
         let origin = if studio.online { studio.api?.origin } else if webConnection == studio.connectionID { webOrigin } else { nil as URL? }
-        let showNative = nativeWorkspaces || workOffline || origin == nil
-        return ZStack(alignment: .top) {
-            if let origin {
-                StudioWebWorkspace(origin: origin, route: requestedPrinter?.route ?? current.webRoute, demo: studio.demo,
-                                   online: studio.online, active: !showNative, studioID: studio.studioID,
-                                   navigationRequestID: requestedPrinter?.requestID) { route in
-                    guard !showNative, studio.online else { return }
-                    if let destination = StudioPage.allCases.first(where: { $0.webRoute == route }) {
-                        if destination == .devices { studio.printerNavigation = nil }
-                        lastWebPage = destination
-                        page = destination
-                    }
+        let showNative = workOffline || origin == nil || (nativeWorkspaces && current != .design)
+        let design = !showNative && current == .design ? designInspector.state : nil
+        return GeometryReader { geometry in
+            let compactInspector = geometry.size.width < 760
+            let panelWidth: CGFloat = compactInspector ? 302 : 326
+            let reserveWidth = design != nil && showDesignInspector && !compactInspector ? Int(panelWidth + 30) : 0
+            let panelHeight = max(0, min(geometry.size.height - 108, 654))
+            VStack(spacing: 0) {
+                if let design {
+                    designToolbar(design, compact: compactInspector)
                 }
-                .id(studio.connectionID)
-                .opacity(showNative ? 0 : 1)
-                .allowsHitTesting(!showNative && studio.online)
-                .accessibilityHidden(showNative || !studio.online)
-            }
-            if showNative {
-                native(current)
-                    .overlay(alignment: .bottomTrailing) {
-                        if workOffline && !nativeWorkspaces && studio.online && origin != nil {
-                            Button("Return to Studio view") {
-                                page = lastWebPage
-                                workOffline = false
-                            }
-                                .padding(12)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                                .padding(16)
+                ZStack(alignment: .top) {
+                    if let origin {
+                        webWorkspace(origin, current: current, requestedPrinter: requestedPrinter, showNative: showNative)
+                    }
+                    if let design {
+                        if showDesignInspector && !design.modal {
+                            designPanel(design, width: panelWidth, height: panelHeight)
+                                .padding(.top, 22)
+                                .padding(.trailing, 22)
+                                .frame(maxWidth: .infinity, alignment: .topTrailing)
+                        }
+                        if !design.status.isEmpty {
+                            designStatus(design.status)
+                                .padding(22)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                                .allowsHitTesting(false)
                         }
                     }
+                    if showNative {
+                        native(current)
+                            .overlay(alignment: .bottomTrailing) {
+                                if workOffline && !nativeWorkspaces && studio.online && origin != nil {
+                                    Button("Return to Studio view") {
+                                        page = lastWebPage
+                                        workOffline = false
+                                    }
+                                    .padding(12)
+                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                                    .padding(16)
+                                }
+                            }
+                    }
+                }
+            }
+            .onChange(of: reserveWidth, initial: true) { _, inset in
+                designInspector.updateCanvas(inset: inset, dark: colorScheme == .dark)
+            }
+            .onChange(of: colorScheme) { _, scheme in
+                designInspector.updateCanvas(inset: reserveWidth, dark: scheme == .dark)
             }
         }
+    }
+
+    private func webWorkspace(_ origin: URL, current: StudioPage, requestedPrinter: StudioPrinterNavigation?,
+                              showNative: Bool) -> some View {
+        StudioWebWorkspace(origin: origin, route: requestedPrinter?.route ?? current.webRoute, demo: studio.demo,
+                           online: studio.online, active: !showNative, studioID: studio.studioID,
+                           navigationRequestID: requestedPrinter?.requestID, designInspector: designInspector) { route in
+            guard !showNative, studio.online else { return }
+            if let destination = StudioPage.allCases.first(where: { $0.webRoute == route }) {
+                if destination == .devices { studio.printerNavigation = nil }
+                lastWebPage = destination
+                page = destination
+            }
+        }
+        .id(studio.connectionID)
+        .opacity(showNative ? 0 : 1)
+        .allowsHitTesting(!showNative && studio.online)
+        .accessibilityHidden(showNative || !studio.online)
+    }
+
+    private func designPanel(_ state: StudioDesignInspectorState, width: CGFloat, height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return StudioDesignInspector(state: state, maxHeight: height) { id, value in designInspector.send(id, value: value) }
+            .frame(width: width)
+            .background {
+                if reduceTransparency {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                } else {
+                    shape.fill(.regularMaterial)
+                        .overlay { shape.fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.20 : 0.52)) }
+                }
+            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.primary.opacity(colorScheme == .dark ? 0.15 : 0.11), lineWidth: 1).allowsHitTesting(false) }
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.38 : 0.18), radius: 22, x: 0, y: 10)
+            .disabled(state.modal || !studio.online)
+    }
+
+    private func designToolbar(_ state: StudioDesignInspectorState, compact: Bool) -> some View {
+        HStack(spacing: compact ? 10 : 16) {
+            designToolGroup {
+                designTool("design-library", icon: "chevron.left", in: state)
+                designTool("object-library", icon: "square.grid.2x2", in: state, showLabel: !compact)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(state.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                Text(studio.demo ? "Demo Studio · \(state.detail)" : state.detail)
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            designToolGroup {
+                designTool("design-undo", icon: "arrow.uturn.backward", in: state)
+                designTool("design-redo", icon: "arrow.uturn.forward", in: state)
+                designTool("design-fit", icon: "arrow.up.left.and.arrow.down.right", in: state)
+            }
+            designToolGroup {
+                Button { showingConnections = true } label: {
+                    Label("Connections", systemImage: studio.online ? "link" : "wifi.slash")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 32, height: 29)
+                }
+                .help(studioTitle)
+                .disabled(state.modal || studio.opening)
+                Button { showDesignInspector.toggle() } label: {
+                    Label(showDesignInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(showDesignInspector ? Color.accentColor : Color.primary)
+                        .frame(width: 32, height: 29)
+                }
+                .help(showDesignInspector ? "Hide Inspector" : "Show Inspector")
+                .accessibilityAddTraits(showDesignInspector ? .isSelected : [])
+                .disabled(state.modal)
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.system(size: 12, weight: .medium))
+        .padding(.horizontal, compact ? 12 : 21)
+        .frame(height: 55)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+    }
+
+    @ViewBuilder private func designToolGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let group = HStack(spacing: 1, content: content).padding(.horizontal, 5).padding(.vertical, 2)
+        if #available(macOS 26, *), !reduceTransparency {
+            group.glassEffect(.regular, in: .capsule)
+        } else {
+            group.background(.primary.opacity(0.09), in: .capsule)
+        }
+    }
+
+    @ViewBuilder private func designTool(_ id: String, icon: String, in state: StudioDesignInspectorState,
+                                        showLabel: Bool = false) -> some View {
+        if let action = state.toolbar.first(where: { $0.id == id }) {
+            Button { designInspector.send(id) } label: {
+                if showLabel {
+                    Label(action.label, systemImage: icon).padding(.horizontal, 8).frame(height: 29)
+                } else {
+                    Label(action.label, systemImage: icon).labelStyle(.iconOnly).frame(width: 32, height: 29)
+                }
+            }
+            .help(action.label)
+            .disabled(action.disabled || state.modal || !studio.online)
+        }
+    }
+
+    private func designStatus(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            if message == "Updating model…" { ProgressView().controlSize(.small) }
+            Text(message).font(.caption).lineLimit(2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: .capsule)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     private func rememberWebConnection() {
@@ -431,7 +576,7 @@ private struct StudioWindow: View {
                 .padding(.leading, 9)
                 .accessibilityLabel("Lab Studio home")
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach([StudioPage.library, .surfaces, .parts, .palettes, .bench, .devices, .preferences]) { destination in
+                    ForEach([StudioPage.library, .surfaces, .parts, .design, .palettes, .bench, .devices, .preferences]) { destination in
                         let active = current == destination || (destination == .library && current == .catalog)
                         Button { page = destination } label: {
                             Label(destination.title, systemImage: destination.symbol)
@@ -460,9 +605,15 @@ private struct StudioWindow: View {
             .frame(width: 209, alignment: .topLeading)
             .frame(maxHeight: .infinity, alignment: .topLeading)
             Rectangle().fill(.black).frame(width: 1)
-            NativeStudioPage(page: current, studio: studio, openCatalog: { page = .catalog })
-                .id(current)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if current == .design {
+                    ContentUnavailableView("Connect to use Design", systemImage: "cube.transparent",
+                                           description: Text("Design uses the geometry engine on your Studio host."))
+                } else {
+                    NativeStudioPage(page: current, studio: studio, openCatalog: { page = .catalog }).id(current)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(.white)
         .foregroundStyle(.black)
