@@ -59,6 +59,7 @@ private struct PhoneHome: View {
     @State private var tab = PhoneTab.library
     @State private var restored = false
     @State private var showConnections = false
+    @State private var incomingInvite: URL?
     @State private var libraryStackRevision = 0
     @State private var benchStackRevision = 0
     @State private var studioPath: [PhoneDevicesPresentation] = []
@@ -76,15 +77,18 @@ private struct PhoneHome: View {
             }
         }
         .environment(studio)
-        .sheet(isPresented: $showConnections) {
-            PhoneConnectionView(initialAddress: address, isSheet: true) { selected in
+        .sheet(isPresented: $showConnections, onDismiss: { incomingInvite = nil }) {
+            PhoneConnectionView(initialAddress: address, isSheet: true, incomingInvite: incomingInvite) { selected in
                 address = selected
                 showConnections = false
             }
             .environment(studio)
         }
         .onOpenURL { url in
-            if let selection = StudioWidgetPrinterSelection(url: url) {
+            if url.scheme?.lowercased() == "labstudio", url.host()?.lowercased() == "pair" {
+                incomingInvite = url
+                showConnections = true
+            } else if let selection = StudioWidgetPrinterSelection(url: url) {
                 routeTo(.devices, printer: selection)
             } else if let route = StudioShortcutRoute(url: url) {
                 routeTo(route)
@@ -110,7 +114,8 @@ private struct PhoneHome: View {
         }
         .task(id: publishableSnapshot) {
             guard let publishableSnapshot, !Task.isCancelled else { return }
-            StudioPrinterBackgroundRefresh.rememberStudio(publishableSnapshot, origin: studio.api?.origin, connectionID: studio.connectionID)
+            StudioPrinterBackgroundRefresh.rememberStudio(publishableSnapshot, origin: studio.backgroundPrinterOrigin,
+                                                          connectionID: studio.connectionID)
             await StudioSystemIntegration.publish(publishableSnapshot)
         }
     }
@@ -192,18 +197,34 @@ private struct PhoneHome: View {
 
 private struct PhoneConnectionView: View {
     private enum Method: String, CaseIterable {
+        case nearby = "Nearby"
         case address = "Studio address"
-        case pair = "Pairing code"
+        case pair = "Invite"
+
+        var instruction: String {
+            switch self {
+            case .nearby: "On Linux, open Share Studio and choose Pair a device."
+            case .address: "Enter the address of your Lab Studio host."
+            case .pair: "Scan the QR code in Camera or paste the invite from Share Studio."
+            }
+        }
     }
 
     @Environment(PhoneStudio.self) private var studio
     @Environment(\.dismiss) private var dismiss
     let initialAddress: String
     var isSheet = false
+    var incomingInvite: URL?
     let didConnect: (String) -> Void
-    @State private var method = Method.address
+    @AppStorage("studioConnectionMethod") private var method = Method.nearby
     @State private var input = ""
     @State private var pairingCode = ""
+    @State private var discovery = StudioNearbyDiscovery()
+    @State private var invitation: StudioNearbyInvite?
+    @State private var selectedStudio: StudioNearbyEndpoint?
+    @State private var attempt: StudioNearbyAttempt?
+    @State private var pendingGrant: StudioNearbyGrant?
+    @State private var work: Task<Void, Never>?
     @State private var issue: String?
     @State private var replacement: StudioReplacement?
     @FocusState private var addressFocused: Bool
@@ -216,27 +237,15 @@ private struct PhoneConnectionView: View {
                         .labelStyle(.iconOnly).buttonStyle(.bordered).frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 hero
-                PhoneHeading(title: "Connect to your studio", detail: method == .address
-                             ? "Enter the address of your Lab Studio host."
-                             : "Paste the code from your Lab Studio gateway.")
+                PhoneHeading(title: "Connect to your studio", detail: method.instruction)
                 Picker("Connection method", selection: $method) {
                     ForEach(Method.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: method) { issue = nil }
-                connectionInput
+                .disabled(work != nil)
+                selectedInput
                 if let issue = issue ?? studio.problem { PhoneProblem(message: issue) }
-                Button(action: connect) {
-                    HStack {
-                        if studio.opening { ProgressView().tint(.white) }
-                        Text(studio.opening ? "Connecting…" : "Connect")
-                        Spacer()
-                        Image(systemName: "arrow.right")
-                    }
-                    .font(.headline).frame(minHeight: 42)
-                }
-                .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).buttonBorderShape(.roundedRectangle(radius: 16))
-                .disabled(selectedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || studio.opening)
+                if method != .nearby { connectButton }
                 #if targetEnvironment(simulator)
                 if method == .address {
                     Button("Use the local demo", systemImage: "macbook") {
@@ -250,7 +259,13 @@ private struct PhoneConnectionView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(PhoneColor.paper.ignoresSafeArea())
-        .onChange(of: selectedValue) { replacement = nil }
+        .onChange(of: method, initial: true) {
+            if method == .nearby { discovery.start() }
+            else { discovery.stop(); attempt = nil; selectedStudio = nil }
+        }
+        .onChange(of: incomingInvite, initial: true) { receiveInvite() }
+        .onChange(of: selectedValue) { replacement = nil; pendingGrant = nil }
+        .onDisappear { discovery.stop(); work?.cancel() }
         .alert("Open replacement Studio?", isPresented: Binding(
             get: { replacement != nil }, set: { if !$0 { replacement = nil } }
         ), presenting: replacement) { candidate in
@@ -262,7 +277,113 @@ private struct PhoneConnectionView: View {
         }
     }
 
-    private var selectedValue: String { method == .address ? input : pairingCode }
+    private var selectedValue: String {
+        (method == .address ? input : pairingCode).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @ViewBuilder private var selectedInput: some View {
+        if method == .nearby {
+            nearbyInput
+        } else if let invitation, method == .pair {
+            invitePreview(invitation)
+        } else {
+            connectionInput
+        }
+    }
+
+    private func invitePreview(_ invite: StudioNearbyInvite) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(invite.endpoint.name, systemImage: "desktopcomputer").font(.headline)
+                if let host = invite.endpoint.origin.host() {
+                    Text(host).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(15).frame(maxWidth: .infinity, alignment: .leading)
+            .background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
+            Button("Use a different invite") { invitation = nil; pendingGrant = nil; issue = nil }
+                .disabled(work != nil)
+        }
+    }
+
+    private var connectButton: some View {
+        Button(action: connect) {
+            HStack {
+                if work != nil { ProgressView().tint(.white) }
+                Text(work == nil ? "Connect" : "Connecting…")
+                Spacer()
+                Image(systemName: "arrow.right")
+            }
+            .font(.headline).frame(minHeight: 42)
+        }
+        .buttonStyle(.borderedProminent).tint(PhoneColor.actionFill).buttonBorderShape(.roundedRectangle(radius: 16))
+        .disabled(work != nil || studio.opening || (invitation == nil && selectedValue.isEmpty))
+    }
+
+    private func receiveInvite() {
+        guard let incomingInvite else { return }
+        cancelAttempt()
+        replacement = nil
+        method = .pair
+        do { invitation = try StudioNearbyInvite(incomingInvite) }
+        catch { invitation = nil; issue = error.localizedDescription }
+    }
+
+    @ViewBuilder private var nearbyInput: some View {
+        if let attempt {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(selectedStudio?.name ?? "Nearby Studio").font(.headline)
+                Text("Check that this code matches the one on Linux. Choose Codes Match on both devices.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Text(attempt.code)
+                    .font(.system(size: 42, weight: .semibold, design: .monospaced))
+                    .accessibilityLabel("Comparison code " + attempt.code.map(String.init).joined(separator: " "))
+                HStack {
+                    Button("Cancel") { cancelAttempt() }
+                    Spacer()
+                    if work != nil { ProgressView().accessibilityLabel("Waiting for Linux approval") }
+                    Button("Codes Match") {
+                        runConnection {
+                            let grant: StudioNearbyGrant
+                            if let pendingGrant { grant = pendingGrant }
+                            else { grant = try await attempt.confirm() }
+                            try await open(grant)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(work != nil)
+                }
+            }
+            .padding(15).background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
+        } else if discovery.endpoints.isEmpty {
+            Label(discovery.status ?? "Looking for nearby Studios…", systemImage: "wifi")
+                .foregroundStyle(.secondary)
+        } else {
+            VStack(spacing: 8) {
+                ForEach(discovery.endpoints, id: \.origin) { endpoint in
+                    Button {
+                        selectedStudio = endpoint
+                        runConnection {
+                            let comparison = try await StudioNearbyAttempt.open(endpoint, deviceName: UIDevice.current.name)
+                            try Task.checkCancellation()
+                            attempt = comparison
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Label(endpoint.name, systemImage: "desktopcomputer")
+                            Spacer()
+                            Text("Pair").fontWeight(.semibold)
+                        }
+                        .padding(14)
+                    }
+                    .buttonStyle(.plain)
+                    .background(PhoneColor.panel, in: RoundedRectangle(cornerRadius: 16))
+                    .disabled(work != nil)
+                }
+                if work != nil { ProgressView("Contacting Studio…") }
+            }
+        }
+    }
 
     private var connectionInput: some View {
         Group {
@@ -312,22 +433,58 @@ private struct PhoneConnectionView: View {
 
     private func connect(confirming approval: StudioReplacement?) {
         guard !studio.opening else { return }
-        issue = nil
-        replacement = nil
         addressFocused = false
         let value = selectedValue
-        Task {
-            do {
-                let selected = try await studio.connect(value, confirming: approval)
+        runConnection {
+            if let pendingGrant {
+                try await open(pendingGrant, confirming: approval)
+            } else if let invitation {
+                try await open(invitation.redeem(deviceName: UIDevice.current.name), confirming: approval)
+            } else if method == .pair, let url = URL(string: value), url.scheme?.lowercased() == "labstudio" {
+                let invite = try StudioNearbyInvite(url)
+                try await open(invite.redeem(deviceName: UIDevice.current.name), confirming: approval)
+            } else {
+                let address = try await studio.connect(value, confirming: approval)
+                try Task.checkCancellation()
                 pairingCode = ""
-                didConnect(selected)
+                didConnect(address)
             }
+        }
+    }
+
+    private func open(_ grant: StudioNearbyGrant, confirming approval: StudioReplacement? = nil) async throws {
+        try Task.checkCancellation()
+        pendingGrant = grant
+        let address = try await studio.connect(nearby: grant, confirming: approval)
+        try Task.checkCancellation()
+        invitation = nil
+        pairingCode = ""
+        pendingGrant = nil
+        didConnect(address)
+    }
+
+    private func runConnection(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard work == nil else { return }
+        issue = nil
+        replacement = nil
+        work = Task {
+            defer { if !Task.isCancelled { work = nil } }
+            do { try await operation() }
+            catch where Task.isCancelled { return }
             catch let candidate as StudioReplacement {
-                guard value == selectedValue else { return }
                 issue = candidate.errorDescription
                 replacement = candidate
             } catch { issue = error.localizedDescription }
         }
+    }
+
+    private func cancelAttempt() {
+        work?.cancel()
+        work = nil
+        attempt = nil
+        selectedStudio = nil
+        pendingGrant = nil
+        issue = nil
     }
 }
 

@@ -82,6 +82,7 @@ nonisolated struct StudioReplacement: LocalizedError, Equatable, Sendable {
     let originalStudioID: String
     let replacementStudioID: String
     let pendingIDs: [UUID]
+    let nearbyDeviceID: String?
 
     var errorDescription: String? { "This address now opens a different Studio." }
 }
@@ -226,6 +227,12 @@ final class PhoneStudio {
     var swatchStyle: StudioFields { snapshot?.swatchStyle ?? [:] }
     var standStyle: StudioFields { snapshot?.standStyle ?? [:] }
     var selectedAddress: String { endpoint?.origin.absoluteString ?? "" }
+    // The Linux Nearby grant authorizes the full Studio. Background refresh
+    // can use only the legacy gateway's separate printer-status credential.
+    var backgroundPrinterOrigin: URL? {
+        guard endpoint?.pairing?.nearbyStudioID == nil else { return nil }
+        return api?.origin
+    }
     var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
     var usesLegacyHost: Bool { hasStudio && studioID == nil }
     var surfaceSampleCursor: Int? { usesLegacyHost ? nil : snapshot?.cursor }
@@ -577,24 +584,45 @@ final class PhoneStudio {
     }
 
     func restore(_ address: String) async {
-        guard !address.isEmpty else { return }
+        guard !address.isEmpty, !opening, !sending else { return }
         do {
-            if let candidate = try? StudioEndpoint(address), let saved = try loadCopy(for: candidate) {
+            guard let candidate = try? StudioEndpoint(address), let saved = try loadCopy(for: candidate) else {
+                _ = try await connect(address)
+                return
+            }
+            let restored: StudioEndpoint
+            do {
+                restored = try selectTransport(for: candidate)
+            } catch {
+                // A previously verified copy is readable while Keychain or
+                // the host is unavailable. It has no authenticated transport.
                 endpoint = candidate
                 apply(saved)
-                let restored = try selectTransport(for: candidate)
-                endpoint = restored
-                api = restored.makeAPI().pinned(to: studioID)
-                await refresh(force: true)
-            } else {
-                _ = try await connect(address)
+                throw error
             }
+            if let expected = restored.pairing?.nearbyStudioID, saved.studioID != expected {
+                _ = try await connect(restored, confirming: nil)
+                return
+            }
+            endpoint = restored
+            apply(saved)
+            api = restored.makeAPI().pinned(to: studioID)
+            await refresh(force: true)
         } catch where !Task.isCancelled { problem = error.localizedDescription }
         catch {}
     }
 
     @discardableResult
     func connect(_ address: String, confirming replacement: StudioReplacement? = nil) async throws -> String {
+        try await connect(StudioEndpoint(address), confirming: replacement)
+    }
+
+    @discardableResult
+    func connect(nearby grant: StudioNearbyGrant, confirming replacement: StudioReplacement? = nil) async throws -> String {
+        try await connect(StudioEndpoint(nearby: grant), confirming: replacement)
+    }
+
+    private func connect(_ input: StudioEndpoint, confirming replacement: StudioReplacement?) async throws -> String {
         guard !opening, !sending else { throw StudioAPIError.retry }
         opening = true
         generation = UUID()
@@ -603,11 +631,11 @@ final class PhoneStudio {
             opening = false
             resumeNetworkIdleWaiters()
         }
-        let input = try StudioEndpoint(address)
         let selected = try selectTransport(for: input)
-        let unpinned = selected.makeAPI()
-        let identity = try await selected.probe(using: unpinned)
-        let connection = unpinned.pinned(to: identity.studioID)
+        let candidate = selected.makeAPI()
+        let identity = try await selected.probe(using: candidate)
+        try checkNearbyIdentity(identity, for: selected)
+        let connection = candidate.pinned(to: identity.studioID)
         let addressCopy = try loadCopy(for: selected)
         let addressDrafts = selected.origin == endpoint?.origin ? pending : addressCopy?.pending ?? []
         let sameDemo = demo && selected.origin == endpoint?.origin && studioID == identity.studioID
@@ -618,7 +646,8 @@ final class PhoneStudio {
                 throw StudioConnectionIssue.changedStudio
             }
             let verified = StudioReplacement(origin: selected.origin, originalStudioID: originalID,
-                                             replacementStudioID: replacementID, pendingIDs: addressDrafts.map(\.id))
+                                             replacementStudioID: replacementID, pendingIDs: addressDrafts.map(\.id),
+                                             nearbyDeviceID: selected.pairing?.nearbyDeviceID)
             guard let replacement else { throw verified }
             guard replacement == verified else { throw StudioConnectionIssue.changedStudio }
         } else if replacement != nil {
@@ -663,6 +692,7 @@ final class PhoneStudio {
             if !online || studioID == nil {
                 let identity = try await endpoint.probe(using: api)
                 guard generation == request else { return }
+                try checkNearbyIdentity(identity, for: endpoint)
                 if let studioID, studioID != identity.studioID { throw StudioConnectionIssue.changedStudio }
                 if hasStudio && identity.demo != demo { throw StudioConnectionIssue.changedStudio }
                 let current = api.pinned(to: identity.studioID)
@@ -1049,7 +1079,15 @@ final class PhoneStudio {
         printerStatus = [:]
         if case StudioConnectionIssue.changedStudio = error { needsOriginalHost = true }
         if case StudioAPIError.studioChanged = error { needsOriginalHost = true }
+        if endpoint?.pairing?.nearbyStudioID != nil, (error as? StudioAPIError)?.status == 401 {
+            needsOriginalHost = true
+        }
         problem = error.localizedDescription
+    }
+
+    private func checkNearbyIdentity(_ identity: StudioIdentity, for endpoint: StudioEndpoint) throws {
+        guard let expected = endpoint.pairing?.nearbyStudioID else { return }
+        guard !identity.demo, identity.studioID == expected else { throw StudioConnectionIssue.changedStudio }
     }
 
     private func selectTransport(for input: StudioEndpoint) throws -> StudioEndpoint {

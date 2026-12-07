@@ -49,14 +49,18 @@ Enter the address printed in the terminal. The launcher uses temporary records a
 
 ## Pair with an existing Studio
 
-Enter the Studio's address if it already has trusted HTTPS. If Studio runs on loopback, start the gateway alongside it, or beside the Mac's existing SSH tunnel. Choose the port that already serves Studio on that machine, and substitute the private IPv4 address that your iPhone can reach.
+On an updated Linux Studio, choose **Share Studio → Pair a device**. On the iPhone, open **Nearby**, select the Studio, and make sure the five digits match. Choose **Codes Match** on both devices.
+
+To use a QR code, choose **Use QR code or invite link** on Linux, scan it with Camera, and tap **Connect** in Lab Studio. You can also paste the invite into the **Invite** tab. Lab Studio verifies the host before saving the connection and fetching its library.
+
+Enter the Studio's address if it already has trusted HTTPS. To connect to an older Studio running on loopback, start the legacy gateway alongside it or beside the Mac's existing SSH tunnel. Choose the port that already serves Studio on that machine, and substitute the private IPv4 address that your iPhone can reach.
 
 ```sh
 .venv/bin/python -m labstudio.phone_gateway \
   --upstream-port 18765 --listen 192.168.1.20 --state "$HOME/.lab-studio-phone"
 ```
 
-Port `18765` is the Mac tunnel in this example. Use `8765` when running the gateway directly alongside the Linux Studio on its default port. Omitting `--listen` binds only to loopback. The gateway prints a pairing code. Select **Pairing code** on the iPhone's connection screen and paste it there privately. To open this screen from an existing workspace, use **Studio → Connections**. The iPhone stores the credential in its device Keychain and pins the gateway's TLS certificate. Use the same private address, port, and state folder on restart to keep the pairing valid. Run the gateway on the private LAN.
+Port `18765` is the Mac tunnel in this example. Use `8765` when running the gateway directly alongside the Linux Studio on its default port. Omitting `--listen` binds only to loopback. The legacy gateway prints a pairing code. Select **Invite** on the iPhone's connection screen and paste it there privately. To open this screen from an existing workspace, use **Studio → Connections**. The iPhone stores the credential in its device Keychain and pins the gateway's TLS certificate. Use the same private address, port, and state folder on restart to keep the pairing valid. Run the gateway on the private LAN.
 
 The host owns Studio records and each iPhone keeps its own cached copy. On a host with sync support, supported edits made offline replay when the iPhone reconnects. The sync screen shows conflicts and rejected drafts. **Use my edit** applies the fields you changed to the current record and preserves unrelated edits from other clients. Open filament and finish details update when another client records print results. Recently viewed label photos, print histories, and surface samples are available offline, including their downloaded photos. Print and printer actions that need the host show their connection requirement.
 
@@ -110,6 +114,7 @@ With the demo running on loopback, compile and run the native data layer smoke t
 ```sh
 swiftc -swift-version 6 -default-isolation MainActor \
   macOS/Sources/LabStudio/StudioAPI.swift iOS/LabStudio/StudioEndpoint.swift \
+  iOS/LabStudio/StudioNearbyPairing.swift \
   iOS/LabStudio/PhonePhotoCache.swift iOS/LabStudio/PhonePreviewCache.swift iOS/LabStudio/PhoneStudio.swift \
   tests/native/phone-workspace-smoke.swift \
   -o /tmp/lab-studio-phone-smoke

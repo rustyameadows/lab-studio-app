@@ -13,12 +13,13 @@ nonisolated final class LabStudioUITests: XCTestCase {
 
         let app = XCUIApplication()
         // Start disconnected. Preserve the library preference's ability to change during the test.
-        app.launchArguments = ["-studioAddress", ""]
+        app.launchArguments = ["-studioAddress", "", "-studioConnectionMethod", "Studio address"]
         app.launch()
 
         let studioAddress = app.textFields["studio-address"].firstMatch
         XCTAssertTrue(studioAddress.waitForExistence(timeout: 10), "Expected the native connection screen.")
         studioAddress.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { studioAddress.tap() }
         studioAddress.typeText(demoURL)
         let connect = app.buttons["Connect"].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 4))

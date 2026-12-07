@@ -76,6 +76,10 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Lab Studio uses the camera to scan filament spool labels.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_labstudio._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lab Studio connects to a studio you choose on your local network.</string>
 	<key>NSSupportsLiveActivities</key>

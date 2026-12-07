@@ -50,6 +50,16 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
         }
     }
 
+    init(nearby grant: StudioNearbyGrant) throws {
+        guard let host = grant.endpoint.origin.host(), let port = grant.endpoint.origin.port,
+              StudioNearbyEndpoint.resolved(name: grant.endpoint.name, studioID: grant.endpoint.studioID,
+                                            host: host, port: port)?.origin == grant.endpoint.origin
+        else { throw StudioConnectionIssue.pairingCode }
+        try self.init(address: grant.endpoint.origin.absoluteString,
+                      pairing: StudioPeerPairing(fingerprint: grant.pin, token: grant.accessToken,
+                                                  nearbyStudioID: grant.endpoint.studioID, nearbyDeviceID: grant.deviceID))
+    }
+
     private init(address: String, pairing: StudioPeerPairing?) throws {
         let hasScheme = address.contains("://")
         guard var parts = URLComponents(string: hasScheme ? address : "https://" + address),
@@ -63,6 +73,14 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
         let local = Self.isLocalDemoHost(host)
         parts.scheme = !hasScheme && local ? "http" : scheme
         guard parts.scheme != "http" || local else { throw StudioConnectionIssue.encryptedConnectionRequired }
+        if let pairing, pairing.nearbyStudioID != nil || pairing.nearbyDeviceID != nil {
+            guard parts.scheme == "https", StudioNearbyEndpoint.isLocalName(StudioNearbyEndpoint.canonicalHost(host)),
+                  let id = pairing.nearbyStudioID, StudioNearbyEndpoint.canonicalID(id) != nil,
+                  let device = pairing.nearbyDeviceID, StudioNearbyEndpoint.canonicalID(device) != nil,
+                  StudioNearbyTranscript.isHex32(pairing.fingerprint),
+                  StudioNearbyTranscript.isHex32(pairing.token) || StudioNearbyInvite.isInviteToken(pairing.token)
+            else { throw StudioConnectionIssue.pairingCode }
+        }
         parts.host = host
         parts.path = ""
         if (parts.scheme == "https" && parts.port == 443) || (parts.scheme == "http" && parts.port == 80) {
@@ -103,9 +121,12 @@ nonisolated struct StudioEndpoint: Equatable, Sendable {
         do {
             let identity: Identity = try await api.read("sync/changes")
             guard UUID(uuidString: identity.studioID) != nil else { throw StudioConnectionIssue.unexpectedService }
+            if let expected = pairing?.nearbyStudioID, identity.studioID != expected || demo {
+                throw StudioConnectionIssue.changedStudio
+            }
             return StudioIdentity(demo: demo, studioID: identity.studioID,
                                   retrySafeObservations: health.retrySafeObservations ?? false)
-        } catch let error as StudioAPIError where error.status == 404 && origin.scheme == "https" {
+        } catch let error as StudioAPIError where error.status == 404 && origin.scheme == "https" && pairing?.nearbyStudioID == nil {
             return StudioIdentity(demo: demo, studioID: nil, retrySafeObservations: false)
         }
     }

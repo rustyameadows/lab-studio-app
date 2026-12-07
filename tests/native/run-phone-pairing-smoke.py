@@ -57,10 +57,11 @@ def run(folder):
     folder = Path(folder)
     executable = folder / "phone-pairing-smoke"
     sources = ["macOS/Sources/LabStudio/StudioAPI.swift", "iOS/LabStudio/StudioEndpoint.swift",
+               "iOS/LabStudio/StudioNearbyPairing.swift",
                "iOS/LabStudio/PhonePhotoCache.swift", "iOS/LabStudio/PhonePreviewCache.swift", "iOS/LabStudio/PhoneStudio.swift",
                "iOS/Shared/StudioWidgetSnapshot.swift", "iOS/LabStudio/StudioPrinterRefresh.swift",
                "tests/native/phone-pairing-smoke.swift"]
-    subprocess.run(["swiftc", "-swift-version", "6", "-default-isolation", "MainActor",
+    subprocess.run(["swiftc", "-swift-version", "6", "-default-isolation", "MainActor", "-D", "LAB_STUDIO_NEARBY_PHONE_TEST",
                     "-module-cache-path", folder / "modules",
                     *sources, "-o", executable], cwd=ROOT, check=True)
     unavailable = Event()

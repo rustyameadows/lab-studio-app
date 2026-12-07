@@ -165,15 +165,24 @@ nonisolated struct StudioMutationReceipt: Decodable, Sendable {
 nonisolated struct StudioPeerPairing: Codable, Equatable, Sendable {
     let fingerprint: String
     let token: String
+    let nearbyStudioID: String?
+    let nearbyDeviceID: String?
+
+    init(fingerprint: String, token: String, nearbyStudioID: String? = nil, nearbyDeviceID: String? = nil) {
+        self.fingerprint = fingerprint
+        self.token = token
+        self.nearbyStudioID = nearbyStudioID
+        self.nearbyDeviceID = nearbyDeviceID
+    }
 }
 
 private nonisolated final class StudioSessionPolicy: NSObject, URLSessionTaskDelegate {
     private let origin: URL
-    private let fingerprint: String?
+    private let pairing: StudioPeerPairing?
 
-    init(origin: URL, fingerprint: String?) {
+    init(origin: URL, pairing: StudioPeerPairing?) {
         self.origin = origin
-        self.fingerprint = fingerprint
+        self.pairing = pairing
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -184,19 +193,31 @@ private nonisolated final class StudioSessionPolicy: NSObject, URLSessionTaskDel
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
         async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard let fingerprint else { return (.performDefaultHandling, nil) }
+        guard let pairing else { return (.performDefaultHandling, nil) }
         let space = challenge.protectionSpace
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               space.host.caseInsensitiveCompare(origin.host ?? "") == .orderedSame,
               space.port == (origin.port ?? 443),
-              let trust = space.serverTrust,
-              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+              let trust = space.serverTrust else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        if pairing.nearbyStudioID != nil {
+            #if os(iOS) || LAB_STUDIO_NEARBY_PHONE_TEST
+            guard StudioNearbyTLS.accepts(trust, pin: pairing.fingerprint, host: space.host) else {
+                return (.cancelAuthenticationChallenge, nil)
+            }
+            return (.useCredential, URLCredential(trust: trust))
+            #else
+            return (.cancelAuthenticationChallenge, nil)
+            #endif
+        }
+        guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
             return (.cancelAuthenticationChallenge, nil)
         }
         let bytes = SecCertificateCopyData(leaf) as Data
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         // Trust the paired certificate for this origin only. The original TLS hostname policy still applies.
-        guard digest == fingerprint,
+        guard digest == pairing.fingerprint,
               SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
               SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
@@ -221,9 +242,9 @@ nonisolated struct StudioAPI: Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         if self.pairing != nil { configuration.urlCredentialStorage = nil }
         session = URLSession(configuration: configuration,
-                             delegate: StudioSessionPolicy(origin: origin, fingerprint: self.pairing?.fingerprint),
+                             delegate: StudioSessionPolicy(origin: origin, pairing: self.pairing),
                              delegateQueue: nil)
-        studioID = nil
+        studioID = self.pairing?.nearbyStudioID
     }
 
     private init(origin: URL, session: URLSession, studioID: String?, pairing: StudioPeerPairing?) {
@@ -234,7 +255,7 @@ nonisolated struct StudioAPI: Sendable {
     }
 
     func pinned(to studioID: String?) -> StudioAPI {
-        StudioAPI(origin: origin, session: session, studioID: studioID, pairing: pairing)
+        StudioAPI(origin: origin, session: session, studioID: pairing?.nearbyStudioID ?? studioID, pairing: pairing)
     }
 
     static func loopbackAddress(_ value: String) throws -> URL {
@@ -274,7 +295,7 @@ nonisolated struct StudioAPI: Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         if pairing != nil { configuration.urlCredentialStorage = nil }
         let downloadSession = URLSession(configuration: configuration,
-                                         delegate: StudioSessionPolicy(origin: origin, fingerprint: pairing?.fingerprint),
+                                         delegate: StudioSessionPolicy(origin: origin, pairing: pairing),
                                          delegateQueue: nil)
         defer { downloadSession.finishTasksAndInvalidate() }
         let (file, response) = try await downloadSession.download(for: request)
@@ -300,7 +321,9 @@ nonisolated struct StudioAPI: Sendable {
         request.httpBody = body
         if let timeout { request.timeoutInterval = timeout }
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if method != "GET", let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
+        if let studioID, method != "GET" || pairing?.nearbyStudioID != nil {
+            request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID")
+        }
         if let pairing { request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization") }
         return request
     }
