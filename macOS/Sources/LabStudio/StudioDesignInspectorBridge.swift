@@ -11,7 +11,7 @@ struct StudioDesignInspectorState: Decodable, Equatable {
     }
 
     struct Control: Decodable, Equatable, Identifiable {
-        enum Kind: String, Decodable { case number, select, button, checkbox, readout, sector }
+        enum Kind: String, Decodable { case number, select, button, checkbox, readout, sector, part }
 
         let id: String
         let kind: Kind
@@ -375,8 +375,9 @@ final class StudioDesignInspectorBridge {
         const isSelect = node.tagName === "SELECT";
         const isCheckbox = node.type === "checkbox";
         const isButton = ["BUTTON", "A"].includes(node.tagName);
+        const isPart = node.dataset.region !== undefined && !!node.closest('.region-list[aria-label="Select part"]');
         const kind = isNumber ? "number" : isSelect ? "select" : isCheckbox ? "checkbox" :
-          node.dataset.region !== undefined ? "sector" : isButton ? "button" : "readout";
+          isPart ? "part" : node.dataset.region !== undefined ? "sector" : isButton ? "button" : "readout";
         let label = labelOverride || node.getAttribute("aria-label") || labelText(node.labels?.[0] || node.closest("label"));
         if (!label || isButton && !labelOverride && !node.getAttribute("aria-label")) label = text(node);
         if (isNumber && node.parentElement?.querySelector("small")) label += " · " + text(node.parentElement.querySelector("small"));
@@ -468,7 +469,8 @@ final class StudioDesignInspectorBridge {
           actions: [action("design-save"), action("design-export")].filter(Boolean),
           canvasColor: backdrop?.value || null, canvasPattern: action("canvas-pattern", "Background pattern"),
           canvasOrbit: shell.querySelector("input[name=canvas-orbit]:checked")?.value || null,
-          toolbar: [action("design-library", "Studio"), action("object-library", "Object Library"), action("design-undo", "Undo"),
+          toolbar: [action("design-library", "Studio"), action("object-library"), action("saved-designs", "Saved Designs"),
+                    action("design-undo", "Undo"),
                     action("design-redo", "Redo"), action("design-fit", "Fit View"), action("design-regions", "Region Outlines"),
                     action("design-slice", "Slice Preview"), restore && action("design-show-all", "Show All")].filter(Boolean)
         });
@@ -495,7 +497,7 @@ final class StudioDesignInspectorBridge {
       };
 
       window.labStudioDesignCommand = (id, value, expected, continuously = false) => {
-        const documentAction = ["design-save", "design-export", "design-library", "object-library", "design-undo", "design-redo", "design-fit",
+        const documentAction = ["design-save", "design-export", "design-library", "object-library", "saved-designs", "design-undo", "design-redo", "design-fit",
                                 "design-regions", "design-slice", "design-show-all", "canvas-color", "canvas-pattern", "canvas-orbit"].includes(id);
         if ((!documentAction && expected !== generation) || document.documentElement.inert || document.querySelector("#dialog[open]")) return false;
         if (id === "canvas-orbit") {

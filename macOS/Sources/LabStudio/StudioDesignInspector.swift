@@ -57,6 +57,9 @@ struct StudioDesignInspector: View {
     private var controls: [Control] { state.sections.flatMap(\.controls) }
     private var editor: Editor? { controls.lazy.compactMap { Editor(rawValue: $0.id) }.first }
     private var strongContrast: Bool { contrast == .increased }
+    private var hasNamedParts: Bool {
+        controls.contains { $0.id == "design-part" || $0.kind == .part }
+    }
 
     private var visibleSections: [InspectorSection] {
         let sections: [InspectorSection] = state.sections.compactMap { section in
@@ -75,10 +78,11 @@ struct StudioDesignInspector: View {
               let finish = sections.first(where: { section in
                   section.controls.contains { $0.id == "region-filament" }
               }) else { return sections }
-        let selection = controls.filter { $0.id == "design-band" }
-            + controls.filter { $0.id == "design-repeat" || $0.kind == .sector }
+        let selection = controls.filter { ["design-band", "design-part"].contains($0.id) }
+            + controls.filter { $0.id == "design-repeat" || $0.kind == .sector || $0.kind == .part }
         let target = [finish.detail, finish.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return [InspectorSection(id: "finish-target", title: "Editing region", detail: target, controls: selection)]
+        let title = hasNamedParts ? "Editing part" : "Editing region"
+        return [InspectorSection(id: "finish-target", title: title, detail: target, controls: selection)]
             + sections.map { section in
                 section.id == finish.id
                     ? InspectorSection(id: section.id, title: "Materials & finish", detail: nil, controls: section.controls)
@@ -87,7 +91,7 @@ struct StudioDesignInspector: View {
     }
 
     private func scopeForControl(_ control: Control, in section: InspectorSection) -> Scope {
-        if control.kind == .sector || ["band-from", "band-to"].contains(control.id) {
+        if control.kind == .sector || control.kind == .part || ["design-part", "band-from", "band-to"].contains(control.id) {
             return .regions
         }
         if control.kind == .readout, ["From", "To"].contains(labelAndUnit(control.label).label) {
@@ -171,7 +175,9 @@ struct StudioDesignInspector: View {
                     get: { scope },
                     set: { if commitNumbers() { scope = $0 } }
                 )) {
-                    ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(Scope.allCases, id: \.self) { scope in
+                        Text(scope == .regions && hasNamedParts ? "Parts" : scope.rawValue).tag(scope)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -208,13 +214,13 @@ struct StudioDesignInspector: View {
     }
 
     private func sectionControls(_ controls: [Control]) -> some View {
-        let sectors = controls.filter { $0.kind == .sector }
+        let regions = controls.filter { $0.kind == .sector || $0.kind == .part }
         return VStack(alignment: .leading, spacing: 3) {
-            ForEach(controls.filter { $0.kind != .sector }) { control in
+            ForEach(controls.filter { $0.kind != .sector && $0.kind != .part }) { control in
                 controlView(control)
                     .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
             }
-            if !sectors.isEmpty { sectorGrid(sectors).padding(.top, 5) }
+            if !regions.isEmpty { regionGrid(regions).padding(.top, 5) }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -269,7 +275,7 @@ struct StudioDesignInspector: View {
             }
             .padding(.trailing, 7)
             .accessibilityElement(children: .combine)
-        case .sector:
+        case .sector, .part:
             EmptyView()
         }
     }
@@ -379,15 +385,17 @@ struct StudioDesignInspector: View {
         }
     }
 
-    private func sectorGrid(_ controls: [Control]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 5)], spacing: 5) {
+    private func regionGrid(_ controls: [Control]) -> some View {
+        let parts = controls.first?.kind == .part
+        let column = GridItem(parts ? .flexible() : .adaptive(minimum: 44), spacing: 5)
+        return LazyVGrid(columns: [column], spacing: 5) {
             ForEach(controls) { control in
-                let name = control.label.split(separator: " ").last.map(String.init) ?? control.label
+                let name = parts ? control.label : control.label.split(separator: " ").last.map(String.init) ?? control.label
                 Group {
                     if control.selected {
-                        sectorButton(control, text: name).buttonStyle(.borderedProminent)
+                        regionButton(control, text: name).buttonStyle(.borderedProminent)
                     } else {
-                        sectorButton(control, text: name).buttonStyle(.bordered)
+                        regionButton(control, text: name).buttonStyle(.bordered)
                     }
                 }
                 .modifier(StudioDesignHover(radius: 6))
@@ -395,16 +403,16 @@ struct StudioDesignInspector: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sectors")
+        .accessibilityLabel(parts ? "Parts" : "Sectors")
     }
 
-    private func sectorButton(_ control: Control, text: String) -> some View {
+    private func regionButton(_ control: Control, text: String) -> some View {
         Button { perform(control.id) } label: {
             HStack(spacing: 4) {
                 if let color = control.color { StudioInspectorColorChip(hex: color, selected: false, size: 12) }
-                Text(text).monospacedDigit()
+                Text(text).monospacedDigit().lineLimit(2)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: control.kind == .part ? .leading : .center)
         }
         .accessibilityLabel(control.label)
         .accessibilityAddTraits(control.selected ? .isSelected : [])

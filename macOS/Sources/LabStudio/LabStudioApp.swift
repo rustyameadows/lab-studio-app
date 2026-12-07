@@ -464,6 +464,7 @@ private struct StudioWindow: View {
             designToolGroup {
                 designTool("design-library", icon: "chevron.left", in: state)
                 designTool("object-library", icon: "square.grid.2x2", in: state, showLabel: !layout.compact)
+                designTool("saved-designs", icon: "square.stack", in: state)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)

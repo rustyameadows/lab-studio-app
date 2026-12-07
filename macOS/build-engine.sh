@@ -46,7 +46,7 @@ mkdir -p "$destination/labstudio" "$destination/examples/switchback" "$destinati
 /usr/bin/install -m 644 "$script_dir/studio_engine.py" "$script_dir/studio_mcp.py" "$destination"
 /usr/bin/install -m 644 "$repo_dir"/labstudio/*.py "$destination/labstudio"
 /usr/bin/install -m 644 "$repo_dir/labstudio/bambu-printer-ca.pem" "$repo_dir/labstudio/spool-catalog.json" \
-    "$repo_dir/labstudio/export_printer.mjs" "$destination/labstudio"
+    "$repo_dir/labstudio/export_printer.mjs" "$repo_dir/labstudio/stock-object-blobs.json" "$destination/labstudio"
 /bin/cp -RX "$repo_dir/labstudio/static" "$destination/labstudio/"
 /bin/cp -RX "$repo_dir/labstudio/design_objects" "$destination/labstudio/"
 /usr/bin/install -m 644 "$repo_dir/examples/switchback/Switchback.stl" \
