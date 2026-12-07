@@ -1395,6 +1395,8 @@ test("Design aligns the footer type and lets a keyboard or touch user choose by 
     await page.goto(url + "/#design");
     await page.click("#object-library");
     await page.getByRole("button", {name:/Herringbone knight/}).click();
+    await page.waitForFunction(() => document.querySelector("#design-title")?.textContent === "Herringbone knight" &&
+      !document.querySelector("dialog[open]") && document.querySelector("#design-status")?.textContent === "");
     const ink = page.getByRole("combobox", {name:"Ink 1", exact:true});
     const bounds = await page.evaluate(() => {
       const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
@@ -1442,24 +1444,25 @@ test("Design can flip past the poles and reset its canvas without changing the o
     const model = page.locator("#design-model");
     await page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "" &&
       document.querySelectorAll(".design-cut").length === 2);
-    const ordered = () => page.locator(".design-cut").evaluateAll(handles =>
-      handles[0].getBoundingClientRect().y > handles[1].getBoundingClientRect().y);
+    const waitForBands = upright => page.waitForFunction(expected => {
+      const [lower, upper] = document.querySelectorAll(".design-cut");
+      if (!lower || !upper) return false;
+      const offset = lower.getBoundingClientRect().y - upper.getBoundingClientRect().y;
+      return expected ? offset > 0 : offset < 0;
+    }, upright);
     const recipe = () => page.evaluate(() => sessionStorage.getItem("lab-object-design-v1"));
     const before = await recipe();
-    assert.ok(await ordered());
+    await waitForBands(true);
     await page.click("#design-regions");
     assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
     await model.focus();
     for (let i = 0; i < 26; i++) await model.press("ArrowUp");
-    await page.waitForFunction(() => {
-      const [a,b] = document.querySelectorAll(".design-cut");
-      return a.getBoundingClientRect().y < b.getBoundingClientRect().y;
-    });
+    await waitForBands(false);
     await page.click("#design-canvas-settings");
     await page.selectOption("#canvas-pattern", "grid");
     await page.locator("#canvas-color").fill("#263238");
     await page.click("#design-fit");
-    assert.ok(await ordered());
+    await waitForBands(true);
     assert.equal(await recipe(), before);
     assert.ok(await page.locator("#design-undo").isDisabled());
     await page.reload();
