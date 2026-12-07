@@ -94,8 +94,14 @@ nonisolated enum StudioNearbyTLS {
         var basic: SecTrust?
         guard SecTrustCreateWithCertificates(leaf, SecPolicyCreateBasicX509(), &basic) == errSecSuccess,
               let basic, anchor(basic, to: leaf),
-              SecTrustSetVerifyDate(basic, date as CFDate) == errSecSuccess else { return false }
-        return SecTrustEvaluateWithError(basic, nil)
+              SecTrustSetVerifyDate(basic, date as CFDate) == errSecSuccess,
+              SecTrustEvaluateWithError(basic, nil) else { return false }
+        // The delegate supplies the original challenge object to URLSession.
+        // Give it the evaluated policy only after the independent pin, SAN,
+        // validity and exact-leaf checks above have succeeded.
+        guard SecTrustSetPolicies(trust, SecPolicyCreateBasicX509()) == errSecSuccess,
+              SecTrustSetVerifyDate(trust, date as CFDate) == errSecSuccess else { return false }
+        return SecTrustEvaluateWithError(trust, nil)
     }
 
     private static func anchor(_ trust: SecTrust, to leaf: SecCertificate) -> Bool {
@@ -351,7 +357,7 @@ final class StudioNearbyDiscovery: NSObject, @preconcurrency NetServiceBrowserDe
 
 nonisolated enum StudioNearbyPairingError: LocalizedError {
     case endpoint, deviceName, randomness, certificate, response, codeMismatch, busy, expired, wait, service
-    case invite, inviteExpired
+    case invite, inviteExpired, inviteHostTimedOut, inviteRedemptionTimedOut
 
     var errorDescription: String? {
         switch self {
@@ -367,6 +373,8 @@ nonisolated enum StudioNearbyPairingError: LocalizedError {
         case .service: "The nearby Studio is unavailable. Check sharing on the Studio host and try again."
         case .invite: "Scan or paste the complete invite from the Studio host."
         case .inviteExpired: "This invite has expired or was already used. Create a new invite on the Studio host."
+        case .inviteHostTimedOut: "The iPhone couldn’t reach the Studio. Check that both devices are on the same Wi-Fi network and that Lab Studio has Local Network access."
+        case .inviteRedemptionTimedOut: "The Studio answered, but the invite request timed out. Generate a fresh invite on Linux or pair from Nearby."
         }
     }
 }
@@ -398,13 +406,15 @@ nonisolated struct StudioNearbyInvite: Sendable {
         token = payload.token
     }
 
-    func redeem(deviceName: String) async throws -> StudioNearbyGrant {
+    func redeem(deviceName: String, discovered: StudioNearbyEndpoint? = nil) async throws -> StudioNearbyGrant {
         guard Date() < expiresAt else { throw StudioNearbyPairingError.inviteExpired }
         let name = try StudioNearbyName.validated(deviceName)
-        let transport = StudioNearbyPairingTransport(origin: endpoint.origin, pin: pin)
         try Task.checkCancellation()
-        _ = try await transport.discoverPin()
-        let reply = try await transport.redeem(fields: ["invite_token": token, "device_name": name])
+        let (selected, transport) = try await verifyHost(discovered: discovered)
+        guard Date() < expiresAt else { throw StudioNearbyPairingError.inviteExpired }
+        let reply: (status: Int, body: Data)
+        do { reply = try await transport.redeem(fields: ["invite_token": token, "device_name": name]) }
+        catch let error as URLError where error.code == .timedOut { throw StudioNearbyPairingError.inviteRedemptionTimedOut }
         try Task.checkCancellation()
         guard reply.status == 201 else {
             switch reply.status {
@@ -417,7 +427,28 @@ nonisolated struct StudioNearbyInvite: Sendable {
         let grant = try JSONDecoder().decode(StudioNearbyGrantReply.self, from: reply.body)
         guard grant.studioID == endpoint.studioID, StudioNearbyEndpoint.canonicalID(grant.deviceID) != nil,
               Self.isInviteToken(grant.accessToken) else { throw StudioNearbyPairingError.response }
-        return StudioNearbyGrant(endpoint: endpoint, deviceID: grant.deviceID, pin: pin, accessToken: grant.accessToken)
+        return StudioNearbyGrant(endpoint: selected, deviceID: grant.deviceID, pin: pin, accessToken: grant.accessToken)
+    }
+
+    private func verifyHost(discovered: StudioNearbyEndpoint?) async throws
+        -> (StudioNearbyEndpoint, StudioNearbyPairingTransport) {
+        if let discovered, discovered.studioID == endpoint.studioID,
+           discovered.origin.port == endpoint.origin.port,
+           discovered.origin.scheme == "https", discovered.origin.host()?.hasSuffix(".local") == true,
+           discovered.origin != endpoint.origin {
+            let nearby = StudioNearbyPairingTransport(origin: discovered.origin, pin: pin)
+            do {
+                _ = try await nearby.discoverPin()
+                return (discovered, nearby)
+            } catch {
+                try Task.checkCancellation()
+                // The signed invite stays usable when the Bonjour route does not respond.
+            }
+        }
+        let direct = StudioNearbyPairingTransport(origin: endpoint.origin, pin: pin)
+        do { _ = try await direct.discoverPin() }
+        catch let error as URLError where error.code == .timedOut { throw StudioNearbyPairingError.inviteHostTimedOut }
+        return (endpoint, direct)
     }
 
     static func isInviteToken(_ token: String) -> Bool { token.utf8.count == 43 && decodeURLBase64(token)?.count == 32 }

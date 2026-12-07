@@ -260,8 +260,9 @@ private struct PhoneConnectionView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(PhoneColor.paper.ignoresSafeArea())
         .onChange(of: method, initial: true) {
-            if method == .nearby { discovery.start() }
-            else { discovery.stop(); attempt = nil; selectedStudio = nil }
+            if method != .address { discovery.start() }
+            else { discovery.stop() }
+            if method != .nearby { attempt = nil; selectedStudio = nil }
         }
         .onChange(of: incomingInvite, initial: true) { receiveInvite() }
         .onChange(of: selectedValue) { replacement = nil; pendingGrant = nil }
@@ -439,10 +440,9 @@ private struct PhoneConnectionView: View {
             if let pendingGrant {
                 try await open(pendingGrant, confirming: approval)
             } else if let invitation {
-                try await open(invitation.redeem(deviceName: UIDevice.current.name), confirming: approval)
+                try await redeem(invitation, confirming: approval)
             } else if method == .pair, let url = URL(string: value), url.scheme?.lowercased() == "labstudio" {
-                let invite = try StudioNearbyInvite(url)
-                try await open(invite.redeem(deviceName: UIDevice.current.name), confirming: approval)
+                try await redeem(StudioNearbyInvite(url), confirming: approval)
             } else {
                 let address = try await studio.connect(value, confirming: approval)
                 try Task.checkCancellation()
@@ -450,6 +450,12 @@ private struct PhoneConnectionView: View {
                 didConnect(address)
             }
         }
+    }
+
+    private func redeem(_ invite: StudioNearbyInvite, confirming approval: StudioReplacement?) async throws {
+        let discovered = discovery.endpoints.first { $0.studioID == invite.endpoint.studioID }
+        let grant = try await invite.redeem(deviceName: UIDevice.current.name, discovered: discovered)
+        try await open(grant, confirming: approval)
     }
 
     private func open(_ grant: StudioNearbyGrant, confirming approval: StudioReplacement? = nil) async throws {
