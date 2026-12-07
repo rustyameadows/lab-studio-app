@@ -49,7 +49,7 @@ function choose(index) {
     replacement?.focus?.({preventScroll:true});
   }
 }
-function open(select) {
+export function openColorSelect(select) {
   close();
   if (select.disabled || !select.options.length) return;
   const menu = document.createElement("div");
@@ -105,7 +105,7 @@ function keydown(event, select) {
   if (!active || active.select !== select) {
     if (![" ", "Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
-    open(select);
+    openColorSelect(select);
     return;
   }
   const {index, menu} = active;
@@ -150,7 +150,7 @@ class ColorSelect extends HTMLElement {
     this.onmousedown = e => {
       if (e.button || !e.target.matches("select:enabled")) return;
       e.preventDefault();
-      if (active?.select === e.target) close(); else open(e.target);
+      if (active?.select === e.target) close(); else openColorSelect(e.target);
     };
     this.onkeydown = e => { if (e.target.matches("select:enabled")) keydown(e, e.target); };
     queueMicrotask(() => this.refresh());

@@ -1596,3 +1596,78 @@ test("Assisted and free orbit apply to both the canvas and cube and survive a re
     assert.ok(await page.locator("#design-undo").isDisabled());
   })
 );
+
+test("region actions isolate the picked volume and split its band on the clicked print layer", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280, height:860});
+    await page.goto(url + "/#design");
+    const recipe = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    const ready = () => page.waitForFunction(() => document.querySelector(".design-camera select")?.disabled === false &&
+      document.querySelector("#design-status").textContent === "");
+    await ready();
+    const before = await recipe();
+    const z = 0.4 * before.height;
+    const cut = +(Math.round(z / before.layer) * before.layer).toFixed(4);
+    const band = before.cuts.findIndex(end => end > cut);
+    assert.ok(band > 0);
+    await page.getByRole("combobox", {name:"Camera view"}).selectOption("Front");
+    await page.waitForFunction(() =>
+      document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length === 1 &&
+      !document.querySelector('.camera-cube [data-face="Front"]').hidden);
+    const model = page.locator("#design-model");
+    const box = await model.boundingBox();
+    const scale = Math.min(box.width * .68 / before.width, box.height * .83 / Math.max(before.height, before.width * .85));
+    const position = {x:box.width / 2, y:box.height / 2 - (z - before.height / 2) * scale};
+    const menu = page.locator("#design-region-menu");
+    let builds = 0;
+    page.on("request", req => { if (req.url().endsWith("/design/preview")) builds++; });
+    await model.click({position});
+    assert.ok(await page.locator("#design-show-all").isVisible());
+    await model.click({position, button:"right"});
+    await menu.getByRole("button", {name:"Isolate band " + (band + 1)}).click();
+    await page.locator(".design-guides").waitFor({state:"hidden"});
+    assert.deepEqual(await recipe(), before);
+    assert.equal(builds, 0);
+    // The cap and exterior remain selectable when the rest of the object is hidden.
+    await model.click({position, button:"right"});
+    await menu.getByRole("button", {name:"Add height band at " + cut + " mm"}).click();
+    await ready();
+    const after = await recipe();
+    assert.deepEqual(after.cuts, [...before.cuts.slice(0,band), cut, ...before.cuts.slice(band)]);
+    assert.deepEqual(after.regions, [...before.regions.slice(0,band), before.regions[band], ...before.regions.slice(band)]);
+    await page.click("#design-undo");
+    await ready();
+    assert.deepEqual(await recipe(), before);
+    await model.click({position, button:"right"});
+    await menu.getByRole("button", {name:"Change filament…"}).click();
+    const list = page.getByRole("listbox", {name:"Color options"});
+    const row = list.locator('[role=option][aria-selected=false]').last();
+    await row.click();
+    const edited = await recipe();
+    assert.notEqual(edited.regions[band].filament, before.regions[band].filament);
+    assert.deepEqual(edited.regions.filter((_,i) => i !== band), before.regions.filter((_,i) => i !== band));
+    await page.locator("#design-show-all").click();
+    assert.ok(await page.locator("#design-show-all").isHidden());
+  })
+);
+
+test("resizing height bands retains irregular cuts, repeats and independent nested finish assignments", async () => {
+  const {planBands, resizeBands} = await import("../../labstudio/static/design-bands.js");
+  const doc = {height:40, layer:.2, cuts:[2,30], sectors:1, band_sectors:[1,2,1], band_repeats:[[],[2,3],[]],
+    regions:[{filament:1},{filament:2,surface:"7@1",surface_settings:{bindings:{relief:4}}},
+      {filament:3,pattern:"study-local-stripe"},{filament:5}]};
+  const layout = planBands(doc, 4);
+  assert.deepEqual(layout.map(s => s.to), [2,16,30,40]);
+  assert.deepEqual(layout.map(s => s.source.index), [0,1,1,2]);
+  resizeBands(doc, layout.slice(0,-1).map(s => s.to), layout.map(s => s.source), layout.map(s => s.source.count), 3);
+  assert.deepEqual(doc.band_sectors,[1,2,2,1]);
+  assert.deepEqual(doc.band_repeats,[[],[2,3],[2,3],[]]);
+  assert.deepEqual(doc.regions.slice(1,3),doc.regions.slice(3,5));
+  doc.regions[1].surface_settings.bindings.relief = 11;
+  assert.equal(doc.regions[3].surface_settings.bindings.relief,4);
+  assert.equal(planBands(doc,5,{index:1,z:2}),null);
+  assert.equal(planBands({...doc,cuts:[20],band_sectors:[48,48]},3),null);
+  const merged = planBands(doc,3);
+  assert.deepEqual(merged.map(s => s.to),[16,30,40]);
+  assert.equal(merged[0].source.index,1);
+});

@@ -2,17 +2,17 @@ import { cameraBasis, cameraControl } from "./design-camera.js";
 import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
 import { surfaceRenderer } from "./surface-renderer.js";
-import { pickSurface } from "./surface-pick.js";
+import { pickSurface, regionVisible } from "./surface-pick.js";
 
 // Show the face of the chip and the open mouths of the vessel starters.
 const stockElevation = new Map([
   ["poker-chip", 0.56], ["vase", 0.32], ["espresso-cup", 0.42], ["pencil-cup", 0.42],
 ]);
 
-export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh) {
+export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh, onContext) {
   let mesh,
     document,
-    colors,
+    colors, baseColors, focusRange, focusMode,
     view,
     frame = 0,
     pointer;
@@ -64,7 +64,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     const sx = view.right[2], sy = -view.up[2];
     const length = Math.hypot(sx, sy);
     // At an end-on view, heights coincide on screen. Inspector fields remain available.
-    guides.hidden = length < 0.14;
+    guides.hidden = length < 0.14 || focusMode === "isolate";
     reference.hidden = !active || guides.hidden;
     if (guides.hidden) return;
     const sign = sy > 0 ? -1 : 1;
@@ -288,7 +288,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
   window.addEventListener("blur", cancelTracking);
   function section() {
     const active = activeCut();
-    if (!active || renderedCuts[active.index] == null) return null;
+    if (focusMode === "isolate" || !active || renderedCuts[active.index] == null) return null;
     const { index, value } = active,
       from = renderedCuts[index];
     const bands = bandsOf(document);
@@ -326,12 +326,12 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       height = stage.clientHeight;
     if (!width || !height) return;
     const key = [width, height, ...basis.right, ...basis.up, viewName, zoom, showRegions,
-      document.width, document.height].join("/");
+      focusMode === "isolate" ? focusRange : "", document.width, document.height].join("/");
     if (key !== cameraKey) {
       cameraKey = key;
       camera.update(basis, viewName);
       view = {
-        width, height, showRegions, ...basis,
+        width, height, showRegions, ...basis, isolate:focusMode === "isolate" ? focusRange : null,
         scale:
           zoom *
           Math.min(
@@ -414,22 +414,21 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     };
   }
   bindOrbit(camera.orbit, 2, (_e, face) => camera.snap(face));
-  bindOrbit(stage, 1, (e) => {
-    if (view) {
-      const rect = stage.getBoundingClientRect();
-      const hit = pickSurface(
-        mesh,
-        view,
-        1,
-        e.clientX - rect.left,
-        e.clientY - rect.top,
-      );
-      if (hit) {
-        const region = mesh.groups[hit.role].region;
-        onPick(region, chipFaceAt(document, region, hit.point));
-      }
-    }
-  });
+  function hitAt(e) {
+    if (!mesh || !view) return null;
+    const rect = stage.getBoundingClientRect();
+    const hit = pickSurface(mesh, view, 1, e.clientX - rect.left, e.clientY - rect.top);
+    if (!hit) return null;
+    const region = mesh.groups[hit.role].region;
+    return {region, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
+  }
+  bindOrbit(stage, 1, e => onPick(hitAt(e)));
+  stage.oncontextmenu = e => {
+    e.preventDefault();
+    if (draggingCut || e.target.closest(".design-cut")) return;
+    endOrbit();
+    onContext(hitAt(e), e);
+  };
   stage.onwheel = (e) => {
     e.preventDefault();
     if (draggingCut) return;
@@ -453,6 +452,13 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     const hex = library.get(id)?.color || "#C4C0B8";
     return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   }
+  function focusColors() {
+    if (!baseColors) return;
+    colors = focusMode === "highlight" ? baseColors.map((rgb, i) =>
+      regionVisible(mesh.groups[i].region, focusRange) ? rgb : [...rgb.map(c => .30 + c * .34), .48]
+    ) : baseColors;
+    draw();
+  }
   function tint(doc, filaments) {
     if (!mesh) return;
     library = filaments;
@@ -466,7 +472,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       document.pattern_specs = doc.pattern_specs;
       document.face_inlays = doc.face_inlays;
     }
-    colors = mesh.groups.map((g) => {
+    baseColors = mesh.groups.map((g) => {
       const r = doc.regions[g.region];
       if (g.region < 0) {
         const face = g.region === -1 ? "front" : "back";
@@ -483,7 +489,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
         r && !r.pattern && !r.surface_inks ? r.filament : g.filament,
       );
     });
-    draw();
+    focusColors();
   }
   function decode(bytes) {
     const n = new DataView(bytes).getUint32(0, true);
@@ -511,6 +517,12 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     },
     tint,
     reset,
+    setFocus(mode, range) {
+      if (focusMode === mode && focusRange?.[0] === range?.[0] && focusRange?.[1] === range?.[1]) return;
+      focusMode = mode;
+      focusRange = range;
+      focusColors();
+    },
     setOrbitAssisted(value) { orbitAssisted = value; },
     showRegions(value) { showRegions = value; draw(); },
     dispose() {

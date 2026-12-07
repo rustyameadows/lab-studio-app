@@ -751,3 +751,29 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 }
 .design-surface-inks p { font-size: 13px; }
 .design-surface-reset { justify-self: start; }
+
+.design-readout, .region-heading-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+#design-focus-caption { font-size: 12px; font-weight: 600; }
+#design-focus-caption:empty { display: none; }
+#design-show-all[hidden] { display: none; }
+#design-region-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(252px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid #aaa;
+  box-shadow: 0 4px 16px #0002;
+  font-size: 13px;
+}
+#design-region-menu strong { display: block; padding: 7px 8px; }
+.design-focus-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; padding-left: 8px; }
+#design-region-menu button { min-height: 32px; padding: 4px 8px; text-align: left; font-size: inherit; }
+#design-region-menu button:is(:hover,:focus-visible):enabled { background: #eee; }
+#design-region-menu button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+.design-edit-actions { display: grid; border-top: 1px solid #ddd; margin-top: 5px; padding-top: 4px; }
+#region-actions { min-width: 32px; letter-spacing: 1px; }
