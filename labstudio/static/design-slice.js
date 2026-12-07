@@ -284,7 +284,7 @@ export const sliceRails = `<div class="slice-layer-rail">
   <label for="slice-layer">Layer</label><div class="slice-layer-number">
   <input type="number" id="slice-layer" min="1" step="1"><span id="slice-total"></span></div>
   <span id="slice-height"></span>
-  <input type="range" id="slice-range" aria-label="Preview layer" aria-orientation="vertical" min="1" step="1">
+  <div class="slice-layer-track"><input type="range" id="slice-range" aria-label="Preview layer" aria-orientation="vertical" min="1" step="1"></div>
 </div>
 <div class="slice-path-rail">
   <fieldset class="slice-views"><legend class="sr-only">Slice view</legend>

@@ -839,10 +839,13 @@ body:has(#dialog[open] .design-repeat) .design-panel {
   appearance:none; margin:0; padding:0; border:0; border-radius:0; cursor:pointer; touch-action:none;
   background:var(--track) center / var(--track-size) no-repeat;
 }
+/* Rotate the whole native range so WebKitGTK's hit target and thumb share the same axis. */
+.slice-layer-track { position:relative; flex:1; min-height:0; width:32px; margin-top:5px; container-type:size; }
 #slice-range {
-  writing-mode:vertical-lr; direction:rtl; flex:1; min-height:0; width:32px; margin-top:5px;
-  --track:linear-gradient(to top,var(--canvas-ink) var(--filled,100%),var(--grid-ink) 0);
-  --track-size:3px calc(100% - 12px);
+  position:absolute; left:50%; top:50%; width:100cqh; height:32px;
+  transform:translate(-50%,-50%) rotate(-90deg); direction:ltr;
+  --track:linear-gradient(to right,var(--canvas-ink) var(--filled,100%),var(--grid-ink) 0);
+  --track-size:calc(100% - 12px) 3px;
 }
 #slice-path {
   width:100%; min-width:0; height:32px;
