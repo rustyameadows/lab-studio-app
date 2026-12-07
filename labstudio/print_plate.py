@@ -180,6 +180,20 @@ def prepare_swatch(store, device, data):
 
 
 def slice_project(project, filename, *, all_plates=False):
+    name, blob, plates = slice_project_report(project, filename, all_plates=all_plates)
+    stats = {
+        plate_id: {
+            f["id"]: number(f.get("main_used_g"))
+            for f in plate.get("filaments", [])
+            if "id" in f
+        }
+        for plate_id, plate in plates.items()
+    }
+    return name, blob, stats
+
+
+def slice_project_report(project, filename, *, all_plates=False):
+    """Keep the CLI report alongside its sliced plate for clients that inspect the slice."""
     import os
     import shutil
     import subprocess
@@ -219,13 +233,8 @@ def slice_project(project, filename, *, all_plates=False):
             raise ValueError(
                 "Bambu Studio could not prepare this plate. Review the project in the slicer."
             )
-        stats = {}
         report = work / "result.json"
-        if report.is_file():
-            for index, plate in enumerate(json.loads(report.read_text()).get("sliced_plates", []), 1):
-                stats[plate.get("id", index)] = {
-                    f["id"]: number(f.get("main_used_g"))
-                    for f in plate.get("filaments", [])
-                    if "id" in f
-                }
-        return filename[:-4] + ".gcode.3mf", target.read_bytes(), stats
+        plates = json.loads(report.read_text()).get("sliced_plates", []) if report.is_file() else []
+        return filename[:-4] + ".gcode.3mf", target.read_bytes(), {
+            plate.get("id", index): plate for index, plate in enumerate(plates, 1)
+        }

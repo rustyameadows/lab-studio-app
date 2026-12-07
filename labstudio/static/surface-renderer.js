@@ -1,3 +1,4 @@
+import { regionVisible } from "./surface-pick.js";
 import { BASE } from "./surface-field.js";
 
 // Orthographic projection keeps measurements and camera presets on the same scale.
@@ -30,6 +31,7 @@ uniform vec3 tint;
 #ifdef SECTION_GUIDE
 varying highp float surfaceZ;
 uniform bool showCut;
+uniform float opacity;
 uniform highp vec2 cutRange;
 uniform vec3 sweptTint;
 uniform float pixelRatio;
@@ -69,7 +71,11 @@ void main() {
     }
   }
 #endif
-  gl_FragColor = vec4(color,1.);
+#ifdef SECTION_GUIDE
+  gl_FragColor = vec4(clamp(color, 0., 1.) * opacity, opacity);
+#else
+  gl_FragColor = vec4(color, 1.);
+#endif
 }`;
 
 function lights(camera, studio) {
@@ -139,11 +145,11 @@ function gpu(canvas, sections) {
         "cutRange",
         "showCut",
         "sweptTint",
-        "pixelRatio",
+        "pixelRatio", "opacity",
       ].map((k) => [k, gl.getUniformLocation(program, k)]),
     );
     let previous, mask, maskDepth, maskTexture, maskWidth, maskHeight;
-    function drawRegionMask(mesh) {
+    function drawRegionMask(mesh, cam) {
       if (!mask) {
         mask = gl.createFramebuffer();
         maskDepth = gl.createRenderbuffer();
@@ -170,6 +176,7 @@ function gpu(canvas, sections) {
       gl.uniform1i(u.regionPass, 1);
       const bytes = mesh.indices.BYTES_PER_ELEMENT;
       for (const group of mesh.groups) {
+        if (!regionVisible(group.region, cam.isolate)) continue;
         // Zero is background. Front and back inlays have region IDs -1 and -2.
         gl.uniform1f(u.regionID, (group.region+3)/255);
         gl.drawElements(gl.TRIANGLES, group.count, bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, group.offset*bytes);
@@ -203,7 +210,8 @@ function gpu(canvas, sections) {
         gl.uniform1f(u.height, height);
         gl.uniform1f(u.base, mesh.base ?? BASE);
         if (sections) {
-          if (cam.showRegions) drawRegionMask(mesh);
+          gl.uniform1f(u.opacity, 1);
+          if (cam.showRegions) drawRegionMask(mesh, cam);
           gl.uniform1i(u.outlines, cam.showRegions ? 1 : 0);
           gl.uniform1f(u.pixelRatio, canvas.width / cam.width);
           gl.uniform1i(u.showCut, cut ? 1 : 0);
@@ -212,15 +220,17 @@ function gpu(canvas, sections) {
           }
         }
         if (mesh.groups) {
-          for (const { role, offset, count } of mesh.groups) {
+          for (const { role, offset, count, region } of mesh.groups) {
+            if (!regionVisible(region, cam.isolate)) continue;
+            if (sections) gl.uniform1f(u.opacity, colors[role][3] ?? 1);
             gl.uniform3fv(
               u.tint,
-              colors[role].map((c) => 1.35 * c),
+              colors[role].slice(0, 3).map((c) => 1.35 * c),
             );
             if (cut)
               gl.uniform3fv(
                 u.sweptTint,
-                (cut.tints[role] || colors[role]).map((c) => 1.35 * c),
+                (cut.tints[role] || colors[role]).slice(0, 3).map((c) => 1.35 * c),
               );
             const bytes = mesh.indices.BYTES_PER_ELEMENT;
             gl.drawElements(
@@ -326,6 +336,7 @@ export function software(canvas, sections) {
           for (let i = 0; i < depth.length; i++) {
             if (depth[i] === -Infinity) continue;
             const tint = colors[roles[i]];
+            image.data[i*4+3] = (tint[3] ?? 1) * 255;
             for (let k = 0; k < 3; k++) image.data[i*4+k] = light[i] * tint[k] * 1.35;
           }
           cachedView.colors = colors;
@@ -397,6 +408,10 @@ export function software(canvas, sections) {
           i >= mesh.groups[group].offset + mesh.groups[group].count
         )
           group++;
+        if (cam.isolate && !regionVisible(mesh.groups[group].region, cam.isolate)) {
+          i = mesh.groups[group].offset + mesh.groups[group].count - 3;
+          continue;
+        }
         const tint = mesh.groups ? colors[group] : null;
         const x = p[a],
           y = p[a + 1],
@@ -444,7 +459,7 @@ export function software(canvas, sections) {
             pixels[offset * 4] = tint ? shade * tint[0] * 1.35 : shade;
             pixels[offset * 4 + 1] = tint ? shade * tint[1] * 1.35 : shade;
             pixels[offset * 4 + 2] = tint ? shade * tint[2] * 1.35 : shade;
-            pixels[offset * 4 + 3] = 255;
+            pixels[offset * 4 + 3] = (tint?.[3] ?? 1) * 255;
           }
         }
       }
