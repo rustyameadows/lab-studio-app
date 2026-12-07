@@ -98,6 +98,10 @@ def snapshot(store, kinds):
         collections["object-libraries"] = list(libraries.values())
         collections["design-objects"] = [dict(row) for row in db.execute(
             "SELECT key AS id,name,width,height FROM design_imports ORDER BY key")]
+        part_lists = dict(db.execute("SELECT model,parts FROM design_part_catalog"))
+        for obj in collections["design-objects"]:
+            if obj["id"] in part_lists:
+                obj["parts"] = json.loads(part_lists[obj["id"]])
         print_history = {}
         for row in db.execute("""SELECT filament_id, id, name, printed_on, photo IS NOT NULL AS has_photo
             FROM filament_prints ORDER BY filament_id, printed_on DESC, id DESC"""):

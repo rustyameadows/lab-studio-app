@@ -11,6 +11,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from . import design_geometry as geometry
+from .design_assembly import Assembly
 from .plate_preview import portrait
 from .store import Conflict, Missing
 
@@ -109,7 +110,7 @@ def files(repo, tree):
         for r in result["tree"]
         if r["type"] == "blob"
         and r["mode"] in ("100644", "100755")
-        and r["path"].lower().endswith(".stl")
+        and r["path"].lower().endswith((".stl", ".3mf"))
     ]
     if (
         result.get("truncated")
@@ -117,7 +118,7 @@ def files(repo, tree):
         or sum(r["size"] for r in entries) > MAX_TOTAL
     ):
         raise ValueError(
-            "Use a model repository with up to 128 STL files totaling up to 64 MiB."
+            "Use a model repository with up to 128 model files totaling up to 64 MiB."
         )
     for entry in entries:
         if entry["size"] > MAX_FILE:
@@ -139,12 +140,15 @@ def label(path):
 
 
 def thumbnail(packed):
-    mesh = geometry.unpack(io.BytesIO(packed)).simplify(0.08).to_mesh()
-    points = mesh.vert_properties[:, :3].tolist()
+    model = geometry.unpack(io.BytesIO(packed), parts=True)
+    parts = model.parts if isinstance(model, Assembly) else [("", None, model)]
+    faces = []
+    for _, color, body in parts:
+        mesh = body.simplify(0.08).to_mesh()
+        points = mesh.vert_properties[:, :3].tolist()
+        faces.extend((points[a], points[b], points[c], color or "#bebcb4") for a, b, c in mesh.tri_verts)
     try:
-        return portrait(
-            [(points[a], points[b], points[c], "#bebcb4") for a, b, c in mesh.tri_verts]
-        )
+        return portrait(faces)
     except ValueError:
         return None  # Complex meshes can exceed the portrait renderer's raster budget.
 
@@ -179,8 +183,8 @@ def refresh(store, *, slug=None, source_id=None):
         return {"id": source_id, "changed": False}
     entries = files(repo, tree)
     if not entries and not previous:
-        raise ValueError("No STL files found on this repository’s default branch.")
-    membership, meshes, portraits = [], [], []
+        raise ValueError("No STL or 3MF files found on this repository’s default branch.")
+    membership, meshes, portraits, part_lists = [], [], [], []
     for row in entries:
         path, blob = row["path"], row["sha"]
         key = stock_blobs().get(blob, "repo-" + blob)
@@ -194,7 +198,9 @@ def refresh(store, *, slug=None, source_id=None):
         if hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() != blob:
             raise ValueError(f"Could not verify {path}. Refresh again.")
         try:
-            dimensions, packed = geometry.imported(raw)
+            dimensions, packed, parts = geometry.import_object(raw)
+            if parts:
+                part_lists.append((key, json.dumps(parts)))
         except ValueError as exc:
             raise ValueError(f"{path}: {exc}") from exc
         meshes.append((key, label(path), *dimensions, packed))
@@ -219,6 +225,7 @@ def refresh(store, *, slug=None, source_id=None):
         ).rowcount:
             raise Conflict("This library changed during refresh. Reopen the library.")
         db.executemany("INSERT OR IGNORE INTO design_imports VALUES(?,?,?,?,?)", meshes)
+        db.executemany("INSERT OR IGNORE INTO design_part_catalog VALUES(?,?)", part_lists)
         db.executemany("INSERT OR IGNORE INTO object_portraits VALUES(?,?)", portraits)
         db.execute("DELETE FROM source_objects WHERE source_id=?", (source_id,))
         db.executemany(

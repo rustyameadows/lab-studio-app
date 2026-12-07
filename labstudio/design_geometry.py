@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from . import design_starters
+from . import design_assembly, design_starters
 from .marking_mesh import kernel
 from .surface_library import DEFAULT_COLOR_STOPS, applied_profile
 from .surface_mesh import relief, relief_offset
@@ -19,21 +19,36 @@ BASICS = ("cylinder", "cube", "sphere")
 STOCK_GROUPS = {
     "Games / Chess": CHESS,
     "Games / Tabletop": ("poker-chip",),
+    "Figurines": ("pocket-monster",),
     "Vessels": tuple(design_starters.VESSEL_SIDES),
     "Basic forms": BASICS,
 }
 STOCK_KEYS = tuple(key for keys in STOCK_GROUPS.values() for key in keys)
 
 
-def unpack(source):
+@lru_cache(maxsize=len(STOCK_KEYS))
+def stock_assembly(key):
+    if key not in STOCK_KEYS:
+        return None
+    path = Path(__file__).with_name("design_objects") / (key + ".3mf")
+    return design_assembly.from_3mf(path.read_bytes()) if path.is_file() else None
+
+
+def unpack(source, *, parts=False):
     m, np = kernel()
     with np.load(source, allow_pickle=False) as data:
+        if "parts" in data:
+            assembly = design_assembly.Assembly.unpack(data)
+            return assembly if parts else assembly.whole()
         return m.Manifold(m.Mesh(data["points"], data["faces"].astype("uint32")))
 
 
 @lru_cache(maxsize=len(STOCK_KEYS))
 def stock(key):
     m, _ = kernel()
+    assembly = stock_assembly(key)
+    if assembly:
+        return assembly.whole()
     if key in CHESS:
         return unpack(Path(__file__).with_name("design_objects") / (key + ".npz"))
     if key == "poker-chip":
@@ -54,7 +69,24 @@ def size(model):
     return [round(max(x - a, y - b), 2), round(z - c, 2)]
 
 
-def imported(raw):
+def import_object(raw):
+    if raw.startswith(b"PK"):
+        assembly = design_assembly.from_3mf(raw)
+        return size(assembly), assembly.pack(), assembly.metadata() if len(assembly.parts) > 1 else []
+    solid = stl_solid(raw)
+    dimensions = size(solid)
+    assembly = design_assembly.from_stl(solid)
+    if assembly:
+        assembly.check_interfaces()
+        return dimensions, assembly.pack(), assembly.metadata()
+    _, np = kernel()
+    mesh = solid.to_mesh()
+    buf = io.BytesIO()
+    np.savez_compressed(buf, points=mesh.vert_properties[:, :3], faces=mesh.tri_verts)
+    return dimensions, buf.getvalue(), []
+
+
+def stl_solid(raw):
     from .custom_swatches import ascii_faces
 
     m, np = kernel()
@@ -80,10 +112,7 @@ def imported(raw):
     solid = solid.translate((-(box[0] + box[3]) / 2, -(box[1] + box[4]) / 2, -box[2]))
     if min(size(solid)) <= 0:
         raise ValueError("The model has no printable thickness.")
-    mesh = solid.to_mesh()
-    buf = io.BytesIO()
-    np.savez_compressed(buf, points=mesh.vert_properties[:, :3], faces=mesh.tri_verts)
-    return size(solid), buf.getvalue()
+    return solid
 
 
 def slice_angle(solid, start, span):
@@ -307,9 +336,10 @@ def placed_regions(solid, doc, profiles):
         offset += count
 
 
-def region_pieces(volume, doc, profile, patterns, index, band, sector):
+def region_pieces(volume, doc, profile, patterns, index, band, sector, *, finished=None):
     region = doc["regions"][index]
-    finished = wrap_relief(volume, doc, profile, band, sector)
+    if finished is None:
+        finished = wrap_relief(volume, doc, profile, band, sector)
     if region["pattern"]:
         return patterned(
             finished,
@@ -322,7 +352,42 @@ def region_pieces(volume, doc, profile, patterns, index, band, sector):
     return [(region["filament"], finished)]
 
 
+def assembly_pieces(assembly, doc, profiles, patterns):
+    """Wrap each part about its own axis, reserving neighboring material at joints."""
+    m, _ = kernel()
+    a, b, c, x, y, z = assembly.bounding_box()
+    xy = doc["width"] / max(x - a, y - b)
+    scale = (xy, xy, doc["height"] / (z - c))
+    bodies = [part.scale(scale) for _, _, part in assembly.parts]
+    extras = []
+    for i, body in enumerate(bodies):
+        r = doc["regions"][i]
+        profile = profiles.get(r["surface"])
+        if r.get("surface_settings"):
+            profile = applied_profile(profile, r["surface_settings"])
+        x0, y0, _, x1, y1, _ = body.bounding_box()
+        x, y = (x0 + x1) / 2, (y0 + y1) / 2
+        local = body.translate((-x, -y, 0))
+        finished = local
+        if profile and profile["kind"] != "smooth":
+            expanded = wrap_relief(local, doc, profile, 0, 0).translate((x, y, 0))
+            extra = expanded - body
+            # Original volumes always keep their seats. Competing raised finishes
+            # claim only outside space, in the source's stable part order.
+            occupied = [*bodies[:i], *bodies[i + 1:], *extras]
+            if occupied:
+                extra = m.Manifold.batch_boolean([extra, *occupied], m.OpType.Subtract)
+            if not extra.is_empty():
+                extras.append(extra)
+                finished = local + extra.translate((-x, -y, 0))
+        for filament, piece in region_pieces(local, doc, profile, patterns, i, 0, 0, finished=finished):
+            if piece.volume() > 1e-7:
+                yield i, filament, piece.translate((x, y, 0))
+
+
 def make_parts(solid, doc, profiles, patterns):
+    if doc.get("part_names"):
+        return list(assembly_pieces(solid, doc, profiles, patterns))
     parts = []
     for index, band, sector, volume, profile in placed_regions(solid, doc, profiles):
         for filament, piece in region_pieces(
@@ -388,6 +453,8 @@ def project(parts, doc, library):
         label = {-1: "Front center", -2: "Back center"}.get(
             region, f"Region {region + 1:02}"
         )
+        if doc.get("part_names"):
+            label = doc["part_names"][region]
         name = f"{label} · {library[filament]['name']}"
         channel = order.index(filament)
         indexed_mesh_object(resources, i, name, channel, solid.to_mesh())

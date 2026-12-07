@@ -41,12 +41,12 @@ export function openObjectLibrary(catalog, chooseObject) {
         .join("")}</select>
         <button class="secondary" id="object-connect">Connect library</button></div>
       ${[...groups].map(([group, cards]) => `<h3>${esc(group)}</h3><div class="object-grid">${cards.join("")}</div>`).join("")}
-      ${source && !objects.length ? `<p>${source.revision ? "This repository currently has no STL files." : "Load the starter objects from GitHub."}</p>` : ""}
+      ${source && !objects.length ? `<p>${source.revision ? "This repository currently has no model files." : "Load the starter objects from GitHub."}</p>` : ""}
       </div>
       <div class="dialog-foot object-library-foot">${
         source
           ? `<button class="text-action" id="object-disconnect">Disconnect</button><p role="status" class="object-source-status" hidden></p><button class="secondary" id="object-refresh">${source.revision ? "Refresh" : "Load library"}</button>`
-          : '<label class="file-btn">Import STL<input id="object-import" type="file" accept=".stl" hidden></label>'
+          : '<label class="file-btn">Import STL or 3MF<input id="object-import" type="file" accept=".stl,.3mf" hidden></label>'
       }</div>`,
     );
     q("#object-source").onchange = (e) => {
@@ -78,27 +78,12 @@ export function openObjectLibrary(catalog, chooseObject) {
           update("design/sources/" + source.id, "DELETE", undefined, "");
       };
     } else {
-      q("#object-import").onchange = async (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        if (file.size > 8 * 1024 * 1024)
-          return notice("Choose an STL up to 8 MiB.");
-        const reader = new FileReader();
-        reader.onerror = () => notice("Could not read this STL.");
-        reader.onload = async () => {
-          try {
-            const obj = await read("design/objects", "POST", {
-              name: file.name.replace(/\.stl$/i, "").slice(0, 80),
-              stl_base64: reader.result.split(",")[1],
-            });
-            if (!catalog.objects.some((o) => o.key === obj.key))
-              catalog.objects.push(obj);
-            chooseObject(obj);
-          } catch (err) {
-            notice(err.message);
-          }
-        };
-        reader.readAsDataURL(file);
+      q("#object-import").onchange = e => importObjectFile(e.target.files[0], catalog, chooseObject);
+      const body = q(".object-browser");
+      body.ondragover = e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); };
+      body.ondrop = e => {
+        e.preventDefault();
+        importObjectFile(e.dataTransfer.files[0], catalog, chooseObject);
       };
     }
   }
@@ -108,7 +93,7 @@ export function openObjectLibrary(catalog, chooseObject) {
       "Connect object library",
       `<form id="connect-object-form"><div class="dialog-body">
       <label class="field"><span>Public GitHub repository</span><input name="repository" required autofocus placeholder="owner/repository" spellcheck="false" autocapitalize="none"></label>
-      <p class="hint">STL files on the default branch become objects. Folders become groups.</p>
+      <p class="hint">STL and 3MF files on the default branch become objects. Folders become groups.</p>
       <p role="status" class="object-source-status" hidden></p></div><div class="dialog-foot">
       <button type="button" class="secondary" id="object-cancel">Back</button><button class="primary">Connect</button></div></form>`,
     );
@@ -148,4 +133,27 @@ export function openObjectLibrary(catalog, chooseObject) {
     }
   }
   browse();
+}
+
+export async function importObjectFile(file, catalog, choose) {
+  if (!file) return;
+  if (!/\.(stl|3mf)$/i.test(file.name) || file.size > 8 * 1024 * 1024)
+    return notice("Choose an STL or 3MF up to 8 MiB.");
+  try {
+    const encoded = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = () => reject(Error("Could not read this model."));
+      reader.readAsDataURL(file);
+    });
+    const obj = await read("design/objects", "POST", {
+      name:file.name.replace(/\.(stl|3mf)$/i, "").slice(0, 80), model_base64:encoded,
+    });
+    const index = catalog.objects.findIndex(o => o.key === obj.key);
+    if (index < 0) catalog.objects.push(obj);
+    else catalog.objects[index] = obj;
+    choose(obj);
+  } catch (error) {
+    notice(error.message);
+  }
 }

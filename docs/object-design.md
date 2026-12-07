@@ -1,13 +1,21 @@
 # Object design
 
-Open **Design → Reference forms** to choose a form. **Games / Chess** contains all six original classic chess pieces. **Games / Tabletop** has a 39 × 3.2 mm poker chip with a scored face and paired edge spots. The chip opens with solid faces and a 24-sector middle band. With two suitable library filaments, eight contrasting spots repeat around the edge. **Vessels** has a narrow-neck vase, a handleless espresso cup and a rounded-square pencil cup. Each vessel has an open mouth and a solid floor. The basic forms are a cylinder, cube and sphere. **Import STL** adds a closed, outward-facing mesh in millimeters, up to 8 MiB. Imports keep their orientation, center their XY bounds on the design axis and rest on the build plate.
+Open **Design → Reference forms** to choose a form. **Games / Chess** contains all six original classic chess pieces. **Games / Tabletop** has a 39 × 3.2 mm poker chip with a scored face and paired edge spots. The chip opens with solid faces and a 24-sector middle band. With two suitable library filaments, eight contrasting spots repeat around the edge. **Vessels** has a narrow-neck vase, a handleless espresso cup and a rounded-square pencil cup. Each vessel has an open mouth and a solid floor. The basic forms are a cylinder, cube and sphere. **Import STL or 3MF** accepts closed meshes up to 8 MiB. You can also drop a file onto the canvas. STL coordinates are millimeters. 3MF imports use the units and component placements in the file. Imports keep their orientation, center their XY bounds on the design axis and rest on the build plate.
+
+### Editable figurine parts
+
+Open **Figurines → Pocket monster** for an eleven-part example. Click the shirt, choose **Ribbed Grip** under **Surface**, then select a pattern or keep a solid filament. Click an eye to edit it independently. The **Parts** list also reaches small or hidden details. Use the part’s actions menu to isolate it.
+
+For your own figurine, name the solids in the modeling tool and export them together as one 3MF assembly in their assembled positions. Give each editable area its own closed volume. Parts can meet at a face. If the eyes sit in the head, cut their seats into the head before exporting. Lab reads component names, placements and object-level base colors, and matches those colors to owned filaments for editing. Triangle paint and semantic segmentation of a fused mesh are outside this workflow. STL files with separate outer shells get numbered parts. A cavity stays with its enclosing solid. A form accepts up to 96 independently editable parts.
+
+Parts use the existing filament, surface and print pattern controls. Relief wraps around each part’s local vertical axis and keeps its joints seated. Export produces one registered 3MF assembly with named material volumes. Band and sector editing remains the workflow for single-solid designs.
 
 Open **Saved designs** beside **Reference forms** to browse your work. Drag a model or use the arrow keys to rotate it. Click its card or press Enter to open the saved design.
 
 
 **Reference forms → Connect library** accepts a public GitHub URL or `owner/repo`. Choose a source in the library picker. **This studio** contains bundled forms and local imports. **LAB starter library** points to [the published object collection](https://github.com/rustyameadows/lab-studio-object-library). Load it once, then use **Refresh** to read the latest commit on its default branch. Each source refreshes independently. Browsing, editing and exporting cached models work offline.
 
-To publish a library, commit closed binary or ASCII STL files in millimeters. Filenames supply display names and folders group the objects. A repository can contain up to 128 STL files totaling 64 MiB, with an 8 MiB limit per file. Successful refreshes replace the source listing together. Changed or removed files and disconnected sources leave existing designs and drafts usable. Exact published copies of bundled forms retain their specialized editor controls.
+To publish a library, commit 3MF models or closed binary or ASCII STL files in millimeters. Filenames supply display names and folders group the objects. A repository can contain up to 128 model files totaling 64 MiB, with an 8 MiB limit per file. Successful refreshes replace the source listing together. Changed or removed files and disconnected sources leave existing designs and drafts usable. Exact published copies of bundled forms retain their specialized editor controls.
 
 
 Design opens as a full-window canvas. The Inspector holds the editing controls, with Undo and Redo in its header and Save and Export at the bottom. On a phone, it sits below the model. **Back** returns to the workspace you came from.
@@ -34,7 +42,7 @@ The disposable demo includes **Fluted pawn**, **Eighteen-sector rook** and **Her
 
 ## Agent access
 
-1. Call `get_object_library` to discover a form or read a saved design. Use `import_design_object` for an agent-generated STL.
+1. Call `get_object_library` to discover a form or read a saved design. Use `import_design_object` for a local STL or 3MF. For a multipart form, pass `layout="parts"` to `save_object_design` with one assignment per entry in the form’s ordered `parts` list.
 2. Obtain filament IDs from the studio and a profile or pattern revision from its library.
 3. Call `save_object_design` with dimensions in millimeters, ascending cut heights, a uniform sector count or bottom-to-top `band_sectors`, and one assignment per region. Optional `band_repeats` supplies an ordered filament-ID list per band, with an empty list for manual colors. Each region accepts a filament ID, a relief profile reference such as `5@1`, and an optional pattern reference. Set `surface_inks` to use the profile’s filament assignments. Supply `surface_settings` on that region to override `pitch`, `height`, `angle`, kind-specific geometry, `color_stops` or individual `bindings`. A zero binding inherits the preceding color (the region filament for ground). To update an existing design, include its current revision and pattern snapshots.
 4. Call `export_object_design` with the design ID and an optional machine to prepare the 3MF.
