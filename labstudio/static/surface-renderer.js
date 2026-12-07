@@ -2,7 +2,7 @@ import { BASE } from "./surface-field.js";
 
 // Orthographic projection keeps measurements and camera presets on the same scale.
 const vertexShader = `attribute vec3 point, gradient;
-uniform vec3 right, up, eye;
+uniform vec3 right, up, eye, keyLight, fillLight;
 uniform vec2 scale;
 uniform float height, base;
 uniform bool solid;
@@ -17,10 +17,10 @@ void main() {
   bool top = gradient.z > 0.5;
   vec3 p = solid ? point : vec3(point.xy, (top ? base + point.z * height : point.z) - base * .5);
   vec3 normal = normalize(solid ? gradient : top ? vec3(gradient.xy * height, 1.) : gradient);
-  float light = max(0., dot(normal, vec3(-.87,-.28,.406)));
-  vec3 halfVector = normalize(eye + vec3(-.87,-.28,.406));
+  float light = max(0., dot(normal, keyLight));
+  vec3 halfVector = normalize(eye + keyLight);
   shade = .38 + .53 * light + .10 * pow(max(0.,dot(normal,halfVector)),14.);
-  if (solid) shade = .29 + .53*light + .25*max(0.,dot(normal,vec3(.74,-.48,.47)))
+  if (solid) shade = .29 + .53*light + .25*max(0.,dot(normal,fillLight))
                          + .08*pow(max(0.,dot(normal,halfVector)),14.);
   gl_Position = vec4(dot(p,right)*scale.x, dot(p,up)*scale.y, -dot(p,eye)/256., 1.);
 }`;
@@ -33,10 +33,30 @@ uniform bool showCut;
 uniform highp vec2 cutRange;
 uniform vec3 sweptTint;
 uniform float pixelRatio;
+uniform bool regionPass, outlines;
+uniform float regionID;
+uniform sampler2D regions;
+uniform highp vec2 texel;
+bool boundaryAt(highp vec2 uv, float center) {
+  float adjacent = texture2D(regions, uv).r;
+  return adjacent > .001 && abs(adjacent-center) > .002;
+}
 #endif
 void main() {
   vec3 color = tint * shade;
 #ifdef SECTION_GUIDE
+  if (regionPass) { gl_FragColor = vec4(regionID,0.,0.,1.); return; }
+  if (outlines) {
+    highp vec2 uv = gl_FragCoord.xy * texel;
+    highp vec2 stepUV = max(1., pixelRatio) * texel;
+    float center = texture2D(regions, uv).r;
+    if (center > .001 && (boundaryAt(uv+vec2(stepUV.x,0.),center) ||
+        boundaryAt(uv-vec2(stepUV.x,0.),center) || boundaryAt(uv+vec2(0.,stepUV.y),center) ||
+        boundaryAt(uv-vec2(0.,stepUV.y),center))) {
+      float dash = step(mod((gl_FragCoord.x-.37*gl_FragCoord.y)/pixelRatio, 10.), 6.);
+      color = mix(color, vec3(mix(.97,.08,dash)),.85);
+    }
+  }
   if (showCut) {
     if (surfaceZ > min(cutRange.x, cutRange.y) && surfaceZ < max(cutRange.x, cutRange.y))
       color = sweptTint * shade;
@@ -51,6 +71,13 @@ void main() {
 #endif
   gl_FragColor = vec4(color,1.);
 }`;
+
+function lights(camera, studio) {
+  if (!studio) return [[-.87,-.28,.406], [.74,-.48,.47]];
+  // An object turned upside down still faces the same two studio lights.
+  const direction = (x,y,z) => camera.eye.map((v,i) => camera.right[i]*x + camera.up[i]*y + v*z);
+  return [direction(-.69,.56,.46), direction(.71,-.25,.66)];
+}
 
 function gpu(canvas, sections) {
   const gl = canvas.getContext("webgl", {
@@ -100,6 +127,7 @@ function gpu(canvas, sections) {
     gl.enable(gl.DEPTH_TEST);
     const u = Object.fromEntries(
       [
+        "keyLight", "fillLight", "regionPass", "regionID", "outlines", "regions", "texel",
         "right",
         "up",
         "eye",
@@ -114,7 +142,44 @@ function gpu(canvas, sections) {
         "pixelRatio",
       ].map((k) => [k, gl.getUniformLocation(program, k)]),
     );
-    let previous;
+    let previous, mask, maskDepth, maskTexture, maskWidth, maskHeight;
+    function drawRegionMask(mesh) {
+      if (!mask) {
+        mask = gl.createFramebuffer();
+        maskDepth = gl.createRenderbuffer();
+        maskTexture = gl.createTexture();
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, mask);
+      if (maskWidth !== canvas.width || maskHeight !== canvas.height) {
+        maskWidth = canvas.width;
+        maskHeight = canvas.height;
+        gl.bindTexture(gl.TEXTURE_2D, maskTexture);
+        for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+          gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
+        for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
+          gl.texParameteri(gl.TEXTURE_2D, filter, gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, maskWidth, maskHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, maskTexture, 0);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, maskDepth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, maskWidth, maskHeight);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, maskDepth);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.disable(gl.DITHER);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.uniform1i(u.regionPass, 1);
+      const bytes = mesh.indices.BYTES_PER_ELEMENT;
+      for (const group of mesh.groups) {
+        // Zero is background. Front and back inlays have region IDs -1 and -2.
+        gl.uniform1f(u.regionID, (group.region+3)/255);
+        gl.drawElements(gl.TRIANGLES, group.count, bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, group.offset*bytes);
+      }
+      gl.uniform1i(u.regionPass, 0);
+      gl.enable(gl.DITHER);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, maskTexture);
+      gl.uniform2f(u.texel, 1/maskWidth, 1/maskHeight);
+    }
     return {
       draw(mesh, height, cam, colors, cut) {
         if (previous !== mesh) {
@@ -131,14 +196,19 @@ function gpu(canvas, sections) {
           (2 * cam.scale) / cam.width,
           (2 * cam.scale) / cam.height,
         );
+        const [key, fill] = lights(cam, sections);
+        gl.uniform3fv(u.keyLight, key);
+        gl.uniform3fv(u.fillLight, fill);
         gl.uniform1i(u.solid, mesh.solid ? 1 : 0);
         gl.uniform1f(u.height, height);
         gl.uniform1f(u.base, mesh.base ?? BASE);
         if (sections) {
+          if (cam.showRegions) drawRegionMask(mesh);
+          gl.uniform1i(u.outlines, cam.showRegions ? 1 : 0);
+          gl.uniform1f(u.pixelRatio, canvas.width / cam.width);
           gl.uniform1i(u.showCut, cut ? 1 : 0);
           if (cut) {
             gl.uniform2f(u.cutRange, cut.from, cut.to);
-            gl.uniform1f(u.pixelRatio, canvas.width / cam.width);
           }
         }
         if (mesh.groups) {
@@ -173,6 +243,9 @@ function gpu(canvas, sections) {
         }
       },
       dispose() {
+        gl.deleteFramebuffer(mask || null);
+        gl.deleteRenderbuffer(maskDepth || null);
+        gl.deleteTexture(maskTexture || null);
         gl.deleteBuffer(pos);
         gl.deleteBuffer(faces);
         gl.deleteProgram(program);
@@ -192,24 +265,37 @@ export function software(canvas, sections) {
   let image, depth, projected, cachedView, relief, slope, roles, light, overlay;
   // The visible front surface is fixed during a handle drag. Cache its depth,
   // light and face slope once so software WebKit only repaints pixels on move.
-  function drawSection(cut, cam, colors) {
-    if (!cut) {
+  function drawSection(cut, cam, colors, groups) {
+    if (!cut && !cam.showRegions) {
       ctx.putImageData(image, 0, 0);
       return;
     }
     const pixels = overlay.data;
     pixels.set(image.data);
     const ratio = canvas.width / cam.width;
-    const low = Math.min(cut.from, cut.to),
-      high = Math.max(cut.from, cut.to);
+    const low = cut && Math.min(cut.from, cut.to);
+    const high = cut && Math.max(cut.from, cut.to);
+    const stride = Math.max(1, Math.round(ratio));
+    const row = stride * canvas.width;
+    const adjacent = (i, region) => depth[i] > -Infinity && groups[roles[i]].region !== region;
     for (let i = 0; i < depth.length; i++) {
       if (depth[i] === -Infinity) continue;
       const z = relief[i],
         pos = i * 4,
-        tint = cut.tints[roles[i]];
+        tint = cut?.tints[roles[i]];
       if (tint && z > low && z < high) {
         for (let k = 0; k < 3; k++) pixels[pos + k] = light[i] * tint[k] * 1.35;
       }
+      if (cam.showRegions) {
+        const region = groups[roles[i]].region, x = i % canvas.width;
+        if ((x >= stride && adjacent(i-stride, region)) ||
+            (x < canvas.width-stride && adjacent(i+stride, region)) ||
+            adjacent(i-row, region) || adjacent(i+row, region)) {
+          const dash = ((x + .37*Math.floor(i/canvas.width))/ratio) % 10 < 6;
+          for (let k=0; k<3; k++) pixels[pos+k] = pixels[pos+k]*.15 + (dash ? 20 : 247)*.85;
+        }
+      }
+      if (!cut) continue;
       const width = slope[i] * ratio;
       if (width < 0.00001) continue;
       const d = Math.abs(z - cut.to) / width;
@@ -244,7 +330,7 @@ export function software(canvas, sections) {
           }
           cachedView.colors = colors;
         }
-        drawSection(cut, cam, colors);
+        drawSection(cut, cam, colors, mesh.groups);
         return;
       }
       const base = mesh.base ?? BASE;
@@ -268,9 +354,7 @@ export function software(canvas, sections) {
       depth.fill(-Infinity);
       const { right, up, eye } = cam,
         scale = (cam.scale * w) / cam.width;
-      const lx = -0.87,
-        ly = -0.28,
-        lz = 0.406;
+      const [[lx,ly,lz], [fx,fy,fz]] = lights(cam, sections);
       const half = [eye[0] + lx, eye[1] + ly, eye[2] + lz];
       const halfNorm = Math.hypot(...half) || 1;
       for (let i = 0, k = 0; i < v.length; i += 6, k += 4) {
@@ -280,7 +364,7 @@ export function software(canvas, sections) {
           z = mesh.solid
             ? v[i + 2]
             : (top ? base + v[i + 2] * height : v[i + 2]) - base / 2;
-        projected[k] = w / 2 + scale * (right[0] * x + right[1] * y);
+        projected[k] = w / 2 + scale * (right[0] * x + right[1] * y + right[2] * z);
         projected[k + 1] = h / 2 - scale * (up[0] * x + up[1] * y + up[2] * z);
         projected[k + 2] = eye[0] * x + eye[1] * y + eye[2] * z;
         const nx = v[i + 3] * (top ? height : 1),
@@ -292,7 +376,7 @@ export function software(canvas, sections) {
           0,
           (nx * half[0] + ny * half[1] + nz * half[2]) / (halfNorm * len),
         );
-        const fill = Math.max(0, (0.74 * nx - 0.48 * ny + 0.47 * nz) / len);
+        const fill = Math.max(0, (fx * nx + fy * ny + fz * nz) / len);
         projected[k + 3] =
           255 *
           (mesh.solid
@@ -352,7 +436,7 @@ export function software(canvas, sections) {
               p[a + 3] + s * (p[b + 3] - p[a + 3]) + t * (p[c + 3] - p[a + 3]);
             if (sections) {
               relief[offset] =
-                ((h / 2 - py - 0.5) / scale) * up[2] + z * eye[2];
+                ((px+.5-w/2)/scale)*right[2] + ((h / 2 - py - 0.5) / scale) * up[2] + z * eye[2];
               slope[offset] = faceSlope;
               roles[offset] = group;
               light[offset] = shade;
@@ -366,7 +450,7 @@ export function software(canvas, sections) {
       }
       if (sections) {
         cachedView = { mesh, cam, colors };
-        drawSection(cut, cam, colors);
+        drawSection(cut, cam, colors, mesh.groups);
       } else ctx.putImageData(image, 0, 0);
     },
     dispose() {},

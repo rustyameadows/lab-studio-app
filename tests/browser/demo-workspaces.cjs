@@ -1153,23 +1153,16 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     const ready = () => page.waitForFunction(() =>
       document.querySelector("#design-model canvas")?.width > 100 &&
       document.querySelector("#design-status").textContent === "");
-    const toggle = page.getByRole("button", { name: "Inspector", exact: true });
-    const back = page.getByRole("link", { name: "Back to Lab Studio Demo" });
+    const back = page.getByRole("link", { name: "Back", exact: true });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(url + "/#parts");
     await page.getByRole("link", { name: "Design", exact: true }).click();
     await ready();
     assert.ok(await page.locator(".rail").isHidden());
     assert.equal(await back.getAttribute("href"), "#parts");
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     const model = page.locator("#design-model");
-    const openWidth = (await model.boundingBox()).width;
-    await toggle.focus();
-    await toggle.press("Space");
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    assert.ok(await page.locator("#design-panel-body").isHidden());
-    assert.ok((await model.boundingBox()).width > openWidth + 200);
-    await toggle.press("Enter");
+    assert.ok(await page.getByRole("heading", {name: "Inspector"}).isVisible());
+    assert.ok(await page.locator(".design-panel-head #design-undo").isDisabled());
     await page.locator("#form-width").fill("29");
     await page.locator("#form-width").press("Enter");
     await ready();
@@ -1177,12 +1170,10 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     const touch = await page.context().newCDPSession(page);
     await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.waitForFunction(() => document.querySelector("#design-panel-toggle").getAttribute("aria-expanded") === "false");
     for (const cut of await page.locator(".design-cut").all()) {
       const hit = await cut.boundingBox();
       assert.ok(hit.width >= 44 && hit.x + hit.width <= 375);
     }
-    await toggle.click();
     assert.equal(await page.locator("#form-width").inputValue(), "29");
     const sheet = await page.locator(".design-panel").boundingBox();
     const drawing = await model.boundingBox();
@@ -1205,7 +1196,6 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     assert.ok(await page.locator(".rail").isVisible());
     await page.getByRole("link", { name: "Design", exact: true }).click();
     await ready();
-    await toggle.click();
     assert.equal(await page.locator("#form-width").inputValue(), "29");
   })
 );
@@ -1408,10 +1398,11 @@ test("Design aligns the footer type and lets a keyboard or touch user choose by 
     const ink = page.getByRole("combobox", {name:"Ink 1", exact:true});
     const bounds = await page.evaluate(() => {
       const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
-      return [innerHeight, bottom(".design-panel"), bottom("#design-measures"), bottom("#design-fit span")];
+      return [innerHeight, bottom(".design-panel"), bottom("#design-title"), bottom("#design-measures")];
     });
     assert.equal(bounds[0] - bounds[1], 16);
-    assert.ok(bounds.slice(2).every(bottom => Math.abs(bottom - bounds[1]) < 1));
+    assert.ok(Math.abs(bounds[2] - bounds[1]) < 1);
+    assert.ok(bounds[3] < bounds[2]);
     const original = await ink.inputValue();
     await ink.focus();
     await ink.press("Space");
@@ -1427,7 +1418,6 @@ test("Design aligns the footer type and lets a keyboard or touch user choose by 
     const touch = await page.context().newCDPSession(page);
     await touch.send("Emulation.setTouchEmulationEnabled", {enabled:true,maxTouchPoints:1});
     await page.setViewportSize({width:390, height:844});
-    await page.click("#design-panel-toggle");
     await ink.scrollIntoViewIfNeeded();
     const tap = async el => {
       const box = await el.boundingBox();
@@ -1442,5 +1432,38 @@ test("Design aligns the footer type and lets a keyboard or touch user choose by 
     assert.equal(await ink.locator("option:checked").textContent(), "Mint Green");
     assert.equal(await ink.locator("..").locator(".choice-chip").evaluate(i => getComputedStyle(i).backgroundColor), chip);
     assert.ok(await list.isHidden());
+  })
+);
+
+test("Design can flip past the poles and reset its canvas without changing the object", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.goto(url + "/#design");
+    const model = page.locator("#design-model");
+    await page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "" &&
+      document.querySelectorAll(".design-cut").length === 2);
+    const ordered = () => page.locator(".design-cut").evaluateAll(handles =>
+      handles[0].getBoundingClientRect().y > handles[1].getBoundingClientRect().y);
+    const recipe = () => page.evaluate(() => sessionStorage.getItem("lab-object-design-v1"));
+    const before = await recipe();
+    assert.ok(await ordered());
+    await page.click("#design-regions");
+    assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
+    await model.focus();
+    for (let i = 0; i < 26; i++) await model.press("ArrowUp");
+    await page.waitForFunction(() => {
+      const [a,b] = document.querySelectorAll(".design-cut");
+      return a.getBoundingClientRect().y < b.getBoundingClientRect().y;
+    });
+    await page.click("#design-canvas-settings");
+    await page.selectOption("#canvas-pattern", "grid");
+    await page.locator("#canvas-color").fill("#263238");
+    await page.click("#design-fit");
+    assert.ok(await ordered());
+    assert.equal(await recipe(), before);
+    assert.ok(await page.locator("#design-undo").isDisabled());
+    await page.reload();
+    await page.waitForSelector('.design-workspace[data-pattern="grid"][data-dark]');
+    assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
   })
 );

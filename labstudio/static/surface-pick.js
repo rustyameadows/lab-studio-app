@@ -14,7 +14,7 @@ export function pickSurface(mesh, cam, height, x, y) {
     const px = points[i], py = points[i+1];
     const z = mesh.solid ? points[i+2] :
       (points[i+5] > 0.5 ? base + points[i+2]*height : points[i+2]) - base/2;
-    view[j] = cam.width/2 + cam.scale*(cam.right[0]*px + cam.right[1]*py);
+    view[j] = cam.width/2 + cam.scale*(cam.right[0]*px + cam.right[1]*py + cam.right[2]*z);
     view[j+1] = cam.height/2 - cam.scale*(cam.up[0]*px + cam.up[1]*py + cam.up[2]*z);
     view[j+2] = cam.eye[0]*px + cam.eye[1]*py + cam.eye[2]*z;
   }

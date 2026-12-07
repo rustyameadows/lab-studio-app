@@ -16,9 +16,14 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     frame = 0,
     pointer,
     moved = false;
-  let az = -0.24,
-    el = 0.19,
-    zoom = 1;
+  let basis, zoom = 1, showRegions = false;
+  // Rotate about the screen axes. They stay independent even at the poles.
+  function turn(a, b, angle) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const first = basis[a], second = basis[b];
+    basis[a] = first.map((v, i) => c*v - s*second[i]);
+    basis[b] = second.map((v, i) => c*v + s*first[i]);
+  }
   let engine = surfaceRenderer(stage, fallback, false, true);
   const reference = window.document.createElement("div");
   reference.className = "design-cut-reference";
@@ -49,17 +54,30 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   function guidePositions() {
     if (!view || !document) return;
     const active = activeCut();
-    reference.hidden = !active;
-    const yFor = (z) =>
-      view.height / 2 - (z - document.height / 2) * view.scale * view.up[2];
-    if (active) reference.style.top = yFor(active.value) + "px";
-    const left = Math.min(
-      view.width - 32,
-      view.width / 2 + document.width * view.scale * 0.54 + 12,
-    );
+    const sx = view.right[2], sy = -view.up[2];
+    const length = Math.hypot(sx, sy);
+    // At an end-on view, heights coincide on screen. Inspector fields remain available.
+    guides.hidden = length < 0.14;
+    reference.hidden = !active || guides.hidden;
+    if (guides.hidden) return;
+    const sign = sy > 0 ? -1 : 1;
+    const nx = -sy * sign / length, ny = sx * sign / length;
+    const midpoint = z => {
+      const d = (z - document.height / 2) * view.scale;
+      return [view.width / 2 + sx*d, view.height / 2 + sy*d];
+    };
+    if (active) {
+      const [x, y] = midpoint(active.value);
+      const width = Math.hypot(view.width, view.height)*2;
+      Object.assign(reference.style, {top:y+"px", left:(x-width/2)+"px",
+        width:width+"px", transform:"rotate("+Math.atan2(ny,nx)+"rad)"});
+    }
+    const offset = document.width * view.scale * .54 + 12;
     for (const [i, button] of Array.from(guides.children).entries()) {
       const z = active?.index === i ? active.value : cuts[i];
-      button.style.top = yFor(z) + "px";
+      const [x, y] = midpoint(z);
+      const left = Math.max(3, x + offset*nx);
+      button.style.top = Math.max(12, Math.min(view.height-12, y + offset*ny)) + "px";
       button.style.left = `min(${left}px, calc(100% - var(--cut-width) - 4px))`;
       button.dataset.label = z + " mm";
       button.toggleAttribute("data-inset", left > view.width - 90);
@@ -196,7 +214,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       draggingCut = {
         index,
         pointerId: e.pointerId,
-        origin: e.clientY,
+        x: e.clientX, y: e.clientY,
         start: cuts[index],
         value: cuts[index],
         detailed:
@@ -210,7 +228,8 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       const drag = draggingCut;
       if (drag?.index !== index || drag.pointerId !== e.pointerId) return;
       const z = limit(
-        drag.start + (drag.origin - e.clientY) / (view.scale * view.up[2]),
+        drag.start + ((e.clientX-drag.x)*view.right[2] - (e.clientY-drag.y)*view.up[2]) /
+          (view.scale * (view.right[2]**2 + view.up[2]**2)),
       );
       if (z !== drag.value) {
         drag.value = z;
@@ -299,27 +318,12 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     const width = stage.clientWidth,
       height = stage.clientHeight;
     if (!width || !height) return;
-    const ca = Math.cos(az),
-      sa = Math.sin(az),
-      ce = Math.cos(el),
-      se = Math.sin(el);
-    const key = [
-      width,
-      height,
-      az,
-      el,
-      zoom,
-      document.width,
-      document.height,
-    ].join("/");
+    const key = [width, height, ...basis.right, ...basis.up, zoom, showRegions,
+      document.width, document.height].join("/");
     if (key !== cameraKey) {
       cameraKey = key;
       view = {
-        width,
-        height,
-        right: [ca, sa, 0],
-        up: [-sa * se, ca * se, ce],
-        eye: [sa * ce, -ca * ce, se],
+        width, height, showRegions, ...basis,
         scale:
           zoom *
           Math.min(
@@ -335,15 +339,16 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     if (!frame) frame = requestAnimationFrame(paint);
   }
   function reset() {
-    az = -0.24;
-    el = stockElevation.get(document?.form) ?? 0.19;
+    const az = -.24, el = stockElevation.get(document?.form) ?? .19;
+    const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
+    basis = {right:[ca, sa, 0], up:[-sa*se, ca*se, ce], eye:[sa*ce, -ca*ce, se]};
     zoom = 1;
     draw();
   }
   stage.onpointerdown = (e) => {
     if (!mesh || pointer || draggingCut || e.button !== 0) return;
     stage.setPointerCapture(e.pointerId);
-    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, az, el };
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
     moved = false;
   };
   stage.onpointermove = (e) => {
@@ -352,8 +357,10 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       dy = e.clientY - pointer.y;
     if (Math.hypot(dx, dy) > 4) moved = true;
     if (moved) {
-      az = pointer.az - dx * 0.009;
-      el = Math.max(-1.35, Math.min(1.35, pointer.el + dy * 0.008));
+      turn("right", "eye", -dx * .009);
+      turn("up", "eye", dy * .008);
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
       draw();
     }
   };
@@ -385,11 +392,12 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     draw();
   };
   stage.onkeydown = (e) => {
+    if (!mesh || draggingCut) return;
     if (e.key === "Home") reset();
-    else if (e.key === "ArrowLeft") az -= 0.18;
-    else if (e.key === "ArrowRight") az += 0.18;
-    else if (e.key === "ArrowUp") el = Math.min(1.35, el + 0.12);
-    else if (e.key === "ArrowDown") el = Math.max(-1.35, el - 0.12);
+    else if (e.key === "ArrowLeft") turn("right", "eye", -.18);
+    else if (e.key === "ArrowRight") turn("right", "eye", .18);
+    else if (e.key === "ArrowUp") turn("up", "eye", .12);
+    else if (e.key === "ArrowDown") turn("up", "eye", -.12);
     else return;
     e.preventDefault();
     draw();
@@ -458,6 +466,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     },
     tint,
     reset,
+    showRegions(value) { showRegions = value; draw(); },
     dispose() {
       stopTracking();
       window.removeEventListener("keydown", escape);

@@ -21,6 +21,9 @@ const paths = {
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
   camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3"/>',
+  regions: '<path d="m12 2 8.5 5v10L12 22l-8.5-5V7zM3.5 7l8.5 5 8.5-5M12 12v10M8 4.5l8.5 5v10M3.5 12l8.5 5 8.5-5"/>',
+  undo: '<path d="m8 4-5 5 5 5M3 9h10a7 7 0 0 1 7 7v3"/>',
+  redo: '<path d="m16 4 5 5-5 5m5-5H11a7 7 0 0 0-7 7v3"/>',
   sliders:
     '<path d="M3 7h18M3 17h18"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
   rotate: '<path d="M19 11a7 7 0 1 0-2 6m2-13v7h-7"/>',

@@ -17,7 +17,7 @@ import { bindStudy } from "./pattern-gallery.js";
 import { designCanvas } from "./design-canvas.js";
 
 const key = "lab-object-design-v1";
-const panelChoices = new Map();
+
 let leave;
 export function leaveObjectDesign() {
   leave?.();
@@ -94,11 +94,10 @@ function newObject(obj, filaments, demo = false) {
 }
 export async function showObjectDesign(state, returnTo) {
   const main = q("#main");
-  const brand = esc(q(".brand").textContent.trim());
-  const back = `<a class="design-exit" href="${esc(returnTo)}" aria-label="Back to ${brand}">${icon("arrow", 16)}${brand}</a>`;
-  const compact = matchMedia("(max-width: 700px), (max-height: 500px)");
+  const back = `<a class="design-exit" href="${esc(returnTo)}">${icon("arrow", 16)}Back</a>`;
   let alive = true,
     canvas,
+    canvasMenuObserver,
     seq = 0,
     timer,
     controller;
@@ -107,23 +106,9 @@ export async function showObjectDesign(state, returnTo) {
     seq++;
     clearTimeout(timer);
     controller?.abort();
-    compact.removeEventListener("change", syncPanel);
+    canvasMenuObserver?.disconnect();
     canvas?.dispose();
   };
-  function syncPanel() {
-    const panel = q(".design-panel", main);
-    if (!panel) return;
-    const open = panelChoices.get(compact.matches) ?? !compact.matches;
-    const trigger = q("#design-panel-toggle", panel);
-    if (
-      !open &&
-      q("#design-panel-body", panel).contains(document.activeElement)
-    )
-      trigger.focus({ preventScroll: true });
-    trigger.setAttribute("aria-expanded", String(open));
-    panel.toggleAttribute("data-open", open);
-    q("#design-panel-body", panel).hidden = !open;
-  }
   function message(markup) {
     main.innerHTML = `<section class="design-workspace design-pending" aria-label="Design editor">${back}${markup}</section>`;
   }
@@ -169,17 +154,27 @@ export async function showObjectDesign(state, returnTo) {
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
           <div class="design-navigation">${back}<button id="object-library">${icon("design", 16)} Object library</button></div>
-          <h1 id="design-title"></h1>
+          <div class="design-view-tools">
+            <button id="design-regions" aria-pressed="false" title="Show region boundaries">${icon("regions", 16)}<span>Regions</span></button>
+            <button id="design-canvas-settings" popovertarget="canvas-settings" title="Canvas settings">${icon("sliders", 16)}<span>Canvas</span></button>
+            <div id="canvas-settings" popover role="group" aria-label="Canvas settings">
+              <label>Background<input id="canvas-color" type="color" value="#f7f7f5"></label>
+              <label>Pattern<select id="canvas-pattern"><option value="dots">Dots</option><option value="grid">Grid</option><option value="plain">Plain</option></select></label>
+              <button id="design-fit">${icon("rotate", 15)} Reset view</button>
+            </div>
+          </div>
         </header>
-        <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."></div>
-        <div class="design-stage-foot"><span id="design-measures"></span><div class="design-history">
-          <button id="design-undo" aria-label="Undo" title="Undo"><span aria-hidden="true">↶</span></button><button id="design-redo" aria-label="Redo" title="Redo"><span aria-hidden="true">↷</span></button>
-          <button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)}<span>Fit view</span></button></div></div>
-        <output id="design-status" role="status"></output>
+        <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."><output id="design-status" role="status"></output></div>
+        <footer class="design-stage-foot"><span id="design-measures"></span><h1 id="design-title"></h1></footer>
       </section>
       <aside class="design-panel" aria-label="Object properties">
-        <button id="design-panel-toggle" aria-controls="design-panel-body">${icon("sliders", 16)} Inspector<span class="panel-indicator" aria-hidden="true"></span></button>
-        <div id="design-panel-body" hidden>
+        <header class="design-panel-head"><h2>Inspector</h2>
+          <div class="design-history">
+            <button id="design-undo" aria-label="Undo" title="Undo">${icon("undo", 17)}</button>
+            <button id="design-redo" aria-label="Redo" title="Redo">${icon("redo", 17)}</button>
+          </div>
+        </header>
+        <div id="design-panel-body">
           <div id="design-inspector"></div>
           <footer class="design-panel-actions"><button id="design-save" class="secondary">Save design</button>
           <button id="design-export" class="primary">Export 3MF</button></footer>
@@ -187,15 +182,6 @@ export async function showObjectDesign(state, returnTo) {
       </aside></div>`;
     const pane = q("#design-inspector"),
       status = q("#design-status");
-    syncPanel();
-    compact.addEventListener("change", syncPanel);
-    q("#design-panel-toggle").onclick = (event) => {
-      panelChoices.set(
-        compact.matches,
-        event.currentTarget.getAttribute("aria-expanded") !== "true",
-      );
-      syncPanel();
-    };
     async function readMesh(recipe, signal) {
       const res = await fetch("/api/v1/design/preview", {
         method: "POST",
@@ -230,6 +216,45 @@ export async function showObjectDesign(state, returnTo) {
       },
       readMesh,
     );
+    const workspace = q(".design-workspace", main);
+    const regionButton = q("#design-regions", main);
+    const background = q("#canvas-color", main);
+    const pattern = q("#canvas-pattern", main);
+    let viewPrefs = {};
+    try { viewPrefs = JSON.parse(localStorage.getItem("lab-design-canvas")) || {}; } catch {}
+    if (/^#[0-9a-f]{6}$/i.test(viewPrefs.color)) background.value = viewPrefs.color;
+    if (["dots", "grid", "plain"].includes(viewPrefs.pattern)) pattern.value = viewPrefs.pattern;
+    function applyCanvas() {
+      const hex = background.value;
+      const [r,g,b] = rgb(hex);
+      workspace.style.setProperty("--canvas-color", hex);
+      workspace.toggleAttribute("data-dark", .299*r + .587*g + .114*b < 140);
+      workspace.dataset.pattern = pattern.value;
+      regionButton.setAttribute("aria-pressed", String(viewPrefs.regions === true));
+      canvas.showRegions(viewPrefs.regions === true);
+    }
+    function saveCanvas() {
+      viewPrefs = {color:background.value, pattern:pattern.value, regions:viewPrefs.regions === true};
+      try { localStorage.setItem("lab-design-canvas", JSON.stringify(viewPrefs)); } catch {}
+      applyCanvas();
+    }
+    applyCanvas();
+    background.oninput = applyCanvas;
+    background.onchange = pattern.onchange = saveCanvas;
+    regionButton.onclick = () => { viewPrefs.regions = !viewPrefs.regions; saveCanvas(); };
+    const settings = q("#canvas-settings", main);
+    function positionCanvasMenu() {
+      const rect = q("#design-canvas-settings", main).getBoundingClientRect();
+      settings.style.top = rect.bottom + 4 + "px";
+      settings.style.right = Math.max(8, document.documentElement.clientWidth - rect.right) + "px";
+    }
+    settings.addEventListener("beforetoggle", e => {
+      if (e.newState === "open") positionCanvasMenu();
+    });
+    canvasMenuObserver = new ResizeObserver(() => {
+      if (settings.matches(":popover-open")) positionCanvasMenu();
+    });
+    canvasMenuObserver.observe(workspace);
     function persist() {
       try {
         sessionStorage.setItem(key, JSON.stringify(doc));
@@ -736,7 +761,11 @@ export async function showObjectDesign(state, returnTo) {
     q("#object-library").onclick = objectLibrary;
     q("#design-undo").onclick = () => historyStep(undo, redo);
     q("#design-redo").onclick = () => historyStep(redo, undo);
-    q("#design-fit").onclick = canvas.reset;
+    q("#design-fit").onclick = () => {
+      canvas.reset();
+      settings.hidePopover();
+      q("#design-model").focus({preventScroll:true});
+    };
     q("#design-save").onclick = () => {
       modal(
         "Save design",
