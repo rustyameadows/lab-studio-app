@@ -840,7 +840,7 @@ nonisolated enum LibraryReelPose {
     }
 }
 
-private struct LibraryReelHitArea: Shape {
+private nonisolated struct LibraryReelHitArea: Shape {
     let variant: LibraryReelPose
     let roll: Float
 
