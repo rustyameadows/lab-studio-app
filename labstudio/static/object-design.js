@@ -17,7 +17,7 @@ import { saveResponse } from "./download.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { fromCheck, scoreForColor } from "./pattern-designer.js";
 import { bindStudy } from "./pattern-gallery.js";
-import { slicePanel, sliceInspector } from "./design-slice.js";
+import { slicePanel, sliceInspector, sliceRails } from "./design-slice.js";
 import { designCanvas } from "./design-canvas.js";
 
 const key = "lab-object-design-v1";
@@ -181,6 +181,7 @@ export async function showObjectDesign(state, returnTo) {
         </header>
         <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click to highlight a region. Right-click for region actions."><output id="design-status" role="status"></output></div>
         <div id="design-region-menu" popover role="group" aria-label="Region actions"></div>
+        ${sliceRails}
         <footer class="design-stage-foot">
           <div class="design-caption"><div class="design-readout"><span id="design-measures"></span><span id="design-focus-caption" role="status"></span></div><h1 id="design-title"></h1></div>
           <div class="design-camera" role="group" aria-label="Camera controls"></div>

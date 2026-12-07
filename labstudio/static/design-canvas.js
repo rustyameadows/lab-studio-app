@@ -343,7 +343,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       };
     }
     if (slice) {
-      roads.draw(view, slice.level, slice.single, document.height);
+      roads.draw(view, slice.level, slice.end, slice.single, document.height);
       return;
     }
     engine.draw(mesh, 1, view, colors, section());
@@ -523,7 +523,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     },
     tint,
     reset,
-    showSlice(study, level, single) {
+    showSlice(study, level, end, single) {
       if (!slice) editingCamera={basis:structuredClone(basis),viewName,zoom};
       if (single && !slice?.single) {
         stackCamera={basis:structuredClone(basis),viewName,zoom};
@@ -531,7 +531,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       } else if (!single && slice?.single && stackCamera) {
         ({basis,viewName,zoom}=stackCamera);
       }
-      slice={level,single};
+      slice={level,end,single};
       roads??=sliceRenderer(stage,draw);
       roads.load(study);
       stage.classList.add("show-roads");

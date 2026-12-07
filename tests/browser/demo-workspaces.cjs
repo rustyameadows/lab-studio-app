@@ -1682,11 +1682,11 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     const requests=[];
     await page.route("**/api/v1/design/slice", route => {
       requests.push(route.request().postDataJSON());
-      const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:2,tools:[2]}],bounds:[0,0,15,15],
-        channels:[{id:1,name:"Mint",color:"#88dd88"},{id:2,name:"Blue",color:"#4455ff"}],seconds:85};
+      const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:4,tools:[1,2]}],bounds:[0,0,15,15],
+        channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85};
       const raw=Buffer.from(JSON.stringify(meta)), size=4*Math.ceil(raw.length/4);
       const head=Buffer.alloc(size+4,32);head.writeUInt32LE(size);raw.copy(head,4);
-      const data=new Float32Array([0,0,.2,15,0,.2,.4,.2,1, 0,1,.4,15,15,.4,.4,.2,2]);
+      const data=new Float32Array([0,0,.2,15,0,.2,.4,.2,1, 0,1,.4,15,15,.4,.4,.2,2, 15,15,.4,1,15,.4,.4,.2,1, 1,15,.4,14,2,.4,.4,.2,2]);
       return route.fulfill({contentType:"application/octet-stream",body:Buffer.concat([head,Buffer.from(data.buffer)])});
     });
     await page.goto(url+"/#design");
@@ -1696,6 +1696,23 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.click("#design-slice");await page.locator(".show-roads").waitFor();
     assert.equal(await page.locator("#slice-layer").inputValue(),"2");
     await page.getByLabel("Single layer",{exact:true}).check();
+    const path = page.getByRole("slider", {name:"Toolpath",exact:true});
+    const current = page.locator(".slice-filaments li:has(.slice-current:visible)");
+    assert.ok(await page.getByRole("region",{name:"Object viewport"}).getByRole("slider",{name:"Preview layer"}).isVisible());
+    assert.equal(await page.locator("#slice-weight").textContent(),"3.75 g");
+    assert.equal(await page.locator("#slice-time").textContent(),"2 min");
+    assert.equal(await path.inputValue(),"3");
+    await path.press("Home");
+    assert.equal(await path.inputValue(),"0");
+    assert.equal(await current.count(),0);
+    await path.press("ArrowRight");
+    assert.match(await current.textContent(),/Blue/);
+    await page.locator(".slice-path-tip").waitFor();
+    await path.press("ArrowRight");
+    assert.match(await current.textContent(),/Mint/);
+    await path.press("End");
+    assert.match(await current.textContent(),/Blue/);
+    await page.locator(".slice-path-tip").waitFor({state:"hidden"});
     await page.locator("#slice-range").press("Home");
     assert.equal(await page.locator("#slice-height").textContent(),"0.2 mm");
     assert.match(await page.locator(".slice-filaments li:not(.inactive)").textContent(),/Mint/);

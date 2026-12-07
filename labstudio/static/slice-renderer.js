@@ -97,6 +97,7 @@ function accelerated(el) {
       const { width, height, first, end, scale } = frame;
       gl.viewport(0, 0, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (first === end) return;
       for (const k of ["right", "up", "eye", "center"]) gl.uniform3fv(u[k], frame[k]);
       gl.uniform2f(u.scale, (scale * 2) / width, (scale * 2) / height);
       attrs.forEach((attr, i) =>
@@ -169,7 +170,11 @@ export function sliceRenderer(stage, redraw) {
     study;
   el.className = "slice-road-canvas";
   el.setAttribute("aria-hidden", "true");
-  stage.append(el);
+  const tip = document.createElement("i");
+  tip.className = "slice-path-tip";
+  tip.setAttribute("aria-hidden", "true");
+  tip.hidden = true;
+  stage.append(el, tip);
   function fallback() {
     engine?.dispose();
     const fresh = el.cloneNode();
@@ -198,7 +203,7 @@ export function sliceRenderer(stage, redraw) {
       study = next;
       engine.load(next);
     },
-    draw(view, level, single, modelHeight) {
+    draw(view, level, end, single, modelHeight) {
       const ratio = Math.min(devicePixelRatio || 1, 1.5, 1400 / Math.max(view.width, view.height));
       const width = Math.max(1, Math.round(view.width * ratio)),
         height = Math.max(1, Math.round(view.height * ratio));
@@ -214,23 +219,38 @@ export function sliceRenderer(stage, redraw) {
       const scale = single
         ? (view.zoom * Math.min(view.width * 0.73, view.height * 0.81)) / footprint
         : view.scale;
+      const center = [
+        (bounds[0] + bounds[2]) / 2,
+        (bounds[1] + bounds[3]) / 2,
+        single ? layer.z : modelHeight / 2,
+      ];
+      const start = level ? layers[level - 1].end : 0;
+      tip.hidden = end <= start || end >= layer.end;
+      if (!tip.hidden) {
+        const offset = (end - 1) * 9,
+          paths = study.paths;
+        const x = paths[offset + 3] - center[0],
+          y = paths[offset + 4] - center[1];
+        const z = paths[offset + 5] - paths[offset + 7] / 2 - center[2];
+        const project = (axis) => x * axis[0] + y * axis[1] + z * axis[2];
+        tip.style.left = view.width / 2 + scale * project(view.right) + "px";
+        tip.style.top = view.height / 2 - scale * project(view.up) + "px";
+        tip.style.backgroundColor = "rgb(" + study.colors[paths[offset + 8]].join(",") + ")";
+      }
       engine.draw({
         ...view,
         width,
         height,
         scale: scale * ratio,
-        center: [
-          (bounds[0] + bounds[2]) / 2,
-          (bounds[1] + bounds[3]) / 2,
-          single ? layer.z : modelHeight / 2,
-        ],
-        first: single && level ? layers[level - 1].end : 0,
-        end: layer.end,
+        center,
+        first: single ? start : 0,
+        end,
       });
     },
     dispose() {
       engine.dispose();
       el.remove();
+      tip.remove();
     },
   };
 }
