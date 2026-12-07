@@ -5,7 +5,7 @@ import {
   applySequences,
   writeSequences,
 } from "./design-bands.js";
-import { editChipFace, inlaysFit } from "./design-face.js";
+import { defaultChipInlay, editChipFace, inlaysFit } from "./design-face.js";
 import { isRelief } from "./surface-weave.js";
 import { editRegionSurface } from "./design-surface.js";
 import { editColorRepeat } from "./design-repeat.js";
@@ -79,6 +79,8 @@ function newObject(obj, filaments, demo = false) {
     const material = filaments.find(f => f.id === base)?.material;
     const compatible = pla.length ? pla : filaments.filter(f => f.material === material);
     const [spot] = nearest(compatible.filter(f => f.id !== base), ["#F5F1DF"]);
+    const center = spot || base;
+    design.face_inlays = {front:defaultChipInlay(center), back:defaultChipInlay(center)};
     design.cuts = [0.6, 2.6];
     design.band_sectors = [1, 24, 1];
     design.rotation = -7.5;

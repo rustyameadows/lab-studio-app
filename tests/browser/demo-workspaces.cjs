@@ -1350,6 +1350,11 @@ test("starter vessels open from the object library and the chip retains its play
     const saved = await (await page.request.get(url + "/api/v1/design/documents/" + chip.id)).json();
     const [accent, base] = saved.band_repeats[1];
     assert.ok(accent && base && accent !== base);
+    for (const side of ["front", "back"]) {
+      assert.equal(saved.face_inlays[side].filament, accent);
+      assert.equal(saved.face_inlays[side].layers, 3);
+      assert.equal(saved.face_inlays[side].diameter_ratio * saved.width, 27.2);
+    }
     assert.deepEqual(saved.regions.map(r => r.filament),
       [base, ...Array.from({length:24}, (_, i) => i % 3 === 0 ? accent : base), base]);
   })

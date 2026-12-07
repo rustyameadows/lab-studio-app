@@ -83,24 +83,22 @@ def vessel(key):
 
 def poker_chip():
     m, _ = kernel()
-    # The circular score frames a blank center. Edge spots are shallow,
-    # open-topped pockets. The underside sits flat on the plate.
-    profile = [
-        (0, 0),
-        (19.1, 0),
-        (19.5, 0.4),
+    # Revolve a mirrored profile. Both center lands and the two outer rims
+    # share their face plane, so either orientation has first-layer contact.
+    top = [
         (19.5, 2.8),
         (19.1, 3.2),
         (14.7, 3.2),
         (14.4, 2.8),
         (13.9, 2.8),
-        (13.6, 3.1),
-        (0, 3.1),
+        (13.6, 3.2),
+        (0, 3.2),
     ]
-    blank = m.CrossSection([profile]).revolve(128)
-    slots = []
-    for i in range(8):
-        for angle in (-4, 4):
-            slot = m.Manifold.cube((3.2, 1.15, 0.8)).translate((15.3, -0.575, 2.8))
-            slots.append(slot.rotate((0, 0, i * 45 + angle)))
+    bottom = [(r, 3.2 - z) for r, z in reversed(top)]
+    blank = m.CrossSection([bottom + top]).revolve(128)
+    slot = m.Manifold.cube((3.2, 1.15, 0.8)).translate((15.3, -0.575, 2.8))
+    pair = slot + slot.mirror((0, 0, 1)).translate((0, 0, 3.2))
+    slots = [
+        pair.rotate((0, 0, i * 45 + offset)) for i in range(8) for offset in (-4, 4)
+    ]
     return blank - m.Manifold.batch_boolean(slots, m.OpType.Add)

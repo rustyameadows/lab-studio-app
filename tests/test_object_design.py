@@ -92,6 +92,23 @@ class ObjectDesignTest(unittest.TestCase):
                 self.assertAlmostEqual((solid ^ probe).bounding_box()[5], 3.2, places=4)
                 self.assertEqual(solid.slice(height / 2).num_contour(), 2)
 
+    def test_chip_sculpt_and_contact_surfaces_match_on_both_faces(self):
+        m, _ = kernel()
+        solid = geo.stock("poker-chip")
+        flipped = solid.mirror((0, 0, 1)).translate((0, 0, 3.2))
+        self.assertLess((solid - flipped).volume() + (flipped - solid).volume(), 1e-5)
+        first = solid.slice(0.02)
+        # A center disk, the scored ring, and sixteen registration pockets.
+        self.assertEqual(first.num_contour(), 19)
+        for radius, y, bottom in [(2, 0, 0), (14.1, 0, 0.4), (17, 0, 0)]:
+            probe = m.Manifold.cylinder(4, 0.025).translate((radius, y, 0))
+            _, _, z0, _, _, z1 = (probe ^ solid).bounding_box()
+            self.assertAlmostEqual(z0, bottom, places=4)
+            self.assertAlmostEqual(z1, 3.2 - bottom, places=4)
+        pocket = m.Manifold.cylinder(4, 0.04).translate((17, 0, 0)).rotate((0, 0, 4))
+        self.assertAlmostEqual((solid ^ pocket).bounding_box()[2], 0.4, places=4)
+        self.assertAlmostEqual((solid ^ pocket).bounding_box()[5], 2.8, places=4)
+
     def test_chip_faces_override_sectors_at_physical_layer_depth(self):
         m, _ = kernel()
         blue, white, gold = self.colors
@@ -110,10 +127,13 @@ class ObjectDesignTest(unittest.TestCase):
         )
         self.assertEqual([i for i, _, _ in parts if i < 0], [-1, -2])
         by_face = {i: p for i, _, p in parts if i < 0}
-        for region, z0, z1 in [(-1, 2.5, 3.1), (-2, 0, 0.4)]:
+        for region, z0, z1 in [(-1, 2.6, 3.2), (-2, 0, 0.4)]:
             center = by_face[region] ^ m.Manifold.cylinder(4, 3)
             self.assertAlmostEqual(center.bounding_box()[2], z0, places=4)
             self.assertAlmostEqual(center.bounding_box()[5], z1, places=4)
+        groove = m.Manifold.cylinder(4, 0.025).translate((14.1, 0, 0))
+        self.assertAlmostEqual((by_face[-2] ^ groove).bounding_box()[2], 0.4, places=4)
+        self.assertAlmostEqual((by_face[-2] ^ groove).bounding_box()[5], 0.8, places=4)
         self.assertGreater(by_face[-1].slice(2.9).area(), 578)
         self.assertTrue(all(not p.slice(2.9).is_empty() for i, _, p in parts if i >= 0))
         blob, rows = geo.project(parts, doc, library)
@@ -134,6 +154,20 @@ class ObjectDesignTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "poker chip"):
             self.parts(dict(data, form="pawn"))
+
+    def test_inlay_depth_uses_the_thickness_shared_by_both_disks(self):
+        data = self.recipe(1, form="poker-chip")
+        wide = dict(filament=0, layers=8, diameter_ratio=0.9)
+        narrow = dict(filament=self.colors[1], layers=7, diameter_ratio=0.6)
+        data["face_inlays"] = {"front": wide, "back": narrow}
+        doc, solid, parts, _ = self.parts(data)
+        self.assertAlmostEqual(
+            sum(p.volume() for _, _, p in parts), solid.volume(), places=4
+        )
+        self.assertEqual(doc["face_inlays"]["front"]["filament"], 0)
+        data["face_inlays"]["back"] = dict(narrow, diameter_ratio=0.9)
+        with self.assertRaisesRegex(ValueError, "thickness"):
+            self.parts(data)
 
     def test_finish_only_displaces_vessel_exterior(self):
         data = self.recipe(form="pencil-cup", cuts=[12, 16])
