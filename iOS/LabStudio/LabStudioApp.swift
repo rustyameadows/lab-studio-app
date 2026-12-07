@@ -44,11 +44,11 @@ private final class LabStudioQuickActionSceneDelegate: NSObject, UIWindowSceneDe
 }
 
 private enum PhoneTab: String, CaseIterable {
-    case library, palettes, bench, studio
+    case home, design, materials, patterns
 }
 
-private nonisolated enum PhoneDevicesPresentation: Hashable, Sendable {
-    case list(UUID)
+nonisolated enum PhoneHomeDestination: Hashable, Sendable {
+    case objects, palettes, bench, devices, tools
     case printer(StudioWidgetPrinterSelection)
 }
 
@@ -56,13 +56,12 @@ private struct PhoneHome: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("studioAddress") private var address = ""
     @State private var studio = PhoneStudio()
-    @State private var tab = PhoneTab.library
+    @State private var tab = PhoneTab.home
     @State private var restored = false
     @State private var showConnections = false
     @State private var incomingInvite: URL?
-    @State private var libraryStackRevision = 0
-    @State private var benchStackRevision = 0
-    @State private var studioPath: [PhoneDevicesPresentation] = []
+    @State private var materialsStackRevision = 0
+    @State private var homePath: [PhoneHomeDestination] = []
 
     var body: some View {
         let publishableSnapshot = studio.online ? widgetSnapshot : nil
@@ -122,36 +121,52 @@ private struct PhoneHome: View {
 
     private var tabs: some View {
         TabView(selection: $tab) {
+            homeStack
+                .tabItem { Label("Home", systemImage: "house") }.tag(PhoneTab.home)
+                .badge(studio.pending.count)
+            NavigationStack { PhoneDesign() }
+                .tabItem { Label("Design", systemImage: "cube.transparent") }.tag(PhoneTab.design)
             NavigationStack { PhoneLibrary() }
-                .id(libraryStackRevision)
-                .tabItem { Label("Library", systemImage: "circle.hexagongrid") }.tag(PhoneTab.library)
-            NavigationStack { PhonePalettes() }
-                .tabItem { Label("Palettes", systemImage: "swatchpalette") }.tag(PhoneTab.palettes)
-            NavigationStack { PhoneBench() }
-                .id(benchStackRevision)
-                .tabItem { Label("Bench", systemImage: "square.stack.3d.up") }.tag(PhoneTab.bench)
-            NavigationStack(path: $studioPath) {
-                PhoneStudioHub(showConnections: { showConnections = true })
-                    .navigationDestination(for: PhoneDevicesPresentation.self) { destination in
-                        switch destination {
-                        case .list:
-                            PhoneDevices()
-                        case .printer(let selection):
-                            if selection.studioKey == widgetStudioKey,
-                               let printer = studio.records("devices").first(where: { $0.recordID == selection.recordID }) {
-                                PhonePrinterDetail(original: printer)
-                            } else {
-                                ContentUnavailableView("Printer unavailable", systemImage: "printer",
-                                                       description: Text("Open the Studio that contains this printer."))
-                                    .navigationTitle("Printer")
-                            }
-                        }
-                    }
-            }
-            .tabItem { Label("Studio", systemImage: "cube.transparent") }.tag(PhoneTab.studio)
-            .badge(studio.pending.count)
+                .id(materialsStackRevision)
+                .tabItem { Label("Materials", systemImage: "circle.hexagongrid") }.tag(PhoneTab.materials)
+            NavigationStack { PhonePatterns() }
+                .tabItem { Label("Patterns", systemImage: "square.grid.3x3") }.tag(PhoneTab.patterns)
         }
         .background(PhoneColor.paper)
+    }
+
+    private var homeStack: some View {
+        NavigationStack(path: $homePath) {
+            PhoneStart(
+                openDesign: { tab = .design },
+                openMaterials: { tab = .materials },
+                openPatterns: { tab = .patterns },
+                showConnections: { showConnections = true },
+                openObjects: { homePath.append(.objects) }
+            )
+            .navigationDestination(for: PhoneHomeDestination.self) { destination in
+                homeDestination(destination)
+            }
+        }
+    }
+
+    @ViewBuilder private func homeDestination(_ destination: PhoneHomeDestination) -> some View {
+        switch destination {
+        case .objects: PhoneDesign(objectsOnly: true)
+        case .palettes: PhonePalettes()
+        case .bench: PhoneBench()
+        case .devices: PhoneDevices()
+        case .tools: PhoneStudioHub(showConnections: { showConnections = true })
+        case .printer(let selection):
+            if selection.studioKey == widgetStudioKey,
+               let printer = studio.records("devices").first(where: { $0.recordID == selection.recordID }) {
+                PhonePrinterDetail(original: printer)
+            } else {
+                ContentUnavailableView("Printer unavailable", systemImage: "printer",
+                                       description: Text("Open the Studio that contains this printer."))
+                    .navigationTitle("Printer")
+            }
+        }
     }
 
     private var widgetStudioKey: String? {
@@ -161,7 +176,7 @@ private struct PhoneHome: View {
     private var widgetSnapshot: StudioWidgetSnapshot? {
         guard let date = studio.lastUpdated else { return nil }
         let rows = studio.records("filaments")
-        let featured = rows.first.map { StudioWidgetSnapshot.Filament(name: $0.title, colorHex: $0.text("color", fallback: "#557264")) }
+        let featured = rows.first.map { StudioWidgetSnapshot.Filament(name: $0.title, colorHex: $0.text("color", fallback: "#777777")) }
         let devices = studio.records("devices")
         let printers = devices.compactMap { printer -> StudioWidgetSnapshot.Printer? in
             guard let recordID = printer.recordID else { return nil }
@@ -181,16 +196,16 @@ private struct PhoneHome: View {
         showConnections = false
         switch destination {
         case .library:
-            libraryStackRevision &+= 1
-            tab = .library
+            materialsStackRevision &+= 1
+            tab = .materials
         case .bench:
-            if studio.requestedBenchSpool == nil { benchStackRevision &+= 1 }
-            tab = .bench
+            homePath = [.bench]
+            tab = .home
         case .devices:
             // A fresh destination also replaces any printer detail pushed above the old list.
-            studioPath = [.list(UUID())]
-            if let printer { studioPath.append(.printer(printer)) }
-            tab = .studio
+            homePath = [.devices]
+            if let printer { homePath.append(.printer(printer)) }
+            tab = .home
         }
     }
 }
@@ -413,8 +428,8 @@ private struct PhoneConnectionView: View {
 
     private var hero: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 30).fill(PhoneColor.mint.gradient)
-            StudioSpoolPreview(colorHex: "#ead567", finish: "Matte", fill: 0.83, interactive: true,
+            RoundedRectangle(cornerRadius: 30).fill(PhoneColor.selection.gradient)
+            StudioSpoolPreview(colorHex: "#c4c4c4", finish: "Matte", fill: 0.83, interactive: true,
                                profileJSON: studio.profileData("bambu-abs"), remainingGrams: 830,
                                motion: .init(reveal: .init(id: "connection", duration: StudioReelMotion.openDuration)),
                                profileID: "bambu-abs")
@@ -508,7 +523,7 @@ struct PhoneStudioHub: View {
         List {
             Section {
                 HStack(alignment: .top) {
-                    PhoneHeading(title: "Studio", detail: studio.demo ? "Demo studio" : studio.online ? "Host connected" : "Offline copy")
+                    PhoneHeading(title: "Studio tools", detail: studio.demo ? "Demo studio" : studio.online ? "Host connected" : "Offline copy")
                     Image(systemName: studio.online ? "dot.radiowaves.left.and.right" : "wifi.slash")
                         .font(.title3).foregroundStyle(PhoneColor.accent).padding(8)
                 }
@@ -528,7 +543,6 @@ struct PhoneStudioHub: View {
                 }
             }
             Section("Workshop") {
-                NavigationLink { PhoneDesign() } label: { Label("Design", systemImage: "cube") }
                 NavigationLink { PhoneDevices() } label: { Label("Devices", systemImage: "printer") }
                 NavigationLink { PhonePrintQueue() } label: { Label("Print Queue", systemImage: "list.bullet.rectangle") }
                 NavigationLink { PhoneInventory(section: .parts) } label: { Label("Parts library", systemImage: "shippingbox") }
@@ -576,6 +590,7 @@ struct PhoneStudioHub: View {
         }
         .scrollContentBackground(.hidden)
         .background(PhoneColor.paper)
+        .navigationTitle("Studio tools")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PhoneShare(url: $exported))
         .refreshable { await studio.refresh(force: true) }

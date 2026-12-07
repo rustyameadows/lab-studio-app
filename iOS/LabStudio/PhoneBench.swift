@@ -534,7 +534,7 @@ private struct PhoneSwatchStyle: View {
                     Button("Print comparison", systemImage: "square.grid.2x2") { comparisonDraft = draft }
                         .disabled(busy || draft == nil || !studio.online)
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle("Swatch Style")
             .toolbar {
@@ -751,7 +751,7 @@ private struct PhoneBenchBuilder: View {
                     })
                 }
                 exportActions
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle(stand ? "Stand Maker" : "Print Comparison")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }

@@ -2,14 +2,14 @@ import SwiftUI
 import UIKit
 
 enum PhoneColor {
-    static let paper = adaptive(light: 0xf5f2eb, dark: 0x141c18)
-    static let panel = adaptive(light: 0xfcfaf5, dark: 0x202d27)
-    static let ink = adaptive(light: 0x1a2924, dark: 0xf2f7f2)
-    static let muted = adaptive(light: 0x526157, dark: 0xbccbbf)
-    static let accent = adaptive(light: 0x215c4a, dark: 0x95d9ae)
-    static let mint = adaptive(light: 0xe3f0d6, dark: 0x2e4838)
-    static let problem = adaptive(light: 0x943b1f, dark: 0xffad96)
-    static let actionFill = adaptive(light: 0x215c4a, dark: 0x488067)
+    static let paper = adaptive(light: 0xf5f5f5, dark: 0x101010)
+    static let panel = adaptive(light: 0xffffff, dark: 0x1c1c1c)
+    static let ink = adaptive(light: 0x121212, dark: 0xf5f5f5)
+    static let muted = adaptive(light: 0x575757, dark: 0xbfbfbf)
+    static let accent = adaptive(light: 0x161616, dark: 0xeeeeee)
+    static let selection = adaptive(light: 0xe5e5e5, dark: 0x303030)
+    static let problem = adaptive(light: 0x242424, dark: 0xeeeeee)
+    static let actionFill = adaptive(light: 0x161616, dark: 0x444444)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         // SwiftUI also resolves dynamic colors on its rendering executor.
@@ -74,7 +74,7 @@ struct PhoneTag: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .foregroundStyle(PhoneColor.accent)
-        .background(PhoneColor.mint, in: Capsule())
+        .background(PhoneColor.selection, in: Capsule())
     }
 }
 

@@ -602,7 +602,7 @@ private struct PhoneSurfaceEditor: View {
                     TextField("Description", text: text("description"), axis: .vertical)
                     TextField("Notes", text: text("notes"), axis: .vertical)
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle(original == nil ? "New Finish" : "Edit Finish")
             .toolbar {
@@ -866,11 +866,11 @@ private struct PhoneSurfacePlate: View {
                 }
                 if let previewIssue, previewKey != nil {
                     Section {
-                        Text(previewIssue).foregroundStyle(.red)
+                        PhoneProblem(message: previewIssue)
                         Button("Refresh preview") { previewAttempt &+= 1 }
                     }
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle(isSampler ? "Compare finishes" : "Test Plate")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
@@ -1194,7 +1194,7 @@ private struct PhoneSurfaceObservation: View {
                 }
                 if photo != nil { Button("Remove photo", role: .destructive) { photo = nil } }
                 Toggle("Favorite result", isOn: $favorite)
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle("Printed Sample")
             .toolbar {

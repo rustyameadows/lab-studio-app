@@ -90,7 +90,7 @@ private struct PhonePaletteStrip: View {
             }
         }
         .frame(height: 75)
-        .background(PhoneColor.mint)
+        .background(PhoneColor.selection)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }

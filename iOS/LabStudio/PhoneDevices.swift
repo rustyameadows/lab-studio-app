@@ -568,7 +568,7 @@ struct PhonePrinterEditor: View {
                     }
                     TextField("Notes", text: field("notes"), axis: .vertical)
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle(original == nil ? "Add Printer" : "Edit Printer")
             .toolbar {
@@ -625,7 +625,7 @@ private struct PhonePrinterLoads: View {
                         }
                     }
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle("Filament Loads")
             .toolbar {
@@ -693,7 +693,7 @@ private struct PhonePrinterConnection: View {
                     }
                 }
                 if busy { Section { ProgressView("Waiting for the studio host") } }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .disabled(busy)
             .navigationTitle("Connection Settings")
@@ -822,7 +822,7 @@ private struct PhonePrinterMatch: View {
                 } else {
                     ContentUnavailableView("No current AMS report", systemImage: "tray")
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red) } }
+                if let issue { Section { PhoneProblem(message: issue) } }
             }
             .navigationTitle("Match AMS Slots")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(busy) } }

@@ -358,8 +358,20 @@ private nonisolated struct PhoneDesignHistory: Sendable {
     }
 }
 
+nonisolated struct PhoneDesignPatternSelection {
+    let key: String
+    let fields: StudioFields
+    let connection: UUID
+
+    static func layeredCheck(_ profile: StudioRecord, filaments: [StudioRecord]) -> StudioFields? {
+        PhoneDesignDraft.layeredCheck(profile, filaments: filaments)
+    }
+}
+
 struct PhoneDesign: View {
     @Environment(PhoneStudio.self) private var studio
+    var objectsOnly = false
+    var pattern: PhoneDesignPatternSelection? = nil
     @State private var catalog: PhoneDesignCatalog?
     @State private var catalogConnection: UUID?
     @State private var issue: String?
@@ -377,7 +389,10 @@ struct PhoneDesign: View {
 
     var body: some View {
         Group {
-            if catalogConnection == request.connection, let catalog {
+            if let pattern, pattern.connection != request.connection {
+                ContentUnavailableView("Studio changed", systemImage: "externaldrive.badge.exclamationmark",
+                                       description: Text("Choose a pattern from the current Studio."))
+            } else if catalogConnection == request.connection, let catalog {
                 library(catalog)
             } else if !request.online {
                 ContentUnavailableView("Design is offline", systemImage: "wifi.slash",
@@ -395,7 +410,7 @@ struct PhoneDesign: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("Design")
+        .navigationTitle(objectsOnly || pattern != nil ? "Object Library" : "Design")
         .background(PhoneColor.paper.ignoresSafeArea())
         .task(id: request) { [request] in await load(request) }
         .toolbar {
@@ -410,7 +425,15 @@ struct PhoneDesign: View {
         List {
             if !request.online { PhoneTag(title: "Offline", icon: "wifi.slash") }
             if let issue { PhoneProblem(message: issue) }
-            if !catalog.designs.isEmpty {
+            if let pattern {
+                Section {
+                    Text(pattern.fields["name"]?.string ?? "Pattern")
+                        .font(.headline)
+                } footer: {
+                    Text("Choose an object to apply this pattern and continue editing in Design.")
+                }
+            }
+            if !objectsOnly, pattern == nil, !catalog.designs.isEmpty {
                 Section("Saved designs") {
                     ForEach(catalog.designs) { design in
                         if let id = design.recordID {
@@ -424,20 +447,26 @@ struct PhoneDesign: View {
                     }
                 }
             }
-            ForEach(Array(Set(catalog.objects.map(\.group))).sorted(), id: \.self) { group in
-                Section(group) {
-                    ForEach(catalog.objects.filter { $0.group == group }) { object in
-                        NavigationLink {
-                            PhoneDesignEditor(start: .object(object), source: request.connection) { retry += 1 }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(object.name)
-                                Text("\(object.width.formatted(.number.precision(.fractionLength(0...1)))) × \(object.height.formatted(.number.precision(.fractionLength(0...1)))) mm")
-                                    .font(.caption).foregroundStyle(.secondary)
+            if objectsOnly || pattern != nil {
+                ForEach(Array(Set(catalog.objects.map(\.group))).sorted(), id: \.self) { group in
+                    Section(group) {
+                        ForEach(catalog.objects.filter { $0.group == group }) { object in
+                            NavigationLink {
+                                PhoneDesignEditor(start: .object(object, pattern: pattern), source: request.connection) { retry += 1 }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(object.name)
+                                    Text("\(object.width.formatted(.number.precision(.fractionLength(0...1)))) × \(object.height.formatted(.number.precision(.fractionLength(0...1)))) mm")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
+                            .disabled(!request.online)
                         }
-                        .disabled(!request.online)
                     }
+                }
+            } else {
+                NavigationLink { PhoneDesign(objectsOnly: true) } label: {
+                    Label("Object Library", systemImage: "cube.transparent")
                 }
             }
         }
@@ -463,7 +492,7 @@ struct PhoneDesign: View {
 }
 
 private nonisolated enum PhoneDesignStart {
-    case object(PhoneDesignObject)
+    case object(PhoneDesignObject, pattern: PhoneDesignPatternSelection?)
     case saved(Int)
 }
 
@@ -811,7 +840,7 @@ private struct PhoneDesignEditor: View {
     }
 
     private var newObject: PhoneDesignObject? {
-        if case .object(let object) = start { object } else { nil }
+        if case .object(let object, _) = start { object } else { nil }
     }
 
     private func regionControls(_ draft: PhoneDesignDraft) -> some View {
@@ -880,7 +909,7 @@ private struct PhoneDesignEditor: View {
             }
             .padding(.horizontal, 8)
             .frame(minWidth: 44, minHeight: 44)
-            .background(selectedSector == offset ? PhoneColor.mint : PhoneColor.paper, in: Capsule())
+            .background(selectedSector == offset ? PhoneColor.selection : PhoneColor.paper, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Sector \(offset + 1)")
@@ -1152,8 +1181,15 @@ private struct PhoneDesignEditor: View {
             do {
                 let draft: PhoneDesignDraft
                 switch start {
-                case .object(let object) where savedID == nil:
-                    draft = PhoneDesignDraft(object: object, filaments: filaments)
+                case .object(let object, let pattern) where savedID == nil:
+                    var model = PhoneDesignDraft(object: object, filaments: filaments)
+                    if let pattern, pattern.connection == source {
+                        for index in model.regions.indices {
+                            model.selectPattern(pattern.key, spec: pattern.fields, region: index)
+                        }
+                        section = .finish
+                    }
+                    draft = model
                 default:
                     let id: Int
                     if let savedID { id = savedID }
@@ -1272,7 +1308,9 @@ private struct PhoneDesignEditor: View {
         let name: String
         switch start {
         case .saved(let id): name = "saved-\(id)"
-        case .object(let object): name = "object-\(object.key)"
+        case .object(let object, let pattern):
+            let scope = pattern?.key.replacingOccurrences(of: "@", with: "-")
+            name = scope.map { "object-\(object.key)-\($0)" } ?? "object-\(object.key)"
         }
         guard name.count <= 100, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
         return URL.applicationSupportDirectory.appending(path: "Design Drafts", directoryHint: .isDirectory)

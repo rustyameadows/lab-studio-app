@@ -330,8 +330,8 @@ private final class ToolpathMetalRenderer {
 
     func draw(view: MTKView, scene: ToolpathMetalScene, angles: SIMD2<Float>, shift: SIMD2<Float>,
               zoom: Float, moves: Range<Int>, endpoint: SIMD3<Float>?, dark: Bool) {
-        view.clearColor = dark ? MTLClearColor(red: 0.025, green: 0.031, blue: 0.041, alpha: 1)
-                               : MTLClearColor(red: 0.90, green: 0.92, blue: 0.96, alpha: 1)
+        let background = dark ? 0.035 : 0.93
+        view.clearColor = MTLClearColor(red: background, green: background, blue: background, alpha: 1)
         guard let drawable = view.currentDrawable, let pass = view.currentRenderPassDescriptor,
               let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass)
         else { return }

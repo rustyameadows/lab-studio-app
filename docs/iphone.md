@@ -8,14 +8,16 @@ Use **Catalog material** to relink a saved spool. Choose whether to apply a veri
 
 | Workspace | iPhone workflows |
 | --- | --- |
-| Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, printer loads, and Spool maker |
-| Palettes | Color proportions and filament roles, recorded and matched printer slots, joined or separate Metal previews, and 3MF plate export |
-| Bench | Print queue, editable swatch lettering, draft stand previews and comparison plates, batch STL imports with marking guides, and print exports |
-| Studio | Design and Slice Preview, parts inventory with size and kit search, surface recipes and printed samples, Print Queue and history, printer monitoring and AMS confirmation, print profiles, and backups |
+| Home | Object Library, Palettes, Swatch Bench, Devices, Connections, and Studio tools |
+| Design | Saved designs, object selection, STL import, region and finish editing, and Slice Preview |
+| Materials | Filament and Surface libraries, original reel previews and color wheel, catalog lookup, label scans, print history, printer loads, and Spool Maker |
+| Patterns | Saved repeat patterns, pattern collection, and layered finishes |
+
+Home opens the Palettes and Swatch Bench workflows, including swatch lettering, stand layouts, STL import, and print exports. **Home → Studio tools** contains the Print Queue, parts inventory, print preferences, sync controls, widget status, and backups.
 
 The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
 
-Open **Studio → Design** to edit an object or a saved recipe with the native Metal viewport. Import STL files from Files. Use **Regions** to split or merge bands, set the cut height, and highlight or isolate a selection. **Finish** includes Layered Check profiles, saved patterns and their editable ink assignments. **Canvas** sets the background and toggles region outlines.
+Open **Design** to edit an object or a saved recipe with the native Metal viewport. Import STL files from Files. Use **Regions** to split or merge bands, set the cut height, and highlight or isolate a selection. **Finish** includes Layered Check profiles, saved patterns and their editable ink assignments. **Canvas** sets the background and toggles region outlines.
 
 **Slice Preview** sends the current draft and a standard P1S or P2S profile or a saved print profile to the connected Studio. Install Bambu Studio and its printer presets on that Mac or Linux host. The iPhone displays the returned extrusion paths in Metal. Drag to orbit, pinch to zoom, and use **Camera** to snap to a face. Scrub the layer and toolpath, tap the layer number to jump, or play the whole toolpath, current layer, or a layer-by-layer buildup. Switch between **Build up** and **Single layer** while keeping the camera pose. The plate estimate reports time, filament weight, purge and prime-tower usage. Slice Preview leaves the draft and print queue untouched.
 
@@ -51,7 +53,7 @@ Enter the address printed in the terminal. The launcher uses temporary records a
 
 On an updated Linux Studio, choose **Share Studio → Pair a device**. On the iPhone, open **Nearby**, select the Studio, and make sure the five digits match. Choose **Codes Match** on both devices.
 
-To use a QR code, choose **Use QR code or invite link** on Linux, scan it with Camera, and tap **Connect** in Lab Studio. You can also paste the invite into the **Invite** tab. Lab Studio verifies the host before saving the connection and fetching its library.
+To use a QR code, choose **Use QR code or invite link** on Linux, scan it with Camera, and tap **Connect** in Lab Studio. You can also paste the invite into the **Invite** tab. Lab Studio verifies the host before saving the connection and fetching its library. To switch Studios, use **Connections** in the Home toolbar.
 
 Enter the Studio's address if it already has trusted HTTPS. To connect to an older Studio running on loopback, start the legacy gateway alongside it or beside the Mac's existing SSH tunnel. Choose the port that already serves Studio on that machine, and substitute the private IPv4 address that your iPhone can reach.
 
@@ -91,7 +93,7 @@ Open `iOS/LabStudio.xcodeproj` in Xcode 26 or later and select the **LabStudio**
 
 For a connected iPhone, pair it in Xcode and trust the Mac when the phone asks. In **Settings → Privacy & Security → Developer Mode**, enable Developer Mode, let the phone restart, and confirm after unlocking. [Apple’s device setup instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/)
 
-The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Studio → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts and long-press actions on the Home Screen icon open the library, bench, and devices.
+The simulator uses a local App Group for widget data. For Home Screen and Lock Screen widget data on a physical iPhone, register one App Group with your signing team and use it in both targets. Set `LAB_STUDIO_APP_GROUP_IDENTIFIER` to that identifier and `LAB_STUDIO_APP_GROUP_ENTITLEMENTS` to `StudioAppGroup.entitlements` in both targets. Open the connected app once to publish a snapshot. **Home → Studio tools → Widgets** shows whether the app can reach the shared container and when it saved the current Studio's widget data. Shortcuts and long-press actions on the Home Screen icon open Materials, Swatch Bench, and Devices.
 
 Add the **Lab Studio** overview or **Printer Status** to the Home Screen. Printer Status also has rectangular, circular, and inline Lock Screen layouts. In the widget settings, choose a specific printer or leave the selection empty to follow the active print. Tap a configured widget to open that printer. On iOS 18 or later, add the Filament Library, Swatch Bench, or Devices control to Control Center, the Lock Screen, or a supported Action button.
 

@@ -33,7 +33,7 @@ struct PhoneLibrary: View {
         .background(PhoneColor.paper.ignoresSafeArea())
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search your filaments")
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Library")
+        .navigationTitle("Materials")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -60,6 +60,9 @@ struct PhoneLibrary: View {
     @ViewBuilder private var libraryLinks: some View {
         NavigationLink { PhoneCatalog() } label: {
             Label("Filament catalog", systemImage: "square.grid.2x2")
+        }
+        NavigationLink { PhoneSurfaces() } label: {
+            Label("Surface library", systemImage: "square.3.layers.3d")
         }
         NavigationLink { PhoneSpoolMaker() } label: {
             Label("Spool maker", systemImage: "circle.hexagongrid")
@@ -178,7 +181,7 @@ struct PhoneLibrary: View {
                             Text(row.title).font(.caption.weight(.semibold)).lineLimit(1)
                         }
                         .padding(.horizontal, 9).frame(minHeight: 44)
-                        .background(row.id == (activeID ?? rows.first?.id) ? PhoneColor.mint : PhoneColor.panel, in: Capsule())
+                        .background(row.id == (activeID ?? rows.first?.id) ? PhoneColor.selection : PhoneColor.panel, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(row.id == (activeID ?? rows.first?.id) ? .isSelected : [])
@@ -267,7 +270,7 @@ struct PhoneReel: View {
 
     var body: some View {
         let profileID = row.text("profile_id")
-        StudioSpoolPreview(colorHex: row.text("color", fallback: "#878f88"), finish: row.text("finish"),
+        StudioSpoolPreview(colorHex: row.text("color", fallback: "#888888"), finish: row.text("finish"),
                            fill: nil, interactive: interactive, filamentDiameter: row.fields["diameter_mm"]?.number,
                            profileJSON: studio.profileData(profileID), remainingGrams: row.fields["grams"]?.number,
                            motion: .init(reveal: reveal), profileID: profileID, thumbnailRoll: thumbnailRoll,
@@ -283,7 +286,7 @@ private struct PhoneReelHero: View {
         VStack(alignment: .leading, spacing: 0) {
             PhoneReel(row: row, interactive: interactive, reveal: interactive ? .init(id: row.id) : nil)
                 .frame(height: 253)
-                .background(PhoneColor.filament(row.text("color")).opacity(0.16).gradient)
+                .background(PhoneColor.paper.gradient)
                 .overlay(alignment: .topLeading) {
                     if !row.text("material").isEmpty { PhoneTag(title: row.text("material")).padding(12).allowsHitTesting(false) }
                 }
@@ -295,7 +298,7 @@ private struct PhoneReelHero: View {
                     }
                     Spacer()
                     Image(systemName: "arrow.up.right").font(.body.weight(.medium)).padding(11)
-                        .background(PhoneColor.mint, in: Circle())
+                        .background(PhoneColor.selection, in: Circle())
                 }
                 .padding(14).contentShape(Rectangle())
             }
@@ -363,7 +366,7 @@ struct PhoneColorWheel: View {
                             Button { selected = row.id } label: {
                                 Text(row.title).font(.caption.weight(.semibold))
                                     .padding(.horizontal, 12).frame(minHeight: 44)
-                                    .background(selection?.id == row.id ? PhoneColor.mint : PhoneColor.paper, in: Capsule())
+                                    .background(selection?.id == row.id ? PhoneColor.selection : PhoneColor.paper, in: Capsule())
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(selection?.id == row.id ? .isSelected : [])
