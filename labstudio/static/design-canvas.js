@@ -1,3 +1,4 @@
+import { decodeDesignMesh, designColors, filamentColor } from "./design-mesh.js";
 import { cameraBasis, cameraControl } from "./design-camera.js";
 import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
@@ -143,7 +144,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
           Math.abs(target - drag.value) <=
           Math.abs(renderedCuts[drag.index] - drag.value)
         ) {
-          mesh = decode(bytes);
+          mesh = decodeDesignMesh(bytes);
           renderedCuts = levels;
           tint(document, library);
         }
@@ -306,7 +307,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       if (first !== last) return null;
       const r = document.regions[added.start + first];
       return r && !r.pattern && !r.surface_inks
-        ? filamentColor(r.filament)
+        ? filamentColor(library, r.filament)
         : null;
     });
     return {
@@ -454,10 +455,6 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
   };
   const observer = new ResizeObserver(draw);
   observer.observe(stage);
-  function filamentColor(id) {
-    const hex = library.get(id)?.color || "#C4C0B8";
-    return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  }
   function focusColors() {
     if (!baseColors) return;
     colors = focusMode === "highlight" ? baseColors.map((rgb, i) =>
@@ -478,40 +475,12 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       document.pattern_specs = doc.pattern_specs;
       document.face_inlays = doc.face_inlays;
     }
-    baseColors = mesh.groups.map((g) => {
-      const r = doc.regions[g.region];
-      if (g.region < 0) {
-        const face = g.region === -1 ? "front" : "back";
-        return filamentColor(doc.face_inlays?.[face]?.filament ?? g.filament);
-      }
-      if (r?.surface_inks && !r.pattern && g.ink) {
-        const local = r.surface_settings?.bindings || {};
-        const ground = local.ground || r.filament;
-        const relief = (local.relief ?? g.bindings?.relief) || ground;
-        const crest = (local.crest ?? g.bindings?.crest) || relief;
-        return filamentColor({ground, relief, crest}[g.ink]);
-      }
-      return filamentColor(
-        r && !r.pattern && !r.surface_inks ? r.filament : g.filament,
-      );
-    });
+    baseColors = designColors(mesh, doc, filaments);
     focusColors();
   }
-  function decode(bytes) {
-    const n = new DataView(bytes).getUint32(0, true);
-    const meta = JSON.parse(
-      new TextDecoder().decode(new Uint8Array(bytes, 4, n)),
-    );
-    return {
-      solid: true,
-      groups: meta.groups,
-      vertices: new Float32Array(bytes, 4 + n, 6 * meta.vertices),
-      indices: new Uint32Array(bytes, 4 + n + 24 * meta.vertices),
-    };
-  }
   return {
-    update(bytes, doc, filaments) {
-      mesh = decode(bytes);
+    update(model, doc, filaments) {
+      mesh = model;
       renderedCuts = doc.cuts.slice();
       committed = { mesh, cuts: renderedCuts };
       // Keep the visible topology stable while the inspector requests its successor.

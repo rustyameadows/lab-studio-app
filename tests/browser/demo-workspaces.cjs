@@ -1053,11 +1053,56 @@ test("a queued demo plate starts with a cleared bed and leaves an auditable hist
   })
 );
 
+test("Reference forms and live saved designs are separate; orbiting a card keeps the draft open", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1240, height: 840});
+    await page.goto(url + "/#design");
+    const forms = page.getByRole("button", {name:"Reference forms", exact:true});
+    const saved = page.getByRole("button", {name:"Saved designs", exact:true});
+    await forms.click();
+    const dialog = page.getByRole("dialog");
+    assert.ok(await dialog.getByRole("button", {name:/^Pawn /}).isVisible());
+    assert.equal(await dialog.locator("[data-document]").count(), 0);
+    await dialog.getByRole("button", {name:"Close"}).click();
+    await page.locator("#form-width").fill("29");
+    await page.locator("#form-width").press("Enter");
+    await saved.click();
+    const knight = dialog.getByRole("button", {name:"Herringbone knight", exact:true});
+    await knight.locator("small[hidden]").waitFor({state:"attached",timeout:45000});
+    const canvas = knight.locator("canvas");
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const before = await pixels();
+    const box = await canvas.boundingBox();
+    await page.mouse.move(box.x + 30, box.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 75, box.y + 33, {steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(({img, id}) => document.querySelector(`[data-document="${id}"] canvas`).toDataURL() !== img,
+      {img: before, id: await knight.getAttribute("data-document")});
+    assert.ok(await dialog.getByRole("heading", {name:"Saved designs"}).isVisible());
+    const readbacks = [];
+    page.on("request", r => {
+      if (r.url().endsWith("/design/preview")) readbacks.push(r.postDataJSON()?.name);
+    });
+    await knight.focus();
+    await knight.press("ArrowRight");
+    await knight.press("Enter");
+    await dialog.getByRole("button", {name:"Keep editing"}).click();
+    assert.equal(await page.locator("#form-width").inputValue(), "29");
+    await saved.click();
+    await knight.locator("small[hidden]").waitFor({state:"attached"});
+    await knight.click();
+    await dialog.getByRole("button", {name:"Discard and switch"}).click();
+    assert.equal(await page.locator("#design-title").textContent(), "Herringbone knight");
+    assert.ok(!readbacks.includes("Herringbone knight"));
+  })
+);
+
 test("Design keeps layer-snapped bands, sector assignments and a pattern on a saved chess form", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width:1240,height:840});
     await page.goto(url+"/#design");
-    await page.getByRole("button",{name:"Object library"}).click();
+    await page.getByRole("button",{name:"Saved designs", exact:true}).click();
     await page.getByRole("button",{name:"Fluted pawn",exact:true}).click();
     const ready=()=>page.waitForFunction(()=>document.querySelector("#design-status")?.textContent==="");
     await ready();

@@ -16,7 +16,7 @@ function card(o, index) {
   return `<button data-object="${esc(o.key)}" data-index="${index}">${image ? `<img loading="lazy" src="${esc(image)}" alt="">` : ""}<b>${esc(o.name)}</b><small>${o.height} mm</small></button>`;
 }
 
-export function openObjectLibrary(catalog, chooseObject, chooseDesign) {
+export function openObjectLibrary(catalog, chooseObject) {
   let selected = sessionStorage.getItem(selectionKey) || "";
   function browse() {
     const source = catalog.sources.find((s) => s.repo === selected);
@@ -30,17 +30,8 @@ export function openObjectLibrary(catalog, chooseObject, chooseDesign) {
       if (!groups.has(o.group)) groups.set(o.group, []);
       groups.get(o.group).push(card(o, index));
     });
-    const saved =
-      !source && catalog.designs.length
-        ? `<h3>Saved designs</h3><div class="design-saved">${catalog.designs
-            .map(
-              (d) =>
-                `<button class="secondary" data-document="${d.id}">${esc(d.name)}</button>`,
-            )
-            .join("")}</div>`
-        : "";
     modal(
-      "Object library",
+      "Reference forms",
       `<div class="dialog-body object-browser">
       <div class="object-library-bar"><select aria-label="Object library source" id="object-source"><option value="">This studio</option>${catalog.sources
         .map(
@@ -49,7 +40,7 @@ export function openObjectLibrary(catalog, chooseObject, chooseDesign) {
         )
         .join("")}</select>
         <button class="secondary" id="object-connect">Connect library</button></div>
-      ${saved}${[...groups].map(([group, cards]) => `<h3>${esc(group)}</h3><div class="object-grid">${cards.join("")}</div>`).join("")}
+      ${[...groups].map(([group, cards]) => `<h3>${esc(group)}</h3><div class="object-grid">${cards.join("")}</div>`).join("")}
       ${source && !objects.length ? `<p>${source.revision ? "This repository currently has no STL files." : "Load the starter objects from GitHub."}</p>` : ""}
       </div>
       <div class="dialog-foot object-library-foot">${
@@ -63,19 +54,9 @@ export function openObjectLibrary(catalog, chooseObject, chooseDesign) {
       browse();
     };
     q("#object-connect").onclick = connect;
-    q(".object-browser").onclick = async (e) => {
-      const button = e.target.closest("[data-object], [data-document]");
-      if (!button) return;
-      try {
-        if (button.dataset.object)
-          chooseObject(objects[Number(button.dataset.index)]);
-        else
-          chooseDesign(
-            await read("design/documents/" + button.dataset.document),
-          );
-      } catch (err) {
-        notice(err.message);
-      }
+    q(".object-browser").onclick = (e) => {
+      const button = e.target.closest("[data-object]");
+      if (button) chooseObject(objects[Number(button.dataset.index)]);
     };
     if (source) {
       q("#object-refresh").onclick = () =>

@@ -472,10 +472,13 @@ export function software(canvas, sections) {
   };
 }
 
-function backgroundRenderer(canvas) {
+function backgroundRenderer(canvas, painted) {
   let worker;
   try { worker = new Worker(new URL("./design-render-worker.js", import.meta.url), {type:"module"}); }
-  catch { return software(canvas, true); }
+  catch {
+    const fallback = software(canvas, true);
+    return { draw(...args) { fallback.draw(...args); painted?.(canvas); }, dispose() {} };
+  }
   const ctx = canvas.getContext("2d");
   let busy = false, latest, pending, previous = {}, fallback;
   function dispatch() {
@@ -495,16 +498,24 @@ function backgroundRenderer(canvas) {
     busy = false;
     if (canvas.width === data.width && canvas.height === data.height)
       ctx.putImageData(new ImageData(data.pixels, data.width, data.height), 0, 0);
+    painted?.(canvas);
     dispatch();
   };
   worker.onerror = () => {
     worker.terminate();
     fallback = software(canvas, true);
-    if (latest) fallback.draw(latest.mesh, latest.height, latest.cam, latest.colors, latest.cut);
+    if (latest) {
+      fallback.draw(latest.mesh, latest.height, latest.cam, latest.colors, latest.cut);
+      painted?.(canvas);
+    }
   };
   return {
     draw(mesh, height, cam, colors, cut) {
-      if (fallback) return fallback.draw(mesh, height, cam, colors, cut);
+      if (fallback) {
+        fallback.draw(mesh, height, cam, colors, cut);
+        painted?.(canvas);
+        return;
+      }
       latest = pending = {mesh, height, cam, colors, cut};
       dispatch();
     },
@@ -517,6 +528,7 @@ export function surfaceRenderer(
   onLoss,
   softwareOnly = false,
   sections = false,
+  painted,
 ) {
   let canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
@@ -529,7 +541,7 @@ export function surfaceRenderer(
     canvas = fresh;
   }
   canvas.addEventListener("webglcontextlost", onLoss);
-  const engine = accelerated || (sections ? backgroundRenderer(canvas) : software(canvas, false));
+  const engine = accelerated || (sections ? backgroundRenderer(canvas, painted) : software(canvas, false));
   return {
     draw(mesh, height, cam, colors, cut = null) {
       const ratio = Math.min(devicePixelRatio || 1, accelerated ? 2 : 1.35,
@@ -541,6 +553,7 @@ export function surfaceRenderer(
         canvas.height = h;
       }
       engine.draw(mesh, height, cam, colors, cut);
+      if (accelerated || !sections) painted?.(canvas);
     },
     dispose() {
       canvas.removeEventListener("webglcontextlost", onLoss);

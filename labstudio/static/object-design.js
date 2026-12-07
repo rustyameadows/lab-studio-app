@@ -18,6 +18,8 @@ import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { fromCheck, scoreForColor } from "./pattern-designer.js";
 import { bindStudy } from "./pattern-gallery.js";
 import { slicePanel, sliceInspector, sliceRails } from "./design-slice.js";
+import { decodeDesignMesh } from "./design-mesh.js";
+import { openSavedDesigns } from "./saved-designs.js";
 import { openObjectLibrary } from "./object-library.js";
 import { designCanvas } from "./design-canvas.js";
 
@@ -103,6 +105,7 @@ export async function showObjectDesign(state, returnTo) {
   const back = `<a class="design-exit" href="${esc(returnTo)}">${icon("arrow", 16)}Back</a>`;
   let alive = true,
     canvas,
+    closeGallery,
     canvasMenuObserver,
     slicing,
     seq = 0,
@@ -113,6 +116,7 @@ export async function showObjectDesign(state, returnTo) {
     seq++;
     clearTimeout(timer);
     controller?.abort();
+    closeGallery?.();
     canvasMenuObserver?.disconnect();
     slicing?.dispose();
     canvas?.dispose();
@@ -120,7 +124,7 @@ export async function showObjectDesign(state, returnTo) {
   function message(markup) {
     main.innerHTML = `<section class="design-workspace design-pending" aria-label="Design editor">${back}${markup}</section>`;
   }
-  message('<p role="status">Opening object library…</p>');
+  message('<p role="status">Opening design editor…</p>');
   try {
     const [catalog, profiles, patterns, studies] = await Promise.all(
       [
@@ -160,7 +164,7 @@ export async function showObjectDesign(state, returnTo) {
     main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
-          <div class="design-navigation">${back}<button id="object-library">${icon("design", 16)} Object library</button></div>
+          <div class="design-navigation">${back}<button id="object-library" title="Reference forms" aria-label="Reference forms">${icon("design", 16)}<span>Reference forms</span></button><button id="saved-designs" aria-label="Saved designs" title="Saved designs">${icon("savedDesigns", 19)}</button></div>
           <div class="design-view-tools">
             <button id="design-show-all" hidden title="Show whole model">${icon("x", 15)}<span>Show all</span></button>
             <button id="design-regions" aria-pressed="false" title="Show region boundaries">${icon("regions", 16)}<span>Regions</span></button>
@@ -308,7 +312,7 @@ export async function showObjectDesign(state, returnTo) {
       try {
         const bytes = await readMesh(job.recipe, controller.signal);
         if (alive && seq === job.id) {
-          canvas.update(bytes, job.recipe, library);
+          canvas.update(decodeDesignMesh(bytes), job.recipe, library);
           canvas.tint(repeatPreview || doc, library);
           status.textContent = "";
         }
@@ -323,7 +327,7 @@ export async function showObjectDesign(state, returnTo) {
       }
     }
     let geometryKey;
-    function preview() {
+    function preview(savedMesh) {
       const hasFaces = Object.keys(doc.face_inlays || {}).length > 0;
       const regions = doc.regions.map(r => {
         if (hasFaces || r.pattern || !isRelief(revisions.get(r.surface)?.kind)) return r;
@@ -332,6 +336,16 @@ export async function showObjectDesign(state, returnTo) {
       });
       const key = JSON.stringify([doc.form, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
         doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays]);
+      if (savedMesh) {
+        seq++;
+        clearTimeout(timer);
+        queuedMesh = null;
+        meshReady = false;
+        geometryKey = key;
+        canvas.update(savedMesh, doc, library);
+        status.textContent = "";
+        return;
+      }
       if (key === geometryKey) { canvas.tint(doc, library); return; }
       geometryKey = key;
       queuedMesh = {id: ++seq, recipe: structuredClone(doc)};
@@ -340,7 +354,7 @@ export async function showObjectDesign(state, returnTo) {
       status.textContent = "Updating model…";
       timer = setTimeout(() => { meshReady = true; buildPreview(); }, 80);
     }
-    function refresh(rebuild = true, rebuildInspector = true) {
+    function refresh(rebuild = true, rebuildInspector = true, savedMesh) {
       q("#design-title").textContent = doc.name;
       q("#design-measures").textContent =
         `${doc.width} × ${doc.height} mm　·　${doc.regions.length} ${doc.regions.length === 1 ? "region" : "regions"}`;
@@ -350,7 +364,7 @@ export async function showObjectDesign(state, returnTo) {
       syncFocus();
       if (rebuildInspector) inspector();
       persist();
-      if (rebuild) preview();
+      if (rebuild) preview(savedMesh);
       else canvas.tint(doc, library);
     }
     function change(fn, geometry = true, rebuildInspector = true, group) {
@@ -377,7 +391,7 @@ export async function showObjectDesign(state, returnTo) {
       dirty = true;
       refresh();
     }
-    function replaceDoc(next) {
+    function replaceDoc(next, mesh) {
       slicing.close();
       undo.length = redo.length = 0;
       dirty = false;
@@ -388,7 +402,7 @@ export async function showObjectDesign(state, returnTo) {
       focusMode = null;
       canvas.reset();
       q("#dialog").close();
-      refresh();
+      refresh(true, true, mesh);
     }
     function reshape(number, allSectors, selectedBand, localSectors) {
       const spans = planBands(doc, number);
@@ -819,20 +833,23 @@ export async function showObjectDesign(state, returnTo) {
         },
       );
     }
-    function objectLibrary() {
-      const switchTo = async (next) => {
-        if (dirty) {
-          modal(
-            "Switch object?",
-            '<div class="dialog-body"><p>Your current design has unsaved changes.</p></div><div class="dialog-foot"><button class="secondary" id="switch-cancel">Keep editing</button><button class="primary" id="switch-confirm">Discard and switch</button></div>',
-          );
-          q("#switch-cancel").onclick = () => q("#dialog").close();
-          q("#switch-confirm").onclick = () => replaceDoc(next);
-        } else replaceDoc(next);
-      };
-      openObjectLibrary(catalog, obj => switchTo(newObject(obj, filaments)), switchTo);
+    const galleryCache = new Map();
+    function switchTo(next, mesh) {
+      closeGallery?.();
+      if (dirty) {
+        modal(
+          "Switch object?",
+          '<div class="dialog-body"><p>Your current design has unsaved changes.</p></div><div class="dialog-foot"><button class="secondary" id="switch-cancel">Keep editing</button><button class="primary" id="switch-confirm">Discard and switch</button></div>',
+        );
+        q("#switch-cancel").onclick = () => q("#dialog").close();
+        q("#switch-confirm").onclick = () => replaceDoc(next, mesh);
+      } else replaceDoc(next, mesh);
     }
-    q("#object-library").onclick = objectLibrary;
+    q("#object-library").onclick = () => openObjectLibrary(catalog, obj => switchTo(newObject(obj, filaments)));
+    q("#saved-designs").onclick = () => {
+      closeGallery?.();
+      closeGallery = openSavedDesigns(catalog, library, readMesh, galleryCache, switchTo);
+    };
     q("#design-undo").onclick = () => historyStep(undo, redo);
     q("#design-redo").onclick = () => historyStep(redo, undo);
     q("#design-fit").onclick = () => {
