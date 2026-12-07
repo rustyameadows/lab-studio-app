@@ -1,3 +1,4 @@
+import { bandsOf } from "./design-bands.js";
 import { esc } from "./ui.js";
 
 const groove = 27.2 / 39;
@@ -37,10 +38,16 @@ export function editChipFace(pane, doc, side, filaments, change, selectFace) {
   const face = all[side];
   const available = availableLayers(doc.height, doc.layer, face?.diameter_ratio ?? groove, all[other]);
   const mm = ratio => +(ratio * doc.width).toFixed(3);
+  const bands = bandsOf(doc);
+  const band = side === "back" ? bands[0] : bands.at(-1);
+  const library = new Map(filaments.map(f => [f.id, f.color]));
+  const sectorColors = doc.regions.slice(band.start, band.start + band.count).flatMap(r =>
+    (doc.pattern_specs?.[r.pattern]?.palette || [(r.surface_inks && r.surface_settings?.bindings?.ground) || r.filament])
+      .map(id => library.get(id) || "#C4C0B8"));
   const pick = id => pane.querySelector("#" + id);
   pane.innerHTML = `<section><button type="button" id="face-back" class="text-action">← Regions</button>
     <h3>${title(side)} center <button type="button" class="text-action" id="face-switch">${title(other)} center</button></h3>
-    <label>Filament<select id="face-filament"><option value="">Inherit sectors</option><option value="0" ${face?.filament === 0 ? "selected" : ""}>Unassigned</option>${filaments.map(f => `<option value="${f.id}" ${face?.filament === f.id ? "selected" : ""}>${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></label>
+    <label>Filament<color-select><select id="face-filament"><option value="" data-colors="${esc(sectorColors.join(" "))}">Inherit sectors</option><option value="0" ${face?.filament === 0 ? "selected" : ""}>Unassigned</option>${filaments.map(f => `<option value="${f.id}" ${face?.filament === f.id ? "selected" : ""}>${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></color-select></label>
     ${face ? `<div class="design-pair"><label>Diameter · mm<input id="face-diameter" type="number" step="any" min="${doc.width*.05}" max="${doc.width*.95}" value="${mm(face.diameter_ratio)}"></label>
     <label>Depth · layers<input id="face-layers" type="number" step="1" min="1" max="${available}" value="${face.layers}"></label></div>
     <div class="design-adjust-row"><button type="button" class="text-action" id="face-groove">Fit to groove</button><small>${+(face.layers * doc.layer).toFixed(3)} mm deep</small></div>

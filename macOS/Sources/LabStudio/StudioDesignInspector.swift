@@ -493,17 +493,26 @@ private struct StudioInspectorChoiceButton: View {
     @State private var showingOptions = false
 
     private var usesFilamentColors: Bool {
-        control.color != nil || control.id.contains("filament")
-            || control.id.hasPrefix("ink-") || control.id.hasPrefix("design-ink-")
+        control.id.contains("filament") || control.id.hasPrefix("ink-") || control.id.hasPrefix("design-ink-")
     }
 
+    private var currentChoice: Choice? { control.options.first { $0.id == control.value } }
     private var currentTitle: String {
-        control.options.first { $0.id == control.value }?.title ?? control.placeholder ?? "Choose…"
+        currentChoice?.title ?? control.placeholder ?? "Choose…"
     }
 
-    private func color(for id: String) -> String? {
-        guard usesFilamentColors else { return nil }
-        return filamentColors[id] ?? (id == control.value ? control.color : nil)
+    private var showsColors: Bool {
+        usesFilamentColors || control.color != nil || control.options.contains { !($0.colors ?? []).isEmpty }
+    }
+
+    private func colors(for option: Choice?) -> [String] {
+        let supplied = StudioInspectorColorChip.validHexes(option?.colors ?? [])
+        if !supplied.isEmpty { return supplied }
+        let id = option?.id ?? control.value
+        let filament = usesFilamentColors ? filamentColors[id] : nil
+        let inherited = id == control.value ? control.color : nil
+        let fallback = StudioInspectorColorChip.validHexes([filament, inherited].compactMap { $0 }).first
+        return fallback.map { [$0] } ?? []
     }
 
     var body: some View {
@@ -511,8 +520,8 @@ private struct StudioInspectorChoiceButton: View {
             if prepare() { showingOptions.toggle() }
         } label: {
             HStack(spacing: 6) {
-                if usesFilamentColors {
-                    StudioInspectorColorChip(hex: color(for: control.value), selected: false, size: 14)
+                if showsColors {
+                    StudioInspectorColorChip(hexes: colors(for: currentChoice), selected: false, size: 14)
                 }
                 Text(currentTitle)
                     .lineLimit(1)
@@ -541,7 +550,7 @@ private struct StudioInspectorChoiceButton: View {
         .help(currentTitle)
         .popover(isPresented: $showingOptions, arrowEdge: .trailing) {
             StudioInspectorChoices(label: control.label, options: control.options, selected: control.value,
-                                   showsColors: usesFilamentColors, color: color, close: { showingOptions = false }) { id in
+                                   showsColors: showsColors, colors: { colors(for: $0) }, close: { showingOptions = false }) { id in
                 showingOptions = false
                 if id != control.value { choose(id) }
             }
@@ -558,7 +567,7 @@ private struct StudioInspectorChoices: View {
     let options: [Choice]
     let selected: String
     let showsColors: Bool
-    let color: (String) -> String?
+    let colors: (Choice) -> [String]
     let close: () -> Void
     let choose: (String) -> Void
 
@@ -628,6 +637,7 @@ private struct StudioInspectorChoices: View {
 
     private var choiceList: some View {
         let items = matches
+        let paletteColumn = options.contains { ($0.colors?.count ?? 0) > 1 }
         let groupHeadings = items.indices.filter { showsGroup(at: $0, in: items) }.count
         let height = min(CGFloat(284), CGFloat(items.count * 32 + groupHeadings * 24 + 4))
         return ScrollViewReader { proxy in
@@ -642,7 +652,7 @@ private struct StudioInspectorChoices: View {
                                 .padding(.top, 6)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        optionRow(option)
+                        optionRow(option, paletteColumn: paletteColumn)
                             .id(option.id)
                     }
                 }
@@ -665,13 +675,14 @@ private struct StudioInspectorChoices: View {
         choices[index].group != nil && (index == 0 || choices[index - 1].group != choices[index].group)
     }
 
-    private func optionRow(_ option: Choice) -> some View {
+    private func optionRow(_ option: Choice, paletteColumn: Bool) -> some View {
         let current = selected == option.id
         let keyboard = focus == .choices && highlighted == option.id
         return Button { choose(option.id) } label: {
             HStack(spacing: 8) {
                 if showsColors {
-                    StudioInspectorColorChip(hex: color(option.id), selected: current, size: 18)
+                    StudioInspectorColorChip(hexes: colors(option), selected: current, size: 18)
+                        .frame(width: paletteColumn ? 29 : 18, alignment: .leading)
                 }
                 Text(option.title)
                     .font(.callout)
@@ -730,27 +741,56 @@ private struct StudioInspectorChoices: View {
 }
 
 private struct StudioInspectorColorChip: View {
-    let hex: String?
+    let hexes: [String]
     let selected: Bool
     let size: CGFloat
+    @Environment(\.colorSchemeContrast) private var contrast
 
-    private var color: Color? {
-        guard let hex else { return nil }
-        let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard [3, 6].contains(digits.count), UInt32(digits, radix: 16) != nil else { return nil }
-        let full = digits.count == 3 ? digits.map { "\($0)\($0)" }.joined() : digits
-        return Color(studioHex: full)
+    init(hex: String?, selected: Bool, size: CGFloat) {
+        self.init(hexes: hex.map { [$0] } ?? [], selected: selected, size: size)
+    }
+
+    init(hexes: [String], selected: Bool, size: CGFloat) {
+        self.hexes = hexes
+        self.selected = selected
+        self.size = size
+    }
+
+    static func validHexes(_ values: [String]) -> [String] {
+        values.compactMap { value in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let digits = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+            guard [3, 6].contains(digits.count), UInt32(digits, radix: 16) != nil else { return nil }
+            return (digits.count == 3 ? digits.map { "\($0)\($0)" }.joined() : digits).uppercased()
+        }
+    }
+
+    private var preview: [String] {
+        let colors = Self.validHexes(hexes)
+        guard let first = colors.first else { return [] }
+        if colors.allSatisfy({ $0 == first }) { return [first] }
+        let limit = 6
+        guard colors.count > limit else { return colors }
+        return (0..<limit).map { colors[$0 * (colors.count - 1) / (limit - 1)] }
     }
 
     var body: some View {
-        Circle()
-            .fill(color ?? .clear)
-            .overlay { Circle().strokeBorder(.primary.opacity(color == nil ? 0.28 : 0.18), lineWidth: 1) }
+        let colors = preview
+        let shape = Capsule()
+        let outline = contrast == .increased ? 0.45 : colors.isEmpty ? 0.28 : 0.18
+        HStack(spacing: 0) {
+            ForEach(Array(colors.enumerated()), id: \.offset) { _, hex in
+                Rectangle().fill(Color(studioHex: hex))
+            }
+        }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.primary.opacity(outline), lineWidth: 1) }
             .padding(selected ? 3 : 1)
             .overlay {
-                if selected { Circle().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+                if selected { shape.strokeBorder(Color.accentColor, lineWidth: 1.5) }
             }
-            .frame(width: size, height: size)
+            .frame(width: colors.count > 1 ? size * 1.6 : size, height: size)
             .accessibilityHidden(true)
     }
 }

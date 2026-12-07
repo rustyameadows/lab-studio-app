@@ -981,7 +981,7 @@ test("Layered Check edits the continuous borders and exports a flush multicolor 
     const controls=page.locator(".surface-controls");
     await page.waitForFunction(()=>!document.querySelector("#dialog").open);
     await controls.locator('[name="warp_id"]').waitFor();
-    assert.match(await controls.locator('[name="warp_id"]').locator("..").innerText(),/^Column/);
+    assert.equal(await controls.getByRole("combobox", {name:/^Column/}).getAttribute("name"), "warp_id");
     await page.getByText("0.16 mm first and subsequent layers",{exact:false}).waitFor();
     assert.equal(await controls.locator('option[value=relief]').count(),0);
     const dl=page.waitForEvent("download");
@@ -1301,23 +1301,16 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     const ready = () => page.waitForFunction(() =>
       document.querySelector("#design-model canvas")?.width > 100 &&
       document.querySelector("#design-status").textContent === "");
-    const toggle = page.getByRole("button", { name: "Inspector", exact: true });
-    const back = page.getByRole("link", { name: "Back to Lab Studio Demo" });
+    const back = page.getByRole("link", { name: "Back", exact: true });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(url + "/#parts");
     await page.getByRole("link", { name: "Design", exact: true }).click();
     await ready();
     assert.ok(await page.locator(".rail").isHidden());
     assert.equal(await back.getAttribute("href"), "#parts");
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     const model = page.locator("#design-model");
-    const openWidth = (await model.boundingBox()).width;
-    await toggle.focus();
-    await toggle.press("Space");
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    assert.ok(await page.locator("#design-panel-body").isHidden());
-    assert.ok((await model.boundingBox()).width > openWidth + 200);
-    await toggle.press("Enter");
+    assert.ok(await page.getByRole("heading", {name: "Inspector"}).isVisible());
+    assert.ok(await page.locator(".design-panel-head #design-undo").isDisabled());
     await page.locator("#form-width").fill("29");
     await page.locator("#form-width").press("Enter");
     await ready();
@@ -1325,12 +1318,10 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     const touch = await page.context().newCDPSession(page);
     await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.waitForFunction(() => document.querySelector("#design-panel-toggle").getAttribute("aria-expanded") === "false");
     for (const cut of await page.locator(".design-cut").all()) {
       const hit = await cut.boundingBox();
       assert.ok(hit.width >= 44 && hit.x + hit.width <= 375);
     }
-    await toggle.click();
     assert.equal(await page.locator("#form-width").inputValue(), "29");
     const sheet = await page.locator(".design-panel").boundingBox();
     const drawing = await model.boundingBox();
@@ -1353,7 +1344,6 @@ test("Design fills the viewport, preserves edits across inspector layouts and re
     assert.ok(await page.locator(".rail").isVisible());
     await page.getByRole("link", { name: "Design", exact: true }).click();
     await ready();
-    await toggle.click();
     assert.equal(await page.locator("#form-width").inputValue(), "29");
   })
 );
@@ -1544,5 +1534,87 @@ test("the chip center can be picked, filled on either face, saved and inherited 
     await page.click("#face-back");
     await page.click("#design-face");
     assert.equal(await page.inputValue("#face-diameter"),"27.2");
+  })
+);
+
+test("Design aligns the footer type and lets a keyboard or touch user choose by filament swatch", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1545, height:1001});
+    await page.goto(url + "/#design");
+    await page.click("#object-library");
+    await page.getByRole("button", {name:/Herringbone knight/}).click();
+    await page.waitForFunction(() => document.querySelector("#design-title")?.textContent === "Herringbone knight" &&
+      !document.querySelector("dialog[open]") && document.querySelector("#design-status")?.textContent === "");
+    const ink = page.getByRole("combobox", {name:"Ink 1", exact:true});
+    const bounds = await page.evaluate(() => {
+      const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
+      return [innerHeight, bottom(".design-panel"), bottom("#design-title"), bottom("#design-measures")];
+    });
+    assert.equal(bounds[0] - bounds[1], 16);
+    assert.ok(Math.abs(bounds[2] - bounds[1]) < 1);
+    assert.ok(bounds[3] < bounds[2]);
+    const original = await ink.inputValue();
+    await ink.focus();
+    await ink.press("Space");
+    const list = page.getByRole("listbox");
+    await list.waitFor();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    assert.notEqual(await ink.inputValue(), original);
+    assert.ok(await ink.evaluate(el => el === document.activeElement));
+    await page.click("#design-undo");
+    assert.equal(await ink.inputValue(), original);
+
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Emulation.setTouchEmulationEnabled", {enabled:true,maxTouchPoints:1});
+    await page.setViewportSize({width:390, height:844});
+    await ink.scrollIntoViewIfNeeded();
+    const tap = async el => {
+      const box = await el.boundingBox();
+      await touch.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}]});
+      await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+    };
+    await tap(ink);
+    const choice = list.getByRole("option", {name:"Mint Green", exact:true});
+    await choice.scrollIntoViewIfNeeded();
+    const chip = await choice.locator("i").evaluate(i => getComputedStyle(i).backgroundColor);
+    await tap(choice);
+    assert.equal(await ink.locator("option:checked").textContent(), "Mint Green");
+    assert.equal(await ink.locator("..").locator(".choice-chip").evaluate(i => getComputedStyle(i).backgroundColor), chip);
+    assert.ok(await list.isHidden());
+  })
+);
+
+test("Design can flip past the poles and reset its canvas without changing the object", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.goto(url + "/#design");
+    const model = page.locator("#design-model");
+    await page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "" &&
+      document.querySelectorAll(".design-cut").length === 2);
+    const waitForBands = upright => page.waitForFunction(expected => {
+      const [lower, upper] = document.querySelectorAll(".design-cut");
+      if (!lower || !upper) return false;
+      const offset = lower.getBoundingClientRect().y - upper.getBoundingClientRect().y;
+      return expected ? offset > 0 : offset < 0;
+    }, upright);
+    const recipe = () => page.evaluate(() => sessionStorage.getItem("lab-object-design-v1"));
+    const before = await recipe();
+    await waitForBands(true);
+    await page.click("#design-regions");
+    assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
+    await model.focus();
+    for (let i = 0; i < 26; i++) await model.press("ArrowUp");
+    await waitForBands(false);
+    await page.click("#design-canvas-settings");
+    await page.selectOption("#canvas-pattern", "grid");
+    await page.locator("#canvas-color").fill("#263238");
+    await page.click("#design-fit");
+    await waitForBands(true);
+    assert.equal(await recipe(), before);
+    assert.ok(await page.locator("#design-undo").isDisabled());
+    await page.reload();
+    await page.waitForSelector('.design-workspace[data-pattern="grid"][data-dark]');
+    assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
   })
 );

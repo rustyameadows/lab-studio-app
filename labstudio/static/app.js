@@ -9,6 +9,7 @@ import {
   primary,
   q,
 } from "./ui.js";
+import { setFilamentColors } from "./color-select.js";
 import { deviceList, inspectPrinter } from "./devices.js";
 import { bindFilamentLoad, bindLibraryLoadMenu, closeLoadMenu } from "./filament-load.js";
 import { editRecord } from "./forms.js";
@@ -148,6 +149,7 @@ async function refresh(background = false) {
       )
     ) {
       state[kind] = rows;
+      if (kind === "filaments") setFilamentColors(rows);
       changed.add(kind);
     }
   }

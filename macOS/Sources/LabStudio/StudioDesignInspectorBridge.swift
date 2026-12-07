@@ -7,6 +7,7 @@ struct StudioDesignInspectorState: Decodable, Equatable {
         let id: String
         let title: String
         let group: String?
+        var colors: [String]? = nil
     }
 
     struct Control: Decodable, Equatable, Identifiable {
@@ -43,12 +44,24 @@ struct StudioDesignInspectorState: Decodable, Equatable {
     let sections: [Section]
     let actions: [Control]
     let toolbar: [Control]
+    let canvasColor: String?
+    let canvasPattern: Control?
 }
 
 @Observable
 final class StudioDesignInspectorBridge {
     static let messageName = "studioDesignInspector"
     static let world = WKContentWorld.world(name: "LabStudioDesign")
+    static let defaultCanvasColor = "#f7f7f5"
+    private static let canvasPreferenceKey = "labStudio.design.canvas"
+
+    static var savedCanvas: String? { UserDefaults.standard.string(forKey: canvasPreferenceKey) }
+
+    private struct CanvasPreferences: Encodable {
+        let color: String
+        let pattern: String
+        let regions: Bool
+    }
 
     private(set) var state: StudioDesignInspectorState?
     @ObservationIgnored private weak var webView: WKWebView?
@@ -63,10 +76,24 @@ final class StudioDesignInspectorBridge {
         guard let packet = try? JSONDecoder().decode(StudioDesignInspectorState.self, from: Data(value.utf8)) else { return }
         let attaching = state == nil || webView !== web
         webView = web
-        if state != packet { state = packet }
+        if state != packet {
+            state = packet
+            saveCanvas(from: packet)
+        }
         if attaching {
             setViewport(in: web)
         }
+    }
+
+    private func saveCanvas(from state: StudioDesignInspectorState) {
+        guard let color = state.canvasColor, let pattern = state.canvasPattern?.value,
+              let outlines = state.toolbar.first(where: { $0.id == "design-regions" }) else { return }
+        let value = CanvasPreferences(color: color, pattern: pattern, regions: outlines.selected)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(value) else { return }
+        let json = String(decoding: data, as: UTF8.self)
+        if Self.savedCanvas != json { UserDefaults.standard.set(json, forKey: Self.canvasPreferenceKey) }
     }
 
     func reset() {
@@ -131,9 +158,32 @@ final class StudioDesignInspectorBridge {
         }
         #main .design-workspace[data-mac-inspector] {
           display: block;
+          --mac-design-texture: radial-gradient(circle, var(--mac-design-canvas-dots) .8px, transparent 1px) 0 0 / 22px 22px;
           background:
-            radial-gradient(circle, var(--mac-design-canvas-dots) .8px, transparent 1px) 0 0 / 22px 22px,
+            var(--mac-design-texture),
             radial-gradient(ellipse at 32% 34%, var(--mac-design-canvas-center), var(--mac-design-canvas-edge) 72%);
+        }
+        #main .design-workspace[data-mac-inspector][data-pattern=grid] {
+          --mac-design-texture:
+            linear-gradient(to right, var(--mac-design-canvas-dots) 1px, transparent 1px) 0 0 / 30px 30px,
+            linear-gradient(to bottom, var(--mac-design-canvas-dots) 1px, transparent 1px) 0 0 / 30px 30px;
+        }
+        #main .design-workspace[data-mac-inspector][data-pattern=plain] {
+          --mac-design-texture: linear-gradient(transparent, transparent);
+        }
+        #main .design-workspace[data-mac-inspector][data-mac-canvas-color] {
+          --mac-design-canvas-center: color-mix(in srgb, var(--canvas-color) 88%, white);
+          --mac-design-canvas-edge: color-mix(in srgb, var(--canvas-color) 90%, black);
+        }
+        #main .design-workspace[data-mac-inspector][data-mac-canvas-color][data-dark] {
+          --mac-design-canvas-dots: rgb(183 194 219 / 18%);
+          --mac-design-ruler: #b3bdce;
+          --mac-design-guide: #a8b3c788;
+        }
+        #main .design-workspace[data-mac-inspector][data-mac-canvas-color]:not([data-dark]) {
+          --mac-design-canvas-dots: rgb(70 82 109 / 17%);
+          --mac-design-ruler: #67748a;
+          --mac-design-guide: #66759080;
         }
         .design-workspace[data-mac-inspector] .design-stage {
           height: 100%; grid-template-rows: minmax(0, 1fr); box-sizing: border-box;
@@ -219,7 +269,8 @@ final class StudioDesignInspectorBridge {
         const options = new Map();
         if (isSelect) for (const option of node.options) {
           if (!options.has(option.value)) options.set(option.value, {
-            id: option.value, title: text(option), group: option.closest("optgroup")?.label || null
+            id: option.value, title: text(option), group: option.closest("optgroup")?.label || null,
+            colors: (option.dataset.colors || "").split(/\s+/).filter(hex => /^#[a-f\d]{6}$/i.test(hex))
           });
         }
         return {
@@ -267,7 +318,7 @@ final class StudioDesignInspectorBridge {
           if (pane) {
             const options = {childList: true, subtree: true, characterData: true, attributes: true,
                              attributeFilter: ["hidden", "disabled", "aria-pressed", "min", "max"]};
-            for (const node of [pane, shell.querySelector(".design-panel-actions"), shell.querySelector(".design-stage-head"),
+            for (const node of [pane, shell.querySelector(".design-panel-head"), shell.querySelector(".design-panel-actions"), shell.querySelector(".design-stage-head"),
                                 shell.querySelector(".design-stage-foot"), shell.querySelector("#design-status")]) {
               if (node) scoped.observe(node, options);
             }
@@ -290,12 +341,15 @@ final class StudioDesignInspectorBridge {
           const node = shell.querySelector(id === "design-library" ? ".design-exit" : "#" + id);
           return node ? control(node, id, label) : null;
         };
+        const backdrop = shell.querySelector("#canvas-color");
+        if (backdrop) targets.set("canvas-color", backdrop);
         publish({
           generation, title: text(shell.querySelector("#design-title")), detail: text(shell.querySelector("#design-measures")),
           status: text(shell.querySelector("#design-status")), modal: !!document.querySelector("#dialog[open]"), sections,
           actions: [action("design-save"), action("design-export")].filter(Boolean),
+          canvasColor: backdrop?.value || null, canvasPattern: action("canvas-pattern", "Background pattern"),
           toolbar: [action("design-library", "Studio"), action("object-library", "Object Library"), action("design-undo", "Undo"),
-                    action("design-redo", "Redo"), action("design-fit", "Fit View")].filter(Boolean)
+                    action("design-redo", "Redo"), action("design-fit", "Fit View"), action("design-regions", "Region Outlines")].filter(Boolean)
         });
       }
 
@@ -303,6 +357,8 @@ final class StudioDesignInspectorBridge {
         if (!pane?.firstElementChild) return;
         shell.setAttribute("data-mac-inspector", "");
         shell.toggleAttribute("data-lab-dark", dark);
+        const color = shell.querySelector("#canvas-color")?.value;
+        shell.toggleAttribute("data-mac-canvas-color", !!color && color.toLowerCase() !== "#f7f7f5");
         shell.style.setProperty("--lab-inspector-inset", `${inset}px`);
       }
 
@@ -314,7 +370,8 @@ final class StudioDesignInspectorBridge {
       };
 
       window.labStudioDesignCommand = (id, value, expected, continuously = false) => {
-        const documentAction = value === null && ["design-save", "design-export", "design-library", "object-library", "design-undo", "design-redo", "design-fit"].includes(id);
+        const documentAction = ["design-save", "design-export", "design-library", "object-library", "design-undo", "design-redo", "design-fit",
+                                "design-regions", "canvas-color", "canvas-pattern"].includes(id);
         if ((!documentAction && expected !== generation) || document.documentElement.inert || document.querySelector("#dialog[open]")) return false;
         const node = targets.get(id);
         if (!node?.isConnected || node.disabled) return false;

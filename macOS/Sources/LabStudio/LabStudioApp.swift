@@ -147,6 +147,7 @@ private struct StudioWindow: View {
     @State private var lastWebPage: StudioPage = .library
     @State private var workOffline = false
     @State private var designInspector = StudioDesignInspectorBridge()
+    @State private var showingCanvasSettings = false
     @AppStorage("showMacDesignInspector") private var showDesignInspector = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
@@ -229,6 +230,7 @@ private struct StudioWindow: View {
             if rememberAfterReconnect != studio.connectionID { rememberAfterReconnect = nil }
             workOffline = false
             designInspector.reset()
+            showingCanvasSettings = false
         }
         .onChange(of: studio.online, initial: true) {
             rememberWebConnection()
@@ -441,6 +443,21 @@ private struct StudioWindow: View {
                 designTool("design-redo", icon: "arrow.uturn.forward", in: state)
                 designTool("design-fit", icon: "arrow.up.left.and.arrow.down.right", in: state)
             }
+            if let pattern = state.canvasPattern, let background = state.canvasColor {
+                designToolGroup {
+                    designTool("design-regions", icon: "square.dashed", in: state)
+                    Button { showingCanvasSettings.toggle() } label: {
+                        Label("Canvas Settings", systemImage: "slider.horizontal.3")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 32, height: 29)
+                    }
+                    .help("Canvas Settings")
+                    .disabled(state.modal || !studio.online)
+                    .popover(isPresented: $showingCanvasSettings, arrowEdge: .bottom) {
+                        canvasSettings(background: background, pattern: pattern)
+                    }
+                }
+            }
             designToolGroup {
                 Button { showingConnections = true } label: {
                     Label("Connections", systemImage: studio.online ? "link" : "wifi.slash")
@@ -487,9 +504,64 @@ private struct StudioWindow: View {
                     Label(action.label, systemImage: icon).labelStyle(.iconOnly).frame(width: 32, height: 29)
                 }
             }
-            .help(action.label)
+            .foregroundStyle(action.selected ? Color.accentColor : Color.primary)
+            .accessibilityAddTraits(action.selected ? .isSelected : [])
+            .help(id == "design-regions" ? (action.selected ? "Hide Region Outlines" : "Show Region Outlines") : action.label)
             .disabled(action.disabled || state.modal || !studio.online)
         }
+    }
+
+    private func canvasSettings(background: String, pattern: StudioDesignInspectorState.Control) -> some View {
+        let usingSystem = background.lowercased() == StudioDesignInspectorBridge.defaultCanvasColor
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Canvas").font(.headline).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("Background").font(.callout)
+                Spacer()
+                if usingSystem { Text("System").font(.caption).foregroundStyle(.secondary) }
+                ColorPicker("Background color", selection: Binding(
+                    get: {
+                        if usingSystem {
+                            return Color(studioHex: colorScheme == .dark ? "#343944" : "#e7eaf0")
+                        }
+                        return Color(studioHex: background)
+                    },
+                    set: { color in
+                        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+                        let channels = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
+                            Int((min(1, max(0, $0)) * 255).rounded())
+                        }
+                        let hex = String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
+                        designInspector.send("canvas-color", value: hex)
+                    }
+                ), supportsOpacity: false)
+                .labelsHidden()
+            }
+            Picker("Background pattern", selection: Binding(
+                get: { pattern.value }, set: { designInspector.send(pattern.id, value: $0) }
+            )) {
+                ForEach(pattern.options) { option in Text(option.title).tag(option.id) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Divider()
+            HStack {
+                Button("Reset View") {
+                    designInspector.send("design-fit")
+                    showingCanvasSettings = false
+                }
+                Spacer()
+                if !usingSystem {
+                    Button("Use System Background") {
+                        designInspector.send("canvas-color", value: StudioDesignInspectorBridge.defaultCanvasColor)
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(16)
+        .frame(width: 258)
     }
 
     private func designStatus(_ message: String) -> some View {

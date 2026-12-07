@@ -32,6 +32,8 @@ struct StudioWebWorkspace: NSViewRepresentable {
         let routeObserver = """
         const studioViewKey = "lab-studio.library-view";
         try { if ("\(initialView)") localStorage.setItem(studioViewKey, "\(initialView)"); } catch {}
+        const rememberedCanvas = \(Self.stringLiteral(StudioDesignInspectorBridge.savedCanvas));
+        try { if (rememberedCanvas && !localStorage.getItem("lab-design-canvas")) localStorage.setItem("lab-design-canvas", rememberedCanvas); } catch {}
         const reportStudioLocation = () => {
           let libraryView = null;
           try { libraryView = localStorage.getItem(studioViewKey); } catch {}

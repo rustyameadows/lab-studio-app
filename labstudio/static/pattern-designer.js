@@ -334,7 +334,7 @@ function editor(root, state, initial, storageKey, dirty) {
     <div class="pattern-readout"><output data-position></output><span>↑ print direction</span></div>
     <div class="pattern-section-head"><h2>Filament palette</h2><button data-add>Add filament</button></div>
     <div class="pattern-chips" aria-label="Filament brushes"></div>
-    <label class="pattern-binding"><span>Brush filament</span><select name="binding"></select><button type="button" data-remove hidden>Remove</button></label>
+    <label class="pattern-binding"><span>Brush filament</span><color-select><select name="binding"></select></color-select><button type="button" data-remove hidden>Remove</button></label>
     <p class="collection-binding-note" hidden></p>
     <div class="pattern-physical"><label>Print layer<select name="layer">${opts([0.12, 0.16, 0.2, 0.24, 0.28].map((n) => [n, n.toFixed(2) + " mm"]))}</select></label>
       <label>Starting course<input type="number" name="phase" min="1"></label></div>

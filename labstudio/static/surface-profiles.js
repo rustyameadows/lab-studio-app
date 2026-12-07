@@ -132,8 +132,8 @@ async function testPlate(panel, p, state, history) {
   controls.innerHTML = `<label>Plate<select name="mode"><option value="single">One swatch</option>
     ${p.kind!=="smooth" && !isCheck(p) ? '<option value="relief">Compare relief</option>' : ""}
     ${spools.length>1 ? '<option value="filaments">Compare filaments</option>' : ""}</select></label>
-    <label>${rolesFor(p)[0]?.[1] || "Filament"}<select name="first">${options}</select></label>
-    ${usesFilaments(p) ? rolesFor(p).slice(1).map(([key,label],i)=>`<label>${label}<select name="${key}_id">${isRelief(p.kind)?`<option value="0">${unassignedLabel(p,i+1)}</option>`:""}${options}</select></label>`).join(""):""}<div class="surface-extras"></div>${profileChoice(state.preferences,"",["P1S","P2S"])}`;
+    <label>${rolesFor(p)[0]?.[1] || "Filament"}<color-select><select name="first">${options}</select></color-select></label>
+    ${usesFilaments(p) ? rolesFor(p).slice(1).map(([key,label],i)=>`<label>${label}<color-select><select name="${key}_id">${isRelief(p.kind)?`<option value="0">${unassignedLabel(p,i+1)}</option>`:""}${options}</select></color-select></label>`).join(""):""}<div class="surface-extras"></div>${profileChoice(state.preferences,"",["P1S","P2S"])}`;
   if (isCheck(p)) {
     for (const machine of ["P1S","P2S"]) {
       const option = controls.querySelector(`[name="project_profile"] option[value="${machine}"]`);
@@ -161,8 +161,8 @@ async function testPlate(panel, p, state, history) {
   function extraChoices() {
     if (mode.value !== "filaments") { extras.replaceChildren(); return; }
     const others = spools.filter(s=>s.id !== Number(first.value));
-    extras.innerHTML = '<label>Second filament<select name="second">'+options+'</select></label>'+
-      (others.length>1 ? '<label>Third filament<select name="third"><option value="">None</option>'+options+'</select></label>' : '');
+    extras.innerHTML = '<label>Second filament<color-select><select name="second">'+options+'</select></color-select></label>'+
+      (others.length>1 ? '<label>Third filament<color-select><select name="third"><option value="">None</option>'+options+'</select></color-select></label>' : '');
     q('[name="second"]',extras).value=others[0].id;
   }
   async function update() {
@@ -171,8 +171,12 @@ async function testPlate(panel, p, state, history) {
     const ids=[Number(first.value),...Array.from(extras.querySelectorAll("select")).map(s=>Number(s.value)).filter(Boolean)];
     const shape=selectedShape();
     const data={id:p.id,revision:p.revision,mode:mode.value,filaments:ids,shape,...sampleSize()};
+    let parentColor = spools.find(f => f.id === Number(first.value))?.color || "";
     for (const [role] of rolesFor(p).slice(1)) {
-      const key = role + "_id", value = q(`[name="${key}"]`,controls).value;
+      const key = role + "_id", select = q(`[name="${key}"]`,controls), value = select.value;
+      const inherited = select.querySelector('option[value="0"]');
+      if (inherited) inherited.dataset.colors = parentColor;
+      parentColor = spools.find(f => f.id === Number(value))?.color || parentColor;
       data[key] = value === "" ? null : Number(value);
     }
     q("small",actions).textContent = isCheck(p) ? `${dimensions(shape,p,data)} · Print with ${p.layer} mm first and subsequent layers` : shape === "tile" ? dimensions(shape,p,data)+" · Identification engraved on the back"
@@ -245,7 +249,7 @@ function applyToPart(p, state) {
   const colored = isRelief(p.kind) && Object.keys(p.bindings || {}).length > 0;
   modal("Apply to STL", `<form id="surface-part"><div class="dialog-body surface-fields">
     <label class="surface-wide">Part STL (mm)<input name="file" type="file" accept=".stl" required></label>
-    ${colored ? `<label>Base filament<select name="filament_id" required>${state.filaments.map(f=>`<option value="${f.id}" ${f.id===p.bindings.ground?"selected":""}>${esc([f.name,f.material].join(" · "))}</option>`).join("")}</select></label><div data-print-profile></div>` : ""}
+    ${colored ? `<label>Base filament<color-select><select name="filament_id" required>${state.filaments.map(f=>`<option value="${f.id}" ${f.id===p.bindings.ground?"selected":""}>${esc([f.name,f.material].join(" · "))}</option>`).join("")}</select></color-select></label><div data-print-profile></div>` : ""}
     <label class="surface-wide">Flat face<select name="face">${["top","bottom","front","back","left","right"].map(f=>`<option value="${f}">${f[0].toUpperCase()+f.slice(1)}</option>`).join("")}</select></label>
     ${field("Width (mm)","width",30,'type="number" min="2" max="80" step=".1" required')}
     ${field("Height (mm)","height",30,'type="number" min="2" max="80" step=".1" required')}
@@ -278,7 +282,7 @@ function applyToPart(p, state) {
 
 function compareFinishes(profiles,state) {
   modal("Compare finishes",`<form id="surface-sampler"><div class="dialog-body"><surface-shape></surface-shape>
-    <label class="field">Filament<select name="filament">${state.filaments.map(f=>`<option value="${f.id}">${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></label>
+    <label class="field">Filament<color-select><select name="filament">${state.filaments.map(f=>`<option value="${f.id}">${esc([f.name,f.brand,f.material].filter(Boolean).join(" · "))}</option>`).join("")}</select></color-select></label>
     <fieldset class="finish-choices"><legend>Finishes</legend>${profiles.map((p,i)=>`<label><surface-model></surface-model><span><input type="checkbox" name="finish" value="${p.id}" ${i<6?"checked":""}>${esc(p.name)}</span></label>`).join("")}</fieldset>
     ${profileChoice(state.preferences,"",["P1S","P2S"])}<p role="alert"></p></div><div class="dialog-foot">
     <button class="secondary cancel" type="button">Cancel</button><button class="primary">Download 3MF</button></div></form>`);

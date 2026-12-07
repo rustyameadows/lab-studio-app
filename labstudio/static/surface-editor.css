@@ -460,7 +460,8 @@
 .sc-boundary input::-webkit-inner-spin-button { appearance:none; }
 .sc-library h4 { margin-bottom:8px; }
 .sc-search { width:100%; padding:7px 9px; border:1px solid #999; border-radius:0; font:inherit; font-size:13px; }
-.sc-inherit { margin:4px 0 7px; width:100%; padding:7px; font-size:12px; }
+.sc-inherit i { width:14px; height:14px; border:1px solid #0003; }
+.sc-inherit { display:flex; align-items:center; gap:8px; margin:4px 0 7px; width:100%; padding:7px; font-size:12px; }
 .sc-palette { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
 .sc-spool { padding:4px; display:flex; flex-direction:column; gap:3px; }
 .sc-spool span { font-size:12px; line-height:1.2; }

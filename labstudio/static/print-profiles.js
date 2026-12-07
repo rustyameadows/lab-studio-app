@@ -75,7 +75,7 @@ export function prepareModel(profile, filaments, reopen) {
   modal("Prepare model", `<form id="profile-model"><div class="dialog-body">
     <p>${esc(profile.name)} · ${esc(profile.print_profile.machine)} · ${esc(profile.print_profile.plate)}</p>
     <label class="field"><span>STL model</span><input type="file" name="file" accept=".stl" required></label>
-    <label class="field"><span>Filament</span><select aria-label="Filament" name="filament" required>${filaments.map(f => option(String(f.id),[f.name,f.brand,f.material].filter(Boolean).join(" · "))).join("")}</select></label>
+    <label class="field"><span>Filament</span><color-select><select aria-label="Filament" name="filament" required>${filaments.map(f => option(String(f.id),[f.name,f.brand,f.material].filter(Boolean).join(" · "))).join("")}</select></color-select></label>
     <p class="error" role="alert"></p></div><div class="dialog-foot"><button type="button" class="secondary" data-back>Back</button>
     <div class="bench-actions"><button hidden type="submit" value="open" class="secondary">Open in slicer</button>
     <button type="submit" class="primary">Download 3MF</button></div></div></form>`);

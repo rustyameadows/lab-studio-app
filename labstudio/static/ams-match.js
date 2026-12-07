@@ -14,9 +14,9 @@ export function reviewAms(panel, printer, filaments, status, saved, back) {
       if (recorded) controls = '<button class="secondary" data-save>Clear assignment</button>';
     } else {
       const others = filaments.map(f=>f.id).filter(id=>!m.candidates.includes(id));
-      controls = `<label><span class="sr-only">Filament for AMS ${slot.slice(3)}</span><select aria-label="Filament for AMS ${slot.slice(3)}" required name="spool">
+      controls = `<label><span class="sr-only">Filament for AMS ${slot.slice(3)}</span><color-select><select aria-label="Filament for AMS ${slot.slice(3)}" required name="spool">
         <option value="">Choose library filament</option>${m.candidates.length ? `<optgroup label="Closest matches">${options(m.candidates)}</optgroup>` : ""}
-        ${others.length ? `<optgroup label="Other library filaments">${options(others)}</optgroup>` : ""}</select></label>
+        ${others.length ? `<optgroup label="Other library filaments">${options(others)}</optgroup>` : ""}</select></color-select></label>
         <button class="secondary" data-save>Confirm match</button>`;
     }
     return `<form class="ams-review-row" data-slot="${slot}"><h4>AMS ${slot.slice(3)}</h4>

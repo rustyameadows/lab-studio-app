@@ -13,7 +13,7 @@ export const colorPanel = `<section class="cad-inspector surface-colors" aria-la
       <span><input type="number" data-percent="${i}" step="1"> % · <output for="sc-stop-${i}"></output></span></div>`).join("")}
   </section>
   <section class="sc-library"><h4></h4><input type="search" class="sc-search" aria-label="Search owned filaments" placeholder="Search filaments">
-    <button type="button" class="sc-inherit" data-id="0"></button>
+    <button type="button" class="sc-inherit" data-id="0"><i aria-hidden="true"></i><span></span></button>
     <div class="sc-palette" role="group" aria-label="Owned filaments"></div>
     <p class="sc-empty" hidden></p>
   </section>
@@ -80,7 +80,9 @@ export function mountColorEditor(panel, profile, filaments, change) {
       button.setAttribute("aria-pressed", String(i === index));
     const [key,label] = roles[index];
     find(".sc-library h4").textContent = "Filament for " + label.split(" · ")[0].toLowerCase();
-    inherit.textContent = unassignedLabel({kind},index);
+    inherit.querySelector("span").textContent = unassignedLabel({kind},index);
+    inherit.querySelector("i").style.backgroundColor = roles[index][2] ||
+      (index ? regions.children[index-1].querySelector("i").style.backgroundColor : "#9C9B97");
     const id = bindings[key] || 0;
     for (const button of [inherit, ...palette.children])
       button.setAttribute("aria-pressed", String(Number(button.dataset.id) === id));

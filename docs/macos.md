@@ -12,7 +12,9 @@ The script builds and verifies an ad-hoc signed archive in `macOS/.build/dist`. 
 
 The connected app opens the same workspace as the Linux installation. The sidebar, terminology, library layouts, artwork, and filament transitions come from that workspace. The **Studio** menu can open the native workspaces. Those use Metal for filament reels, print previews, and the supported printer models.
 
-Use **Studio → Design** to open the object editor. Its floating Mac inspector groups controls into **Model**, **Regions**, and **Finish**. The toolbar opens the object library, fits the model, and shows or hides the inspector. The 3D canvas uses the Studio host to rebuild geometry as you edit.
+Use **Studio → Design** to open the object editor. Its floating Mac inspector groups controls into **Model**, **Regions**, and **Finish**. Choose a band or sector directly in **Finish**, then select its filament, surface, or pattern inks. **Repeat Colors** accepts an ordered sequence or a Studio palette for one band or the whole object.
+
+On a current host, the toolbar can toggle **Region Outlines** and change the canvas background and pattern. **Reset View** returns the camera to its starting orientation. These are viewing preferences, and the design itself is saved separately. The 3D canvas uses the Studio host to rebuild geometry as you edit.
 
 ## Connect to an existing studio
 
