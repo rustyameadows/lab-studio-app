@@ -1515,7 +1515,7 @@ test("Design camera snaps to six faces and isometric, and shares free orbit with
   })
 );
 
-test("Cube drags hold their initial axis through jitter, reversals and angled views", () =>
+test("Assisted and free orbit apply to both the canvas and cube and survive a reload", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width:1500,height:1008});
     await page.goto(url + "/#design");
@@ -1543,31 +1543,56 @@ test("Cube drags hold their initial axis through jitter, reversals and angled vi
     }
     const horizontal = [[2,-3], [6,4], [14,6], [52,-16], [32,21], [68,-18]];
     const vertical = horizontal.map(([x,y]) => [y,-x]);
-    for (const [view, path, axis] of [
-      ["Front", horizontal, "horizontal"], ["Isometric", horizontal, "horizontal"],
-      ["Top", horizontal, "horizontal"], ["Front", vertical, "vertical"],
-    ]) {
-      await picker.selectOption(view);
-      const before = await faces();
-      const straight = await drag(cube, path.map(([x,y]) => axis === "horizontal" ? [x,0] : [0,y]), axis);
-      await picker.selectOption(view);
-      const wobbly = await drag(cube, path, axis);
-      assert.deepEqual(wobbly, straight);
-      assert.notDeepEqual(wobbly, before);
-      if (view === "Isometric") {
-        // The screen area of the top face measures the elevation above the plate.
-        const area = ([a,b,c,d]) => Math.abs(a*d - b*c);
-        assert.ok(Math.abs(area(before.Top) - area(wobbly.Top)) < .00001);
+    const assistedOption = page.getByRole("radio", {name:"Assisted", exact:true});
+    const freeOption = page.getByRole("radio", {name:"Free", exact:true});
+    await page.click("#design-canvas-settings");
+    assert.ok(await assistedOption.isChecked());
+    await page.keyboard.press("Escape");
+
+    for (const target of [stage, cube]) {
+      for (const [view, path, axis] of [
+        ["Front", horizontal, "horizontal"], ["Isometric", horizontal, "horizontal"],
+        ["Top", horizontal, "horizontal"], ["Front", vertical, "vertical"],
+      ]) {
+        await picker.selectOption(view);
+        const before = await faces();
+        const straight = await drag(target, path.map(([x,y]) => axis === "horizontal" ? [x,0] : [0,y]), axis);
+        await picker.selectOption(view);
+        const wobbly = await drag(target, path, axis);
+        assert.deepEqual(wobbly, straight);
+        assert.notDeepEqual(wobbly, before);
+        if (view === "Isometric") {
+          // The screen area of the top face measures the elevation above the plate.
+          const area = ([a,b,c,d]) => Math.abs(a*d - b*c);
+          assert.ok(Math.abs(area(before.Top) - area(wobbly.Top)) < .00001);
+        }
       }
+      await picker.selectOption("Front");
+      const diagonal = await drag(target, [[6,-5],[13,-12],[26,-24]], null);
+      assert.ok(diagonal.Top || diagonal.Bottom);
+      assert.ok(diagonal.Left || diagonal.Right);
     }
+    const pose = await faces();
+    await page.click("#design-canvas-settings");
+    await freeOption.check();
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await faces(), pose);
+    for (const target of [stage, cube]) {
+      await picker.selectOption("Front");
+      const free = await drag(target, horizontal, null);
+      assert.ok(free.Top || free.Bottom);
+      assert.ok(free.Left || free.Right);
+    }
+    await page.reload();
+    await page.click("#design-canvas-settings");
+    assert.ok(await freeOption.isChecked());
+    await page.keyboard.press("Escape");
     await picker.selectOption("Front");
-    const diagonal = await drag(cube, [[6,-5],[13,-12],[26,-24]], null);
-    assert.ok(diagonal.Top || diagonal.Bottom);
-    assert.ok(diagonal.Left || diagonal.Right);
-    await picker.selectOption("Front");
-    const free = await drag(stage, horizontal, null);
-    assert.ok(free.Top || free.Bottom);
-    assert.ok(free.Left || free.Right);
+    await drag(stage, vertical, null);
+    await page.click("#design-canvas-settings");
+    await assistedOption.check();
+    await page.keyboard.press("Escape");
+    await drag(stage, horizontal, "horizontal");
     assert.ok(await page.locator("#design-undo").isDisabled());
   })
 );

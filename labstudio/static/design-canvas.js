@@ -16,7 +16,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     view,
     frame = 0,
     pointer;
-  let basis, viewName = "", zoom = 1, showRegions = false;
+  let basis, viewName = "", zoom = 1, showRegions = false, orbitAssisted = true;
   const camera = cameraControl(cameraRoot, (next, name) => {
     if (draggingCut || pointer) return;
     basis = next;
@@ -368,11 +368,10 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
   }
   window.addEventListener("blur", endOrbit);
   function bindOrbit(target, speed, onTap) {
-    const guided = target === camera.orbit;
     target.onpointerdown = (e) => {
       if (!mesh || pointer || draggingCut || e.button !== 0) return;
       pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false,
-        direction:guided ? null : "free", face:e.target.dataset.face};
+        direction:orbitAssisted ? null : "free", face:e.target.dataset.face};
       target.setPointerCapture(e.pointerId);
     };
     function move(e) {
@@ -512,6 +511,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     },
     tint,
     reset,
+    setOrbitAssisted(value) { orbitAssisted = value; },
     showRegions(value) { showRegions = value; draw(); },
     dispose() {
       stopTracking();

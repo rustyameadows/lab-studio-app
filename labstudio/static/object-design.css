@@ -92,7 +92,7 @@
   padding: 14px;
   box-shadow: 0 4px 16px #0001;
 }
-#canvas-settings label {
+#canvas-settings > label, .canvas-orbit-mode {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -100,8 +100,16 @@
   gap: 12px;
   font-size: 13px;
 }
-#canvas-settings :is(select,input) { width: 88px; height: 30px; }
-#canvas-settings input { padding: 2px; }
+#canvas-settings > label :is(select,input) { width: 88px; height: 30px; }
+#canvas-settings input[type="color"] { padding: 2px; }
+.canvas-orbit-options { display: inline-flex; border: 1px solid #aaa; }
+.canvas-orbit-options label { position: relative; cursor: pointer; }
+.canvas-orbit-options input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit;
+}
+.canvas-orbit-options span { display: block; padding: 6px 8px; font-weight: 550; }
+.canvas-orbit-options input:checked + span { background: var(--ink); color: var(--paper); }
+.canvas-orbit-options input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
 #design-fit { width: 100%; border-top: 1px solid #ddd; padding-top: 8px; justify-content: flex-start; }
 .design-stage-foot {
   display: grid;
@@ -133,7 +141,9 @@
   -webkit-user-select: none;
 }
 .camera-orbit:active { cursor: grabbing; }
+.design-stage:has(.design-camera[data-orbit-axis="horizontal"]) #design-model:active,
 .design-camera[data-orbit-axis="horizontal"] .camera-orbit { cursor: ew-resize; }
+.design-stage:has(.design-camera[data-orbit-axis="vertical"]) #design-model:active,
 .design-camera[data-orbit-axis="vertical"] .camera-orbit { cursor: ns-resize; }
 .design-camera[data-orbit-axis] select { opacity: 0; }
 .design-camera[data-orbit-axis]::after {

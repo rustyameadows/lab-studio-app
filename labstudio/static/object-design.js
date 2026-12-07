@@ -158,6 +158,13 @@ export async function showObjectDesign(state, returnTo) {
             <button id="design-regions" aria-pressed="false" title="Show region boundaries">${icon("regions", 16)}<span>Regions</span></button>
             <button id="design-canvas-settings" popovertarget="canvas-settings" title="Canvas settings">${icon("sliders", 16)}<span>Canvas</span></button>
             <div id="canvas-settings" popover role="group" aria-label="Canvas settings">
+              <div class="canvas-orbit-mode" role="radiogroup" aria-labelledby="canvas-orbit-label">
+                <span id="canvas-orbit-label">Orbit</span>
+                <div class="canvas-orbit-options">
+                  <label><input type="radio" name="canvas-orbit" value="assisted" checked><span>Assisted</span></label>
+                  <label><input type="radio" name="canvas-orbit" value="free"><span>Free</span></label>
+                </div>
+              </div>
               <label>Background<input id="canvas-color" type="color" value="#f7f7f5"></label>
               <label>Pattern<select id="canvas-pattern"><option value="dots">Dots</option><option value="grid">Grid</option><option value="plain">Plain</option></select></label>
               <button id="design-fit">${icon("rotate", 15)} Reset view</button>
@@ -224,10 +231,13 @@ export async function showObjectDesign(state, returnTo) {
     const regionButton = q("#design-regions", main);
     const background = q("#canvas-color", main);
     const pattern = q("#canvas-pattern", main);
+    const orbitOptions = q(".canvas-orbit-options", main);
+    const freeOrbit = q('input[value="free"]', orbitOptions);
     let viewPrefs = {};
     try { viewPrefs = JSON.parse(localStorage.getItem("lab-design-canvas")) || {}; } catch {}
     if (/^#[0-9a-f]{6}$/i.test(viewPrefs.color)) background.value = viewPrefs.color;
     if (["dots", "grid", "plain"].includes(viewPrefs.pattern)) pattern.value = viewPrefs.pattern;
+    freeOrbit.checked = viewPrefs.orbit === "free";
     function applyCanvas() {
       const hex = background.value;
       const [r,g,b] = rgb(hex);
@@ -235,16 +245,18 @@ export async function showObjectDesign(state, returnTo) {
       workspace.toggleAttribute("data-dark", .299*r + .587*g + .114*b < 140);
       workspace.dataset.pattern = pattern.value;
       regionButton.setAttribute("aria-pressed", String(viewPrefs.regions === true));
+      canvas.setOrbitAssisted(!freeOrbit.checked);
       canvas.showRegions(viewPrefs.regions === true);
     }
     function saveCanvas() {
-      viewPrefs = {color:background.value, pattern:pattern.value, regions:viewPrefs.regions === true};
+      viewPrefs = {color:background.value, pattern:pattern.value, regions:viewPrefs.regions === true,
+        orbit:freeOrbit.checked ? "free" : "assisted"};
       try { localStorage.setItem("lab-design-canvas", JSON.stringify(viewPrefs)); } catch {}
       applyCanvas();
     }
     applyCanvas();
     background.oninput = applyCanvas;
-    background.onchange = pattern.onchange = saveCanvas;
+    background.onchange = pattern.onchange = orbitOptions.onchange = saveCanvas;
     regionButton.onclick = () => { viewPrefs.regions = !viewPrefs.regions; saveCanvas(); };
     const settings = q("#canvas-settings", main);
     function positionCanvasMenu() {
