@@ -1201,11 +1201,56 @@ test("a queued demo plate starts with a cleared bed and leaves an auditable hist
   })
 );
 
+test("Reference forms and live saved designs are separate; orbiting a card keeps the draft open", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1240, height: 840});
+    await page.goto(url + "/#design");
+    const forms = page.getByRole("button", {name:"Reference forms", exact:true});
+    const saved = page.getByRole("button", {name:"Saved designs", exact:true});
+    await forms.click();
+    const dialog = page.getByRole("dialog");
+    assert.ok(await dialog.getByRole("button", {name:/^Pawn /}).isVisible());
+    assert.equal(await dialog.locator("[data-document]").count(), 0);
+    await dialog.getByRole("button", {name:"Close"}).click();
+    await page.locator("#form-width").fill("29");
+    await page.locator("#form-width").press("Enter");
+    await saved.click();
+    const knight = dialog.getByRole("button", {name:"Herringbone knight", exact:true});
+    await knight.locator("small[hidden]").waitFor({state:"attached",timeout:45000});
+    const canvas = knight.locator("canvas");
+    const pixels = () => canvas.evaluate(c => c.toDataURL());
+    const before = await pixels();
+    const box = await canvas.boundingBox();
+    await page.mouse.move(box.x + 30, box.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 75, box.y + 33, {steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(({img, id}) => document.querySelector(`[data-document="${id}"] canvas`).toDataURL() !== img,
+      {img: before, id: await knight.getAttribute("data-document")});
+    assert.ok(await dialog.getByRole("heading", {name:"Saved designs"}).isVisible());
+    const readbacks = [];
+    page.on("request", r => {
+      if (r.url().endsWith("/design/preview")) readbacks.push(r.postDataJSON()?.name);
+    });
+    await knight.focus();
+    await knight.press("ArrowRight");
+    await knight.press("Enter");
+    await dialog.getByRole("button", {name:"Keep editing"}).click();
+    assert.equal(await page.locator("#form-width").inputValue(), "29");
+    await saved.click();
+    await knight.locator("small[hidden]").waitFor({state:"attached"});
+    await knight.click();
+    await dialog.getByRole("button", {name:"Discard and switch"}).click();
+    assert.equal(await page.locator("#design-title").textContent(), "Herringbone knight");
+    assert.ok(!readbacks.includes("Herringbone knight"));
+  })
+);
+
 test("Design keeps layer-snapped bands, sector assignments and a pattern on a saved chess form", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width:1240,height:840});
     await page.goto(url+"/#design");
-    await page.getByRole("button",{name:"Object library"}).click();
+    await page.getByRole("button",{name:"Saved designs", exact:true}).click();
     await page.getByRole("button",{name:"Fluted pawn",exact:true}).click();
     const ready=()=>page.waitForFunction(()=>document.querySelector("#design-status")?.textContent==="");
     await ready();
@@ -1537,22 +1582,18 @@ test("the chip center can be picked, filled on either face, saved and inherited 
   })
 );
 
-test("Design aligns the footer type and lets a keyboard or touch user choose by filament swatch", () =>
+test("Design centers the title in the canvas toolbar and lets keyboard and touch users choose a filament swatch", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width:1545, height:1001});
     await page.goto(url + "/#design");
-    await page.click("#object-library");
-    await page.getByRole("button", {name:/Herringbone knight/}).click();
+    await page.click("#saved-designs");
+    await page.getByRole("button", {name:"Herringbone knight",exact:true}).click();
     await page.waitForFunction(() => document.querySelector("#design-title")?.textContent === "Herringbone knight" &&
       !document.querySelector("dialog[open]") && document.querySelector("#design-status")?.textContent === "");
     const ink = page.getByRole("combobox", {name:"Ink 1", exact:true});
-    const bounds = await page.evaluate(() => {
-      const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
-      return [innerHeight, bottom(".design-panel"), bottom("#design-title"), bottom("#design-measures")];
-    });
-    assert.equal(bounds[0] - bounds[1], 16);
-    assert.ok(Math.abs(bounds[2] - bounds[1]) < 1);
-    assert.ok(bounds[3] < bounds[2]);
+    const title = await page.locator(".design-stage-head #design-title").boundingBox();
+    const stage = await page.locator(".design-stage").boundingBox();
+    assert.ok(Math.abs(title.x + title.width/2 - stage.x - stage.width/2) < 1);
     const original = await ink.inputValue();
     await ink.focus();
     await ink.press("Space");
@@ -1657,7 +1698,7 @@ test("Design camera snaps to six faces and isometric, and shares free orbit with
     const layout = await page.evaluate(() => {
       const rect = s => document.querySelector(s).getBoundingClientRect();
       return [rect(".design-camera").bottom, rect(".design-panel").top,
-        rect("#design-title").right, rect(".design-camera").left, document.documentElement.scrollWidth];
+        rect(".design-camera select").right, rect(".camera-orbit").left, document.documentElement.scrollWidth];
     });
     assert.ok(layout[0] <= layout[1] && layout[2] <= layout[3] && layout[4] === 390);
   })
@@ -1833,9 +1874,10 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     const requests=[];
     await page.route("**/api/v1/design/slice", route => {
       requests.push(route.request().postDataJSON());
-      const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:4,tools:[1,2]}],bounds:[0,0,15,15],
+      const meta={nozzle_mm:.6,layers:[{z:.2,height:.2,end:1,tools:[1]},{z:.36,height:.16,end:4,tools:[1,2]}],bounds:[0,0,15,15],
+        placement:[0,1,0,-1,0,0,0,0,1,15,15,0],
         channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85,
-        breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18}}};
+        breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18,Travel:6}}};
       const raw=Buffer.from(JSON.stringify(meta)), size=4*Math.ceil(raw.length/4);
       const head=Buffer.alloc(size+4,32);head.writeUInt32LE(size);raw.copy(head,4);
       const data=new Float32Array([0,0,.2,15,0,.2,.4,.2,1, 0,1,.4,15,15,.4,.4,.2,2, 15,15,.4,1,15,.4,.4,.2,1, 1,15,.4,14,2,.4,.4,.2,2]);
@@ -1845,7 +1887,10 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false);
     const draft=()=>page.evaluate(()=>sessionStorage.getItem("lab-object-design-v1"));
     const before=await draft();
+    const model = page.locator("#design-model");
+    const editBounds = await model.boundingBox();
     await page.click("#design-slice");await page.locator(".show-roads").waitFor();
+    assert.deepEqual(await model.boundingBox(),editBounds);
     assert.equal(await page.locator("#slice-layer").inputValue(),"2");
     await page.getByLabel("Single layer",{exact:true}).check();
     const path = page.getByRole("slider", {name:"Toolpath",exact:true});
@@ -1855,7 +1900,18 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     assert.equal(await page.locator("#slice-time").textContent(),"2 min");
     assert.match(await page.locator(".slice-material").innerText(), /Color-change purge\s+750\s+0.94 g/);
     await page.selectOption("#slice-scope","layer");
-    await page.selectOption("#slice-speed","4");
+    assert.equal(await page.inputValue("#slice-speed"),"4");
+    assert.equal(await page.locator("#slice-thickness").textContent(),"0.16 mm thick");
+    assert.equal(await page.locator("#slice-nozzle").textContent(),"0.6 mm nozzle");
+    const printProfile = page.locator(".slice-profile select");
+    const profileWidth = (await printProfile.boundingBox()).width;
+    await page.locator(".slice-timing summary").click();
+    assert.equal(await page.locator(".slice-donut strong").innerText(),"75%");
+    assert.equal(await page.locator(".slice-timing dl div").count(),2);
+    assert.equal((await printProfile.boundingBox()).width,profileWidth);
+    const player = await page.locator(".design-stage-foot .slice-transport").boundingBox();
+    const stageBounds = await page.locator(".design-stage").boundingBox();
+    assert.ok(Math.abs(player.x + player.width/2 - stageBounds.x - stageBounds.width/2) < 1);
     await page.getByRole("button",{name:"Play preview"}).click();
     await page.waitForFunction(()=>+document.querySelector("#slice-path").value > 0);
     assert.equal(await page.locator("#slice-layer").inputValue(),"2");
@@ -1880,12 +1936,24 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
       return [el.style.left, el.style.top];
     });
     const camera = page.getByRole("combobox",{name:"Camera view"});
+    // The second road ends at the translated design origin (15,15) on
+    // the plate. Top view puts that landmark at the exact viewport center.
+    await camera.selectOption("Top");
+    const topTip = (await projectedTip()).map(parseFloat);
+    const viewport = await model.evaluate(el => [el.clientWidth, el.clientHeight]);
+    assert.deepEqual(topTip,viewport.map(size => size / 2));
+    await camera.selectOption("Left");
+    await path.press("ArrowRight");
+    const sideTip = (await projectedTip()).map(parseFloat);
+    // The next road ends at plate (1,15), model (0,14) after its quarter turn.
+    // Left view looks along -X and puts positive model Y left of center.
+    assert.ok(sideTip[0] < topTip[0] - 20);
+    await path.press("ArrowLeft");
     await camera.selectOption("Isometric");
     const singleTip = await projectedTip();
     await page.getByLabel("Build up",{exact:true}).check();
     assert.deepEqual(await projectedTip(),singleTip);
     assert.equal(await camera.inputValue(),"Isometric");
-    const model = page.locator("#design-model");
     await model.press("ArrowLeft");
     const orbitedTip = await projectedTip();
     assert.notDeepEqual(orbitedTip,singleTip);
@@ -1895,6 +1963,11 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.getByLabel("Single layer",{exact:true}).check();
     assert.deepEqual(await projectedTip(),zoomedTip);
     assert.equal(await camera.inputValue(),"");
+    await page.click("#design-slice");
+    assert.deepEqual(await model.boundingBox(),editBounds);
+    await page.click("#design-slice");
+    await tip.waitFor();
+    assert.deepEqual(await projectedTip(),zoomedTip);
     await path.press("ArrowRight");
     assert.match(await current.textContent(),/Mint/);
     await path.press("End");
@@ -1913,5 +1986,10 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.locator(".show-roads").waitFor();assert.equal(requests.length,2);
     await page.click("#design-slice");assert.ok(await page.locator("#design-inspector").isVisible());
     assert.equal(await draft(),before);
+    await page.setViewportSize({width:375,height:812});
+    const portraitBounds = await model.boundingBox();
+    await page.click("#design-slice");
+    await page.locator(".show-roads").waitFor();
+    assert.deepEqual(await model.boundingBox(),portraitBounds);
   })
 );

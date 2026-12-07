@@ -69,7 +69,7 @@ def display_relief(volume, doc, profile, band, sector):
 
 def design_preview(solid, doc, profiles, patterns):
     # Chip inlays intersect arbitrary region finishes. Use their exact cut faces.
-    if doc.get("face_inlays"):
+    if doc.get("face_inlays") or doc.get("part_names"):
         return geometry.preview(
             geometry.make_parts(solid, doc, profiles, patterns), doc["height"]
         )

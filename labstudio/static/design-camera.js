@@ -22,12 +22,12 @@ export function cameraBasis(azimuth, elevation) {
 
 export function cameraControl(root, setView) {
   const names = [...views.keys()];
-  root.innerHTML = `<div class="camera-orbit" aria-hidden="true" title="Click a face to snap. Drag to orbit.">
-    <div class="camera-cube">${Object.keys(faces)
-      .map(name => `<span hidden data-face="${name}">${name}</span>`).join("")}</div></div>
-    <select aria-label="Camera view" title="Camera view" disabled>
+  root.innerHTML = `<select aria-label="Camera view" title="Camera view" disabled>
       <option value="" disabled hidden selected>Custom view</option>
-      ${names.map(name => `<option>${name}</option>`).join("")}</select>`;
+      ${names.map(name => `<option>${name}</option>`).join("")}</select>
+    <div class="camera-orbit" aria-hidden="true" title="Click a face to snap. Drag to orbit.">
+      <div class="camera-cube">${Object.keys(faces)
+        .map(name => `<span hidden data-face="${name}">${name}</span>`).join("")}</div></div>`;
   const sides = root.querySelectorAll("[data-face]"), select = root.querySelector("select");
   function snap(name) {
     const angles = views.get(name);

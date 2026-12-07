@@ -28,6 +28,7 @@ const paths = {
     '<path d="M3 7h18M3 17h18"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
   rotate: '<path d="M19 11a7 7 0 1 0-2 6m2-13v7h-7"/>',
   edit: '<path d="m4 16 12-12 4 4L8 20l-5 1zM13 7l4 4"/>',
+  savedDesigns: '<path d="M4 5h6l2 2h8v12H4z"/><path d="m9 11 3-1.7 3 1.7v3.5l-3 1.7-3-1.7z"/>',
   shelf: '<path d="M3 19h18M5 6h3v10H5zm6 0h3v10h-3zm6 0 3 1-2 9-3-1z"/>',
 };
 export const icon = (name, size = 20) =>

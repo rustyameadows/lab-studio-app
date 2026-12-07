@@ -28,9 +28,11 @@ export function openRegionMenu(menu, anchor, {heading, scopes, mode, scope, inks
   const actions = document.createElement("div");
   actions.className = "design-edit-actions";
   for (const ink of inks) action(actions, ink.label, () => choose(ink));
-  const add = action(actions, "Add height band at " + split.z + " mm", divide);
-  add.disabled = !split.allowed;
-  if (add.disabled) add.title = split.reason;
+  if (split) {
+    const add = action(actions, "Add height band at " + split.z + " mm", divide);
+    add.disabled = !split.allowed;
+    if (add.disabled) add.title = split.reason;
+  }
   menu.append(actions);
   menu.showPopover();
   const margin = 8;
