@@ -8,7 +8,7 @@ On an Apple Silicon Mac with macOS 15 or later and Swift 6.2 or later, run:
 macOS/build-app.sh --zip
 ```
 
-The script builds and verifies an ad-hoc signed archive in `macOS/.build/dist`. Unzip it and open Lab Studio. The archive contains the local studio engine and its assets. A local build uses the Command Line Tools or Xcode.
+The script builds and verifies an ad-hoc signed archive in `macOS/.build/dist`. Unzip it and open Lab Studio. The archive contains the local studio engine and its assets. A local build uses the Command Line Tools or Xcode. See [Lab Studio Mac releases](macos-releases.md) for signed builds and in-app updates.
 
 The connected app opens the same workspace as the Linux installation. The sidebar, terminology, library layouts, artwork, and filament transitions come from that workspace. The **Studio** menu can open the native workspaces. Those use Metal for filament reels, print previews, and the supported printer models.
 
