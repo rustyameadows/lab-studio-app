@@ -1,5 +1,6 @@
 import { api, esc, icon, idLabel } from "./ui.js";
 import { copyModel, drawModel, swatchMesh } from "./models.js";
+import { bindCardOrbit } from "./card-orbit.js";
 
 import { materialFor, profileFor } from "./catalog-data.js";
 import { cachedReelMesh } from "./reels.js";
@@ -198,7 +199,10 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
     if (!palette && mode === "swatches" && style?.fields?.length) {
       const body = rgb(canvas.dataset.color);
       const accent = textColor(style);
-      if (accent) palette = [body, rgb(accent)];
+      if (style.mark_relief === "channel") {
+        const floor = body.map(channel => channel * .78);
+        palette = accent ? [body, rgb(accent), floor] : [body, floor];
+      } else if (accent) palette = [body, rgb(accent)];
       else if (style.mark_relief === "recessed") palette = [body, body.map(channel => channel * .65)];
     }
     const profile = profileFor(row.profile_id);
@@ -272,6 +276,16 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
       item.pitch = Math.max(-1.45, Math.min(1.45, item.pitch + y));
       repaint(canvas);
     };
+    const reset = () => {
+      [item.yaw, item.pitch] = startAngle;
+      repaint(canvas);
+    };
+    if (opening?.orbitCard) {
+      bindCardOrbit(opening.orbitCard, canvas, {
+        move: (dx, dy) => turn(dx * 0.013, dy * 0.012), reset,
+      }, handlers.signal);
+      continue;
+    }
     const card = canvas.closest(".catalog-card-button, .gallery-model-button, .shape-stage");
     const control = card || canvas;
     let dragged = false;
@@ -297,10 +311,6 @@ export function mountModels(root, mode, rows = [], opening, entrance) {
       card.onclick = (e) => {
         if (dragged && e.detail) e.stopPropagation();
       };
-    const reset = () => {
-      [item.yaw, item.pitch] = startAngle;
-      repaint(canvas);
-    };
     if (!card) canvas.ondblclick = reset;
     control.onkeydown = (e) => {
       showingSnapshot = false;

@@ -207,11 +207,12 @@ nonisolated struct StudioAPI: Sendable {
     }
 
     func transfer(_ resource: String, method: String = "GET", query: [URLQueryItem] = [],
-                  body: Data? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
+                  body: Data? = nil, timeout: TimeInterval? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
         let url = endpoint(resource, query: query)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
+        if let timeout { request.timeoutInterval = timeout }
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if method != "GET", let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
         let (data, response) = try await session.data(for: request)

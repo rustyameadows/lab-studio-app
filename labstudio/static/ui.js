@@ -1,9 +1,11 @@
 const paths = {
+  design: '<path d="m12 2 8.5 5v10L12 22l-8.5-5V7zM3.5 7l8.5 5 8.5-5M12 12v10"/>',
   surfaces: '<path d="m3 9 9-5 9 5-9 5zM3 14l9 5 9-5M7 7l9 5m-5-7 9 5"/>',
   parts: '<path d="m7 4 10 0 5 8-5 8H7l-5-8z"/><circle cx="12" cy="12" r="3.4"/>',
   palettes:
     '<rect x="3" y="5" width="6" height="14" rx="1"/><path d="m10 6 4-1 4 13-5 1m2-14 4-1 3 11-3 1"/>',
   library: '<path d="M4 5v14m4-14v14m4-15v15m3-14 4 13"/>',
+  queue: '<rect x="4" y="3" width="16" height="8" rx="1"/><path d="M4 15h16M4 19h12"/>',
   bench: '<path d="m3 10 9-5 9 5-9 5zM3 14l9 5 9-5"/>',
   devices:
     '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M7 7h10m-5 0v4l-2 2m-3 4h10"/>',

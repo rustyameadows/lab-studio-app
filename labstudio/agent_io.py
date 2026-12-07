@@ -18,11 +18,16 @@ def response(path, method="GET", data=None, **params):
     if params:
         url += "?" + urlencode(params)
     req = Request(url, method=method)
-    if data is not None:
+    if isinstance(data,bytes):
+        req.data=data
+        req.add_header("Content-Type","application/octet-stream")
+    elif data is not None:
         req.data = json.dumps(data, allow_nan=False).encode()
         req.add_header("Content-Type", "application/json")
     try:
-        with urlopen(req, timeout=120) as result:
+        # Preparing both spool plates includes a project build and a full slice.
+        timeout = 360 if path.endswith("/queue/spool") else 120
+        with urlopen(req, timeout=timeout) as result:
             yield result
     except HTTPError as error:
         with error:

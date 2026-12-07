@@ -179,7 +179,7 @@ class PrinterStateTest(unittest.TestCase):
             ready.first = threading.Event()
             ready.first.set()
             ready.snapshot.return_value = {"connection": "live", "report": {"state": "IDLE"}}
-            manager = PrinterLinks(store, factory=Mock(side_effect=[failed, ready, failed, ready]))
+            manager = PrinterLinks(store, factory=Mock(side_effect=[failed, ready, failed, failed, ready]))
             with self.assertRaisesRegex(ValueError, "could not start"):
                 manager.pair(item, config)
             self.assertNotIn(item, manager.pairing)
@@ -187,6 +187,7 @@ class PrinterStateTest(unittest.TestCase):
             manager.close()
 
             manager = PrinterLinks(store, factory=manager.factory)
+            self.assertNotIn(item, manager.sessions)
             self.assertEqual(manager.get(item)["connection"], "offline")
             self.assertNotIn(item, manager.sessions)
             self.assertEqual(manager.get(item)["connection"], "live")

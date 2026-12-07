@@ -440,7 +440,7 @@ def swatch_file(design, name, row, accent):
 
 def export(action, data, store, *, preview=False):
     from .swatch_design import make_design
-    if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview:
+    if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview and action != "library":
         from .print_profiles import project_file
         return project_file(action, data, store)
     if action == "palette":
@@ -474,8 +474,8 @@ def export(action, data, store, *, preview=False):
                 raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
             name = literal.strip().replace(" ", "-") or "blank"
         design = make_design(style,custom,row,fields,sticker,data,literal)
-        if preview and fields and design.relief == "recessed" and not accent:
-            return design.preview(1, shade_recess=True), "model/stl", "preview.stl"
+        if preview and fields and (design.relief == "channel" or (design.relief == "recessed" and not accent)):
+            return design.preview(1, 2 if accent else 0, shade_recess=True), "model/stl", "preview.stl"
         if preview and (not custom or design.mark or accent):
             return design.preview(1 if accent else 0, 2 if accent else 0), "model/stl", "preview.stl"
         return swatch_file(design,name,row,accent)
@@ -509,8 +509,11 @@ def export(action, data, store, *, preview=False):
             )
             for row in rows:
                 label = label_text(row)
-                design = make_design(style,custom,row,fields,sticker,data)
-                mesh, _, filename = swatch_file(design,label,row,accent)
+                if data.get("print_profile_id") is not None or data.get("standard_machine") is not None:
+                    mesh, _, filename = export("swatch", {**data, "filament_id": row["id"]}, store)
+                else:
+                    design = make_design(style,custom,row,fields,sticker,data)
+                    mesh, _, filename = swatch_file(design,label,row,accent)
                 archive.writestr(filename, mesh)
                 values = [
                     row[key]

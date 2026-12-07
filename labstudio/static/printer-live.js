@@ -163,6 +163,8 @@ export function bindPrinterStatus(root, row, onReport, onMatch) {
       '<label class="toggle"><input name="controls" type="checkbox" ' +
       (current?.controls ? "checked" : "") +
       ">Allow pause and resume</label>" +
+      '<label class="toggle"><input name="dispatch" type="checkbox" ' + (current?.dispatch ? "checked" : "") +
+      '>Allow starting queued plates</label>' +
       '<p class="printer-feedback" role="status"></p><div class="printer-live-actions"><button type="submit" class="primary device-small">Connect</button>' +
       '<button type="button" class="secondary device-small" data-cancel>Cancel</button>' +
       (paired
@@ -184,6 +186,7 @@ export function bindPrinterStatus(root, row, onReport, onMatch) {
       values.address = values.address.trim();
       values.serial = values.serial.trim();
       values.controls = el.elements.controls.checked;
+      values.dispatch = el.elements.dispatch.checked;
       for (const control of el.elements) control.disabled = true;
       error(forget ? "" : "Checking printer identity and waiting for its first report…");
       try {

@@ -4,7 +4,14 @@ from dataclasses import dataclass
 
 from .custom_swatches import filename_stem, mesh_faces
 from .marking_mesh import marked_faces, marking_box
-from .markings import BOXES, Inscription, inscription, marking_placement
+from .markings import (
+    BOXES,
+    Inscription,
+    CHANNEL_MARGIN,
+    channel_text_box,
+    inscription,
+    marking_placement,
+)
 from .swatches import BASE, CONFIGS, RELIEF, binary_stl, join_stls, swatch_faces
 
 
@@ -102,6 +109,7 @@ class SwatchDesign:
             right = mark.left + (max(map(len, mark.lines)) * 4 - 1) * mark.pixel
             top = mark.bottom + ((len(mark.lines) - 1) * 7 + 5.5) * mark.pixel
 
+            margin = CHANNEL_MARGIN if self.relief == "channel" else 0
             floor_z = RELIEF if back else thickness - RELIEF
 
             def color(f):
@@ -109,10 +117,28 @@ class SwatchDesign:
                     x, y = (sum(p[i] for p in f) / 3 for i in (0, 1))
                     if back:
                         x = width - x
-                    if mark.left <= x <= right and mark.bottom <= y <= top:
-                        return 2
+                    if (
+                        mark.left - margin <= x <= right + margin
+                        and mark.bottom - margin <= y <= top + margin
+                    ):
+                        return 3 if text else 2
                 return body
 
+        if text and self.mark and self.relief == "channel":
+            # Include visible letter walls. Omit their hidden contact faces at
+            # the bottom of the pocket, where the body already supplies a floor.
+            floor = RELIEF if back else thickness - RELIEF
+            letters = (
+                f
+                for f in self.faces("text")
+                if not all(abs(z - floor) < 1e-5 for _, _, z in f)
+            )
+            return join_stls(
+                [
+                    binary_stl(self.faces("body"), color, transform),
+                    binary_stl(letters, text, transform),
+                ]
+            )
         return binary_stl(self.faces(), color, transform)
 
 
@@ -134,6 +160,8 @@ def make_design(style, custom, row, fields, sticker, data, literal=None):
             width = CONFIGS[style][0]
             left, bottom, right, top = box
             box = (width - right, bottom, width - left, top)
+        if relief == "channel":
+            box = channel_text_box(box)
     if literal is not None and box is not None:
         # Explicit sample labels use the same fit machinery as filament names.
         mark = inscription(

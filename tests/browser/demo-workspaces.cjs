@@ -82,7 +82,8 @@ test("a raised-text filament follows the swatch style into the bench and compari
     await page.getByRole("button", { name: "Print comparison" }).click();
     const request = page.waitForRequest(r => r.url().endsWith("/exports/comparison"));
     await page.getByRole("button", { name: "Download 3MF" }).click();
-    assert.equal((await request).postDataJSON().text_filament, black.id);
+    const compared = (await request).postDataJSON();
+    assert.equal(compared.text_filament, black.id);
     await page.getByRole("button", { name: "Back", exact: true }).click();
     assert.equal(await choice.inputValue(), String(black.id));
     await page.getByRole("button", { name: "Save swatch style" }).click();
@@ -92,7 +93,92 @@ test("a raised-text filament follows the swatch style into the bench and compari
       page.waitForEvent("download"),
       page.getByRole("button", { name: "Download 3MF", exact: true }).click(),
     ]);
-    assert.match(download.suggestedFilename(), /-medallion\.3mf$/);
+    assert.ok(download.suggestedFilename().endsWith("-medallion" + (compared.standard_machine ? "-" + compared.standard_machine : "") + ".3mf"));
+  })
+);
+
+test("library swatches and printer portraits rotate in their cards and still open on click", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1084, height: 1095});
+    for (const name of ["Fine Bump", "P1S", "P2S"]) {
+      const device = name !== "Fine Bump";
+      const hash = device ? "#devices" : "#surfaces";
+      await page.goto(url + "/" + hash);
+      const card = page.getByRole(device ? "button" : "link", {name: new RegExp(name)});
+      const canvas = card.locator("canvas");
+      await canvas.scrollIntoViewIfNeeded();
+      await page.waitForFunction(el => el.width !== 300 || el.height !== 150, await canvas.elementHandle());
+      const pixels = () => canvas.evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return el.toDataURL();
+      });
+      const initial = await pixels();
+      const box = await canvas.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 78, y + 24, {steps: 6});
+      await page.mouse.up();
+      assert.equal(new URL(page.url()).hash, hash);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.ok(initial !== await pixels(), name + " rotated on drag");
+      await card.press("Home");
+      assert.ok(initial === await pixels(), name + " reset to its opening pose");
+      await card.press("ArrowRight");
+      assert.ok(initial !== await pixels(), name + " rotated with the keyboard");
+      await canvas.click();
+      if (device) {
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("heading", {name: "Specifications"}).waitFor();
+        await dialog.getByRole("button", {name: "Close"}).click();
+        await card.press("Enter");
+        await dialog.getByRole("heading", {name: "Specifications"}).waitFor();
+        await dialog.getByRole("button", {name: "Close"}).click();
+      } else {
+        await page.getByRole("heading", {name: "Print recipe"}).waitFor();
+      }
+    }
+  })
+);
+
+test("touch visitors can scroll past a swatch, turn it horizontally and tap it open", () =>
+  withDemo(async (desktop, url) => {
+    const page = await desktop.context().browser().newPage({
+      hasTouch: true, isMobile: true, viewport: {width: 390, height: 600},
+    });
+    const input = await page.context().newCDPSession(page);
+    await page.goto(url + "/#surfaces");
+    const swatch = page.getByRole("link", {name: /Fine Bump/}).locator("canvas");
+    async function swipe(dx, dy) {
+      await swatch.scrollIntoViewIfNeeded();
+      const box = await swatch.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      const send = (type, points) => input.send("Input.dispatchTouchEvent", {type, touchPoints: points});
+      await send("touchStart", [{x, y}]);
+      for (let i = 1; i <= 8; i++) {
+        await send("touchMove", [{x: x + dx * i / 8, y: y + dy * i / 8}]);
+      }
+      await send("touchEnd", []);
+    }
+    const pose = () => swatch.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return (await import("/gallery.js")).paintedPose(el);
+    });
+    await swatch.scrollIntoViewIfNeeded();
+    await page.waitForFunction(el => el.width !== 300 || el.height !== 150, await swatch.elementHandle());
+    const original = await pose();
+    assert.ok(original);
+    const scroll = await page.evaluate(() => window.scrollY);
+    const scrolled = page.evaluate(() => new Promise(resolve => addEventListener("scrollend", () => resolve(), {once:true})));
+    await swipe(0, -70);
+    await scrolled;
+    await page.waitForFunction(start => window.scrollY > start, scroll);
+    assert.deepEqual(await pose(), original);
+    await swipe(62, 4);
+    assert.notDeepEqual(await pose(), original);
+    assert.equal(new URL(page.url()).hash, "#surfaces");
+    await swatch.tap();
+    await page.getByRole("heading", {name: "Fine Bump", exact: true, level: 1}).waitFor();
   })
 );
 
@@ -383,7 +469,15 @@ test("imported STLs can be selected, compared, and downloaded after reopening th
     assert.ok(await page.getByRole("button", {name:"View front"}).isVisible());
     const mesh = page.waitForEvent("download");
     await page.getByRole("button", {name: "Download 3MF"}).click();
-    assert.match((await mesh).suggestedFilename(), /-Flat-chip\.3mf$/);
+    const machine = await page.locator('[name="project_profile"]').evaluateAll(menus => menus[0]?.value || "");
+    assert.ok((await mesh).suggestedFilename().endsWith("-Flat-chip" + (machine ? "-" + machine : "") + ".3mf"));
+    if (machine) {
+      assert.equal(machine, "P2S");
+      await page.getByLabel("Print profile").selectOption("");
+      const portable = page.waitForEvent("download");
+      await page.getByRole("button", {name: "Download 3MF"}).click();
+      assert.match((await portable).suggestedFilename(), /-Flat-chip\.3mf$/);
+    }
     await settings.click();
     assert.equal(await page.getByLabel("Text filament").inputValue(), "slicer");
     await page.getByLabel("Text filament").selectOption("same");
@@ -733,5 +827,722 @@ test("Surface library preserves deep links and edits live geometry before saving
     await page.getByRole("button",{name:"Save profile"}).click();
     await page.getByRole("heading",{name:"Grip for a dial"}).waitFor();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  })
+);
+
+test("surface shapes follow the finish through the gallery, editor, comparison and print plate", () =>
+  withDemo(async (page, url) => {
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.goto(url + "/#surfaces");
+    const shape = parent => parent.getByLabel("Swatch shape", {exact:true});
+    await shape(page).selectOption("cylinder");
+    const card = page.getByRole("link", {name:/Fine Bump/});
+    const canvas = card.locator("canvas");
+    await page.waitForFunction(el => el.width !== 300 || el.height !== 150, await canvas.elementHandle());
+    await page.getByRole("button", {name:"Compare finishes"}).click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await shape(dialog).inputValue(), "cylinder");
+    await shape(dialog).selectOption("sphere");
+    await dialog.getByRole("button", {name:"Cancel"}).click();
+    await card.click();
+    await page.getByRole("button", {name:"Edit profile"}).click();
+    assert.equal(await shape(dialog).inputValue(), "sphere");
+    const scene = dialog.locator(".cad-object canvas");
+    await page.waitForFunction(() => document.querySelector(".cad-reading")?.textContent.includes("50.3 mm"));
+    await shape(dialog).selectOption("cube");
+    await page.waitForFunction(() => document.querySelector(".cad-reading")?.textContent.includes("28 mm"));
+    const before = await scene.screenshot();
+    await dialog.getByLabel("Relief (mm)", {exact:true}).fill("1.4");
+    assert.ok(!before.equals(await scene.screenshot()));
+    await shape(dialog).selectOption("cylinder");
+    await page.waitForFunction(() => document.querySelector(".cad-reading")?.textContent.includes("31.4 mm"));
+    await dialog.getByRole("button", {name:"Cancel"}).click();
+    await page.reload();
+    assert.equal(await shape(page).inputValue(), "cylinder");
+    assert.equal((await (await page.request.get(url+"/api/v1/surfaces/profiles/2")).json()).height, .32);
+    const request = page.waitForRequest(r => r.url().endsWith("/surfaces/plate"));
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", {name:"Download 3MF"}).click();
+    assert.equal((await request).postDataJSON().shape, "cylinder");
+    assert.match((await download).suggestedFilename(), /\.3mf$/);
+    await page.getByText(/Cylinder · [0-9A-F]{10}/).waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(errors, []);
+  })
+);
+
+async function assignSurfaceColor(form, role, name) {
+  const colors = form.getByRole("region", {name:"Color editor"});
+  if (!await colors.isVisible()) await form.getByRole("button",{name:"Edit colors"}).click();
+  await colors.locator('[data-region="'+role+'"]').click();
+  const spool = colors.locator(".sc-spool").filter({has:form.page().getByText(name,{exact:true})}).first();
+  await spool.click();
+  return spool.getAttribute("data-id");
+}
+
+test("relief profiles preview independent base, bump and top colors and inherit plate overrides", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1240,height:840});
+    await page.goto(url + "/#surfaces");
+    await page.getByRole("link",{name:/Porcelain dots/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const editor=page.locator("#surface-editor");
+    await editor.getByRole("button",{name:"Edit colors"}).click();
+    const base=await editor.locator(".sc-spool[aria-pressed=true]").getAttribute("data-id");
+    const preview=editor.locator(".cad-object");
+    const before=await preview.screenshot();
+    await editor.locator("[data-region=crest]").click();
+    await editor.locator('.sc-spool[data-id="'+base+'"]').click();
+    const boundary=editor.getByRole("slider",{name:"Bumps start",exact:true});
+    await boundary.press("ArrowRight");
+    await editor.getByRole("button",{name:"Undo color edit"}).click();
+    assert.equal(await boundary.inputValue(),"18");
+    await editor.getByRole("button",{name:"Redo color edit"}).click();
+    assert.equal(await boundary.inputValue(),"19");
+    await editor.getByLabel("Camera view").selectOption("top");
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    const box=await preview.boundingBox(), scale=Math.min(box.width/74,box.height/56);
+    await preview.click({position:{x:box.width/2,y:box.height/2+18*scale}});
+    assert.equal(await editor.locator("[data-region=ground]").getAttribute("aria-pressed"),"true");
+    assert.notDeepEqual(before,await preview.screenshot());
+    await editor.getByRole("button",{name:"Save as copy"}).click();
+    await page.getByRole("heading",{name:"Porcelain dots copy",exact:true}).waitFor();
+    const controls=page.locator(".surface-controls");
+    assert.equal(await controls.locator("[name=crest_id]").inputValue(),base);
+    const planned=page.waitForResponse(r=>r.url().endsWith("/surfaces/plan") && r.request().postDataJSON().crest_id===0);
+    await controls.locator("[name=crest_id]").selectOption("0");
+    const [tile]=await (await planned).json();
+    assert.deepEqual(tile.profile.color_stops,[19,62]);
+    assert.equal(tile.accents.crest.id,tile.accents.relief.id);
+    assert.notEqual(tile.filament.id,tile.accents.relief.id);
+  })
+);
+
+test("basket weave colors follow owned filaments from the editor to the plate", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280,height:880});
+    await page.goto(url+"/#surfaces");
+    await page.getByRole("link",{name:/Basket Weave/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const form=page.locator("#surface-editor");
+    const canvas=form.locator(".cad-object canvas");
+    await form.getByLabel("Swatch shape",{exact:true}).selectOption("cylinder");
+    await page.waitForFunction(()=>document.querySelector(".cad-reading")?.textContent.includes("31.4"));
+    const before=await canvas.screenshot();
+    const pick=(role,name)=>assignSurfaceColor(form,role,name);
+    const ground=await pick("ground","Jade White"), warp=await pick("warp","Pumpkin Orange"), weft=await pick("weft","Ice Blue");
+    assert.ok(!before.equals(await canvas.screenshot()));
+    await form.locator("[data-color-done]").click();
+    await form.getByLabel("Ribbon width (%)",{exact:true}).fill("67");
+    await form.getByRole("button",{name:"Save profile"}).click();
+    const controls=page.locator(".surface-controls");
+    await page.waitForFunction(()=>!document.querySelector("#dialog").open);
+    await page.waitForFunction(ground=>document.querySelector(".surface-controls [name=first]")?.value===ground,ground);
+    assert.equal(await controls.locator("[name=warp_id]").inputValue(),warp);
+    assert.equal(await controls.locator("[name=weft_id]").inputValue(),weft);
+    await page.locator("#main").getByLabel("Swatch shape",{exact:true}).selectOption("tile");
+    const picker=controls.locator("[name=weft_id]");
+    const plan=page.waitForResponse(r=>r.url().endsWith("/surfaces/plan") && r.request().postDataJSON().weft_id===Number(ground));
+    await picker.selectOption(ground);
+    const [sample]=await (await plan).json();
+    assert.deepEqual([sample.profile.band_width,sample.yarns.warp.name,sample.yarns.weft.name],[67,"Pumpkin Orange","Jade White"]);
+    const file=page.waitForEvent("download");
+    await page.getByRole("button",{name:"Download 3MF"}).click();
+    assert.match((await file).suggestedFilename(),/\.3mf$/);
+  })
+);
+
+test("Layered Check edits the continuous borders and exports a flush multicolor coupon", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url+"/#surfaces");
+    await page.getByRole("link",{name:/Layered Check/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const form=page.locator("#surface-editor");
+    const proof=form.locator(".check-proof");
+    await proof.waitFor({state:"visible"});
+    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"4");
+    assert.equal(await form.locator("[name=height]").isVisible(),false);
+    assert.match(await proof.innerText(), /4 layers per edge \(0\.80 mm\)/);
+    const swatch=await proof.locator("canvas").evaluate(canvas=>{
+      const ctx=canvas.getContext("2d");
+      const color=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data).join(",");
+      return Array.from({length:canvas.height/2},(_,y)=>color(1,y)===color(0,y)?"B":"C").join("");
+    });
+    assert.equal(swatch,"BBBB"+"CB".repeat(15)+"C"+"BBBB");
+    const before=await proof.screenshot();
+    await form.locator("[name=edge_layers]").fill("5");
+    assert.ok(!before.equals(await proof.screenshot()));
+    assert.equal(await form.locator("[name=crossing_layers]").inputValue(),"31");
+    await form.locator("[name=crossing_layers]").fill("7");
+    assert.equal(await form.locator("[name=edge_layers]").inputValue(),"5");
+    await form.locator("[name=check_layer]").selectOption("0.16");
+    await form.getByRole("button",{name:"Save profile"}).click();
+    const controls=page.locator(".surface-controls");
+    await page.waitForFunction(()=>!document.querySelector("#dialog").open);
+    await controls.locator('[name="warp_id"]').waitFor();
+    assert.match(await controls.locator('[name="warp_id"]').locator("..").innerText(),/^Column/);
+    await page.getByText("0.16 mm first and subsequent layers",{exact:false}).waitFor();
+    assert.equal(await controls.locator('option[value=relief]').count(),0);
+    const dl=page.waitForEvent("download");
+    await page.getByRole("button",{name:"Download 3MF"}).click();
+    assert.match((await dl).suggestedFilename(),/\.3mf$/);
+  })
+);
+
+test("painted lines survive filament changes, undo, resize and saving a copy", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280,height:850});
+    await page.goto(url+"/#surfaces");
+    await page.getByRole("link",{name:/Layered Check/}).click();
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    const form=page.locator("#surface-editor"), paint=form.locator(".line-painter");
+    const select=(key,name)=>assignSurfaceColor(form,key,name);
+    await select("ground","Jade White");
+    await select("warp","Pumpkin Orange");
+    await select("weft","Ice Blue");
+    await form.locator("[data-color-done]").click();
+    await form.locator("[name=crossing_layers]").fill("25");
+    await form.locator("[name=edge_layers]").fill("5");
+    await form.locator("[name=pitch]").fill("6");
+    await form.locator("[name=check_layer]").selectOption("0.16");
+    await form.getByRole("button",{name:"Paint lines"}).click();
+    const board=paint.locator(".paint-board");
+    await paint.getByRole("button",{name:"Jade White"}).click();
+    await board.press("ArrowUp"); await board.press("ArrowUp"); await board.press("Space");
+    await paint.getByRole("button",{name:"Undo",exact:true}).click();
+    assert.match(await paint.locator("output").innerText(),/Line 3 .*Right · Pumpkin Orange/);
+    await paint.getByRole("button",{name:"Redo",exact:true}).click();
+    assert.match(await paint.locator("output").innerText(),/Right · Jade White/);
+    await paint.locator("[data-zone]").selectOption("upper");
+    await paint.getByRole("button",{name:"Pumpkin Orange"}).click();
+    const b=await board.boundingBox();
+    await page.mouse.move(b.x+b.width*.75,b.y+b.height*.9);
+    await page.mouse.down();await page.mouse.move(b.x+b.width*.75,b.y+b.height*.7,{steps:5});await page.mouse.up();
+    await paint.getByRole("button",{name:"Done",exact:true}).click();
+    await select("ground","Pumpkin Orange"); await select("warp","Jade White");
+    const target=page.waitForResponse(r=>r.url().endsWith("/surfaces/profiles")&&r.request().method()==="POST");
+    await form.getByRole("button",{name:"Save as copy"}).click();
+    const p=await (await target).json();
+    assert.equal(p.kind,"layered_check");
+    assert.deepEqual(p.line_paint,{"crossing:3":["weft","ground"],"upper:1":["warp","warp"],"upper:2":["warp","warp"]});
+    assert.equal(p.pitch,6);
+    assert.equal((await (await page.request.get(url+"/api/v1/surfaces/profiles/8")).json()).line_paint,undefined);
+    await page.getByRole("button",{name:"Edit profile"}).click();
+    await form.getByRole("button",{name:"Paint lines"}).click();
+    await board.press("ArrowUp");await board.press("ArrowUp");
+    assert.match(await paint.locator("output").innerText(),/Right · Pumpkin Orange/);
+    await paint.getByRole("button",{name:"Done",exact:true}).click();
+    await form.getByRole("button",{name:"Cancel",exact:true}).click();
+    await page.locator('[name="project_profile"]').selectOption("P2S");
+    const dl=page.waitForEvent("download");await page.getByRole("button",{name:"Download 3MF"}).click();
+    const result=await dl; assert.equal(await result.failure(),null);
+    // Portable and Bambu project downloads must contain real multipart geometry.
+    const fs = require("node:fs/promises");
+    assert.ok((await fs.stat(await result.path())).size > 10000);
+  })
+);
+
+test("a solid draft can be painted, scaled, saved and reopened independently of its starter", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#surfaces/patterns");
+    await page.getByRole("link", {name: /Build from one filament/}).click();
+    await page.getByLabel("Pattern name").fill("Ink stripe");
+    await page.getByRole("button", {name: "Add filament"}).click();
+    await page.locator("[name=brush-tool]").selectOption("band");
+    await page.locator(".pattern-draft").press("Space");
+    await page.getByRole("button", {name: "Undo", exact: true}).click();
+    await page.getByRole("button", {name: "Redo", exact: true}).click();
+    await page.getByLabel("Sample form").selectOption("sphere");
+    await page.locator("[name=stretch]").fill("3");
+    await page.getByRole("button", {name: "Save pattern", exact: true}).click();
+    await page.waitForURL(/patterns\/\d+$/);
+    const savedURL=page.url();
+    const fetchDesign = async href => (await page.request.get(url+"/api/v1/surfaces/patterns/"+href.split("/").pop())).json();
+    const saved=await fetchDesign(savedURL);
+    assert.deepEqual(saved.rows[0],[1,1,1,1]);
+    assert.deepEqual(saved.rows[1],[0,0,0,0]);
+    assert.equal(saved.stretch,3);
+    assert.equal(saved.shape,"sphere");
+    await page.reload();
+    await page.getByRole("button",{name:"Save a copy"}).click();
+    await page.waitForURL(href=>href.toString()!==savedURL);
+    assert.equal((await fetchDesign(page.url())).name,"Ink stripe copy");
+    assert.equal((await fetchDesign(savedURL)).name,"Ink stripe");
+  })
+);
+
+test("a collection draft opens, binds to library spools and saves as an independent pattern", () =>
+  withDemo(async (page, url) => {
+    const endpoint = url + "/api/v1/surfaces/patterns";
+    const builtIn = async () => (await page.request.get(endpoint + "/collection/madras")).json();
+    const source = await builtIn();
+    await page.goto(url + "/#surfaces/patterns");
+    await page.getByRole("link", { name: "Madras", exact: true }).click();
+    const select = page.getByLabel("Brush filament");
+    const initial = await select.inputValue();
+    const alternative = await select.locator("option").evaluateAll((options, current) =>
+      options.find(option => option.value && option.value !== current).value, initial);
+    await select.selectOption(alternative);
+    await page.getByLabel("Pattern name").fill("Studio madras");
+    await page.getByRole("button", { name: "Save pattern", exact: true }).click();
+    await page.waitForURL(/patterns\/\d+$/);
+    const saved = await (await page.request.get(endpoint + "/" + page.url().split("/").pop())).json();
+    assert.equal(saved.name, "Studio madras");
+    assert.equal(saved.palette[0], Number(alternative));
+    assert.equal(new Set(saved.palette).size, source.inks.length);
+    assert.deepEqual(saved.rows, source.rows);
+    assert.deepEqual(await builtIn(), source);
+    await page.goto(url + "/#surfaces/patterns/collection/madras");
+    assert.equal(await page.getByLabel("Pattern name").inputValue(), "Madras");
+  })
+);
+
+test("a small library can preview every ink and combine missing colors before exporting", () =>
+  withDemo(async (page, url) => {
+    const spools = await (await page.request.get(url + "/api/v1/filaments")).json();
+    await page.route("**/api/v1/filaments", route => route.fulfill({ json: spools.slice(0, 1) }));
+    await page.goto(url + "/#surfaces/patterns/collection/tulip-field");
+    const palette = page.locator(".pattern-chips button");
+    await palette.first().waitFor();
+    assert.equal(await palette.count(), 3);
+    assert.ok(await page.getByRole("button", { name: "Export 3MF" }).isDisabled());
+    while (await palette.count() > 1) {
+      const count = await palette.count();
+      for (let i = 0; i < count; i++) {
+        await palette.nth(i).click();
+        const binding = page.getByLabel("Brush filament");
+        if (await binding.inputValue() === "") {
+          await binding.selectOption(String(spools[0].id));
+          break;
+        }
+      }
+      assert.equal(await palette.count(), count - 1);
+    }
+    assert.ok(await page.getByRole("button", { name: "Export 3MF" }).isEnabled());
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    assert.equal(await palette.count(), 2);
+    assert.ok(await page.getByRole("button", { name: "Export 3MF" }).isDisabled());
+  })
+);
+
+test("an empty library can see and edit the collection in its original colors", () =>
+  withDemo(async (page, url) => {
+    await page.route("**/api/v1/filaments", route => route.fulfill({ json: [] }));
+    await page.goto(url + "/#surfaces/patterns");
+    const card = page.getByRole("link", { name: "Houndstooth", exact: true });
+    await card.scrollIntoViewIfNeeded();
+    await card.locator("canvas[data-drawn]").waitFor();
+    await card.click();
+    await page.getByRole("button", { name: "Chalk · Unassigned" }).click();
+    await page.locator(".pattern-draft").press("Space");
+    assert.ok(await page.getByRole("button", { name: "Undo", exact: true }).isEnabled());
+    assert.ok(await page.getByRole("button", { name: "Save pattern" }).isDisabled());
+  })
+);
+
+test("channel lettering can be previewed and saved in one or two filaments", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#bench");
+    const style = page.getByRole("button", { name: "Swatch style" });
+    await style.click();
+    await page.getByLabel("Filament ID", { exact: true }).check();
+    await page.getByRole("radio", { name: /Tile/ }).check();
+    await page.getByLabel("Face", { exact: true }).selectOption("back");
+    const relief = page.getByLabel("Relief", { exact: true });
+    const text = page.getByLabel("Text filament");
+    const preview = page.waitForResponse(r => r.url().endsWith("/previews/swatch")
+      && r.request().postDataJSON()?.mark_relief === "channel" && r.ok());
+    await relief.selectOption({ label: "Recessed channel" });
+    await preview;
+    assert.equal(await text.locator("option:checked").textContent(), "Same as swatch");
+    await text.selectOption("slicer");
+    await page.getByRole("button", { name: "Save swatch style" }).click();
+    await page.getByRole("heading", { name: "Tile", exact: true }).waitFor();
+    assert.match(await page.locator(".bench-preview-head").innerText(), /2\.4 mm thick/);
+    await page.getByRole("button", { name: "View back" }).click();
+    await page.reload();
+    await style.click();
+    assert.equal(await relief.inputValue(), "channel");
+    assert.equal(await text.inputValue(), "slicer");
+    assert.equal(await page.getByLabel("Face", { exact: true }).inputValue(), "back");
+  })
+);
+
+test("a queued demo plate starts with a cleared bed and leaves an auditable history", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url+"/#devices");
+    await page.locator(".device-card").filter({hasText:"P1S"}).click();
+    const button=name=>page.getByRole("button",{name,exact:true});
+    await button("Print queue").click();
+    const foot=page.locator(".job-row").filter({hasText:"Press-fit foot"});
+    await foot.waitFor();
+    assert.match(page.url(), /#queue\/\d+$/);
+    assert.equal(await page.locator("#navigation [aria-current]").innerText(),"Print queue");
+    await button("Start next print").click();
+    assert.equal(await page.locator('[name="ch1"]').inputValue(),"rear");
+    await button("Bed is clear · Start print").click();
+    await button("Finish demo print").click();
+    const history=page.locator(".job-list section").filter({has:page.getByRole("heading",{name:"History",exact:true})});
+    const finished=history.locator(".job-row").filter({hasText:"Press-fit foot"});
+    await finished.locator("summary").click();
+    assert.ok(await finished.getByText(/8.4 g full-plate estimate/).isVisible());
+    assert.ok(await finished.getByText(/Rear spool · Blue/).isVisible());
+    await page.getByRole("link",{name:"Print queue",exact:true}).click();
+    await page.locator(".waiting-job").filter({hasText:"Drawer pull"}).waitFor();
+    const stand=page.locator(".current-job").filter({hasText:"Swatch stand"});
+    await stand.waitFor();
+    assert.ok(await stand.getByText("P2S",{exact:true}).isVisible());
+    const pic=stand.locator("img");
+    await pic.evaluate(img=>img.decode());
+    assert.ok(await pic.evaluate(img=>img.naturalWidth>0 && img.offsetWidth<=img.parentElement.clientWidth+1));
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  })
+);
+
+test("Design keeps layer-snapped bands, sector assignments and a pattern on a saved chess form", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1240,height:840});
+    await page.goto(url+"/#design");
+    await page.getByRole("button",{name:"Object library"}).click();
+    await page.getByRole("button",{name:"Fluted pawn",exact:true}).click();
+    const ready=()=>page.waitForFunction(()=>document.querySelector("#design-status")?.textContent==="");
+    await ready();
+    const handle=page.getByRole("button",{name:/Adjust boundary 1/});
+    await handle.press("ArrowUp");await ready();
+    assert.equal(await page.locator("#band-to").inputValue(),"11.4");
+    await page.locator("#form-sectors").fill("6");
+    await page.locator("#form-sectors").press("Enter");await ready();
+    assert.match(await page.locator("#design-measures").innerText(), /18 regions/);
+    assert.equal(await page.locator(".region-chip").count(),6);
+    await page.locator('[data-region="1"]').click();
+    await page.locator("#region-pattern").selectOption({label:"Herringbone"});await ready();
+    assert.equal(await page.locator("[data-ink]").count(),2);
+    await page.getByRole("button",{name:"Save design",exact:true}).click();
+    await page.getByLabel("Name",{exact:true}).fill("Patterned pawn");
+    await page.getByRole("button",{name:"Save a copy"}).click();
+    await page.getByRole("dialog").waitFor({state:"hidden"});
+    const catalog=await (await page.request.get(url+"/api/v1/design")).json();
+    const saved=catalog.designs.find(d=>d.name==="Patterned pawn");
+    const doc=await (await page.request.get(url+"/api/v1/design/documents/"+saved.id)).json();
+    assert.equal(doc.regions.length,18);assert.equal(doc.cuts[0],11.4);
+    assert.equal(doc.regions[1].pattern,"study-herringbone");
+    assert.ok(doc.pattern_specs["study-herringbone"].palette.length===2);
+  })
+);
+
+test("a Design boundary tracks the surface during a drag and commits a single layer-snapped edit", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({ width: 1240, height: 840 });
+    await page.goto(url + "/#design");
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 &&
+      document.querySelector("#design-status").textContent === "");
+    await ready();
+    const handle = page.getByRole("button", { name: /Adjust boundary 1/ });
+    const height = page.locator("#band-to");
+    const guide = page.locator(".design-cut-reference");
+    const storedHeight = () => page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem("lab-object-design-v1")).cuts[0]);
+    const original = await storedHeight();
+    const box = await handle.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const drag = async () => {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - 42, { steps: 6 });
+      await guide.waitFor();
+      await page.waitForFunction(start => Number(document.querySelector("#band-to").value) > start, original);
+      return Number(await height.inputValue());
+    };
+
+    const target = await drag();
+    assert.equal(await storedHeight(), original);
+    assert.equal(await handle.getAttribute("data-label"), target + " mm");
+    assert.ok(Math.abs(target / 0.2 - Math.round(target / 0.2)) < 0.00001);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.equal(Number(await height.inputValue()), original);
+    assert.ok(await page.getByRole("button", { name: "Undo" }).isDisabled());
+
+    assert.equal(await drag(), target);
+    await page.mouse.up();
+    await ready();
+    assert.equal(await storedHeight(), target);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await ready();
+    assert.equal(await storedHeight(), original);
+    assert.ok(await page.getByRole("button", { name: "Undo" }).isDisabled());
+
+    await page.locator("#design-band").selectOption("1");
+    await page.locator("#region-surface").selectOption({ label: "Ribbed Grip" });
+    await ready();
+    const exactPreview = page.waitForResponse(response =>
+      response.url().endsWith("/design/preview") && response.ok() &&
+      response.request().postDataJSON().cuts[0] !== original);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 30);
+    await exactPreview;
+    assert.equal(await storedHeight(), original);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await handle.focus();
+    await handle.press("ArrowUp");
+    await ready();
+    assert.equal(await storedHeight(), +(original + 0.2).toFixed(2));
+    assert.ok(await handle.evaluate(button => button === document.activeElement));
+  })
+);
+
+test("Design fills the viewport, preserves edits across inspector layouts and returns to the originating workspace", () =>
+  withDemo(async (page, url) => {
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 &&
+      document.querySelector("#design-status").textContent === "");
+    const toggle = page.getByRole("button", { name: "Inspector", exact: true });
+    const back = page.getByRole("link", { name: "Back to Lab Studio Demo" });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(url + "/#parts");
+    await page.getByRole("link", { name: "Design", exact: true }).click();
+    await ready();
+    assert.ok(await page.locator(".rail").isHidden());
+    assert.equal(await back.getAttribute("href"), "#parts");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    const model = page.locator("#design-model");
+    const openWidth = (await model.boundingBox()).width;
+    await toggle.focus();
+    await toggle.press("Space");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.ok(await page.locator("#design-panel-body").isHidden());
+    assert.ok((await model.boundingBox()).width > openWidth + 200);
+    await toggle.press("Enter");
+    await page.locator("#form-width").fill("29");
+    await page.locator("#form-width").press("Enter");
+    await ready();
+
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.waitForFunction(() => document.querySelector("#design-panel-toggle").getAttribute("aria-expanded") === "false");
+    for (const cut of await page.locator(".design-cut").all()) {
+      const hit = await cut.boundingBox();
+      assert.ok(hit.width >= 44 && hit.x + hit.width <= 375);
+    }
+    await toggle.click();
+    assert.equal(await page.locator("#form-width").inputValue(), "29");
+    const sheet = await page.locator(".design-panel").boundingBox();
+    const drawing = await model.boundingBox();
+    assert.ok(drawing.height >= 180 && drawing.y + drawing.height <= sheet.y + 1);
+    const save = page.getByRole("button", { name: "Save design", exact: true });
+    const footer = await save.boundingBox();
+    assert.ok(footer.y + footer.height <= 812);
+    assert.ok(await page.evaluate(() =>
+      document.documentElement.scrollWidth <= innerWidth + 1 && document.documentElement.scrollHeight <= innerHeight + 1));
+    await save.click();
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await save.evaluate(b => b === document.activeElement));
+
+    await page.reload();
+    await ready();
+    assert.equal(await back.getAttribute("href"), "#parts");
+    await back.click();
+    await page.getByRole("heading", { name: "Parts library", exact: true }).waitFor();
+    assert.ok(await page.locator(".rail").isVisible());
+    await page.getByRole("link", { name: "Design", exact: true }).click();
+    await ready();
+    await toggle.click();
+    assert.equal(await page.locator("#form-width").inputValue(), "29");
+  })
+);
+
+test("the rook keeps independent sector counts and editable repeats when a band is resized", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1280, height: 860});
+    await page.goto(url + "/#design");
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 && document.querySelector("#design-status").textContent === "");
+    const recipe = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    async function number(selector, value) {
+      const field = page.locator(selector);
+      await field.fill(String(value));
+      await field.press("Enter");
+      await ready();
+    }
+    await ready();
+    await page.click("#object-library");
+    await page.getByRole("button", {name:"Eighteen-sector rook",exact:true}).click();
+    await page.waitForFunction(() => document.querySelector("#design-title").textContent === "Eighteen-sector rook");
+    await ready();
+    await number("#form-bands", 5);
+    await page.selectOption("#design-band", "0");
+    await number("#band-sectors", 4);
+    await page.selectOption("#design-band", "4");
+    await number("#band-sectors", 6);
+    const before = await recipe();
+    assert.deepEqual(before.band_sectors, [4,18,18,18,6]);
+    const sequence = before.band_repeats[4].slice();
+    await page.click("#design-repeat");
+    await page.click("#rotate-repeat");
+    await page.keyboard.press("Escape");
+    assert.deepEqual((await recipe()).band_repeats, before.band_repeats);
+    await page.click("#design-repeat");
+    await page.click("#rotate-repeat");
+    sequence.push(sequence.shift());
+    await page.selectOption("#repeat-add", String(sequence[0]));
+    sequence.push(sequence[0]);
+    await page.click("#apply-repeat");
+    let doc = await recipe();
+    assert.deepEqual(doc.band_repeats[4], sequence);
+    assert.deepEqual(doc.regions.slice(0,-6), before.regions.slice(0,-6));
+    await number("#band-sectors", 7);
+    doc = await recipe();
+    assert.deepEqual(doc.regions.slice(-7).map(r => r.filament), Array.from({length:7}, (_,i) => sequence[i%4]));
+    await page.click("#design-undo");
+    await ready();
+    assert.deepEqual((await recipe()).band_sectors,before.band_sectors);
+    await page.reload();await ready();
+    await page.selectOption("#design-band","4");
+    await page.click("#design-repeat");
+    assert.equal(await page.locator("[data-step]").count(),4);
+    await page.selectOption("#repeat-scope","-1");await page.click("#apply-repeat");
+    assert.deepEqual((await recipe()).band_repeats, Array.from({length:5},()=>sequence));
+  })
+);
+
+test("surface adjustments stay on the selected design region and survive a library revision", () =>
+  withDemo(async (page, url) => {
+    const api = url + "/api/v1/";
+    const get = async path => (await page.request.get(api + path)).json();
+    const [base, accent] = await get("filaments");
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const source = (await get("surfaces/profiles")).find(p => p.name === "Coarse Bump");
+    const created = await (await page.request.post(api + "surfaces/profiles", {
+      data: {...source, name:"Pebble study", pitch:3, bindings:{ground:base.id}},
+    })).json();
+    const recipe = {name:"Two finishes", form:"cylinder", width:12, height:10, cuts:[], sectors:2,
+      regions:[0,1].map(() => ({filament:base.id, surface:created.id+"@1", surface_inks:true}))};
+    const design = await (await page.request.post(api + "design/documents", {data:recipe})).json();
+    const revision = await (await page.request.put(api+"surfaces/profiles/"+created.id, {
+      data:{...created, pitch:6},
+    })).json();
+    assert.equal(revision.revision, 2);
+    await page.setViewportSize({width:1280,height:900});
+    await page.goto(url + "/#design"); await page.click("#object-library");
+    await page.getByRole("button",{name:"Two finishes",exact:true}).click();
+    const ready = () => page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "");
+    const region = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")).regions);
+    await page.click("#adjust-region-surface"); await ready();
+    assert.equal(await page.locator("#design-surf-pitch").inputValue(), "3");
+    await page.locator("#design-surf-pitch-range").press("ArrowRight");
+    await ready();
+    assert.equal((await region())[0].surface_settings.pitch, 3.05);
+    assert.equal((await region())[1].surface_settings, undefined);
+    await page.locator("#design-surf-height").fill("1.15");
+    await page.locator("#design-surf-height").press("Tab"); await ready();
+    let requests = 0;
+    page.on("request", req => { if (req.url().endsWith("/design/preview")) requests++; });
+    await page.locator("#design-ink-relief").selectOption(String(accent.id));
+    await ready();
+    await page.waitForTimeout(150); // Past the geometry rebuild debounce.
+    assert.equal(requests, 0);
+    assert.equal((await region())[0].surface_settings.height, 1.15);
+    assert.deepEqual((await region())[0].surface_settings.bindings, {relief:accent.id});
+    await page.locator("#design-surf-stop0").fill("34"); await page.locator("#design-surf-stop0").press("Tab");
+    await ready();
+    assert.deepEqual((await region())[0].surface_settings.color_stops, [34,62]);
+    await page.click("#design-reset-surface"); await ready();
+    assert.equal((await region())[0].surface_settings, undefined);
+    await page.click("#design-undo"); await ready();
+    assert.equal((await region())[0].surface_settings.height, 1.15);
+    await page.click("#design-surface-back"); await page.click("#band-finish"); await ready();
+    const applied = (await region())[0].surface_settings;
+    assert.deepEqual((await region())[1].surface_settings, applied);
+    await page.click("#design-save"); await page.locator("#object-save-form .primary").click();
+    await page.waitForFunction(() => !document.querySelector("dialog").open);
+    const reopened = await get("design/documents/"+design.id);
+    assert.deepEqual(reopened.regions.map(r => r.surface_settings), [applied,applied]);
+    assert.equal((await get("surfaces/profiles/"+created.id)).pitch,6);
+    assert.equal((await get("surfaces/profiles/"+created.id+"?revision=1")).pitch,3);
+    assert.deepEqual(errors, []);
+  })
+);
+
+test("starter vessels open from the object library and the chip retains its playable thickness and edge repeat", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1240, height: 840});
+    await page.goto(url + "/#design");
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 &&
+      document.querySelector("#design-status").textContent === "");
+    for (const key of ["vase", "espresso-cup", "pencil-cup", "poker-chip"]) {
+      await page.click("#object-library");
+      const card = page.locator('[data-object="' + key + '"]');
+      await card.locator("img").evaluate(img => img.decode());
+      await card.click();
+      await ready();
+      assert.equal(await page.locator("#design-title").innerText(), key[0].toUpperCase() + key.slice(1).replace("-", " "));
+    }
+    assert.equal(await page.locator("#form-height").inputValue(), "3.2");
+    assert.equal(await page.locator("#form-height").evaluate(el => el.validity.valid), true);
+    await page.selectOption("#design-band", "1");
+    assert.equal(await page.locator(".region-chip").count(), 24);
+    await page.click("#design-save");
+    await page.click("#object-save-form .primary");
+    await page.getByRole("dialog").waitFor({state:"hidden"});
+    const {designs} = await (await page.request.get(url + "/api/v1/design")).json();
+    const chip = designs.find(d => d.form === "poker-chip");
+    const saved = await (await page.request.get(url + "/api/v1/design/documents/" + chip.id)).json();
+    const [accent, base] = saved.band_repeats[1];
+    assert.ok(accent && base && accent !== base);
+    for (const side of ["front", "back"]) {
+      assert.equal(saved.face_inlays[side].filament, accent);
+      assert.equal(saved.face_inlays[side].layers, 3);
+      assert.equal(saved.face_inlays[side].diameter_ratio * saved.width, 27.2);
+    }
+    assert.deepEqual(saved.regions.map(r => r.filament),
+      [base, ...Array.from({length:24}, (_, i) => i % 3 === 0 ? accent : base), base]);
+  })
+);
+
+test("the chip center can be picked, filled on either face, saved and inherited again", () =>
+  withDemo(async (page, url) => {
+    const filaments = await (await page.request.get(url + "/api/v1/filaments")).json();
+    const color = String(filaments[0].id);
+    await page.setViewportSize({width:1360,height:860});
+    await page.goto(url + "/#design");
+    await page.click("#object-library");
+    await page.click("[data-object='poker-chip']");
+    const ready = () => page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "");
+    await ready();
+    const stage = page.locator("#design-model");
+    await stage.click();
+    await page.selectOption("#face-filament", color);
+    await ready();
+    assert.equal(await page.inputValue("#face-diameter"), "27.2");
+    await page.fill("#face-layers","2");
+    await page.locator("#face-layers").press("Tab");
+    await page.click("#face-copy"); await ready();
+    await page.click("#face-switch");
+    assert.equal(await page.inputValue("#face-filament"), color);
+    await page.fill("#face-diameter", "22"); await page.locator("#face-diameter").press("Tab");
+    await page.click("#design-save");
+    await page.locator("#object-save-form .primary").click();
+    await page.waitForFunction(() => !document.querySelector("dialog").open);
+    const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    assert.equal(saved.face_inlays.front.layers,2);
+    assert.equal(saved.face_inlays.back.diameter_ratio * saved.width, 22);
+    const remote = await (await page.request.get(url+"/api/v1/design/documents/"+saved.id)).json();
+    assert.deepEqual(saved.face_inlays, remote.face_inlays);
+    await page.selectOption("#face-filament",""); await ready();
+    assert.equal(await page.locator("#face-layers").count(),0);
+    await page.click("#design-undo"); await ready();
+    assert.equal(await page.inputValue("#face-diameter"),"22");
+    await page.click("#face-back");
+    await page.click("#design-face");
+    assert.equal(await page.inputValue("#face-diameter"),"27.2");
   })
 );

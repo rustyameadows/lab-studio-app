@@ -3,6 +3,25 @@ import Foundation
 
 @MainActor
 enum StudioLocalSlicer {
+    nonisolated enum Route: String {
+        case slicer = "/api/v1/slicer"
+        case design = "/api/v1/design/open"
+
+        func export(_ request: StudioFields) throws -> (resource: String, fields: StudioFields, fallback: String) {
+            if self == .design { return ("design/export", request, "design.3mf") }
+            var fields = request
+            if let kind = fields.removeValue(forKey: "kind")?.string {
+                guard ["stand", "palette", "model", "swatch", "comparison", "reusable-spool"].contains(kind) else {
+                    throw StudioAPIError.http(400, "This file type cannot be opened in your slicer.")
+                }
+                return ("exports/" + kind, fields, kind == "reusable-spool" ? "reusable-spool.3mf" : "swatch.stl")
+            }
+            if fields["shapes"] != nil { return ("exports/comparison", fields, "swatch.stl") }
+            fields["house_version"] = fields.removeValue(forKey: "version")
+            return ("exports/swatch", fields, "swatch.stl")
+        }
+    }
+
     private struct Application {
         let url: URL
         let name: String
@@ -31,23 +50,11 @@ enum StudioLocalSlicer {
         return nil
     }
 
-    static func open(api: StudioAPI, request: StudioFields) async throws -> String {
-        var fields = request
-        let requested = fields.removeValue(forKey: "kind")?.string
-        let kind: String
-        if let requested {
-            guard ["stand", "palette", "model", "swatch", "comparison"].contains(requested) else {
-                throw StudioAPIError.http(400, "This file type cannot be opened in your slicer.")
-            }
-            kind = requested
-        } else if fields["shapes"] != nil {
-            kind = "comparison"
-        } else {
-            kind = "swatch"
-            fields["house_version"] = fields.removeValue(forKey: "version")
-        }
-        let result = try await api.transfer("exports/" + kind, method: "POST", body: JSONEncoder().encode(fields))
-        return try await open(result.data, response: result.response)
+    static func open(api: StudioAPI, route: Route, request: StudioFields, canOpen: () -> Bool) async throws -> String {
+        let export = try route.export(request)
+        let result = try await api.transfer(export.resource, method: "POST", body: JSONEncoder().encode(export.fields), timeout: 110)
+        guard !Task.isCancelled, canOpen() else { throw StudioAPIError.studioChanged }
+        return try await open(result.data, response: result.response, fallback: export.fallback)
     }
 
     static func open(_ data: Data, response: HTTPURLResponse, fallback: String = "swatch.stl") async throws -> String {

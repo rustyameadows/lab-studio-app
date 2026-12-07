@@ -50,8 +50,8 @@ class AgentTest(unittest.TestCase):
         from labstudio.demo import seed
         async with self.studio() as (host, client):
             seed(host.store)
-            async def call(name, **args):
-                result = await client.call_tool(name, args)
+            async def call(tool, **args):
+                result = await client.call_tool(tool, args)
                 self.assertFalse(result.isError, str(result.content))
                 return result.structuredContent
             row, = (await call("find_surface_profiles", query="Ribbed Grip"))["result"]
@@ -66,6 +66,65 @@ class AgentTest(unittest.TestCase):
             tiles = (await call("get_surface_samples",profile_id=row["id"]))["result"]
             tile, = [t for t in tiles if t["code"] == code]
             self.assertEqual(tile["results"][0]["notes"], "Demo observation")
+
+            second, third = [f["id"] for f in host.store.list("filaments")[1:3]]
+            woven = await call("save_surface_profile", name="Basket test", kind="weave",
+                               height=1.2, pitch=6, band_width=60,
+                               bindings={"ground":filament,"warp":second,"weft":third})
+            plate = await call("prepare_surface_plate", profile_id=woven["id"],revision=woven["revision"],
+                               filaments=[filament],weft_id=filament)
+            self.addCleanup(Path(plate["path"]).unlink, missing_ok=True)
+            yarns = plate["tiles"][0]["yarns"]
+            self.assertEqual([yarns[k]["id"] for k in ("warp","weft")],[second,filament])
+
+    def test_agent_can_stage_and_start_a_simulated_plate(self):
+        asyncio.run(self.queue_sample())
+
+    async def queue_sample(self):
+        from labstudio.demo import seed
+        from tests.test_print_queue import plate_file
+
+        async with self.studio() as (host, client):
+            seed(host.store)
+            printer = next(d for d in host.store.list("devices") if d["model"] == "P1S")
+
+            async def call(tool, **args):
+                response = await client.call_tool(
+                    tool, {"printer_id": printer["id"], **args}
+                )
+                self.assertFalse(response.isError, str(response.content))
+                return response.structuredContent
+
+            view = await call("get_print_queue")
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "Sample.gcode.3mf"
+                path.write_bytes(
+                    plate_file("P1S", material=view["loads"]["rear"]["material"])
+                )
+                (job,) = (await call("queue_sliced_plate", file_path=str(path)))["jobs"]
+            view = await call("get_print_queue")
+            queued = next(j for j in view["queue"] if j["id"] == job)
+            view = await call(
+                "edit_waiting_plate",
+                job_id=job,
+                version=queued["version"],
+                action="next",
+            )
+            head = view["queue"][0]
+            run = await call(
+                "start_queued_plate",
+                job_id=head["id"],
+                version=head["version"],
+                token=view["start_token"],
+                mapping={"1": "rear"},
+                bed_clear=True,
+            )
+            self.assertEqual(run["current"][0]["id"], head["id"])
+            self.assertEqual(run["current"][0]["phase"], "printing")
+            all_jobs = await client.call_tool("get_studio_print_queue", {})
+            self.assertFalse(all_jobs.isError)
+            self.assertEqual({j["printer_name"] for j in all_jobs.structuredContent["current"]}, {"P1S", "P2S"})
+
 
     def test_stdio_client_queries_host_data(self):
         asyncio.run(self.query_host())
@@ -120,6 +179,8 @@ class AgentTest(unittest.TestCase):
                 ),
                 ("list_printers", {}, "Bench"),
                 ("get_swatch_style", {}, "medallion"),
+                ("get_pattern_collection", {}, "optical-fade"),
+                ("get_pattern_collection", {"slug": "shot-silk"}, "rows"),
                 (
                     "find_catalog_materials",
                     {"query": "Panchroma Matte refill"},
@@ -503,18 +564,21 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(registered["name"], "Sample")
                 result = await client.call_tool("list_custom_swatches", {})
                 self.assertIn(registered["id"], str(result.content))
-                selection = dict(mark_face="back", mark_relief="recessed", fields=["brand","color","id"], sticker=False)
-                saved = await call("set_swatch_style", style=registered["id"], version=style["version"], **selection)
-                proof = await call("preview_swatch_markings", shapes=[registered["id"]], filament_id=pink["id"], **selection)
-                self.assertIn("SAKURA PINK", proof[registered["id"]]["lines"])
-                result = await call("export_swatches", kind="swatch", filament_id=pink["id"], version=saved["version"])
-                exported = Path(result["path"])
-                try:
-                    self.assertEqual(exported.suffix, ".stl")
-                    from labstudio.custom_swatches import mesh_faces
-                    self.assertEqual({0, 0.6, 2.0}, {round(v[2],1) for f in mesh_faces(exported.read_bytes()) for v in f})
-                finally:
-                    exported.unlink()
+                version = style["version"]
+                for relief in ("recessed", "channel"):
+                    selection = dict(mark_face="back", mark_relief=relief, fields=["brand","color","id"], sticker=False)
+                    saved = await call("set_swatch_style", style=registered["id"], version=version, **selection)
+                    proof = await call("preview_swatch_markings", shapes=[registered["id"]], filament_id=pink["id"], **selection)
+                    self.assertIn("SAKURA PINK", proof[registered["id"]]["lines"])
+                    result = await call("export_swatches", kind="swatch", filament_id=pink["id"], version=saved["version"])
+                    exported = Path(result["path"])
+                    try:
+                        self.assertEqual(exported.suffix, ".stl")
+                        from labstudio.custom_swatches import mesh_faces
+                        self.assertEqual({0, 0.6, 2.0}, {round(v[2],1) for f in mesh_faces(exported.read_bytes()) for v in f})
+                    finally:
+                        exported.unlink()
+                    version = saved["version"]
             if shutil.which("node"):
                 glb = await call("export_printer_model", printer_id=printer["id"])
                 target = Path(glb["path"])

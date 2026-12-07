@@ -1,0 +1,386 @@
+.pattern-workspace {
+  min-width: 0;
+}
+.pattern-head,
+.pattern-visual > header,
+.pattern-section-head,
+.pattern-readout,
+.pattern-dim {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pattern-head {
+  padding-bottom: 18px;
+  margin-bottom: 22px;
+  border-bottom: 2px solid;
+  flex-wrap: wrap;
+}
+.pattern-head input {
+  flex: 1;
+  min-width: 12ch;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline-offset: 3px;
+  background: transparent;
+  font-size: clamp(32px, 3.8vw, 60px);
+  font-weight: 600;
+  letter-spacing: -0.065em;
+  text-overflow: ellipsis;
+  line-height: 1.12;
+}
+.pattern-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr);
+  gap: clamp(20px, 2.5vw, 42px);
+}
+.pattern-workspace h2 {
+  font-size: 22px;
+}
+.pattern-workspace select,
+.pattern-workspace input[type="number"] {
+  background: #fff;
+  border: 1px solid #aaa;
+  padding: 7px;
+  min-height: 34px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+.pattern-visual,
+.pattern-inspector {
+  min-width: 0;
+}
+.pattern-visual > header,
+.pattern-section-head {
+  min-height: 36px;
+  margin-bottom: 12px;
+}
+.pattern-stage {
+  height: clamp(290px, 47vh, 600px);
+  position: relative;
+  background: #f5f5f3;
+  cursor: grab;
+  touch-action: none;
+  outline-offset: 3px;
+}
+.pattern-stage:active {
+  cursor: grabbing;
+}
+.pattern-stage:focus-visible {
+  outline: 2px dashed #111;
+}
+.pattern-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pattern-dim,
+.pattern-readout {
+  font:
+    11px/1.45 "Helvetica Neue",
+    Arial,
+    sans-serif;
+  letter-spacing: 0.015em;
+  color: #51514d;
+  font-variant-numeric: tabular-nums;
+  padding: 8px 0;
+}
+.pattern-transform {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0;
+}
+.pattern-transform label {
+  display: grid;
+  grid-template-columns: minmax(112px, auto) 1fr 3ch;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+}
+.pattern-transform input {
+  width: 100%;
+  margin: 0;
+  min-height: 34px;
+}
+.pattern-transform output {
+  text-align: right;
+}
+.pattern-history {
+  display: flex;
+  gap: 6px;
+}
+.pattern-history button,
+.pattern-section-head > button {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 5px 8px;
+}
+.pattern-section-head button:enabled:hover {
+  text-decoration: underline;
+}
+.pattern-grid-settings,
+.pattern-physical {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.6fr;
+  gap: 10px;
+}
+.pattern-grid-settings label,
+.pattern-physical label,
+.pattern-binding {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.pattern-grid-settings input,
+.pattern-grid-settings select,
+.pattern-physical select,
+.pattern-physical input {
+  width: 100%;
+}
+.pattern-draft {
+  display: block;
+  width: 100%;
+  height: clamp(168px, 24vh, 300px);
+  margin-top: 14px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pattern-readout {
+  margin-bottom: 18px;
+}
+.pattern-chips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.pattern-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  min-height: 34px;
+  background: white;
+  border: 1px solid #b0b0ac;
+  font-size: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pattern-chips button[aria-pressed="true"] {
+  border-color: #111;
+  box-shadow: inset 0 0 0 1px #111;
+}
+.pattern-chips i {
+  width: 18px;
+  height: 18px;
+  border: 1px solid #0003;
+  flex: none;
+}
+.pattern-binding {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.pattern-physical {
+  margin-top: 18px;
+  grid-template-columns: 1fr 1fr;
+}
+.pattern-messages {
+  font-size: 13px;
+  padding-top: 12px;
+}
+.pattern-messages button {
+  margin-left: 8px;
+}
+.pattern-library {
+  margin: 25px 0 34px;
+}
+.pattern-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 20px;
+  margin-top: 15px;
+}
+.pattern-cards a {
+  min-width: 0;
+}
+.pattern-thumb {
+  height: 130px;
+  background: #f6f6f5;
+  overflow: hidden;
+}
+.pattern-thumb canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.pattern-cards h3 {
+  margin: 10px 0 4px;
+}
+.pattern-cards p {
+  font-size: 13px;
+}
+.pattern-cards a:hover h3 {
+  text-decoration: underline;
+}
+@media (max-width: 1050px) {
+  .pattern-desk {
+    gap: 18px;
+    grid-template-columns: minmax(0, 1fr) minmax(282px, 1fr);
+  }
+}
+@media (max-width: 860px) {
+  .pattern-desk {
+    grid-template-columns: 1fr;
+  }
+  .pattern-stage {
+    height: clamp(240px, 35vh, 390px);
+  }
+  .pattern-transform {
+    margin: 8px 0;
+  }
+  .pattern-head input {
+    min-width: min(100%, 180px);
+  }
+}
+@media (max-width: 540px) {
+  .pattern-head {
+    gap: 10px;
+  }
+  .pattern-head input {
+    flex-basis: 100%;
+  }
+  .pattern-draft {
+    height: 220px;
+  }
+  .pattern-head .bench-actions {
+    justify-content: flex-start;
+  }
+  .pattern-visual,
+  .pattern-inspector {
+    width: 100%;
+  }
+  .pattern-chips button {
+    min-height: 40px;
+  }
+  .pattern-desk {
+    gap: 24px;
+  }
+}
+.pattern-draft-nav,
+.pattern-scroll {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  margin-top: 10px;
+}
+.pattern-draft-nav span {
+  color: #545454;
+}
+.pattern-draft-nav button,
+.pattern-binding button {
+  font-size: 12px;
+  min-height: 32px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 4px;
+}
+.pattern-draft {
+  margin-top: 2px;
+}
+.pattern-scroll input {
+  min-width: 45px;
+  flex: 1;
+}
+.pattern-binding:has([data-remove]:not([hidden])) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.pattern-cards[data-start] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.pattern-cards[data-start] .pattern-thumb {
+  height: clamp(170px, 22vw, 280px);
+  background: #f5f5f3;
+}
+.pattern-cards[data-start] canvas {
+  image-rendering: auto;
+  pointer-events: none;
+}
+@media (max-width: 540px) {
+  .pattern-cards[data-start] {
+    gap: 10px;
+  }
+  .pattern-cards[data-start] .pattern-thumb {
+    height: 80px;
+  }
+  .pattern-cards[data-start] h3 {
+    font-size: 16px;
+  }
+  .pattern-cards[data-start] p {
+    font-size: 12px;
+  }
+}
+.pattern-library h2 small {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  vertical-align: top;
+  margin-left: 3px;
+}
+.collection-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr));
+  row-gap: 24px;
+}
+.collection-proof {
+  display: grid;
+  grid-template-columns: 56% 44%;
+  grid-template-rows: minmax(0, 1fr);
+  aspect-ratio: 2 / 1;
+  background: #f5f5f3;
+  overflow: hidden;
+}
+.collection-proof > canvas,
+.collection-model canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.collection-model {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+.collection-model canvas {
+  position: absolute;
+  inset: 0;
+}
+.collection-binding-note {
+  margin: 8px 0;
+  color: #555;
+  font-size: 13px;
+}
+@media (min-width: 861px) {
+  .pattern-cards[data-start] .pattern-thumb {
+    height: clamp(128px, 13vh, 165px);
+  }
+}
+@media (max-width: 600px) {
+  .collection-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+  .collection-proof {
+    aspect-ratio: 1.42;
+  }
+  .collection-grid h3 {
+    font-size: 16px;
+  }
+}
+
+.pattern-dimensions { margin:12px 0 4px; }
