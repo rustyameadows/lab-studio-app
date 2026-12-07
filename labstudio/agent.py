@@ -1071,7 +1071,7 @@ def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
 
 @mcp.tool(annotations=READ)
 def get_object_library(design_id: Id | None = None) -> dict[str, Any]:
-    """List stock chess pieces, primitives, imported objects and saved designs. Pass a design ID for its editable recipe."""
+    """List stock games, vessels, primitives, imported objects and saved designs. Pass a design ID for its editable recipe."""
     return request(f"design/documents/{design_id}" if design_id else "design")
 
 

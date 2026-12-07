@@ -2,6 +2,11 @@ import { bandsOf } from "./design-bands.js";
 import { surfaceRenderer } from "./surface-renderer.js";
 import { pickRegion } from "./surface-pick.js";
 
+// Show the face of the chip and the open mouths of the vessel starters.
+const stockElevation = new Map([
+  ["poker-chip", 0.56], ["vase", 0.32], ["espresso-cup", 0.42], ["pencil-cup", 0.42],
+]);
+
 export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   let mesh,
     document,
@@ -330,7 +335,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
   }
   function reset() {
     az = -0.24;
-    el = 0.19;
+    el = stockElevation.get(document?.form) ?? 0.19;
     zoom = 1;
     draw();
   }
@@ -429,7 +434,9 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
       renderedCuts = doc.cuts.slice();
       committed = { mesh, cuts: renderedCuts };
       // Keep the visible topology stable while the inspector requests its successor.
+      const newForm = document?.form !== doc.form;
       document = { ...doc, cuts: renderedCuts };
+      if (newForm) reset();
       setCuts(doc);
       tint(doc, filaments);
     },

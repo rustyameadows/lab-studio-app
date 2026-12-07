@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from . import design_starters
 from .marking_mesh import kernel
 from .surface_library import DEFAULT_COLOR_STOPS, applied_profile
 from .surface_mesh import relief, relief_offset
@@ -15,6 +16,13 @@ from .swatch_3mf import indexed_mesh_object, metadata, package_model
 
 CHESS = ("pawn", "knight", "bishop", "rook", "queen", "king")
 BASICS = ("cylinder", "cube", "sphere")
+STOCK_GROUPS = {
+    "Games / Chess": CHESS,
+    "Games / Tabletop": ("poker-chip",),
+    "Vessels": tuple(design_starters.VESSEL_SIDES),
+    "Basic forms": BASICS,
+}
+STOCK_KEYS = tuple(key for keys in STOCK_GROUPS.values() for key in keys)
 
 
 def unpack(source):
@@ -23,11 +31,15 @@ def unpack(source):
         return m.Manifold(m.Mesh(data["points"], data["faces"].astype("uint32")))
 
 
-@lru_cache(maxsize=9)
+@lru_cache(maxsize=len(STOCK_KEYS))
 def stock(key):
     m, _ = kernel()
     if key in CHESS:
         return unpack(Path(__file__).with_name("design_objects") / (key + ".npz"))
+    if key == "poker-chip":
+        return design_starters.poker_chip()
+    if key in design_starters.VESSEL_SIDES:
+        return design_starters.vessel(key)
     if key == "cylinder":
         return m.Manifold.cylinder(40, 12, circular_segments=96)
     if key == "sphere":
@@ -127,6 +139,12 @@ def wrap_relief(solid, doc, spec, band, sector):
     reference_radius = float(np.median(np.hypot(points[:, 0], points[:, 1])))
     turns = max(1, round(math.tau * reference_radius / pitch))
 
+    vessel_key = doc["form"] if doc["form"] in design_starters.VESSEL_SIDES else None
+    if vessel_key:
+        side = design_starters.vessel_side(vessel_key)
+        vessel_xy = doc["width"] / (2 * side[:, 0].max())
+        vessel_z = doc["height"] / (side[-1, 1] + design_starters.LIP)
+
     def warp(points):
         pts = points.copy()
         x, y, z = pts.T
@@ -159,6 +177,15 @@ def wrap_relief(solid, doc, spec, band, sector):
             offset = np.maximum(spec["height"] * amount - inset, -0.45 * radius)
         else:
             offset = relief_offset(amount, 1, spec)
+        if vessel_key:
+            # Texture the outside. Keep the cavity, floor and drinking lip smooth,
+            # including when the object has been resized or divided into sectors.
+            outside = np.interp(z / vessel_z, side[:, 1], side[:, 0]) * vessel_xy
+            radial = design_starters.outline_radius(vessel_key, x, y)
+            wall = design_starters.WALL * vessel_xy
+            skin = np.clip(2 * (radial - outside) / wall + 1.5, 0, 1)
+            offset = np.maximum(offset, -0.6 * wall) * skin
+            fade = np.minimum(fade, doc["height"] - z)
         delta = offset * np.clip(fade / 0.65, 0, 1)
         pts[:, :2] *= (1 + delta / np.maximum(radius, 1e-6))[:, None]
         return pts

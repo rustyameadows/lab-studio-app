@@ -47,7 +47,7 @@ class ObjectDesignTest(unittest.TestCase):
 
     def test_stock_pieces_and_touching_sectors(self):
         m, _ = kernel()
-        for form in (*geo.CHESS, *geo.BASICS):
+        for form in geo.STOCK_KEYS:
             self.assertEqual(geo.stock(form).status(), m.Error.NoError)
         for sectors, cuts in [(2, []), (4, []), (18, []), (6, [11.2, 29])]:
             _doc, solid, parts, _ = self.parts(
@@ -63,6 +63,60 @@ class ObjectDesignTest(unittest.TestCase):
                 sum(piece.volume() > 1e-6 for piece in united.decompose()), 1
             )
             self.assertAlmostEqual(united.bounding_box()[2], 0, places=5)
+
+    def test_chip_and_open_vessels_are_editable_stock_forms(self):
+        m, _ = kernel()
+        catalog = {o["key"]: o for o in design.library(self.store)["objects"]}
+        sizes = {
+            "poker-chip": (39, 3.2),
+            "vase": (68, 96),
+            "espresso-cup": (60, 54),
+            "pencil-cup": (66, 92),
+        }
+        for key, (width, height) in sizes.items():
+            with self.subTest(form=key):
+                obj = catalog[key]
+                self.assertEqual((obj["width"], obj["height"]), (width, height))
+                doc, solid, parts, _ = self.parts(self.recipe(4, form=key))
+                self.assertEqual(doc["height"], height)
+                self.assertEqual(len(solid.decompose()), 1)
+                self.assertAlmostEqual(
+                    sum(p.volume() for _, _, p in parts), solid.volume(), delta=0.01
+                )
+                if key == "poker-chip":
+                    self.assertEqual(obj["group"], "Games / Tabletop")
+                    continue
+                self.assertEqual(obj["group"], "Vessels")
+                # A vertical probe enters through the mouth and stops at the floor.
+                probe = m.Manifold.cylinder(height + 1, 2)
+                self.assertAlmostEqual((solid ^ probe).bounding_box()[5], 3.2, places=4)
+                self.assertEqual(solid.slice(height / 2).num_contour(), 2)
+
+    def test_finish_only_displaces_vessel_exterior(self):
+        data = self.recipe(form="pencil-cup", cuts=[12, 16])
+        data.update(height=28, width=20)
+        data["regions"][1]["surface"] = "5@1"
+        _, source, parts, _ = self.parts(data)
+        scaled = source.scale((20 / 66, 20 / 66, 28 / 92))
+        finished = parts[1][2]
+        _, plain_band, _ = geo.partition(scaled, data["cuts"])
+        self.assertGreater(finished.volume(), plain_band.volume())
+
+        def inner_area(solid):
+            _, np = kernel()
+            rings = solid.slice(14).to_polygons()
+            self.assertEqual(len(rings), 2)
+            return min(
+                abs(
+                    np.sum(
+                        r[:, 0] * np.roll(r[:, 1], -1) - r[:, 1] * np.roll(r[:, 0], -1)
+                    )
+                )
+                / 2
+                for r in rings
+            )
+
+        self.assertAlmostEqual(inner_area(finished), inner_area(scaled), places=3)
 
     def test_texture_only_on_middle_band_and_machine_assignments(self):
         data = self.recipe(cuts=[11.2, 29])

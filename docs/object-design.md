@@ -1,6 +1,6 @@
 # Object design
 
-Open **Design → Object library** to choose a form. **Games / Chess** contains all six original classic chess pieces. The basic forms are a cylinder, cube and sphere. **Import STL** adds a closed, outward-facing mesh in millimeters, up to 8 MiB. Imports keep their orientation, center their XY bounds on the design axis and rest on the build plate.
+Open **Design → Object library** to choose a form. **Games / Chess** contains all six original classic chess pieces. **Games / Tabletop** has a 39 × 3.2 mm poker chip with a scored face and paired edge spots. The chip opens with solid faces and a 24-sector middle band. With two suitable library filaments, eight contrasting spots repeat around the edge. **Vessels** has a narrow-neck vase, a handleless espresso cup and a rounded-square pencil cup. Each vessel has an open mouth and a solid floor. The basic forms are a cylinder, cube and sphere. **Import STL** adds a closed, outward-facing mesh in millimeters, up to 8 MiB. Imports keep their orientation, center their XY bounds on the design axis and rest on the build plate.
 
 Design opens as a full-window canvas. **Inspector** shows or hides the editing controls and the Save and Export actions. On a phone, it opens below the model. The studio link in the upper left returns to the workspace you came from.
 

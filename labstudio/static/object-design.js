@@ -55,7 +55,7 @@ function newObject(obj, filaments, demo = false) {
         ["#314d38", "#e6ebdf", "#af97bd"],
       )
     : [];
-  return {
+  const design = {
     name: demo ? "Pawn study" : obj.name,
     form: obj.key,
     height: obj.height,
@@ -71,6 +71,22 @@ function newObject(obj, filaments, demo = false) {
     })),
     pattern_specs: {},
   };
+  if (obj.key === "poker-chip") {
+    const pla = filaments.filter(f => f.material?.toUpperCase().startsWith("PLA"));
+    const [base] = nearest(pla.length ? pla : filaments, ["#28449C"]);
+    const material = filaments.find(f => f.id === base)?.material;
+    const compatible = pla.length ? pla : filaments.filter(f => f.material === material);
+    const [spot] = nearest(compatible.filter(f => f.id !== base), ["#F5F1DF"]);
+    design.cuts = [0.6, 2.6];
+    design.band_sectors = [1, 24, 1];
+    design.rotation = -7.5;
+    design.regions = Array.from({length: 26}, () => ({...blank(), filament: base}));
+    if (spot) {
+      design.band_repeats = [[], [spot, base, base], []];
+      applySequences(design);
+    }
+  }
+  return design;
 }
 export async function showObjectDesign(state, returnTo) {
   const main = q("#main");
@@ -380,7 +396,7 @@ export async function showObjectDesign(state, returnTo) {
             )
           : "";
       pane.innerHTML = `<section><h3>Form <span>${esc(obj.name)}</span></h3><div class="design-pair">
-        ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, 5, 150, 0.01)}
+        ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, Math.min(5, obj.height), 150, 0.01)}
         ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div></section>
         <section><h3>Regions<button id="design-repeat" class="text-action">Repeat colors</button></h3><div class="design-pair">
         ${num("form-bands", "Height bands", bands.length, 1, 48)}

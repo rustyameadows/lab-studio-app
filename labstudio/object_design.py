@@ -26,17 +26,18 @@ def initialize(db):
 
 def library(store):
     objects = []
-    for key in (*geometry.CHESS, *geometry.BASICS):
-        width, height = geometry.size(geometry.stock(key))
-        objects.append(
-            {
-                "key": key,
-                "name": key.title(),
-                "group": "Games / Chess" if key in geometry.CHESS else "Basic forms",
-                "width": width,
-                "height": height,
-            }
-        )
+    for group, keys in geometry.STOCK_GROUPS.items():
+        for key in keys:
+            width, height = geometry.size(geometry.stock(key))
+            objects.append(
+                {
+                    "key": key,
+                    "name": key.replace("-", " ").capitalize(),
+                    "group": group,
+                    "width": width,
+                    "height": height,
+                }
+            )
     with closing(store.connect()) as db:
         for row in db.execute(
             "SELECT key,name,width,height FROM design_imports ORDER BY name,key"
@@ -86,7 +87,7 @@ def object_model(store, key):
         if not row:
             raise Missing()
         return geometry.unpack(io.BytesIO(row[0]))
-    if not isinstance(key, str) or key not in (*geometry.CHESS, *geometry.BASICS):
+    if not isinstance(key, str) or key not in geometry.STOCK_KEYS:
         raise ValueError("Choose a library object.")
     return geometry.stock(key)
 
@@ -100,7 +101,9 @@ def validated(store, data):
     solid = object_model(store, form)
     default_width, default_height = geometry.size(solid)
     width = numeric(data.get("width", default_width), 5, 150, "Width")
-    height = numeric(data.get("height", default_height), 5, 150, "Height")
+    height = numeric(
+        data.get("height", default_height), min(5, default_height), 150, "Height"
+    )
     layer = numeric(data.get("layer", 0.2), 0.08, 0.32, "Layer height")
     waist = (
         numeric(data.get("waist", 100), 65, 140, "Waist")

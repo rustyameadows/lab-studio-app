@@ -1317,3 +1317,35 @@ test("surface adjustments stay on the selected design region and survive a libra
     assert.deepEqual(errors, []);
   })
 );
+
+test("starter vessels open from the object library and the chip retains its playable thickness and edge repeat", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width: 1240, height: 840});
+    await page.goto(url + "/#design");
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-model canvas")?.width > 100 &&
+      document.querySelector("#design-status").textContent === "");
+    for (const key of ["vase", "espresso-cup", "pencil-cup", "poker-chip"]) {
+      await page.click("#object-library");
+      const card = page.locator('[data-object="' + key + '"]');
+      await card.locator("img").evaluate(img => img.decode());
+      await card.click();
+      await ready();
+      assert.equal(await page.locator("#design-title").innerText(), key[0].toUpperCase() + key.slice(1).replace("-", " "));
+    }
+    assert.equal(await page.locator("#form-height").inputValue(), "3.2");
+    assert.equal(await page.locator("#form-height").evaluate(el => el.validity.valid), true);
+    await page.selectOption("#design-band", "1");
+    assert.equal(await page.locator(".region-chip").count(), 24);
+    await page.click("#design-save");
+    await page.click("#object-save-form .primary");
+    await page.getByRole("dialog").waitFor({state:"hidden"});
+    const {designs} = await (await page.request.get(url + "/api/v1/design")).json();
+    const chip = designs.find(d => d.form === "poker-chip");
+    const saved = await (await page.request.get(url + "/api/v1/design/documents/" + chip.id)).json();
+    const [accent, base] = saved.band_repeats[1];
+    assert.ok(accent && base && accent !== base);
+    assert.deepEqual(saved.regions.map(r => r.filament),
+      [base, ...Array.from({length:24}, (_, i) => i % 3 === 0 ? accent : base), base]);
+  })
+);
