@@ -2,19 +2,19 @@ Acquire-By-Hash: yes
 Architectures: amd64
 Codename: beta
 Components: main
-Date: Mon, 07 Dec 2026 23:36:47 +0000
+Date: Mon, 07 Dec 2026 23:38:55 +0000
 Label: Lab Studio
 Origin: Lab Studio
 Suite: beta
 MD5Sum:
- 46fe9e41aecfb75f25c4e0d5bf988468             2103 main/binary-amd64/Packages
- ad6ea79be559c7ac9fca3fe09bc66e60              902 main/binary-amd64/Packages.gz
+ 21f0ac598c2bdb47a6d0a8615381af28             3163 main/binary-amd64/Packages
+ add443b6e948a9c24bc59d471352976d             1091 main/binary-amd64/Packages.gz
 SHA1:
- 1ee32adbfbf278f8d58089610d4a28c8f0d82f93             2103 main/binary-amd64/Packages
- 86cd092cb164f3c8d13f0293c632fbd830a80f2f              902 main/binary-amd64/Packages.gz
+ 2ef030ea7af9d63bcefb7a526270b1474ac752e8             3163 main/binary-amd64/Packages
+ b9735c040c00cbaca14e581d505b3153b927b646             1091 main/binary-amd64/Packages.gz
 SHA256:
- 4be58f0e79e928a5c66da41c8ac7a1db8e72ff5cda0aefaf68b9b91a5040a773             2103 main/binary-amd64/Packages
- 1657ed3d920d9864fc41fa0f9dde6a6fd7e43f2b3715234d8ae843fd34a2d556              902 main/binary-amd64/Packages.gz
+ ccec827b4b36e831de4773d7179ed5dbec829727e4b2a3e857c2a9480d4de7d8             3163 main/binary-amd64/Packages
+ 81d06bc709466e32075682941e31022a8ffb44cc4b8ab72e0b01ba926fc960ba             1091 main/binary-amd64/Packages.gz
 SHA512:
- f121389511eed924ba8f16425dfbf9828134e5c1ef6f34f3e0cb72e0cf61ade7a266ab68750c8fd8c2bc95e4e64bcfe5d0395af0847088a439171c3047b78642             2103 main/binary-amd64/Packages
- 655aeef612d3b52e1ab585d9022c04a7679b5e8b2ae867fc7331c7ad8ee1fec7595972ce3ac5c20cd4c7425d62c177826a597ed502a1c8cb55a3aa6fa93e73ed              902 main/binary-amd64/Packages.gz
+ 0b784368ff74d21dc9a46d26f0cc2b9b96ce8bc7486f80e6bf62f753bce218d7d3eda66fcb39b0ba77edb0acd1cdc3786936cf1238bb85c5f843a4e08f488001             3163 main/binary-amd64/Packages
+ 4095dec7c18cb2abd5e27276fbe7e56700a0e0e4c2da2e6058a6cb1e8aaf85367ba39c20b1b90884ceb38078c5295b7ccc5a01bbef97c51a0e6dceb4279e8950             1091 main/binary-amd64/Packages.gz
