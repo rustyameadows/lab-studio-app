@@ -330,47 +330,47 @@ private struct StudioWindow: View {
         let design = !showNative && current == .design ? designInspector.state : nil
         return GeometryReader { geometry in
             let compactInspector = geometry.size.width < 760
+            let toolbarHeight = StudioDesignInspectorBridge.toolbarHeight
             let panelWidth: CGFloat = compactInspector ? 302 : 326
             let reserveWidth = design != nil && showDesignInspector && !compactInspector ? Int(panelWidth + 30) : 0
-            let panelHeight = max(0, min(geometry.size.height - 108, 654))
-            VStack(spacing: 0) {
-                if let design {
-                    designToolbar(design, compact: compactInspector)
+            let panelHeight = max(0, min(geometry.size.height - toolbarHeight - 53, 654))
+            ZStack(alignment: .top) {
+                if let origin {
+                    webWorkspace(origin, current: current, requestedPrinter: requestedPrinter, showNative: showNative)
                 }
-                ZStack(alignment: .top) {
-                    if let origin {
-                        webWorkspace(origin, current: current, requestedPrinter: requestedPrinter, showNative: showNative)
+                if let design {
+                    let inspectorVisible = showDesignInspector && !design.modal
+                    designPanel(design, width: panelWidth, height: panelHeight)
+                        .padding(.top, toolbarHeight + 22)
+                        .padding(.trailing, 22)
+                        .frame(maxWidth: .infinity, alignment: .topTrailing)
+                        .opacity(inspectorVisible ? 1 : 0)
+                        .allowsHitTesting(inspectorVisible)
+                        .accessibilityHidden(!inspectorVisible)
+                    if !design.status.isEmpty {
+                        designStatus(design.status)
+                            .padding(22)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            .allowsHitTesting(false)
                     }
-                    if let design {
-                        let inspectorVisible = showDesignInspector && !design.modal
-                        designPanel(design, width: panelWidth, height: panelHeight)
-                            .padding(.top, 22)
-                            .padding(.trailing, 22)
-                            .frame(maxWidth: .infinity, alignment: .topTrailing)
-                            .opacity(inspectorVisible ? 1 : 0)
-                            .allowsHitTesting(inspectorVisible)
-                            .accessibilityHidden(!inspectorVisible)
-                        if !design.status.isEmpty {
-                            designStatus(design.status)
-                                .padding(22)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    if showNative {
-                        native(current)
-                            .overlay(alignment: .bottomTrailing) {
-                                if workOffline && !nativeWorkspaces && studio.online && origin != nil {
-                                    Button("Return to Studio view") {
-                                        page = lastWebPage
-                                        workOffline = false
-                                    }
-                                    .padding(12)
-                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                                    .padding(16)
+                    designToolbar(design, compact: compactInspector)
+                        .opacity(design.modal ? 0 : 1)
+                        .allowsHitTesting(!design.modal)
+                        .accessibilityHidden(design.modal)
+                }
+                if showNative {
+                    native(current)
+                        .overlay(alignment: .bottomTrailing) {
+                            if workOffline && !nativeWorkspaces && studio.online && origin != nil {
+                                Button("Return to Studio view") {
+                                    page = lastWebPage
+                                    workOffline = false
                                 }
+                                .padding(12)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                                .padding(16)
                             }
-                    }
+                        }
                 }
             }
             .onChange(of: reserveWidth, initial: true) { _, inset in
@@ -378,6 +378,9 @@ private struct StudioWindow: View {
             }
             .onChange(of: colorScheme) { _, scheme in
                 designInspector.updateCanvas(inset: reserveWidth, dark: scheme == .dark)
+            }
+            .onChange(of: design?.modal) { _, modal in
+                if modal != false { showingCanvasSettings = false }
             }
         }
     }
@@ -455,6 +458,7 @@ private struct StudioWindow: View {
                     .disabled(state.modal || !studio.online)
                     .popover(isPresented: $showingCanvasSettings, arrowEdge: .bottom) {
                         canvasSettings(background: background, pattern: pattern)
+                            .environment(\.colorScheme, colorScheme)
                     }
                 }
             }
@@ -480,9 +484,19 @@ private struct StudioWindow: View {
         .buttonStyle(.borderless)
         .font(.system(size: 12, weight: .medium))
         .padding(.horizontal, compact ? 12 : 21)
-        .frame(height: 55)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+        .frame(height: StudioDesignInspectorBridge.toolbarHeight)
+        .environment(\.colorScheme, toolbarColorScheme(for: state))
+    }
+
+    private func toolbarColorScheme(for state: StudioDesignInspectorState) -> ColorScheme {
+        guard let hex = state.canvasColor?.lowercased(), hex != StudioDesignInspectorBridge.defaultCanvasColor,
+              let rgb = NSColor(Color(studioHex: hex)).usingColorSpace(.sRGB) else { return colorScheme }
+        func linear(_ component: CGFloat) -> CGFloat {
+            component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+            + 0.0722 * linear(rgb.blueComponent)
+        return luminance < 0.179 ? .dark : .light
     }
 
     @ViewBuilder private func designToolGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -490,7 +504,7 @@ private struct StudioWindow: View {
         if #available(macOS 26, *), !reduceTransparency {
             group.glassEffect(.regular, in: .capsule)
         } else {
-            group.background(.primary.opacity(0.09), in: .capsule)
+            group.background(.regularMaterial, in: .capsule)
         }
     }
 

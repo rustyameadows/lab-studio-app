@@ -53,6 +53,7 @@ final class StudioDesignInspectorBridge {
     static let messageName = "studioDesignInspector"
     static let world = WKContentWorld.world(name: "LabStudioDesign")
     static let defaultCanvasColor = "#f7f7f5"
+    static let toolbarHeight: CGFloat = 55
     private static let canvasPreferenceKey = "labStudio.design.canvas"
 
     static var savedCanvas: String? { UserDefaults.standard.string(forKey: canvasPreferenceKey) }
@@ -109,7 +110,7 @@ final class StudioDesignInspectorBridge {
     }
 
     private func setViewport(in web: WKWebView) {
-        web.evaluateJavaScript("window.labStudioUseNativeInspector?.(\(viewportInset), \(darkAppearance))",
+        web.evaluateJavaScript("window.labStudioUseNativeInspector?.(\(viewportInset), \(darkAppearance), \(Self.toolbarHeight))",
                                in: nil, in: Self.world, completionHandler: nil)
     }
 
@@ -187,7 +188,10 @@ final class StudioDesignInspectorBridge {
         }
         .design-workspace[data-mac-inspector] .design-stage {
           height: 100%; grid-template-rows: minmax(0, 1fr); box-sizing: border-box;
-          padding: clamp(24px, 5vh, 48px) calc(22px + var(--lab-inspector-inset, 0px)) clamp(30px, 5.5vh, 54px) 22px;
+          --toolbar-clearance: var(--lab-toolbar-inset, 0px);
+          padding: calc(var(--toolbar-clearance) + clamp(24px, calc(5dvh - var(--toolbar-clearance) * .05), 48px))
+            calc(22px + var(--lab-inspector-inset, 0px))
+            clamp(30px, calc(5.5dvh - var(--toolbar-clearance) * .055), 54px) 22px;
         }
         .design-workspace[data-mac-inspector] :is(.design-panel, .design-stage-head, .design-stage-foot, #design-status) { display: none; }
         .design-workspace[data-mac-inspector] .design-cut::before { border-color: var(--mac-design-ruler); }
@@ -248,7 +252,7 @@ final class StudioDesignInspectorBridge {
         return value && Number.isFinite(Number(value)) ? Number(value) : null;
       };
 
-      let shell, pane, firstField, generation = 0, scheduled = false, native = false, inset = 0, dark = false, previous = "";
+      let shell, pane, firstField, generation = 0, scheduled = false, native = false, inset = 0, toolbarInset = 0, dark = false, previous = "";
       let targets = new Map();
       const scoped = new MutationObserver(schedule);
 
@@ -372,11 +376,13 @@ final class StudioDesignInspectorBridge {
         const color = shell.querySelector("#canvas-color")?.value;
         shell.toggleAttribute("data-mac-canvas-color", !!color && color.toLowerCase() !== "#f7f7f5");
         shell.style.setProperty("--lab-inspector-inset", `${inset}px`);
+        shell.style.setProperty("--lab-toolbar-inset", `${toolbarInset}px`);
       }
 
-      window.labStudioUseNativeInspector = (width = 0, useDark = false) => {
+      window.labStudioUseNativeInspector = (width = 0, useDark = false, toolbar = 0) => {
         native = true;
         inset = Math.max(0, Number(width) || 0);
+        toolbarInset = Math.max(0, Number(toolbar) || 0);
         dark = !!useDark;
         applyAppearance();
       };
