@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/v1/spool-catalog", "/api/v1/filament-catalog"):
                 return self.reply(200, CATALOG)
             if path == "/api/v1/ui-build":
-                return self.reply(200, {"build": self.server.ui_build})
+                return self.reply(200, {"build": ui_build()})
             if path == "/api/v1/health":
                 return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo})
             if path == "/" or re.fullmatch(
@@ -100,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
                 if asset.is_file():
                     content = asset.read_bytes()
                     if asset.name == "index.html":
-                        content = content.replace(b"__STUDIO_BUILD__", self.server.ui_build.encode())
+                        content = content.replace(b"__STUDIO_BUILD__", ui_build().encode())
                     if self.server.demo and asset.name == "index.html":
                         content = content.replace(b"<!--studio-mode-->", b" Demo")
                     return self.reply(200, content, mimetypes.guess_type(asset.name)[0])
@@ -321,7 +321,6 @@ class StudioServer(ThreadingHTTPServer):
 def make_server(database, port, *, demo=False):
     server = StudioServer(("127.0.0.1", port), Handler)
     try:
-        server.ui_build = ui_build()
         server.demo = demo
         server.store = Store(database)
         server.printers = PrinterLinks(server.store, demo)

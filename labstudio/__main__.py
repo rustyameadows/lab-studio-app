@@ -18,7 +18,7 @@ def desktop(url):
 
         gi.require_version("Gtk", "3.0")
         gi.require_version("WebKit2", "4.1")
-        from gi.repository import GLib, Gtk, WebKit2
+        from gi.repository import Gio, GLib, Gtk, WebKit2
 
         if not Gtk.init_check()[0]:
             raise RuntimeError("No graphical display")
@@ -40,6 +40,28 @@ def desktop(url):
     context = WebKit2.WebContext.new_ephemeral()
     view = WebKit2.WebView.new_with_context(context)
     view.get_settings().set_enable_media_stream(True)
+
+    # Desktop QA captures the live WebView, including its current draft and camera.
+    # The action has no network route and can only write this instance's runtime PNG.
+    def capture_window(_action, _parameter):
+        from io import BytesIO
+        from pathlib import Path
+
+        def captured(webview, result):
+            snapshot = webview.get_snapshot_finish(result)
+            data = BytesIO()
+            snapshot.write_to_png(data)
+            path = Path(GLib.get_user_runtime_dir()) / (app_id + ".png")
+            Gio.File.new_for_path(str(path)).replace_contents(
+                data.getvalue(), None, False, Gio.FileCreateFlags.PRIVATE, None
+            )
+
+        if view.get_mapped():
+            view.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, captured)
+
+    capture = Gio.SimpleAction.new("capture-window", None)
+    capture.connect("activate", capture_window)
+    app.add_action(capture)
 
     def open_reference(_view, decision, kind):
         if kind != WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
@@ -78,8 +100,6 @@ def desktop(url):
     view.connect("permission-request", camera_permission)
 
     def download_started(_context, download):
-        from gi.repository import Gio
-
         def choose(_download, suggested):
             dialog = Gtk.FileChooserNative.new(
                 "Save studio file", window, Gtk.FileChooserAction.SAVE, "Save", "Cancel"
