@@ -8,7 +8,7 @@ A Linux desktop workspace for a personal creative studio. Catalog the filament y
 
 ## Run on Linux
 
-The [Ubuntu amd64 beta](https://github.com/rustyameadows/lab-studio-app/releases/tag/v0.1.0-beta.1) installs from a .deb and receives signed updates through Ubuntu Software Updater. [Installation, upgrades and release instructions](docs/ubuntu-releases.md).
+The [Ubuntu amd64 beta](https://github.com/rustyameadows/lab-studio-app/releases/tag/v0.1.0-beta.2) installs from a .deb and receives signed updates through Ubuntu Software Updater. [Installation, upgrades and release instructions](docs/ubuntu-releases.md).
 
 From the checkout, run:
 
