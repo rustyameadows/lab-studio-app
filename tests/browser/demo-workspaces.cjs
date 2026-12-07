@@ -1683,7 +1683,8 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     await page.route("**/api/v1/design/slice", route => {
       requests.push(route.request().postDataJSON());
       const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:4,tools:[1,2]}],bounds:[0,0,15,15],
-        channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85};
+        channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85,
+        breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18}}};
       const raw=Buffer.from(JSON.stringify(meta)), size=4*Math.ceil(raw.length/4);
       const head=Buffer.alloc(size+4,32);head.writeUInt32LE(size);raw.copy(head,4);
       const data=new Float32Array([0,0,.2,15,0,.2,.4,.2,1, 0,1,.4,15,15,.4,.4,.2,2, 15,15,.4,1,15,.4,.4,.2,1, 1,15,.4,14,2,.4,.4,.2,2]);
@@ -1701,6 +1702,18 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     assert.ok(await page.getByRole("region",{name:"Object viewport"}).getByRole("slider",{name:"Preview layer"}).isVisible());
     assert.equal(await page.locator("#slice-weight").textContent(),"3.75 g");
     assert.equal(await page.locator("#slice-time").textContent(),"2 min");
+    assert.match(await page.locator(".slice-material").innerText(), /Color-change purge\s+750\s+0.94 g/);
+    await page.selectOption("#slice-scope","layer");
+    await page.selectOption("#slice-speed","4");
+    await page.getByRole("button",{name:"Play preview"}).click();
+    await page.waitForFunction(()=>+document.querySelector("#slice-path").value > 0);
+    assert.equal(await page.locator("#slice-layer").inputValue(),"2");
+    await page.getByRole("button",{name:"Pause preview"}).click();
+    const paused=await path.inputValue();
+    await page.waitForTimeout(100);
+    assert.equal(await path.inputValue(),paused);
+    await page.getByRole("button",{name:"Play preview"}).click();
+    await page.getByRole("button",{name:"Play preview"}).waitFor();
     assert.equal(await path.inputValue(),"3");
     await path.press("Home");
     assert.equal(await path.inputValue(),"0");

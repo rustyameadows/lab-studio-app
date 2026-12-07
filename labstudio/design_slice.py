@@ -6,13 +6,14 @@ import shutil
 import struct
 import sys
 from array import array
+from collections import defaultdict
 from io import BytesIO
 from threading import BoundedSemaphore
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from .plate_preview import arc_points
-from .print_plate import read_plates, slice_project
+from .print_plate import number, read_plates, slice_project_report
 
 # Slicing is independent of the geometry-preview worker and printer queue.
 slice_slot = BoundedSemaphore(1)
@@ -28,10 +29,28 @@ def deposition(source, channels):
     feature = b""
     layers, paths = [], array("f")
     bounds = [math.inf, math.inf, -math.inf, -math.inf]
+    # The P1S records flush extrusion in G1 commands. The P2S firmware
+    # handles the flush and leaves virtual, relative VG1 moves for the viewer.
+    purge_kind = None
+    tower_block = False
+    amounts = {"purge": defaultdict(float), "tower": defaultdict(float)}
     for raw in source:
         line = raw.strip()
         if line.startswith(b";"):
-            if line.startswith(b"; Z_HEIGHT:"):
+            if line in (b"; FLUSH_START", b"; VFLUSH_START"):
+                purge_kind = line
+                amounts["purge"][tool] += 0
+            elif line in (b"; FLUSH_END", b"; VFLUSH_END"):
+                purge_kind = None
+            elif purge_kind == b"; VFLUSH_START" and line.startswith(b";VG1 "):
+                for word in line.partition(b" ")[2].partition(b";")[0].split():
+                    if word.startswith(b"E"):
+                        amounts["purge"][tool] += float(word[1:])
+            elif line == b"; WIPE_TOWER_START":
+                tower_block = True
+            elif line == b"; WIPE_TOWER_END":
+                tower_block = False
+            elif line.startswith(b"; Z_HEIGHT:"):
                 level = float(line.split(b":", 1)[1])
                 layers.append({"z": level, "end": len(paths) // STRIDE, "tools": set()})
             elif line.startswith(b"; LINE_WIDTH:"):
@@ -76,11 +95,24 @@ def deposition(source, channels):
         feed = v.get(b"E", 0.0) if relative_e else v.get(b"E", extruder) - extruder
         extruder += feed
         arc = command in (b"G2", b"G3")
+        planar = (x, y) != (nx, ny) or arc
+        if purge_kind == b"; FLUSH_START":
+            amounts["purge"][tool] += feed
+        elif (
+            not purge_kind
+            and tower_block
+            and feature in (b"prime tower", b"wipe tower")
+            and planar
+            and feed > 0
+        ):
+            amounts["tower"][tool] += feed
         if (
-            layers
+            not purge_kind
+            and not tower_block
+            and layers
             and feed > 0
             and feature not in (b"", b"custom", b"prime tower", b"wipe tower")
-            and ((x, y) != (nx, ny) or arc)
+            and planar
         ):
             if arc and b"I" not in v and b"J" not in v:
                 raise ValueError(
@@ -116,13 +148,70 @@ def deposition(source, channels):
         raise ValueError("The slicer returned no object extrusion paths.")
     for layer in layers:
         layer["tools"] = sorted(layer["tools"])
-    return layers, bounds, paths
+    return layers, bounds, paths, amounts
 
 
-def preview_plate(blob, machine):
+def material_breakdown(lengths, channels, settings, report, has_tower=None):
+    """Use native model weights and filament cross sections for marked auxiliary moves."""
+    props = {}
+    for key in ("filament_density", "filament_diameter"):
+        props[key] = {i: number(v) for i, v in enumerate(settings.get(key, []), 1)}
+    densities, diameters = props["filament_density"], props["filament_diameter"]
+    model = {f["id"]: number(f.get("main_used_g")) for f in report.get("filaments", [])}
+    changes = number(report.get("filament_change_times"))
+    times = {
+        name: seconds
+        for name, raw in report.get("feature_type_times", {}).items()
+        if (seconds := number(raw)) is not None and seconds > 0
+    }
+    rows = {}
+    if channels.keys() <= model.keys() and all(model[i] is not None for i in channels):
+        rows["model"] = {"grams": sum(model[i] for i in channels)}
+        if all(densities.get(i) for i in channels):
+            rows["model"]["volume"] = sum(
+                model[i] * 1000 / densities[i] for i in channels
+            )
+    for role, usage in lengths.items():
+        if not usage or not all(diameters.get(i) for i in usage):
+            continue
+        volumes = {
+            i: max(0, length) * math.pi * (diameters[i] / 2) ** 2
+            for i, length in usage.items()
+        }
+        rows[role] = {"volume": sum(volumes.values())}
+        if all(densities.get(i) for i in usage):
+            rows[role]["grams"] = sum(
+                v * densities[i] / 1000 for i, v in volumes.items()
+            )
+    if changes == 0 and "purge" not in rows and not times.get("Flush"):
+        rows["purge"] = {"grams": 0, "volume": 0}
+    if has_tower is False and "tower" not in rows and not times.get("Prime tower"):
+        rows["tower"] = {"grams": 0, "volume": 0}
+    return {"use": rows, "changes": changes, "feature_seconds": times}
+
+
+def preview_plate(blob, machine, reports=None):
     (plate,) = read_plates(blob, machine)
     channels = {c["id"]: c for c in plate["channels"]}
     with ZipFile(BytesIO(blob)) as archive:
+        settings = (
+            json.loads(archive.read("Metadata/project_settings.config"))
+            if "Metadata/project_settings.config" in archive.namelist()
+            else {}
+        )
+        # This is the sliced plate's footprint; a profile may enable a tower
+        # without actually printing one on this plate.
+        footprint = f"Metadata/plate_{plate['plate']}.json"
+        objects = (
+            json.loads(archive.read(footprint)).get("bbox_objects")
+            if footprint in archive.namelist()
+            else None
+        )
+        has_tower = (
+            any(o.get("name") == "wipe_tower" for o in objects)
+            if isinstance(objects, list)
+            else None
+        )
         # Lab's exported part labels retain the user's filament names.
         config = ET.fromstring(archive.read("Metadata/model_settings.config"))
         for part in config.iter("part"):
@@ -136,7 +225,7 @@ def preview_plate(blob, machine):
                 "This plate is too large for the canvas. Open the 3MF in your slicer."
             )
         with archive.open(member) as source:
-            layers, bounds, paths = deposition(source, channels)
+            layers, bounds, paths, lengths = deposition(source, channels)
     header = json.dumps(
         {
             "layers": layers,
@@ -144,6 +233,13 @@ def preview_plate(blob, machine):
             "channels": list(channels.values()),
             "machine": machine,
             "seconds": plate["estimate_seconds"],
+            "breakdown": material_breakdown(
+                lengths,
+                channels,
+                settings,
+                (reports or {}).get(plate["plate"], {}),
+                has_tower,
+            ),
         },
         allow_nan=False,
     ).encode()
@@ -175,7 +271,7 @@ def design_slice(server, data):
         raise ValueError("Another design is slicing. Try again when it finishes.")
     try:
         project, name = server.build_design(data, preview=False)
-        _, sliced, _ = slice_project(project, name)
-        return preview_plate(sliced, machine)
+        _, sliced, reports = slice_project_report(project, name)
+        return preview_plate(sliced, machine, reports)
     finally:
         slice_slot.release()

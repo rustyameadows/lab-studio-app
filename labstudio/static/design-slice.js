@@ -1,4 +1,5 @@
 import { esc, q } from "./ui.js";
+import { slicePlayback } from "./slice-playback.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 
 function decode(buffer) {
@@ -49,6 +50,31 @@ export function slicePanel(workspace, canvas, state, recipe) {
   // The path index is local to this layer. At zero, Build up still shows
   // the completed layers below; Single layer shows an empty build surface.
   let step = null;
+  const playback = slicePlayback(
+    workspace,
+    () => ({
+      study: cached,
+      level,
+      end:
+        step === null
+          ? cached.meta.layers[level].end
+          : (level ? cached.meta.layers[level - 1].end : 0) + step,
+    }),
+    (next, end) => {
+      const shown = end - (next ? cached.meta.layers[next - 1].end : 0);
+      if (next === level && shown === step) return;
+      step = shown;
+      if (next === level) renderPath();
+      else {
+        level = next;
+        renderLayer();
+      }
+    },
+    () => {
+      q('[value="stack"]', workspace).checked = true;
+      renderPath();
+    },
+  );
   function renderPath() {
     const start = level ? cached.meta.layers[level - 1].end : 0;
     const count = cached.meta.layers[level].end - start;
@@ -86,6 +112,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
     );
     toolpath.max = count;
     toolpath.disabled = count === 0;
+    q("#slice-play", workspace).disabled = !count && q("#slice-scope", workspace).value === "layer";
     // Color the rail from ordered runs, including returns to an earlier filament.
     const runs = [];
     for (let i = start; i < current.end; ) {
@@ -120,6 +147,33 @@ export function slicePanel(workspace, canvas, state, recipe) {
       ? channels.reduce((sum, c) => sum + c.grams, 0)
       : null;
     q("#slice-weight", panel).textContent = grams(total);
+    const { use = {}, changes, feature_seconds = {} } = cached.meta.breakdown || {};
+    const uses = [
+      ["model", "Model + supports"],
+      ["purge", "Color-change purge"],
+      ["tower", "Prime tower"],
+    ];
+    const rows = Object.keys(use).length ? uses : [];
+    const table = q(".slice-material", panel);
+    table.hidden = rows.length === 0;
+    q("tbody", table).innerHTML = rows
+      .map(([role, label]) => {
+        const { volume, grams: weight } = use[role] || {};
+        return `<tr><th scope="row">${label}</th><td>${Number.isFinite(volume) ? Math.round(volume).toLocaleString() : "—"}</td><td>${grams(weight)}</td></tr>`;
+      })
+      .join("");
+    const swaps = q(".slice-changes", panel);
+    swaps.hidden = !Number.isFinite(changes);
+    q("b", swaps).textContent = changes;
+    const details = q(".slice-timing", panel);
+    const times = Object.entries(feature_seconds).sort((a, b) => b[1] - a[1]);
+    details.hidden = times.length === 0;
+    q("dl", details).innerHTML = times
+      .map(
+        ([name, seconds]) =>
+          `<div><dt>${esc(name === "Flush" ? "Color-change purge" : name)}</dt><dd>${seconds < 60 ? Math.max(1, Math.round(seconds)) + " s" : printTime(seconds)}</dd></div>`,
+      )
+      .join("");
     const usage = q(".slice-usage", panel);
     usage.hidden = !total;
     usage.innerHTML = total
@@ -139,6 +193,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
     renderLayer();
   }
   function status(text, retry = false) {
+    playback.pause(false);
     message.hidden = false;
     controls.hidden = true;
     delete workspace.dataset.sliceReady;
@@ -174,6 +229,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
       if (disposed || (active && key !== requestKey())) return;
       const height = cachedRecipe === source ? cached.meta.layers[level].z : null;
       step = null;
+      playback.reset();
       cached = data;
       cacheKey = key;
       cachedRecipe = source;
@@ -195,6 +251,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
   function close() {
     if (!active) return;
     active = false;
+    playback.pause(false);
     canvas.clearSlice();
     delete workspace.dataset.sliceReady;
     workspace.removeAttribute("data-slicing");
@@ -235,12 +292,15 @@ export function slicePanel(workspace, canvas, state, recipe) {
     }
   }
   button.onclick = open;
+  range.onpointerdown = layer.onfocus = toolpath.onpointerdown = () => playback.pause();
   range.oninput = () => {
+    playback.pause();
     step = null;
     level = +range.value - 1;
     renderLayer();
   };
   layer.onchange = () => {
+    playback.pause();
     if (layer.value && layer.checkValidity() && level !== layer.valueAsNumber - 1) {
       step = null;
       level = layer.valueAsNumber - 1;
@@ -248,10 +308,15 @@ export function slicePanel(workspace, canvas, state, recipe) {
     renderLayer();
   };
   toolpath.oninput = () => {
+    playback.pause();
     step = toolpath.valueAsNumber;
     renderPath();
   };
-  q(".slice-views", workspace).onchange = renderPath;
+  q(".slice-views", workspace).onchange = () => {
+    playback.pause();
+    renderPath();
+  };
+  q("#slice-scope", workspace).addEventListener("change", renderLayer);
   q("button", message).onclick = () => {
     if (initialized) build();
     else {
@@ -264,6 +329,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
     selectedProfile: () => (active ? q("select", profile)?.value : undefined),
     dispose() {
       disposed = true;
+      playback.dispose();
       controller?.abort();
     },
   };
@@ -275,21 +341,30 @@ export const sliceInspector = `<div id="design-slice-panel" hidden>
   <div class="slice-result" hidden>
     <section><h3>Plate estimate</h3><dl class="slice-estimate">
       <div><dt>Print time</dt><dd id="slice-time"></dd></div>
-      <div><dt>Filament</dt><dd id="slice-weight"></dd></div>
-    </dl></section>
+      <div><dt>Total filament</dt><dd id="slice-weight"></dd></div>
+    </dl>
+    <table class="slice-material" title="Model and support weight comes from Bambu Studio. Purge and tower estimates use marked extrusions and the profile’s filament diameter and density." hidden><caption class="sr-only">Estimated material use. Purge and prime tower are estimated from marked extrusions.</caption>
+      <thead><tr><th>Material use</th><th>mm³</th><th>Weight</th></tr></thead><tbody></tbody></table>
+    <p class="slice-changes" hidden>Filament changes <b></b></p></section>
     <section><h3>Filaments</h3><div class="slice-usage" aria-hidden="true"></div><ul class="slice-filaments"></ul></section>
+    <details class="slice-timing" hidden><summary>Time by feature</summary><dl></dl></details>
   </div></div>`;
 
-export const sliceRails = `<div class="slice-layer-rail">
+export const sliceRails = `<div class="slice-tools">
+  <fieldset class="slice-views"><legend class="sr-only">Slice view</legend>
+    <label><input type="radio" name="slice-view" value="stack" checked><span>Build up</span></label>
+    <label><input type="radio" name="slice-view" value="single"><span>Single layer</span></label></fieldset>
+  <div class="slice-transport" role="group" aria-label="Preview playback">
+    <button id="slice-play" type="button" aria-label="Play preview">Play</button>
+    <select id="slice-scope" aria-label="Playback range"><option value="whole">Whole toolpath</option><option value="layer">Current layer</option><option value="buildup">Layer by layer</option></select>
+    <select id="slice-speed" aria-label="Preview speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  </div></div><div class="slice-layer-rail">
   <label for="slice-layer">Layer</label><div class="slice-layer-number">
   <input type="number" id="slice-layer" min="1" step="1"><span id="slice-total"></span></div>
   <span id="slice-height"></span>
   <div class="slice-layer-track"><input type="range" id="slice-range" aria-label="Preview layer" aria-orientation="vertical" min="1" step="1"></div>
 </div>
 <div class="slice-path-rail">
-  <fieldset class="slice-views"><legend class="sr-only">Slice view</legend>
-    <label><input type="radio" name="slice-view" value="stack" checked><span>Build up</span></label>
-    <label><input type="radio" name="slice-view" value="single"><span>Single layer</span></label></fieldset>
   <label for="slice-path">Toolpath</label>
   <input type="range" id="slice-path" min="0" step="1">
   <span id="slice-path-count"></span>
