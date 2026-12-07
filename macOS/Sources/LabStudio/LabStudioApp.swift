@@ -48,6 +48,7 @@ enum StudioPage: String, Identifiable, CaseIterable {
 struct LabStudioApp: App {
     @NSApplicationDelegateAdaptor(StudioApplicationDelegate.self) private var applicationDelegate
     @State private var studio = StudioWorkspace()
+    @StateObject private var updates = StudioUpdates()
     @State private var menuMonitor = StudioMenuMonitor()
     @State private var page: StudioPage? = .library
     @State private var showingConnections = false
@@ -63,6 +64,10 @@ struct LabStudioApp: App {
         }
         .defaultSize(width: 1280, height: 800)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…", action: updates.checkForUpdates)
+                    .disabled(!updates.canUseCheckCommand)
+            }
             CommandMenu("Studio") {
                 ForEach(Array(StudioPage.allCases.enumerated()), id: \.element.id) { index, destination in
                     Button(destination.title) { page = destination }
@@ -95,9 +100,21 @@ struct LabStudioApp: App {
         Settings {
             Form {
                 Toggle("Show printers in the menu bar", isOn: $showPrinterMenu)
+                Section("Software updates") {
+                    Toggle("Automatically check for updates", isOn: Binding(
+                        get: { updates.automaticallyChecksForUpdates },
+                        set: updates.setAutomaticChecks
+                    ))
+                    .disabled(!updates.isAvailable)
+                    if !updates.isAvailable {
+                        Text("This build uses manual updates.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .formStyle(.grouped)
-            .frame(width: 400, height: 140)
+            .frame(width: 400, height: 220)
             .onChange(of: showPrinterMenu) {
                 if showPrinterMenu { Task { await menuMonitor.refreshRows(studio) } }
             }
