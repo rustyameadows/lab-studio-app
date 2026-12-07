@@ -1,19 +1,5 @@
 import SwiftUI
 
-private nonisolated struct PhoneDesignObject: Decodable, Identifiable, Sendable {
-    let key: String
-    let name: String
-    let group: String
-    let width: Double
-    let height: Double
-    var id: String { key }
-}
-
-private nonisolated struct PhoneDesignCatalog: Decodable, Sendable {
-    let objects: [PhoneDesignObject]
-    let designs: [StudioRecord]
-}
-
 private nonisolated struct PhoneDesignBand: Identifiable, Sendable {
     let id: Int
     let start: Int
@@ -38,15 +24,37 @@ private nonisolated struct PhoneDesignDraft: Equatable, Sendable {
 
     init(object: PhoneDesignObject, filaments: [StudioRecord]) {
         let blank: StudioFields = ["filament": .int(0), "surface": .string(""), "pattern": .string("")]
+        let scale = min(1, 150 / max(object.width, object.height))
+        let width = max(5, (object.width * scale * 100).rounded() / 100)
+        let height = max(min(5, object.height), (object.height * scale * 100).rounded() / 100)
         self.init([
-            "form": .string(object.key), "name": .string(object.name), "width": .double(object.width),
-            "height": .double(object.height), "layer": .double(0.2), "waist": .int(100),
+            "form": .string(object.key), "name": .string(object.name), "width": .double(width),
+            "height": .double(height), "layer": .double(0.2), "waist": .int(100),
             "rotation": .int(0), "sectors": .int(1), "cuts": .array([]),
             "regions": .array([.object(blank)]), "pattern_specs": .object([:])
         ])
-        guard object.key == "poker-chip", object.height >= 3 else { return }
         let pla = filaments.filter { $0.text("material").uppercased().hasPrefix("PLA") }
         var pool = pla.isEmpty ? filaments : pla
+        if let parts = object.parts, !parts.isEmpty {
+            let originalPool = pool
+            var filamentByColor: [String: Int] = [:]
+            fields["layout"] = .string("parts")
+            fields["part_names"] = .array(parts.map { .string($0.name) })
+            fields["regions"] = .array(parts.map { part in
+                var assignment = blank
+                if let color = part.color {
+                    if filamentByColor[color] == nil {
+                        var matches = originalPool
+                        filamentByColor[color] = Self.closest(color, takingFrom: &pool)
+                            ?? Self.closest(color, takingFrom: &matches) ?? 0
+                    }
+                    assignment["filament"] = .int(filamentByColor[color] ?? 0)
+                }
+                return .object(assignment)
+            })
+            return
+        }
+        guard object.key == "poker-chip", object.height >= 3 else { return }
         let color = Self.closest("#28449C", takingFrom: &pool) ?? 0
         if pla.isEmpty, let base = filaments.first(where: { $0.recordID == color }) {
             pool = pool.filter { $0.text("material") == base.text("material") }
@@ -75,6 +83,8 @@ private nonisolated struct PhoneDesignDraft: Equatable, Sendable {
     var cuts: [Double] { fields["cuts"]?.array?.compactMap(\.number) ?? [] }
     var regions: [StudioValue] { fields["regions"]?.array ?? [] }
     var patterns: StudioFields { fields["pattern_specs"]?.object ?? [:] }
+    var usesParts: Bool { fields["layout"]?.string == "parts" }
+    var partNames: [String] { fields["part_names"]?.array?.compactMap(\.string) ?? [] }
 
     var bands: [PhoneDesignBand] {
         let boundaries = cuts + [height]
@@ -96,10 +106,14 @@ private nonisolated struct PhoneDesignDraft: Equatable, Sendable {
     }
 
     var validStructure: Bool {
-        height.isFinite && height > 0 && width.isFinite && width > 0 && (0.08...0.32).contains(layer) &&
-        bands.count <= 96 && bands.allSatisfy { (1...48).contains($0.count) } &&
-        bands.last.map { $0.start + $0.count == regions.count } == true && regions.count <= 96 &&
-        regions.allSatisfy { $0.object != nil }
+        guard height.isFinite, height > 0, width.isFinite, width > 0, (0.08...0.32).contains(layer),
+              (1...96).contains(regions.count), regions.allSatisfy({ $0.object != nil }) else { return false }
+        let bands = bands
+        if usesParts {
+            return cuts.isEmpty && bands.first?.count == 1 && partNames.count == regions.count
+        }
+        return bands.count <= 96 && bands.allSatisfy { (1...48).contains($0.count) }
+            && bands.last.map { $0.start + $0.count == regions.count } == true
     }
 
     func region(at index: Int) -> StudioFields {
@@ -138,7 +152,7 @@ private nonisolated struct PhoneDesignDraft: Equatable, Sendable {
     }
 
     mutating func setFilament(_ id: Int, region: Int) {
-        if let band = bands.first(where: { $0.indices.contains(region) }), !sequences[band.id].isEmpty {
+        if !usesParts, let band = bands.first(where: { $0.indices.contains(region) }), !sequences[band.id].isEmpty {
             var next = sequences
             next[band.id] = []
             setSequences(next)
@@ -368,135 +382,12 @@ nonisolated struct PhoneDesignPatternSelection {
     }
 }
 
-struct PhoneDesign: View {
-    @Environment(PhoneStudio.self) private var studio
-    var objectsOnly = false
-    var pattern: PhoneDesignPatternSelection? = nil
-    @State private var catalog: PhoneDesignCatalog?
-    @State private var catalogConnection: UUID?
-    @State private var issue: String?
-    @State private var retry = 0
-
-    private struct Request: Equatable {
-        let connection: UUID
-        let online: Bool
-        let retry: Int
-    }
-
-    private var request: Request {
-        Request(connection: studio.connectionID, online: studio.online && !studio.opening, retry: retry)
-    }
-
-    var body: some View {
-        Group {
-            if let pattern, pattern.connection != request.connection {
-                ContentUnavailableView("Studio changed", systemImage: "externaldrive.badge.exclamationmark",
-                                       description: Text("Choose a pattern from the current Studio."))
-            } else if catalogConnection == request.connection, let catalog {
-                library(catalog)
-            } else if !request.online {
-                ContentUnavailableView("Design is offline", systemImage: "wifi.slash",
-                                       description: Text("Connect to your Studio to open its object library."))
-            } else if let issue {
-                ContentUnavailableView {
-                    Label("Design unavailable", systemImage: "cube")
-                } description: {
-                    Text(issue)
-                } actions: {
-                    Button("Try Again") { retry += 1 }
-                }
-            } else {
-                ProgressView("Opening object library")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .navigationTitle(objectsOnly || pattern != nil ? "Object Library" : "Design")
-        .background(PhoneColor.paper.ignoresSafeArea())
-        .task(id: request) { [request] in await load(request) }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                PhoneDesignImportButton(connection: request.connection) { retry += 1 }
-                    .disabled(!request.online)
-            }
-        }
-    }
-
-    private func library(_ catalog: PhoneDesignCatalog) -> some View {
-        List {
-            if !request.online { PhoneTag(title: "Offline", icon: "wifi.slash") }
-            if let issue { PhoneProblem(message: issue) }
-            if let pattern {
-                Section {
-                    Text(pattern.fields["name"]?.string ?? "Pattern")
-                        .font(.headline)
-                } footer: {
-                    Text("Choose an object to apply this pattern and continue editing in Design.")
-                }
-            }
-            if !objectsOnly, pattern == nil, !catalog.designs.isEmpty {
-                Section("Saved designs") {
-                    ForEach(catalog.designs) { design in
-                        if let id = design.recordID {
-                            NavigationLink {
-                                PhoneDesignEditor(start: .saved(id), source: request.connection) { retry += 1 }
-                            } label: {
-                                Label(design.title, systemImage: "cube.transparent")
-                            }
-                            .disabled(!request.online)
-                        }
-                    }
-                }
-            }
-            if objectsOnly || pattern != nil {
-                ForEach(Array(Set(catalog.objects.map(\.group))).sorted(), id: \.self) { group in
-                    Section(group) {
-                        ForEach(catalog.objects.filter { $0.group == group }) { object in
-                            NavigationLink {
-                                PhoneDesignEditor(start: .object(object, pattern: pattern), source: request.connection) { retry += 1 }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(object.name)
-                                    Text("\(object.width.formatted(.number.precision(.fractionLength(0...1)))) × \(object.height.formatted(.number.precision(.fractionLength(0...1)))) mm")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .disabled(!request.online)
-                        }
-                    }
-                }
-            } else {
-                NavigationLink { PhoneDesign(objectsOnly: true) } label: {
-                    Label("Object Library", systemImage: "cube.transparent")
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .refreshable { await load(request) }
-    }
-
-    private func load(_ request: Request) async {
-        guard request.online, let api = studio.api else { return }
-        issue = nil
-        do {
-            let result: PhoneDesignCatalog = try await api.read("design")
-            guard self.request == request, !Task.isCancelled else { return }
-            catalog = result
-            catalogConnection = request.connection
-        } catch {
-            guard self.request == request, !Task.isCancelled else { return }
-            issue = (error as? StudioAPIError)?.status == 404
-                ? "Update your Studio host to use Design on iPhone."
-                : error.localizedDescription
-        }
-    }
-}
-
-private nonisolated enum PhoneDesignStart {
+nonisolated enum PhoneDesignStart {
     case object(PhoneDesignObject, pattern: PhoneDesignPatternSelection?)
     case saved(Int)
 }
 
-private struct PhoneDesignEditor: View {
+struct PhoneDesignEditor: View {
     @Environment(PhoneStudio.self) private var studio
     @AppStorage("phoneDesignFreeOrbit") private var freeOrbit = false
     @AppStorage("phoneDesignCanvasPattern") private var canvasPattern = PhoneDesignCanvasPattern.dots
@@ -517,6 +408,7 @@ private struct PhoneDesignEditor: View {
     @State private var section = EditorSection.form
     @State private var selectedBand = 0
     @State private var selectedSector = 0
+    @State private var selectedPart = 0
     @State private var preview: Data?
     @State private var loadingPreview = false
     @State private var issue: String?
@@ -543,11 +435,17 @@ private struct PhoneDesignEditor: View {
         var id: Self { self }
     }
 
-    private enum RegionPresentation: String, CaseIterable, Identifiable {
-        case all = "Show All"
-        case highlight = "Highlight Region"
-        case isolate = "Isolate Region"
+    private enum RegionPresentation: CaseIterable, Identifiable {
+        case all, highlight, isolate
         var id: Self { self }
+
+        func title(parts: Bool) -> LocalizedStringKey {
+            switch self {
+            case .all: "Show All"
+            case .highlight: parts ? "Highlight Part" : "Highlight Region"
+            case .isolate: parts ? "Isolate Part" : "Isolate Region"
+            }
+        }
     }
 
     private struct LoadRequest: Equatable {
@@ -686,7 +584,9 @@ private struct PhoneDesignEditor: View {
                 if let draftIssue { PhoneProblem(message: draftIssue) }
                 if performingAction { ProgressView("Saving design") }
                 Picker("Design controls", selection: $section) {
-                    ForEach(EditorSection.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(EditorSection.allCases) { section in
+                        Text(draft.usesParts && section == .regions ? "Parts" : section.rawValue).tag(section)
+                    }
                 }
                 .pickerStyle(.segmented)
                 controls(draft)
@@ -716,7 +616,9 @@ private struct PhoneDesignEditor: View {
                 if let preview {
                     StudioDesignPreview(data: preview, filamentColors: colors,
                                         visibility: visibility(draft), camera: camera,
-                                        freeOrbit: freeOrbit, showRegionOutlines: regionOutlines)
+                                        freeOrbit: freeOrbit, showRegionOutlines: regionOutlines,
+                                        onRegionSelect: draft.usesParts && !performingAction
+                                            ? { selectPart($0, openFinish: true) } : nil)
                     if loadingPreview {
                         ProgressView().controlSize(.small).padding(12)
                             .background(.regularMaterial, in: Circle())
@@ -764,7 +666,14 @@ private struct PhoneDesignEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             switch section {
             case .form: formControls(draft)
-            case .regions: regionControls(draft)
+            case .regions:
+                if draft.usesParts {
+                    partPicker(draft)
+                    Button("Edit Finish", systemImage: "paintbrush") { section = .finish }
+                        .buttonStyle(.bordered)
+                } else {
+                    regionControls(draft)
+                }
             case .finish: finishControls(draft)
             }
         }
@@ -778,6 +687,7 @@ private struct PhoneDesignEditor: View {
     }
 
     private func activeRegion(_ draft: PhoneDesignDraft) -> Int {
+        if draft.usesParts { return min(selectedPart, draft.regions.count - 1) }
         let band = activeBand(draft)
         return band.start + min(selectedSector, band.count - 1)
     }
@@ -793,8 +703,12 @@ private struct PhoneDesignEditor: View {
 
     private func repairSelection() {
         if let draft = history?.draft {
-            selectedBand = min(selectedBand, draft.bands.count - 1)
-            selectedSector = min(selectedSector, activeBand(draft).count - 1)
+            if draft.usesParts {
+                selectedPart = min(selectedPart, draft.regions.count - 1)
+            } else {
+                selectedBand = min(selectedBand, draft.bands.count - 1)
+                selectedSector = min(selectedSector, activeBand(draft).count - 1)
+            }
         }
         issue = nil
     }
@@ -876,6 +790,37 @@ private struct PhoneDesignEditor: View {
         }
     }
 
+    private func partPicker(_ draft: PhoneDesignDraft) -> some View {
+        Group {
+            Picker("Part", selection: Binding(get: { activeRegion(draft) }, set: { selectPart($0) })) {
+                ForEach(draft.partNames.indices, id: \.self) { index in
+                    let shade = color(for: draft.region(at: index), draft: draft)
+                    Label(draft.partNames[index], systemImage: "circle.fill")
+                        .foregroundStyle(PhoneColor.filament(shade))
+                        .tag(index)
+                }
+            }
+            .accessibilityIdentifier("design-part-picker")
+            if draft.partNames.count > 1 {
+                visibilityPicker(parts: true)
+            }
+        }
+    }
+
+    private func selectPart(_ index: Int, openFinish: Bool = false) {
+        guard !performingAction, let draft = history?.draft, draft.usesParts,
+              draft.regions.indices.contains(index) else { return }
+        selectedPart = index
+        if showRegions == .all { showRegions = .highlight }
+        if openFinish { section = .finish }
+    }
+
+    private func visibilityPicker(parts: Bool) -> some View {
+        Picker(parts ? "Part view" : "Region view", selection: $showRegions) {
+            ForEach(RegionPresentation.allCases) { Text($0.title(parts: parts)).tag($0) }
+        }
+    }
+
     private func regionPicker(_ draft: PhoneDesignDraft) -> some View {
         let band = activeBand(draft)
         return Group {
@@ -893,9 +838,7 @@ private struct PhoneDesignEditor: View {
                 }
             }
             if draft.regions.count > 1 {
-                Picker("Region view", selection: $showRegions) {
-                    ForEach(RegionPresentation.allCases) { Text($0.rawValue).tag($0) }
-                }
+                visibilityPicker(parts: false)
             }
         }
     }
@@ -932,16 +875,20 @@ private struct PhoneDesignEditor: View {
         let patternSelection = region["surface_inks"]?.bool == true ? "finish" : pattern
         let patternSpec = draft.patterns[pattern]?.object ?? savedPatterns.first { reference($0) == pattern }?.fields
         return Group {
-            regionPicker(draft)
+            if draft.usesParts { partPicker(draft) }
+            else { regionPicker(draft) }
             let base = region["filament"]?.int ?? 0
             filamentPicker("Filament", value: base) { id in edit { $0.setFilament(id, region: index) } }
                 .disabled(!pattern.isEmpty || region["surface_inks"]?.bool == true)
+                .accessibilityIdentifier("design-base-filament")
             Picker("Surface", selection: Binding(get: { surface }, set: { selectSurface($0, region: index) })) {
                 Text("Smooth").tag("")
                 ForEach(surfaces) { value in Text(value.title).tag(reference(value)) }
                 if !surface.isEmpty && surfaceRecord == nil { Text("Saved finish · \(surface)").tag(surface) }
             }
+            .accessibilityIdentifier("design-surface")
             patternPicker(selection: patternSelection, spec: patternSpec, canUseSurface: !surface.isEmpty, region: index)
+                .accessibilityIdentifier("design-pattern")
             if let patternSpec {
                 let palette = patternSpec["palette"]?.array?.compactMap(\.int) ?? []
                 ForEach(palette.indices, id: \.self) { slot in
@@ -953,7 +900,7 @@ private struct PhoneDesignEditor: View {
             if let surfaceRecord, surfaceRecord.text("kind") != "smooth" {
                 DisclosureGroup("Adjust Surface") { surfaceControls(surfaceRecord, region: region, index: index) }
             }
-            if activeBand(draft).count > 1 {
+            if !draft.usesParts && activeBand(draft).count > 1 {
                 Button("Apply Finish to Whole Band") {
                     edit { next in
                         for regionIndex in activeBand(draft).indices where regionIndex != index {
@@ -1176,6 +1123,8 @@ private struct PhoneDesignEditor: View {
             baseline = recovered.baseline.map(PhoneDesignDraft.init)
             savedID = recovered.savedID
             savedRevision = recovered.savedRevision
+            if history?.draft.usesParts == true { section = .regions }
+            repairSelection()
         }
         if history == nil {
             do {
@@ -1202,8 +1151,9 @@ private struct PhoneDesignEditor: View {
                     savedRevision = result.version
                     baseline = draft
                 }
-                guard draft.validStructure else { throw StudioAPIError.http(400, "This saved design has invalid region settings.") }
+                guard draft.validStructure else { throw StudioAPIError.http(400, "This saved design has invalid part or region settings.") }
                 guard loadRequest == request, !Task.isCancelled else { return }
+                if draft.usesParts && section == .form { section = .regions }
                 history = PhoneDesignHistory(draft: draft)
                 repairSelection()
             } catch {

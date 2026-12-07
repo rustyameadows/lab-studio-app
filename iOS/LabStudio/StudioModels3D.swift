@@ -139,6 +139,7 @@ struct StudioDesignPreview: View {
     var camera = StudioDesignCamera.orbit
     var freeOrbit = false
     var showRegionOutlines = false
+    var onRegionSelect: ((Int) -> Void)? = nil
     @State private var geometry: StudioDesignGeometry?
     @State private var failed = false
 
@@ -148,7 +149,7 @@ struct StudioDesignPreview: View {
                 StudioModelSurface(model: .design(geometry, filamentColors, visibility), interactive: true,
                                    label: "3D design preview", previewPose: camera.pose,
                                    motion: StudioReelPreviewMotion(turnDuration: StudioReelMotion.turnDuration, freeOrbit: freeOrbit),
-                                   showRegionOutlines: showRegionOutlines)
+                                   showRegionOutlines: showRegionOutlines, onRegionSelect: onRegionSelect)
             } else if failed {
                 ContentUnavailableView("Design mesh unavailable", systemImage: "cube.transparent")
                     .font(.caption)
@@ -218,6 +219,7 @@ private struct StudioModelSurface: View {
     var previewPose: SIMD3<Float>? = nil
     var motion = StudioReelPreviewMotion()
     var showRegionOutlines = false
+    var onRegionSelect: ((Int) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var resetRequest = 0
@@ -239,7 +241,7 @@ private struct StudioModelSurface: View {
                 StudioMetalSurface(model: model, interactive: interactive, reduceMotion: reduceMotion,
                                    label: label, resources: renderer, previewPose: previewPose,
                                    motion: motion, active: scenePhase == .active, resetRequest: resetRequest,
-                                   showRegionOutlines: showRegionOutlines)
+                                   showRegionOutlines: showRegionOutlines, onRegionSelect: onRegionSelect)
                     .allowsHitTesting(interactive)
             } else {
                 ContentUnavailableView("3D preview unavailable", systemImage: "cube")
@@ -293,6 +295,7 @@ private struct StudioMetalSurface: UIViewRepresentable {
     let active: Bool
     let resetRequest: Int
     let showRegionOutlines: Bool
+    let onRegionSelect: ((Int) -> Void)?
 
     func makeUIView(context: Context) -> StudioMetalViewport {
         StudioMetalViewport(resources: resources)
@@ -301,7 +304,7 @@ private struct StudioMetalSurface: UIViewRepresentable {
     func updateUIView(_ view: StudioMetalViewport, context: Context) {
         view.configure(model: model, interactive: interactive, reduceMotion: reduceMotion, label: label,
                        previewPose: previewPose, motion: motion, active: active, resetRequest: resetRequest,
-                       showRegionOutlines: showRegionOutlines)
+                       showRegionOutlines: showRegionOutlines, onRegionSelect: onRegionSelect)
     }
 
     static func dismantleUIView(_ view: StudioMetalViewport, coordinator: ()) {
@@ -332,6 +335,9 @@ private final class StudioMetalViewport: MTKView {
     private var active = false
     private var resetRequest = 0
     private var sceneTask: Task<Void, Never>?
+    private var regionPickTask: Task<Void, Never>?
+    private var onRegionSelect: ((Int) -> Void)?
+    private lazy var regionTap = UITapGestureRecognizer(target: self, action: #selector(pickRegion))
     private var isCoasting = false
     private lazy var modelAccessibilityActions = [
         accessibilityCommand(String(localized: "Rotate left")) { $0.rotate([-0.28, 0]) },
@@ -361,6 +367,8 @@ private final class StudioMetalViewport: MTKView {
         drag.maximumNumberOfTouches = 1
         addGestureRecognizer(drag)
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinchModel)))
+        regionTap.isEnabled = false
+        addGestureRecognizer(regionTap)
     }
 
     required init(coder: NSCoder) { fatalError("StudioMetalViewport is created by SwiftUI") }
@@ -371,7 +379,10 @@ private final class StudioMetalViewport: MTKView {
 
     func configure(model: StudioRenderModel, interactive: Bool, reduceMotion: Bool, label: String,
                    previewPose: SIMD3<Float>?, motion: StudioReelPreviewMotion, active: Bool,
-                   resetRequest: Int, showRegionOutlines: Bool) {
+                   resetRequest: Int, showRegionOutlines: Bool, onRegionSelect: ((Int) -> Void)?) {
+        self.onRegionSelect = onRegionSelect
+        regionTap.isEnabled = interactive && onRegionSelect != nil
+        if !regionTap.isEnabled { regionPickTask?.cancel() }
         let previous = self.motion
         let now = CACurrentMediaTime()
         let motionPreferenceChanged = self.reduceMotion != reduceMotion
@@ -460,6 +471,9 @@ private final class StudioMetalViewport: MTKView {
         active = false
         sceneTask?.cancel()
         sceneTask = nil
+        regionPickTask?.cancel()
+        regionPickTask = nil
+        onRegionSelect = nil
         scene = []
         hasRegionBoundaries = false
         regionTargets = nil
@@ -512,6 +526,25 @@ private final class StudioMetalViewport: MTKView {
         }
         pose = reveal.from
         turn = StudioReelTurn(from: reveal.from, to: target, start: time, duration: reveal.duration)
+    }
+
+    @objc private func pickRegion(_ tap: UITapGestureRecognizer) {
+        let point = tap.location(in: self)
+        guard tap.state == .ended, onRegionSelect != nil, isVisibleForMotion,
+              bounds.contains(point), drawableSize.width >= 1, drawableSize.height >= 1,
+              let shownModel = sceneModel else { return }
+        let x = Float((point.x - bounds.minX) / bounds.width) * 2 - 1
+        let y = 1 - Float((point.y - bounds.minY) / bounds.height) * 2
+        let width = Float(drawableSize.width)
+        let height = Float(drawableSize.height)
+        let transforms = resources.transforms(aspect: width / height, pose: pose, zoom: zoom)
+        let draws = scene
+        regionPickTask?.cancel()
+        regionPickTask = Task { [weak self, resources] in
+            let region = await resources.pickRegion(in: draws, transforms: transforms, point: [x, y], size: [width, height])
+            guard let self, !Task.isCancelled, sceneModel == shownModel, let region else { return }
+            onRegionSelect?(region)
+        }
     }
 
     @objc private func dragModel(_ drag: UIPanGestureRecognizer) {
@@ -841,13 +874,14 @@ private struct StudioRegionTargets {
     let region: MTLTexture
     let depth: MTLTexture
 
-    init?(device: MTLDevice, width: Int, height: Int) {
+    init?(device: MTLDevice, width: Int, height: Int, readback: Bool = false) {
         let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint, width: width, height: height,
                                                                     mipmapped: false)
-        description.storageMode = .private
+        description.storageMode = readback ? .shared : .private
         description.usage = [.renderTarget, .shaderRead]
         guard let region = device.makeTexture(descriptor: description) else { return nil }
         description.pixelFormat = .depth32Float
+        description.storageMode = .private
         description.usage = .renderTarget
         guard let depth = device.makeTexture(descriptor: description) else { return nil }
         self.region = region
@@ -1038,6 +1072,32 @@ private final class StudioMetalResources {
             encoder.setFragmentBytes(&material, length: MemoryLayout<StudioMaterial>.stride, index: 0)
             draw.encodeGeometry(in: encoder)
         }
+    }
+
+    func pickRegion(in draws: [StudioDraw], transforms: StudioTransforms,
+                    point: SIMD2<Float>, size: SIMD2<Float>) async -> Int? {
+        guard let outlines,
+              let target = StudioRegionTargets(device: device, width: 1, height: 1, readback: true),
+              let command = queue.makeCommandBuffer() else { return nil }
+        // The tap becomes the center of a one-pixel render using the same geometry and depth test.
+        let crop = simd_float4x4(columns: (
+            [size.x, 0, 0, 0],
+            [0, size.y, 0, 0],
+            [0, 0, 1, 0],
+            [-point.x * size.x, -point.y * size.y, 0, 1]
+        ))
+        let sample = StudioTransforms(projection: crop * transforms.projection, rotation: transforms.rotation)
+        guard outlines.encodeMask(draws, transforms: sample, targets: target, depth: depth, in: command) else { return nil }
+        let completed = await withCheckedContinuation { continuation in
+            command.addCompletedHandler { continuation.resume(returning: $0.status == .completed) }
+            command.commit()
+        }
+        guard completed, !Task.isCancelled else { return nil }
+        var encoded: UInt16 = 0
+        target.region.getBytes(&encoded, bytesPerRow: MemoryLayout<UInt16>.size,
+                               from: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0)
+        // Zero is the background. IDs 1 and 2 are the front and back chip inlays.
+        return encoded >= 3 ? Int(encoded) - 3 : nil
     }
 
     func thumbnail(for key: StudioSpoolThumbnailKey) async -> CGImage? {

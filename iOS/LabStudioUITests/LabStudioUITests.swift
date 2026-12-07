@@ -46,6 +46,7 @@ nonisolated final class LabStudioUITests: XCTestCase {
         XCTAssertTrue(objectLibrary.waitForExistence(timeout: 10), "Expected the Object Library entry under Design.")
         objectLibrary.tap()
         XCTAssertTrue(app.navigationBars["Object Library"].firstMatch.waitForExistence(timeout: 10))
+        try exerciseNamedParts(in: app)
 
         patterns.tap()
         XCTAssertTrue(app.navigationBars["Patterns"].firstMatch.waitForExistence(timeout: 10))
@@ -146,5 +147,48 @@ nonisolated final class LabStudioUITests: XCTestCase {
                       "The Library URL should reset the Materials tab to its root.")
         XCTAssertTrue(materials.isSelected)
         XCTAssertTrue(app.staticTexts["Filament library"].firstMatch.exists)
+    }
+
+    @MainActor private func exerciseNamedParts(in app: XCUIApplication) throws {
+        let object = app.staticTexts["Pocket monster"].firstMatch
+        XCTAssertTrue(object.waitForExistence(timeout: 10))
+        if !object.isHittable { app.swipeUp() }
+        object.tap()
+        XCTAssertTrue(app.navigationBars["Pocket monster"].firstMatch.waitForExistence(timeout: 10))
+
+        let canvas = app.images["3D design preview"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 30))
+        // Tap the center of the figurine to enter Finish directly from the Metal view.
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+
+        let filament = app.buttons["design-base-filament"].firstMatch
+        XCTAssertTrue(filament.waitForExistence(timeout: 8), "Tapping the model should open its part's finish.")
+
+        let part = app.buttons["design-part-picker"].firstMatch
+        try choose("Shirt", in: part, app: app)
+        try choose("Pumpkin Orange", in: filament, app: app)
+        try choose("Ribbed Grip", in: app.buttons["design-surface"].firstMatch, app: app)
+
+        try choose("Left eye", in: part, app: app)
+        try choose("Signal stripe", in: app.buttons["design-pattern"].firstMatch, app: app)
+
+        let actions = app.buttons["Design Actions"].firstMatch
+        XCTAssertTrue(actions.isHittable)
+        actions.tap()
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 6))
+        save.tap()
+        let saved = app.staticTexts["Saved"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 20), "Expected the named-part recipe to save.")
+    }
+
+    @MainActor private func choose(_ name: String, in menu: XCUIElement, app: XCUIApplication) throws {
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        if !menu.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        menu.tap()
+        let option = app.buttons[name].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "Expected \(name) in the picker.")
+        if !option.isHittable { menu.swipeUp() }
+        option.tap()
     }
 }
