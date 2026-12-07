@@ -1071,8 +1071,26 @@ def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
 
 @mcp.tool(annotations=READ)
 def get_object_library(design_id: Id | None = None) -> dict[str, Any]:
-    """List stock games, vessels, primitives, imported objects and saved designs. Pass a design ID for its editable recipe."""
+    """List bundled objects, connected public libraries, their current objects and saved designs. Pass a design ID for its editable recipe."""
     return request(f"design/documents/{design_id}" if design_id else "design")
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+def connect_object_library(repository: str) -> dict[str, Any]:
+    """Connect a public GitHub owner/repo and cache its default branch's STL files."""
+    return request("design/sources", "POST", {"repository": repository})
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+def refresh_object_library(source_id: Id) -> dict[str, Any]:
+    """Refresh a connected library by its ID from get_object_library. Saved designs keep their geometry."""
+    return request(f"design/sources/{source_id}/refresh", "POST")
+
+
+@mcp.tool(annotations=EDIT)
+def disconnect_object_library(source_id: Id) -> dict[str, Any]:
+    """Remove a source from the object chooser. Designs can still use cached models."""
+    return request(f"design/sources/{source_id}", "DELETE")
 
 
 @mcp.tool(annotations=CREATE)

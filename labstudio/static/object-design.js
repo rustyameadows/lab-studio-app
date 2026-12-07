@@ -18,6 +18,7 @@ import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { fromCheck, scoreForColor } from "./pattern-designer.js";
 import { bindStudy } from "./pattern-gallery.js";
 import { slicePanel, sliceInspector, sliceRails } from "./design-slice.js";
+import { openObjectLibrary } from "./object-library.js";
 import { designCanvas } from "./design-canvas.js";
 
 const key = "lab-object-design-v1";
@@ -61,11 +62,12 @@ function newObject(obj, filaments, demo = false) {
         ["#314d38", "#e6ebdf", "#af97bd"],
       )
     : [];
+  const fit = Math.min(1, 150 / obj.width, 150 / obj.height);
   const design = {
     name: demo ? "Pawn study" : obj.name,
     form: obj.key,
-    height: obj.height,
-    width: obj.width,
+    height: Math.max(Math.min(5, obj.height), +(obj.height * fit).toFixed(2)),
+    width: Math.max(5, +(obj.width * fit).toFixed(2)),
     sectors: 1,
     rotation: 0,
     waist: 100,
@@ -129,9 +131,8 @@ export async function showObjectDesign(state, returnTo) {
       ].map((p) => json(p)),
     );
     if (!alive) return;
-    const objects = catalog.objects,
-      documents = catalog.designs,
-      filaments = state.filaments;
+    const filaments = state.filaments;
+    const findObject = form => catalog.objects.find(o => o.key === form) || catalog.archived_objects?.find(o => o.key === form);
     const library = new Map(filaments.map((f) => [f.id, f]));
     const checks = filaments.length
       ? profiles
@@ -149,8 +150,8 @@ export async function showObjectDesign(state, returnTo) {
     try {
       doc = JSON.parse(sessionStorage.getItem(key));
     } catch {}
-    if (!doc || !objects.some((o) => o.key === doc.form))
-      doc = newObject(objects[0], filaments, true);
+    if (!doc || !findObject(doc.form))
+      doc = newObject(catalog.objects[0], filaments, true);
     let active = 0,
       dirty = sessionStorage.getItem(key + "-dirty") === "true";
     let repeatPreview, focusMode = null, focusScope = "region";
@@ -522,7 +523,7 @@ export async function showObjectDesign(state, returnTo) {
       const band = current.index,
         sector = active - current.start;
       const r = doc.regions[active],
-        obj = objects.find((o) => o.key === doc.form);
+        obj = findObject(doc.form);
       const surf = revisions.get(r.surface);
       if (r.surface && !surf && !loadingRevisions.has(r.surface)) {
         const requested = r.surface;
@@ -819,24 +820,6 @@ export async function showObjectDesign(state, returnTo) {
       );
     }
     function objectLibrary() {
-      const groups = [...new Set(objects.map((o) => o.group))];
-      modal(
-        "Object library",
-        `<div class="dialog-body object-browser">${documents.length ? `<h3>Saved designs</h3><div class="design-saved">${documents.map((d) => `<button class="secondary" data-document="${d.id}">${esc(d.name)}</button>`).join("")}</div>` : ""}
-        ${groups
-          .map(
-            (group) =>
-              `<h3>${esc(group)}</h3><div class="object-grid">${objects
-                .filter((o) => o.group === group)
-                .map(
-                  (o) =>
-                    `<button data-object="${esc(o.key)}">${o.group !== "Imported" ? `<img src="/design-${o.key}.png" alt="">` : ""}<b>${esc(o.name)}</b><small>${o.height} mm</small></button>`,
-                )
-                .join("")}</div>`,
-          )
-          .join("")}</div>
-        <div class="dialog-foot"><label class="file-btn">Import STL<input id="object-import" type="file" accept=".stl" hidden></label></div>`,
-      );
       const switchTo = async (next) => {
         if (dirty) {
           modal(
@@ -847,54 +830,7 @@ export async function showObjectDesign(state, returnTo) {
           q("#switch-confirm").onclick = () => replaceDoc(next);
         } else replaceDoc(next);
       };
-      q("#dialog")
-        .querySelectorAll("[data-object]")
-        .forEach(
-          (b) =>
-            (b.onclick = () =>
-              switchTo(
-                newObject(
-                  objects.find((o) => o.key === b.dataset.object),
-                  filaments,
-                ),
-              )),
-        );
-      q("#dialog")
-        .querySelectorAll("[data-document]")
-        .forEach(
-          (b) =>
-            (b.onclick = async () => {
-              try {
-                await switchTo(
-                  await json("design/documents/" + b.dataset.document),
-                );
-              } catch (e) {
-                notice(e.message);
-              }
-            }),
-        );
-      q("#object-import").onchange = async (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        if (file.size > 8 * 1024 * 1024) {
-          notice("Choose an STL up to 8 MiB.");
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = async () => {
-          try {
-            const obj = await json("design/objects", "POST", {
-              name: file.name.replace(/\.stl$/i, "").slice(0, 80),
-              stl_base64: reader.result.split(",")[1],
-            });
-            if (!objects.some((o) => o.key === obj.key)) objects.push(obj);
-            await switchTo(newObject(obj, filaments));
-          } catch (err) {
-            notice(err.message);
-          }
-        };
-        reader.readAsDataURL(file);
-      };
+      openObjectLibrary(catalog, obj => switchTo(newObject(obj, filaments)), switchTo);
     }
     q("#object-library").onclick = objectLibrary;
     q("#design-undo").onclick = () => historyStep(undo, redo);
@@ -921,6 +857,7 @@ export async function showObjectDesign(state, returnTo) {
             id ? "PUT" : "POST",
             data,
           );
+          const documents = catalog.designs;
           const ix = documents.findIndex((d) => d.id === doc.id);
           if (ix < 0) documents.unshift(doc);
           else documents[ix] = doc;

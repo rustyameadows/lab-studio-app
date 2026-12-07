@@ -9,7 +9,7 @@ from contextlib import closing
 from functools import lru_cache
 
 from . import design_geometry as geometry
-from . import face_inlays, patterns, surface_library
+from . import face_inlays, object_sources, patterns, surface_library
 from .store import Conflict, Missing
 
 MAX_STL = 8 * 1024 * 1024
@@ -23,6 +23,7 @@ def initialize(db):
     db.execute(
         "CREATE TABLE IF NOT EXISTS design_imports(key TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL, height REAL, mesh BLOB NOT NULL)"
     )
+    object_sources.initialize(db)
 
 
 def library(store):
@@ -39,11 +40,34 @@ def library(store):
                     "height": height,
                 }
             )
-    with closing(store.connect()) as db:
+    with store.transaction(begin="BEGIN") as db:
+        models = {o["key"]: o for o in objects}
+        for row in db.execute("""SELECT d.key,d.name,d.width,d.height,p.model IS NOT NULL AS portrait
+                FROM design_imports d LEFT JOIN object_portraits p ON d.key=p.model ORDER BY d.name,d.key"""):
+            obj = dict(row, group="Imported")
+            models[obj["key"]] = obj
+            if obj["key"].startswith("import-"):
+                objects.append(obj)
+        subscriptions = object_sources.sources(db)
+        active = set()
         for row in db.execute(
-            "SELECT key,name,width,height FROM design_imports ORDER BY name,key"
+            "SELECT source_id,path,model FROM source_objects ORDER BY source_id,path COLLATE NOCASE"
         ):
-            objects.append(dict(row, group="Imported"))
+            path = row["path"]
+            obj = models[row["model"]]
+            active.add(obj["key"])
+            group = path.rpartition("/")[0].replace("/", " / ") or "Objects"
+            objects.append(
+                dict(
+                    obj,
+                    source=row["source_id"],
+                    group=group,
+                    name=object_sources.label(path),
+                )
+            )
+        archived = [
+            o for k, o in models.items() if k.startswith("repo-") and k not in active
+        ]
         designs = [
             dict(r)
             for r in db.execute("""
@@ -51,7 +75,12 @@ def library(store):
                    json_extract(body,'$.form') AS form FROM object_designs ORDER BY id DESC
         """)
         ]
-    return {"objects": objects, "designs": designs}
+    return {
+        "objects": objects,
+        "designs": designs,
+        "sources": subscriptions,
+        "archived_objects": archived,
+    }
 
 
 def register(store, data):
@@ -80,7 +109,9 @@ def register(store, data):
 
 
 def object_model(store, key):
-    if isinstance(key, str) and re.fullmatch(r"import-[a-f0-9]{24}", key):
+    if isinstance(key, str) and re.fullmatch(
+        r"(?:import-[a-f0-9]{24}|repo-[a-f0-9]{40})", key
+    ):
         with closing(store.connect()) as db:
             row = db.execute(
                 "SELECT mesh FROM design_imports WHERE key=?", (key,)
@@ -282,6 +313,28 @@ def route(handler, parts, method):
     store, reply = handler.server.store, handler.reply
     if not parts and method == "GET":
         return reply(200, library(store))
+    if parts == ["sources"] and method == "POST":
+        return reply(
+            201, object_sources.refresh(store, slug=handler.body().get("repository"))
+        )
+    if len(parts) >= 2 and parts[0] == "sources" and parts[1].isdigit():
+        if parts[2:] == ["refresh"] and method == "POST":
+            return reply(200, object_sources.refresh(store, source_id=int(parts[1])))
+        if len(parts) == 2 and method == "DELETE":
+            return reply(200, object_sources.disconnect(store, int(parts[1])))
+    if (
+        len(parts) == 3
+        and parts[0] == "objects"
+        and parts[2] == "portrait"
+        and method == "GET"
+    ):
+        with store.transaction() as db:
+            row = db.execute(
+                "SELECT png FROM object_portraits WHERE model=?", (parts[1],)
+            ).fetchone()
+            if not row:
+                raise Missing()
+            return reply(200, row[0], "image/png")
     if parts == ["objects"] and method == "POST":
         return reply(
             201, register(store, handler.body(4 * ((MAX_STL + 2) // 3) + 2048))
@@ -297,7 +350,11 @@ def route(handler, parts, method):
     if parts == ["slice"] and method == "POST":
         from .design_slice import design_slice
 
-        return reply(200, design_slice(handler.server, handler.body()), "application/octet-stream")
+        return reply(
+            200,
+            design_slice(handler.server, handler.body()),
+            "application/octet-stream",
+        )
     if parts in (["preview"], ["export"], ["open"]) and method == "POST":
         data = handler.body()
         if parts == ["open"] and handler.server.demo:

@@ -33,6 +33,7 @@ def initialize_sync(db):
         for table, column, collection, change in (
             ("object_designs", "id", "design-documents", action),
             ("pattern_designs", "id", "pattern-designs", action),
+            ("object_sources", "id", "object-libraries", action),
             ("design_imports", "key", "design-objects", action),
             ("custom_swatches", "id", "custom-swatches", action),
             ("filament_prints", "filament_id", "filament-prints", "invalidate"),
@@ -90,6 +91,11 @@ def snapshot(store, kinds):
                 dict(json.loads(row["body"]), id=row["id"], revision=row["revision"])
                 for row in db.execute(f"SELECT id,revision,body FROM {table} ORDER BY id")
             ]
+        from .object_sources import sources
+        libraries = {s["id"]: dict(s, objects=[]) for s in sources(db)}
+        for row in db.execute("SELECT source_id,path,model FROM source_objects ORDER BY source_id,path"):
+            libraries[row["source_id"]]["objects"].append({"path": row["path"], "form": row["model"]})
+        collections["object-libraries"] = list(libraries.values())
         collections["design-objects"] = [dict(row) for row in db.execute(
             "SELECT key AS id,name,width,height FROM design_imports ORDER BY key")]
         print_history = {}
