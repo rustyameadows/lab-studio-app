@@ -101,6 +101,7 @@ class Sharing:
                     self.engine.server_port,
                     self.studio_id,
                     self.grants,
+                    pin,
                 )
                 self.gateway, self.hostname, self.address, self.pin = (
                     gateway,
@@ -183,6 +184,26 @@ class Sharing:
             data = handler.body()
             self.configure(data.get("enabled"), data.get("interface"))
             return handler.reply(200, self.status())
+        if parts == ["comparison"] and handler.command in ("GET", "POST"):
+            data = handler.body() if handler.command == "POST" else None
+            with self.lock:
+                if not self.gateway:
+                    if data is None:
+                        return handler.reply(200, {"state": "closed"})
+                    raise ValueError("Enable nearby sharing first.")
+                with self.gateway.lock:
+                    flow = self.gateway.comparison
+                    if data is None:
+                        result = flow.status()
+                    elif data.get("action") == "open":
+                        result = flow.open()
+                    elif data.get("action") in ("approve", "cancel"):
+                        result = flow.decide(
+                            data.get("session"), data["action"] == "approve"
+                        )
+                    else:
+                        raise ValueError("Choose a pairing action.")
+            return handler.reply(200, result)
         if len(parts) == 2 and parts[0] == "invites" and handler.command == "GET":
             return handler.reply(200, {"pending": self.grants.pending(parts[1])})
         if parts == ["invites"] and handler.command == "POST":

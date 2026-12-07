@@ -12,6 +12,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from urllib.parse import urlsplit
 
+from .pair_compare import Comparison
 from .pairing import SESSION_COOKIE, SESSION_SECONDS
 
 
@@ -40,11 +41,12 @@ def request_limit(path):
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, ctx, hostname, engine_port, studio_id, grants):
+    def __init__(self, address, ctx, hostname, engine_port, studio_id, grants, pin):
         self.context = ctx
         self.engine_port = engine_port
         self.studio_id = studio_id
         self.grants = grants
+        self.comparison = Comparison(studio_id, pin, grants)
         self.attempts = deque()
         self.lock = Lock()
         self.capacity = BoundedSemaphore(32)
@@ -172,6 +174,25 @@ class GatewayHandler(BaseHTTPRequestHandler):
         length = int(lengths[0])
         if length > request_limit(path):
             return self.result(413, {"error": "This file is too large."})
+        if path.startswith("/api/v1/pairing/compare/") and self.command == "POST":
+            action = path.removeprefix("/api/v1/pairing/compare/")
+            if action == "start" and not gateway.admit_claim(self.client_address[0]):
+                return self.result(
+                    429, {"error": "Wait a minute before pairing again."}
+                )
+            if self.headers.get_content_type() != "application/json":
+                return self.result(415, {"error": "Use application/json."})
+            try:
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict):
+                    raise ValueError()
+                with gateway.lock:
+                    if not gateway.active:
+                        return self.result(410, {"error": "Sharing is off."})
+                    status, result = gateway.comparison.receive(action, data)
+                return self.result(status, result)
+            except (ValueError, UnicodeError):
+                return self.result(400, {"error": "Invalid pairing message."})
         if path == "/api/v1/pairing/redeem" and self.command == "POST":
             if not gateway.admit_claim(self.client_address[0]):
                 return self.result(429, {"error": "Try pairing again in one minute."})

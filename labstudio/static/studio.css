@@ -2259,3 +2259,8 @@ color-select[data-painted] > select { padding-inline-start: 30px !important; }
 .nearby-invite img { max-width: 100%; height: auto; }
 .nearby-invite input, .nearby-device { width: 100%; min-width: 0; }
 .nearby-device { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+
+.nearby-compare { display: grid; gap: .65rem; }
+.nearby-compare p { margin: 0; }
+.nearby-code { font-size: 2.75rem; font-weight: 600; line-height: 1; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.nearby-actions { display: flex; gap: .5rem; flex-wrap: wrap; }

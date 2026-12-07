@@ -2,7 +2,9 @@
 
 ## Pair a nearby Mac or iPhone
 
-In the Linux app, open **Connections → Share Studio**, enable **Allow nearby devices**, then choose **Pair a device**. On a Mac with nearby pairing, open **Connections → Nearby Studios** and paste the invite. On iPhone, scan its QR code. Each invite works once, for ten minutes. Create a fresh one for each device. If discovery is unavailable, paste the invite directly while both devices are on the same LAN.
+In the Linux app, open **Connections → Share Studio**, enable **Allow nearby devices**, and choose **Pair a device**. In a Mac build with number comparison, select the Linux studio in **Nearby Studios**. Check that both screens show the same five digits, then choose **Codes match** on each. The request expires after three minutes. The [Mac implementation contract and verification example](nearby-comparison.md) cover the new flow.
+
+For a client that supports invites, choose **Use QR code or invite link**. Scan on iPhone or paste the invite on Mac. Each invite works once, for ten minutes, including when multicast discovery is unavailable.
 
 The Linux library is authoritative. Paired clients use their own credentials and reconnect using the studio UUID and pinned TLS key. **Paired devices → Revoke** disconnects one client. Turning off sharing stops the LAN listener and Bonjour advertisement. Pairing credentials and the TLS key live under the user's private XDG state directory, separately from the Studio database.
 

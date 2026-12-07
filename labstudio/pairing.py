@@ -23,6 +23,16 @@ def encode(data):
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
+def device_name(name):
+    if (
+        not isinstance(name, str)
+        or not 0 < len(name.strip()) <= 100
+        or not name.isprintable()
+    ):
+        raise ValueError("Enter a device name of up to 100 characters.")
+    return name.strip()
+
+
 class Grants:
     def __init__(self, folder):
         self.folder = folder
@@ -98,15 +108,10 @@ class Grants:
             )
 
     def redeem(self, token, name):
-        if (
-            not isinstance(name, str)
-            or not 0 < len(name.strip()) <= 100
-            or not name.isprintable()
-        ):
-            raise ValueError("Enter a device name of up to 100 characters.")
+        name = device_name(name)
         if not isinstance(token, str) or not 1 <= len(token) <= 128:
             return None
-        device, access = str(uuid4()), secrets.token_urlsafe(32)
+        access = secrets.token_urlsafe(32)
         with self.transaction() as db:
             used = db.execute(
                 "DELETE FROM invites WHERE hash=? AND expires>?",
@@ -114,11 +119,21 @@ class Grants:
             )
             if used.rowcount != 1:
                 return None
-            db.execute(
-                "INSERT INTO devices VALUES (?,?,?)",
-                (device, name.strip(), digest(access)),
-            )
+            device = self._insert_device(db, name, digest(access))
         return {"device_id": device, "access_token": access}
+
+    @staticmethod
+    def _insert_device(db, name, token_hash):
+        device = str(uuid4())
+        db.execute("INSERT INTO devices VALUES (?,?,?)", (device, name, token_hash))
+        return device
+
+    def register(self, name, token_hash):
+        with self.transaction() as db:
+            try:
+                return self._insert_device(db, name, token_hash)
+            except sqlite3.IntegrityError:
+                raise ValueError("Start a new pairing attempt.") from None
 
     def authenticate(self, token, *, session=False):
         if not token or len(token) > 128:

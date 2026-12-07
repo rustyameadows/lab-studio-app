@@ -279,6 +279,85 @@ class NearbyTest(unittest.TestCase):
             self.assertEqual(self.redeem(expired, "Mac")[0], 401)
         self.assertEqual(self.redeem(invite, "Mac")[0], 429)
 
+    def test_numeric_comparison_needs_both_devices_and_matching_transcript(self):
+        import secrets
+
+        sid, pin = self.engine.sharing.studio_id, self.engine.sharing.pin
+        name = "Studio Mac"
+
+        def H(label, *parts):
+            return hashlib.sha256(
+                b"\0".join(
+                    x.encode("utf-8") for x in ("LabStudio-Pair-v1", label, *parts)
+                )
+            ).digest()
+
+        def request(action, **fields):
+            status, _, body = self.remote(
+                pin, "/api/v1/pairing/compare/" + action, "POST", fields
+            )
+            return status, body
+
+        def local(action, **fields):
+            return self.admin("/comparison", "POST", {"action": action, **fields})
+
+        nonce, verifier = secrets.token_hex(32), secrets.token_hex(32)
+        challenge = H("claim", verifier).hex()
+        commitment = H("commit", sid, pin, name, nonce, challenge).hex()
+        start = {"device_name": name, "studio_id": sid, "commitment": commitment}
+        self.assertEqual(request("start", **start)[0], 410)
+        initial = local("open")[2]
+        self.assertEqual(initial["state"], "waiting")
+        code, reply = request("start", **start)
+        self.assertEqual(code, 200)
+        session = reply["session"]
+        self.assertEqual(request("start", **start)[1], reply)
+        self.assertEqual(request("start", **{**start, "device_name": "Other"})[0], 409)
+        self.assertEqual(local("approve", session=session)[0], 400)
+        reveal = {"session": session, "client_nonce": nonce, "challenge": challenge}
+        self.assertEqual(
+            request("reveal", **{**reveal, "client_nonce": "ff" * 32})[0], 403
+        )
+        self.assertEqual(request("reveal", **reveal), (200, {"state": "compare"}))
+        codebytes = H(
+            "compare", sid, pin, session, name, commitment, reply["host_nonce"], nonce
+        )
+        expected = str(int.from_bytes(codebytes[:8], "big") % 100000).zfill(5)
+        self.assertEqual(self.admin("/comparison")[2]["code"], expected)
+        self.assertEqual(request("confirm", session=session, verifier=verifier)[0], 202)
+        self.assertEqual(self.admin()[2]["devices"], [])
+        self.assertEqual(local("approve", session=session)[2]["state"], "approved")
+        self.assertEqual(
+            request("confirm", session=session, verifier="11" * 32)[0], 403
+        )
+        self.assertEqual(self.admin()[2]["devices"], [])
+        code, grant = request("confirm", session=session, verifier=verifier)
+        self.assertEqual(code, 201)
+        self.assertEqual(
+            request("confirm", session=session, verifier=verifier)[1], grant
+        )
+        self.assertEqual(
+            self.remote(
+                pin,
+                "/api/v1/sync/snapshot",
+                headers={"Authorization": "Bearer " + grant["access_token"]},
+            )[2]["studio_id"],
+            sid,
+        )
+        self.assertEqual(
+            self.admin()[2]["devices"], [{"id": grant["device_id"], "name": name}]
+        )
+        self.admin("/devices/" + grant["device_id"], "DELETE", {})
+        self.assertEqual(request("confirm", session=session, verifier=verifier)[0], 401)
+        again = local("open")[2]["session"]
+        self.assertEqual(request("confirm", session=session, verifier=verifier)[0], 410)
+        self.assertEqual(local("approve", session=session)[0], 400)
+        self.assertEqual(local("cancel", session=again)[2]["state"], "closed")
+        self.assertEqual(request("start", **start)[0], 410)
+        local("open")
+        self.engine.sharing.gateway.comparison.deadline = 0
+        self.assertEqual(request("start", **start)[0], 410)
+
     def test_expiry_off_and_key_replacement(self):
         invite = self.invite()
         with self.engine.sharing.grants.transaction() as db:
