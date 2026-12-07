@@ -220,6 +220,18 @@ final class StudioDesignInspectorBridge {
         body:has(.design-workspace[data-mac-inspector]) #dialog select {
           appearance: auto; background-image: none;
         }
+        body:has(.design-workspace[data-mac-inspector]) #dialog .color-options {
+          background: var(--mac-design-dialog-surface); color: var(--mac-design-dialog-ink);
+          border: 1px solid var(--mac-design-dialog-border); border-radius: 12px;
+          box-shadow: 0 6px 24px #0003; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+        body:has(.design-workspace[data-mac-inspector]) #dialog .color-options :is([data-active], [role=option]:hover) {
+          background: var(--mac-design-dialog-control); border-radius: 7px;
+        }
+        body:has(.design-workspace[data-mac-inspector]) #dialog .color-option-group { color: var(--mac-design-dialog-muted); }
+        body:has(.design-workspace[data-mac-inspector]) #dialog :is(.choice-chip, .color-options [role=option] i) {
+          border-radius: 50%; border-color: var(--mac-design-dialog-border);
+        }
       `;
       document.head.append(style);
 

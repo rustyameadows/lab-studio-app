@@ -501,6 +501,11 @@ private struct StudioInspectorChoiceButton: View {
         currentChoice?.title ?? control.placeholder ?? "Choose…"
     }
 
+    private var compactTitle: String {
+        guard usesFilamentColors else { return currentTitle }
+        return currentTitle.components(separatedBy: " · ").first ?? currentTitle
+    }
+
     private var showsColors: Bool {
         usesFilamentColors || control.color != nil || control.options.contains { !($0.colors ?? []).isEmpty }
     }
@@ -523,7 +528,7 @@ private struct StudioInspectorChoiceButton: View {
                 if showsColors {
                     StudioInspectorColorChip(hexes: colors(for: currentChoice), selected: false, size: 14)
                 }
-                Text(currentTitle)
+                Text(compactTitle)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
