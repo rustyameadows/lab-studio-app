@@ -47,6 +47,13 @@ def desktop(url):
         from io import BytesIO
         from pathlib import Path
 
+        try:
+            gi.require_foreign("cairo")
+        except ImportError:
+            import logging
+            logging.warning("Install python3-gi-cairo to capture the Studio window.")
+            return
+
         def captured(webview, result):
             snapshot = webview.get_snapshot_finish(result)
             data = BytesIO()
