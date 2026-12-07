@@ -254,7 +254,11 @@ class NearbyTest(unittest.TestCase):
             self.engine.sharing.reconcile()
         with self.assertRaises(ssl.SSLError):
             self.remote("0" * 64, "/", headers=other)
-        reconnected = self.remote(pin, "/api/v1/sync/snapshot", headers=other)[2]
+        dns_host = f"{self.engine.sharing.hostname}.:{self.port}"
+        status, _, reconnected = self.remote(
+            pin, "/api/v1/sync/snapshot", headers={**other, "Host": dns_host}
+        )
+        self.assertEqual(status, 200)
         self.assertEqual(reconnected["studio_id"], snapshot["studio_id"])
         self.assertEqual(
             reconnected["collections"]["design-documents"],

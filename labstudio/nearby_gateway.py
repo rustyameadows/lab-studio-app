@@ -50,7 +50,11 @@ class Gateway(ThreadingHTTPServer):
         self.capacity = BoundedSemaphore(32)
         self.active = True
         super().__init__(address, GatewayHandler)
-        self.hosts = {f"{host}:{self.server_port}" for host in (hostname, address[0])}
+        # Bonjour clients can retain the final dot on an absolute DNS name.
+        self.hosts = {
+            f"{host}:{self.server_port}"
+            for host in (hostname, hostname + ".", address[0])
+        }
 
     def admit_claim(self, address):
         now = monotonic()
