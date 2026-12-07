@@ -269,9 +269,12 @@ private struct PhoneConnectionView: View {
             if method == .address {
                 TextField("Studio address", text: $input, prompt: Text("192.168.1.20:18777"))
                     .textContentType(.URL).keyboardType(.URL)
+                    .accessibilityLabel("Studio address")
+                    .accessibilityIdentifier("studio-address")
             } else {
                 HStack {
                     SecureField("Pairing code", text: $pairingCode)
+                        .accessibilityLabel("Pairing code")
                     PasteButton(payloadType: String.self) { values in
                         if let value = values.first { pairingCode = value }
                     }

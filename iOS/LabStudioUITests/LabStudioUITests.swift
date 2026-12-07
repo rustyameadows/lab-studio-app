@@ -16,7 +16,7 @@ nonisolated final class LabStudioUITests: XCTestCase {
         app.launchArguments = ["-studioAddress", "", "-phoneLibraryLayout", "spools"]
         app.launch()
 
-        let studioAddress = app.textFields["Studio address"].firstMatch
+        let studioAddress = app.textFields["studio-address"].firstMatch
         XCTAssertTrue(studioAddress.waitForExistence(timeout: 10), "Expected the native connection screen.")
         studioAddress.tap()
         studioAddress.typeText(demoURL)
@@ -49,8 +49,7 @@ nonisolated final class LabStudioUITests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 4))
         name.tap()
         name.typeText("Simulator Smoke Blue")
-        let material = app.textFields.matching(NSPredicate(format: "label == %@ OR placeholderValue BEGINSWITH %@",
-                                                            "Material", "PLA, PETG")).firstMatch
+        let material = app.textFields["filament-material"].firstMatch
         XCTAssertTrue(material.waitForExistence(timeout: 4))
         material.tap()
         material.typeText("PLA")

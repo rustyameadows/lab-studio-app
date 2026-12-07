@@ -52,6 +52,8 @@ struct PhoneFilamentEditor: View {
                 Section("Filament") {
                     TextField("Color or spool name", text: binding("name"))
                     TextField("Material", text: binding("material"), prompt: Text("PLA, PETG, TPU…"))
+                        .accessibilityLabel("Material")
+                        .accessibilityIdentifier("filament-material")
                     TextField("Brand", text: binding("brand"))
                     TextField("Finish", text: binding("finish"))
                     ColorPicker("Display color", selection: $color, supportsOpacity: false)
