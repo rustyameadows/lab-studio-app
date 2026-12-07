@@ -56,7 +56,7 @@ def tls_identity(folder, name, address):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import NameOID
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
     key_path, cert_path = folder / "host.key", folder / "host.pem"
     if not key_path.exists():
@@ -92,6 +92,9 @@ def tls_identity(folder, name, address):
                 [x509.DNSName(name), x509.IPAddress(ipaddress.ip_address(address))]
             ),
             critical=False,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
         )
         .sign(key, hashes.SHA256())
     )

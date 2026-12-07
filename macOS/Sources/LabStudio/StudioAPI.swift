@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 nonisolated enum StudioValue: Sendable, Codable, Equatable {
     case null, bool(Bool), int(Int), double(Double), string(String)
@@ -153,36 +154,121 @@ nonisolated struct StudioMutationReceipt: Decodable, Sendable {
     }
 }
 
+private nonisolated struct StudioNearbyAccess: Equatable, Sendable {
+    let origin: URL
+    let studioID: String
+    let deviceID: String
+    let pin: String
+    let token: String
+
+    func credential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
+        #if os(macOS)
+        let protection = challenge.protectionSpace
+        guard challenge.previousFailureCount == 0, origin.scheme == "https",
+              protection.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              protection.protocol == "https", protection.port == (origin.port ?? 443),
+              let host = origin.host, protection.host.caseInsensitiveCompare(host) == .orderedSame,
+              let trust = protection.serverTrust, StudioNearbyTLS.accepts(trust, pin: pin, host: host)
+        else { return nil }
+        return URLCredential(trust: trust)
+        #else
+        return nil
+        #endif
+    }
+}
+
 private nonisolated final class StudioRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    private let nearby: StudioNearbyAccess?
+
+    init(nearby: StudioNearbyAccess? = nil) { self.nearby = nearby }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         // Every Studio API operation has a canonical URL. A redirect is unexpected and may forward an edit.
         nil
     }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard let nearby else { return (.performDefaultHandling, nil) }
+        guard let credential = nearby.credential(for: challenge) else { return (.cancelAuthenticationChallenge, nil) }
+        return (.useCredential, credential)
+    }
 }
 
 nonisolated struct StudioAPI: Sendable {
+    static let nearbyCookieName = "__Host-labstudio-session"
     let origin: URL
     private let session: URLSession
     private let studioID: String?
+    private let nearby: StudioNearbyAccess?
 
     init(origin: URL, configuration: URLSessionConfiguration = .ephemeral) {
-        self.origin = origin
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 120
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration, delegate: StudioRedirectPolicy(), delegateQueue: nil)
-        studioID = nil
+        self.init(origin: origin, session: Self.session(configuration: configuration, nearby: nil), studioID: nil, nearby: nil)
     }
 
-    private init(origin: URL, session: URLSession, studioID: String?) {
+    #if os(macOS)
+    init(nearby grant: StudioNearbyGrant) {
+        let endpoint = grant.endpoint
+        let access = StudioNearbyAccess(origin: endpoint.origin, studioID: endpoint.studioID,
+                                        deviceID: grant.deviceID, pin: grant.pin, token: grant.accessToken)
+        self.init(origin: endpoint.origin, session: Self.session(configuration: .ephemeral, nearby: access),
+                  studioID: endpoint.studioID, nearby: access)
+    }
+    #endif
+
+    private static func session(configuration: URLSessionConfiguration, nearby: StudioNearbyAccess?) -> URLSession {
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = nearby == nil ? 120 : 600
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        if nearby != nil {
+            configuration.httpShouldSetCookies = false
+            configuration.httpCookieStorage = nil
+            configuration.urlCredentialStorage = nil
+        }
+        return URLSession(configuration: configuration, delegate: StudioRedirectPolicy(nearby: nearby), delegateQueue: nil)
+    }
+
+    private init(origin: URL, session: URLSession, studioID: String?, nearby: StudioNearbyAccess?) {
         self.origin = origin
         self.session = session
         self.studioID = studioID
+        self.nearby = nearby
     }
 
     func pinned(to studioID: String?) -> StudioAPI {
-        StudioAPI(origin: origin, session: session, studioID: studioID)
+        StudioAPI(origin: origin, session: session, studioID: studioID ?? nearby?.studioID, nearby: nearby)
+    }
+
+    var isNearby: Bool { nearby != nil }
+
+    static func sameNearbyAccess(_ first: StudioAPI?, _ second: StudioAPI?) -> Bool {
+        first?.nearby == second?.nearby
+    }
+
+    func nearbyCredential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
+        nearby?.credential(for: challenge)
+    }
+
+    func nearbyWebCookie() async throws -> HTTPCookie {
+        guard nearby != nil else { throw StudioAPIError.service }
+        let reply = try await transfer("pairing/session", method: "POST")
+        guard reply.response.statusCode == 204,
+              let header = reply.response.value(forHTTPHeaderField: "Set-Cookie"),
+              let host = origin.host
+        else { throw StudioAPIError.response }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: origin)
+        let attributes = header.split(separator: ";").dropFirst().map {
+            $0.trimmingCharacters(in: .whitespaces).lowercased()
+        }
+        // Preserve the gateway's host-only cookie and its browser-side protections.
+        guard attributes.contains("samesite=strict"), !attributes.contains(where: { $0.hasPrefix("domain=") }),
+              cookies.count == 1, let cookie = cookies.first,
+              cookie.name == Self.nearbyCookieName, cookie.domain.caseInsensitiveCompare(host) == .orderedSame,
+              cookie.path == "/", cookie.isHTTPOnly, cookie.isSecure, cookie.sameSitePolicy?.rawValue == "strict",
+              cookie.expiresDate.map({ $0.timeIntervalSinceNow > 0 }) == true
+        else { throw StudioAPIError.response }
+        return cookie
     }
 
     static func loopbackAddress(_ value: String) throws -> URL {
@@ -214,7 +300,16 @@ nonisolated struct StudioAPI: Sendable {
         request.httpBody = body
         if let timeout { request.timeoutInterval = timeout }
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if method != "GET", let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
+        if let nearby {
+            guard studioID == nearby.studioID else { throw StudioAPIError.studioChanged }
+            guard url.scheme == "https", url.host == nearby.origin.host, url.port == nearby.origin.port,
+                  url.path.hasPrefix("/api/v1/") else { throw StudioAPIError.address }
+            request.httpShouldHandleCookies = false
+            request.setValue("Bearer " + nearby.token, forHTTPHeaderField: "Authorization")
+        }
+        if method != "GET" || nearby != nil {
+            if let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
+        }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse,
               http.url?.scheme == url.scheme, http.url?.host == url.host, http.url?.port == url.port,

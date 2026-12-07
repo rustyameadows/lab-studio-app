@@ -18,9 +18,11 @@ On a current host, the toolbar can toggle **Region Outlines** and change the can
 
 ## Connect to an existing studio
 
-Open **Connections…** and choose **Linux over SSH** for an app-managed connection. Enter a trusted SSH login, such as `user@linux-host`. The usual SSH port is 22 and the remote Studio port is 8765. Lab Studio uses your existing SSH identity and trusted hosts, with file pickers for alternatives. Allow Local Network access when macOS prompts.
+On Linux, open **Connections → Share Studio**, enable **Allow nearby devices**, and choose **Pair a device**. On the Mac, open **Connections → Nearby Studios** and choose **Pair** beside the Linux studio. Compare the five digits on both screens, then choose **Codes Match** on both computers. Allow Local Network access when macOS prompts. Lab Studio saves the pairing in Keychain and reopens that studio on later launches.
 
-Choose **Address or tunnel** for a running service or SSH tunnel on the Mac. Enter the Mac end of the tunnel, such as `http://127.0.0.1:18765`. The connection bar shows which Studio is open. When the connection drops, **Retry Connection** keeps that same workspace selected. Opening or trying a separate Studio keeps the remembered connection available.
+Use **Linux over SSH** for an existing SSH setup. Enter the trusted login, such as `user@linux-host`. The usual SSH port is 22 and the remote Studio port is 8765. **Local Address** connects to a running service or tunnel on the Mac, such as `http://127.0.0.1:18765`.
+
+The connection bar shows which studio is open. When the connection drops, **Retry Connection** keeps that workspace selected. Opening or trying a separate studio keeps the remembered connection available.
 
 The Mac and Linux clients edit one database in the connected workspace. New tools such as Design, Pattern Designer, Spool maker, and Print Queue come from the connected host’s version. **Open in slicer** opens the generated file in a supported slicer installed on the Mac. Profiled files use the presets available to the engine generating them.
 

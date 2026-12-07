@@ -34,6 +34,10 @@
     <key>NSCameraUsageDescription</key>
     <string>Lab Studio uses the camera to scan filament spool labels.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Lab Studio communicates with the 3D printers you connect on your local network.</string>
+    <string>Lab Studio finds Studios and communicates with the 3D printers you connect on your local network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_labstudio._tcp</string>
+    </array>
 </dict>
 </plist>

@@ -110,11 +110,13 @@ struct LabStudioApp: App {
 }
 
 private enum StudioRemoteConnection {
+    case nearby(StudioNearbyGrant)
     case ssh(StudioSSHProfile)
     case address(URL)
 
     var title: String {
         switch self {
+        case .nearby(let grant): grant.endpoint.name
         case .ssh(let profile):
             "Linux Studio · " + (profile.target.split(separator: "@").last.map(String.init) ?? "SSH")
         case .address(let url):
@@ -135,6 +137,12 @@ private struct DesignChromeLayout {
 }
 
 private struct StudioWindow: View {
+    private enum ConnectionMethod: String, CaseIterable {
+        case nearby = "Nearby Studios"
+        case ssh = "Linux over SSH"
+        case address = "Local Address"
+    }
+
     var studio: StudioWorkspace
     var menuMonitor: StudioMenuMonitor
     @Binding var page: StudioPage?
@@ -146,7 +154,10 @@ private struct StudioWindow: View {
     @State private var requestLocalAfterSheet = false
     @State private var rememberAfterReconnect: UUID?
     @State private var address = ""
-    @State private var useSSH = true
+    @State private var connectionMethod = ConnectionMethod.nearby
+    @State private var nearbyDiscovery = StudioNearbyDiscovery()
+    @State private var savedNearby: StudioNearbyGrant?
+    @State private var nearbySetupIssue: String?
     @State private var sshTarget = ""
     @State private var sshPort = 22
     @State private var servicePort = 8765
@@ -171,6 +182,7 @@ private struct StudioWindow: View {
     }
 
     private var rememberedRemote: StudioRemoteConnection? {
+        if lastRemoteMethod == "nearby" { return savedNearby.map(StudioRemoteConnection.nearby) }
         let savedAddress = (try? StudioAPI.loopbackAddress(lastAddress)).map(StudioRemoteConnection.address)
         if lastRemoteMethod == "address", let savedAddress { return savedAddress }
         return savedSSH.map(StudioRemoteConnection.ssh) ?? savedAddress
@@ -178,6 +190,7 @@ private struct StudioWindow: View {
 
     private var currentRemote: StudioRemoteConnection? {
         guard studio.mode == .connected else { return nil }
+        if let grant = studio.nearbyGrant { return .nearby(grant) }
         if let profile = studio.sshProfile { return .ssh(profile) }
         return studio.api.map { .address($0.origin) }
     }
@@ -251,13 +264,29 @@ private struct StudioWindow: View {
             }
         }
         .onChange(of: studio.api?.origin) { rememberWebConnection() }
+        .onChange(of: studio.nearbyGrant) { _, grant in
+            if let grant, lastRemoteMethod == "nearby", savedNearby?.deviceID == grant.deviceID,
+               savedNearby?.endpoint.origin != grant.endpoint.origin {
+                rememberChoice(.connected, remote: .nearby(grant))
+            }
+        }
+        .onChange(of: nearbyDiscovery.endpoints) { _, endpoints in
+            studio.noteDiscoveredStudio(endpoints)
+        }
         .onChange(of: page) {
             if page != .devices { studio.printerNavigation = nil }
         }
         .task {
             menuMonitor.start(studio: studio) {
                 let arguments = ProcessInfo.processInfo.arguments
-                if arguments.contains("--demo") { await open(.demo, remember: false) }
+                if lastRemoteMethod == "nearby" {
+                    do { savedNearby = try StudioNearbyCredentials.load() }
+                    catch { nearbySetupIssue = error.localizedDescription }
+                    if savedNearby != nil { nearbyDiscovery.start() }
+                }
+                if arguments.contains("--pair-nearby") {
+                    showingConnections = true
+                } else if arguments.contains("--demo") { await open(.demo, remember: false) }
                 else if let target = argument("--ssh-target", in: arguments) {
                     let profile = StudioSSHProfile(
                         target: target, sshPort: argument("--ssh-port", in: arguments).flatMap(Int.init) ?? 22,
@@ -398,7 +427,10 @@ private struct StudioWindow: View {
                               showNative: Bool) -> some View {
         StudioWebWorkspace(origin: origin, route: requestedPrinter?.route ?? current.webRoute, demo: studio.demo,
                            online: studio.online, active: !showNative, studioID: studio.studioID,
-                           navigationRequestID: requestedPrinter?.requestID, designInspector: designInspector) { route in
+                           navigationRequestID: requestedPrinter?.requestID,
+                           nearbyAPI: studio.nearbyGrant == nil ? nil : studio.api,
+                           onNearbySessionFailure: { studio.reportNearbySessionFailure($0, origin: origin) },
+                           designInspector: designInspector) { route in
             guard !showNative, studio.online else { return }
             if let destination = StudioPage.allCases.first(where: { $0.webRoute == route }) {
                 if destination == .devices { studio.printerNavigation = nil }
@@ -812,11 +844,13 @@ private struct StudioWindow: View {
     private var connectSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Connect to a Studio").font(.title2.bold())
-            Picker("Connection", selection: $useSSH) {
-                Text("Linux over SSH").tag(true)
-                Text("Address or tunnel").tag(false)
+            Picker("Connection", selection: $connectionMethod) {
+                ForEach(ConnectionMethod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
-            if useSSH {
+            if connectionMethod == .nearby {
+                StudioNearbyConnectView(discovery: nearbyDiscovery, connect: connectNearby)
+                if let nearbySetupIssue { Text(nearbySetupIssue).font(.callout).foregroundStyle(.secondary) }
+            } else if connectionMethod == .ssh {
                 Text("Open the Lab Studio library and printer records stored on your Linux computer.")
                     .foregroundStyle(.secondary)
                 TextField("SSH login", text: $sshTarget, prompt: Text("username@hostname"))
@@ -858,43 +892,46 @@ private struct StudioWindow: View {
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { showingConnections = false }
-                Button("Connect") {
-                    guard let remote = enteredRemote else { return }
-                    showingConnections = false
-                    Task {
-                        if isCurrent(remote) && studio.canRefresh {
-                            rememberAfterReconnect = studio.connectionID
-                            await studio.refresh(force: true)
-                            if studio.online, isCurrent(remote) {
-                                rememberChoice(.connected, remote: remote)
-                                rememberAfterReconnect = nil
+                if connectionMethod != .nearby {
+                    Button("Connect") {
+                        guard let remote = enteredRemote else { return }
+                        showingConnections = false
+                        Task {
+                            if isCurrent(remote) && studio.canRefresh {
+                                rememberAfterReconnect = studio.connectionID
+                                await studio.refresh(force: true)
+                                if studio.online, isCurrent(remote) {
+                                    rememberChoice(.connected, remote: remote)
+                                    rememberAfterReconnect = nil
+                                }
+                            } else {
+                                await open(.connected, remote: remote)
                             }
-                        } else {
-                            await open(.connected, remote: remote)
                         }
                     }
+                    .disabled(enteredRemote == nil)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                 }
-                .disabled(enteredRemote == nil)
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
-        .frame(width: 450)
+        .frame(width: 470)
     }
 
     private var enteredRemote: StudioRemoteConnection? {
-        if useSSH {
+        if connectionMethod == .ssh {
             let target = sshTarget.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !target.isEmpty else { return nil }
             return .ssh(StudioSSHProfile(target: target, sshPort: sshPort, servicePort: servicePort,
                                          identityFile: sshIdentity, knownHostsFile: sshHostKeys))
         }
-        return (try? StudioAPI.loopbackAddress(address)).map(StudioRemoteConnection.address)
+        return connectionMethod == .address ? (try? StudioAPI.loopbackAddress(address)).map(StudioRemoteConnection.address) : nil
     }
 
     private func isCurrent(_ remote: StudioRemoteConnection) -> Bool {
         switch (remote, currentRemote) {
+        case (.nearby(let proposed), .nearby(let active)): proposed.deviceID == active.deviceID && proposed.pin == active.pin
         case (.ssh(let proposed), .ssh(let active)): proposed == active
         case (.address(let proposed), .address(let active)): proposed == active
         default: false
@@ -904,6 +941,9 @@ private struct StudioWindow: View {
     private func open(_ mode: StudioMode, remote: StudioRemoteConnection? = nil, remember: Bool = true,
                       acceptReplacement: Bool = false) async {
         switch remote {
+        case .nearby(let grant):
+            await studio.open(mode, nearby: grant)
+            studio.noteDiscoveredStudio(nearbyDiscovery.endpoints)
         case .ssh(let profile):
             await studio.open(mode, ssh: profile, acceptReplacement: acceptReplacement)
         case .address(let url):
@@ -922,6 +962,16 @@ private struct StudioWindow: View {
 
     private func rememberChoice(_ mode: StudioMode, remote: StudioRemoteConnection?) {
         switch remote {
+        case .nearby(let grant):
+            do {
+                if savedNearby != grant { try StudioNearbyCredentials.save(grant) }
+                savedNearby = grant
+                lastRemoteMethod = "nearby"
+                nearbySetupIssue = nil
+            } catch {
+                nearbySetupIssue = error.localizedDescription
+                return
+            }
         case .ssh(let profile):
             guard let encoded = try? JSONEncoder().encode(profile) else { return }
             lastSSH = encoded
@@ -939,6 +989,8 @@ private struct StudioWindow: View {
 
     private func loadConnectionSettings() {
         address = lastAddress
+        connectionMethod = .nearby
+        nearbyDiscovery.start()
         let selected = currentRemote ?? rememberedRemote
         let profile: StudioSSHProfile?
         if case .ssh(let active) = selected { profile = active } else { profile = savedSSH }
@@ -949,12 +1001,18 @@ private struct StudioWindow: View {
             sshIdentity = profile.identityFile
             sshHostKeys = profile.knownHostsFile
         }
-        if case .address(let url) = selected {
-            useSSH = false
-            address = url.absoluteString
-        } else {
-            useSSH = true
+        if case .address(let url) = selected { address = url.absoluteString }
+    }
+
+    private func connectNearby(_ grant: StudioNearbyGrant) async throws {
+        try StudioNearbyCredentials.save(grant)
+        savedNearby = grant
+        rememberChoice(.connected, remote: .nearby(grant))
+        await open(.connected, remote: .nearby(grant), remember: false)
+        guard studio.online, studio.studioID == grant.endpoint.studioID else {
+            throw StudioAPIError.http(0, studio.problem ?? "The Mac could not open the paired Studio.")
         }
+        showingConnections = false
     }
 
     private func selectSSHFile(for selection: Binding<String>) {

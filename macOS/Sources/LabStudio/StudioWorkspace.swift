@@ -85,6 +85,8 @@ final class StudioWorkspace {
     private(set) var connectionID = UUID()
     private var cacheKey: String?
     private(set) var sshProfile: StudioSSHProfile?
+    private(set) var nearbyGrant: StudioNearbyGrant?
+    @ObservationIgnored private var nearbyLocator: StudioNearbyEndpoint?
     private var localDatabase: URL?
     private var checking = false
     private var syncing = false
@@ -110,7 +112,7 @@ final class StudioWorkspace {
     var reconnecting: Bool { checking && !online }
     var hasStudio: Bool { snapshot != nil }
     var studioID: String? { snapshot.flatMap { $0.studioID.isEmpty ? nil : $0.studioID } }
-    var canRefresh: Bool { api != nil || sshProfile != nil || mode == .local }
+    var canRefresh: Bool { api != nil || sshProfile != nil || nearbyGrant != nil || mode == .local }
     var hasOfflineCopy: Bool { !demo && snapshot?.studioID.isEmpty == false }
     var swatchStyle: StudioFields { snapshot?.swatchStyle ?? [:] }
     var standStyle: StudioFields { snapshot?.standStyle ?? [:] }
@@ -144,6 +146,8 @@ final class StudioWorkspace {
         engine.stop()
         bridge.stop()
         sshProfile = nil
+        nearbyGrant = nil
+        nearbyLocator = nil
         localDatabase = nil
         api = nil
         snapshot = nil
@@ -163,7 +167,7 @@ final class StudioWorkspace {
     }
 
     func open(_ mode: StudioMode, address: String = "", ssh: StudioSSHProfile? = nil,
-              acceptReplacement: Bool = false) async {
+              nearby: StudioNearbyGrant? = nil, acceptReplacement: Bool = false) async {
         stop()
         let current = connectionID
         self.mode = mode
@@ -171,6 +175,15 @@ final class StudioWorkspace {
         opening = true
         defer { if connectionID == current { opening = false } }
         do {
+            if mode == .connected, let nearby {
+                nearbyGrant = nearby
+                cacheKey = "nearby:" + nearby.endpoint.studioID
+                loadCache()
+                api = StudioAPI(nearby: nearby)
+                try await update(expected: current, checkHealth: true, force: true)
+                if connectionID == current { await deliverPending() }
+                return
+            }
             let origin: URL
             if mode == .connected, let ssh {
                 sshProfile = ssh
@@ -204,13 +217,33 @@ final class StudioWorkspace {
         }
     }
 
+    func noteDiscoveredStudio(_ endpoints: [StudioNearbyEndpoint]) {
+        guard let grant = nearbyGrant else { return }
+        let matching = endpoints.filter { $0.studioID == grant.endpoint.studioID }
+        nearbyLocator = matching.contains(where: { $0.origin == grant.endpoint.origin }) ? nil : matching.first
+    }
+
+    func reportNearbySessionFailure(_ error: any Error, origin: URL) {
+        guard nearbyGrant != nil, api?.origin == origin, online else { return }
+        recordConnectionFailure(error)
+    }
+
     func refresh(force: Bool = false) async {
         guard canRefresh, !opening, !checking, !syncing, force || !changedStudio else { return }
         let current = connectionID
         checking = true
         defer { if connectionID == current { checking = false } }
         do {
-            if !connected, let sshProfile, !bridge.running {
+            if !connected, let paired = nearbyGrant, let nearbyLocator, nearbyLocator.origin != paired.endpoint.origin {
+                let grant = StudioNearbyGrant(endpoint: nearbyLocator, deviceID: paired.deviceID,
+                                              pin: paired.pin, accessToken: paired.accessToken)
+                let moved = StudioAPI(nearby: grant)
+                let remote: StudioSnapshot = try await moved.read("sync/snapshot")
+                guard connectionID == current else { return }
+                guard remote.studioID == paired.endpoint.studioID else { throw StudioAPIError.studioChanged }
+                api = moved
+                nearbyGrant = grant
+            } else if !connected, let sshProfile, !bridge.running {
                 let url = try await bridge.start(sshProfile, localPort: api?.origin.port)
                 guard connectionID == current else { return }
                 api = makeAPI(url)
@@ -269,6 +302,9 @@ final class StudioWorkspace {
                                   swatchStyle: swatch, standStyle: stand)
         }
         guard connectionID == expected else { throw CancellationError() }
+        if let paired = nearbyGrant, next.studioID != paired.endpoint.studioID {
+            throw StudioAPIError.studioChanged
+        }
         if pending.contains(where: { $0.studioID != next.studioID }) ||
             (current?.studioID.isEmpty == false && current?.studioID != next.studioID && !acceptReplacement) {
             throw StudioAPIError.studioChanged
@@ -422,6 +458,7 @@ final class StudioWorkspace {
     private func loadCache() {
         guard let url = cacheURL(), let data = try? Data(contentsOf: url),
               let cached = try? JSONDecoder().decode(LocalState.self, from: data) else { return }
+        if let paired = nearbyGrant, cached.snapshot.studioID != paired.endpoint.studioID { return }
         snapshot = cached.snapshot
         pending = cached.pending
     }

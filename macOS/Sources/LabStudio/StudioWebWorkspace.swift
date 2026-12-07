@@ -11,6 +11,8 @@ struct StudioWebWorkspace: NSViewRepresentable {
     var active = true
     var studioID: String?
     var navigationRequestID: UUID?
+    var nearbyAPI: StudioAPI? = nil
+    var onNearbySessionFailure: (Error) -> Void = { _ in }
     let designInspector: StudioDesignInspectorBridge
     var onRoute: (String) -> Void = { _ in }
 
@@ -115,21 +117,24 @@ struct StudioWebWorkspace: NSViewRepresentable {
     func updateNSView(_ web: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.onRoute = onRoute
+        coordinator.onNearbySessionFailure = onNearbySessionFailure
         coordinator.demo = demo
-        if coordinator.online != online || coordinator.active != active || coordinator.studioID != studioID {
-            coordinator.online = online
-            coordinator.active = active
-            coordinator.studioID = studioID
-            coordinator.setAvailability(in: web)
-        }
+        coordinator.updateConnection(origin: origin, api: nearbyAPI, online: online, active: active,
+                                     studioID: studioID, in: web)
         let newRequest = navigationRequestID != nil && coordinator.navigationRequestID != navigationRequestID
-        guard active, online, coordinator.route != route || coordinator.origin != origin || newRequest else { return }
-        coordinator.route = route
-        coordinator.origin = origin
-        coordinator.navigationRequestID = navigationRequestID
-        guard var url = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return }
-        url.fragment = route
-        if let url = url.url { web.load(URLRequest(url: url)) }
+        if active, online, coordinator.route != route || newRequest {
+            coordinator.route = route
+            coordinator.navigationRequestID = navigationRequestID
+            if var url = URLComponents(url: origin, resolvingAgainstBaseURL: false) {
+                url.fragment = route
+                if let address = url.url { coordinator.navigate(to: address, in: web) }
+            }
+        }
+        coordinator.maintainNearbySession(in: web)
+    }
+
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+        coordinator.stop(in: web)
     }
 
     private static func stringLiteral(_ value: String?) -> String {
@@ -141,11 +146,20 @@ struct StudioWebWorkspace: NSViewRepresentable {
         var route: String?
         var origin: URL
         var onRoute: (String) -> Void
+        var onNearbySessionFailure: (Error) -> Void = { _ in }
         var demo: Bool
         var online = true
         var active = true
         var studioID: String?
         var navigationRequestID: UUID?
+        private var nearbyAPI: StudioAPI?
+        private var connectionRevision = UUID()
+        private var pendingNavigation: URL?
+        private var cookie: HTTPCookie?
+        private var cookieTask: Task<Void, Never>?
+        private var cleanupTask: Task<Void, Never>?
+        private var renewTask: Task<Void, Never>?
+        private var triedUnauthorizedRecovery = false
         private let designInspector: StudioDesignInspectorBridge
         private let libraryViews = ["spools", "shelf", "wheel", "swatches", "colors", "list"]
 
@@ -160,6 +174,149 @@ struct StudioWebWorkspace: NSViewRepresentable {
             self.demo = demo
             self.designInspector = designInspector
             self.onRoute = onRoute
+        }
+
+        private var hasNearbySession: Bool {
+            cookie?.expiresDate.map { $0.timeIntervalSinceNow > 0 } ?? false
+        }
+
+        func updateConnection(origin: URL, api: StudioAPI?, online: Bool, active: Bool,
+                              studioID: String?, in web: WKWebView) {
+            let changed = self.origin != origin || !StudioAPI.sameNearbyAccess(nearbyAPI, api)
+                || (nearbyAPI != nil) != (api != nil) || (api != nil && self.studioID != studioID)
+            let availabilityChanged = self.online != online || self.active != active || self.studioID != studioID
+            if changed {
+                connectionRevision = UUID()
+                route = nil
+                pendingNavigation = nil
+                triedUnauthorizedRecovery = false
+                let wasNearby = nearbyAPI != nil
+                cancelNearbyTasks(clearWebCookies: wasNearby, in: web)
+                if wasNearby { web.stopLoading() }
+            } else if online && !self.online {
+                triedUnauthorizedRecovery = false
+            }
+            self.origin = origin
+            self.nearbyAPI = api
+            self.online = online
+            self.active = active
+            self.studioID = studioID
+            if !active || !online { renewTask?.cancel(); renewTask = nil }
+            if changed || availabilityChanged { setAvailability(in: web) }
+        }
+
+        func navigate(to address: URL, in web: WKWebView) {
+            if nearbyAPI == nil {
+                web.load(URLRequest(url: address))
+            } else {
+                pendingNavigation = address
+                if hasNearbySession { loadPendingPage(in: web) }
+            }
+        }
+
+        private func loadPendingPage(in web: WKWebView) {
+            guard let address = pendingNavigation, online, active, hasNearbySession, belongsToStudio(address) else { return }
+            pendingNavigation = nil
+            web.load(URLRequest(url: address))
+        }
+
+        private func cancelNearbyTasks(clearWebCookies: Bool, in web: WKWebView) {
+            let previousExchange = cookieTask
+            previousExchange?.cancel()
+            cookieTask = nil
+            renewTask?.cancel()
+            renewTask = nil
+            cookie = nil
+            guard clearWebCookies else { return }
+            let previousCleanup = cleanupTask
+            let store = web.configuration.websiteDataStore.httpCookieStore
+            cleanupTask = Task {
+                // Serialize removal with any in-flight setCookie call for the previous connection.
+                await previousExchange?.value
+                await previousCleanup?.value
+                for token in await store.allCookies() where token.name == StudioAPI.nearbyCookieName {
+                    await store.deleteCookie(token)
+                }
+            }
+        }
+
+        func stop(in web: WKWebView) {
+            connectionRevision = UUID()
+            cancelNearbyTasks(clearWebCookies: nearbyAPI != nil, in: web)
+            web.stopLoading()
+        }
+
+        func maintainNearbySession(in web: WKWebView) {
+            guard online, active, let api = nearbyAPI, cookieTask == nil, renewTask == nil else { return }
+            guard api.isNearby, api.origin == origin else {
+                onNearbySessionFailure(StudioAPIError.address)
+                return
+            }
+            if let expires = cookie?.expiresDate {
+                let renewal = expires.timeIntervalSinceNow - 5 * 60
+                if renewal > 0 {
+                    scheduleNearbySession(in: web, after: renewal)
+                    return
+                }
+            }
+            let revision = connectionRevision
+            let cleanup = cleanupTask
+            let expectedStudio = studioID
+            cookieTask = Task { [weak self, weak web] in
+                await cleanup?.value
+                guard let self, let web, !Task.isCancelled, connectionRevision == revision, online, active else {
+                    if self?.connectionRevision == revision { self?.cookieTask = nil }
+                    return
+                }
+                cleanupTask = nil
+                defer { if connectionRevision == revision { cookieTask = nil } }
+                do {
+                    let token = try await api.pinned(to: expectedStudio).nearbyWebCookie()
+                    try Task.checkCancellation()
+                    guard connectionRevision == revision else { return }
+                    await web.configuration.websiteDataStore.httpCookieStore.setCookie(token)
+                    try Task.checkCancellation()
+                    guard connectionRevision == revision else { return }
+                    cookie = token
+                    setAvailability(in: web)
+                    loadPendingPage(in: web)
+                    if let expires = token.expiresDate {
+                        // Keep short leases bounded by their actual expiry.
+                        let remaining = expires.timeIntervalSinceNow
+                        scheduleNearbySession(in: web, after: max(1, remaining - min(5 * 60, remaining / 2)))
+                    }
+                } catch is CancellationError {
+                } catch {
+                    guard connectionRevision == revision else { return }
+                    if (error as? StudioAPIError)?.status == 401 {
+                        cookie = nil
+                        await clearSessionCookie(in: web)
+                    } else if online, active {
+                        scheduleNearbySession(in: web, after: min(30, max(1, cookie?.expiresDate?.timeIntervalSinceNow ?? 30)))
+                    }
+                    guard connectionRevision == revision else { return }
+                    setAvailability(in: web)
+                    if !hasNearbySession { onNearbySessionFailure(error) }
+                }
+            }
+        }
+
+        private func clearSessionCookie(in web: WKWebView) async {
+            let store = web.configuration.websiteDataStore.httpCookieStore
+            for token in await store.allCookies() where token.name == StudioAPI.nearbyCookieName {
+                await store.deleteCookie(token)
+            }
+        }
+
+        private func scheduleNearbySession(in web: WKWebView, after seconds: TimeInterval) {
+            guard online, active else { return }
+            renewTask?.cancel()
+            renewTask = Task { [weak self, weak web] in
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                guard let self, let web else { return }
+                renewTask = nil
+                maintainNearbySession(in: web)
+            }
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -188,7 +345,7 @@ struct StudioWebWorkspace: NSViewRepresentable {
                 replyHandler(nil, "The slicer request did not come from Lab Studio.")
                 return
             }
-            guard online, active else {
+            guard online, active, nearbyAPI == nil || hasNearbySession else {
                 replyHandler(["status": 503, "body": ["error": "Reconnect to continue."]], nil)
                 return
             }
@@ -203,11 +360,13 @@ struct StudioWebWorkspace: NSViewRepresentable {
                 return
             }
             let expectedStudio = studioID
-            let api = StudioAPI(origin: origin).pinned(to: expectedStudio)
+            let revision = connectionRevision
+            let api = (nearbyAPI ?? StudioAPI(origin: origin)).pinned(to: expectedStudio)
             Task {
                 do {
                     let name = try await StudioLocalSlicer.open(api: api, route: route, request: fields) {
-                        self.online && self.active && !self.demo && self.origin == api.origin && self.studioID == expectedStudio
+                        self.online && self.active && !self.demo && self.origin == api.origin
+                            && self.studioID == expectedStudio && self.connectionRevision == revision
                     }
                     replyHandler(["status": 200, "body": ["name": name]], nil)
                 } catch {
@@ -223,11 +382,22 @@ struct StudioWebWorkspace: NSViewRepresentable {
         }
 
         func setAvailability(in web: WKWebView) {
-            web.evaluateJavaScript("window.labStudioSetAvailability?.(\(online ? "true" : "false"), \(active ? "true" : "false"), \(StudioWebWorkspace.stringLiteral(studioID)));")
+            let available = online && (nearbyAPI == nil || hasNearbySession)
+            web.evaluateJavaScript("window.labStudioSetAvailability?.(\(available ? "true" : "false"), \(active ? "true" : "false"), \(StudioWebWorkspace.stringLiteral(studioID)));")
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            triedUnauthorizedRecovery = false
             setAvailability(in: webView)
+        }
+
+        func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+            -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            guard let nearbyAPI else { return (.performDefaultHandling, nil) }
+            guard nearbyAPI.origin == origin, let credential = nearbyAPI.nearbyCredential(for: challenge) else {
+                return (.cancelAuthenticationChallenge, nil)
+            }
+            return (.useCredential, credential)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -246,6 +416,25 @@ struct StudioWebWorkspace: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
             let http = response.response as? HTTPURLResponse
+            if nearbyAPI != nil {
+                guard let address = response.response.url, belongsToStudio(address) else { return .cancel }
+                if response.isForMainFrame, http?.statusCode == 401 {
+                    cookie = nil
+                    renewTask?.cancel()
+                    renewTask = nil
+                    setAvailability(in: webView)
+                    if !triedUnauthorizedRecovery {
+                        triedUnauthorizedRecovery = true
+                        var retry = URLComponents(url: address, resolvingAgainstBaseURL: false)
+                        retry?.fragment = route
+                        pendingNavigation = retry?.url ?? address
+                        maintainNearbySession(in: webView)
+                    } else {
+                        onNearbySessionFailure(StudioAPIError.http(401, "Pair this Mac with the Studio again."))
+                    }
+                    return .cancel
+                }
+            }
             let disposition = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
             return disposition.lowercased().hasPrefix("attachment") || !response.canShowMIMEType ? .download : .allow
         }
