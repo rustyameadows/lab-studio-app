@@ -294,6 +294,10 @@ def route(handler, parts, method):
         if method == "GET":
             with closing(store.connect()) as db:
                 return reply(200, document(db, int(parts[1])))
+    if parts == ["slice"] and method == "POST":
+        from .design_slice import design_slice
+
+        return reply(200, design_slice(handler.server, handler.body()), "application/octet-stream")
     if parts in (["preview"], ["export"], ["open"]) and method == "POST":
         data = handler.body()
         if parts == ["open"] and handler.server.demo:

@@ -777,3 +777,30 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 #design-region-menu button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
 .design-edit-actions { display: grid; border-top: 1px solid #ddd; margin-top: 5px; padding-top: 4px; }
 #region-actions { min-width: 32px; letter-spacing: 1px; }
+
+[data-slicing] :is(#design-inspector,.design-history,#design-save,#design-regions,#design-show-all,#design-focus-caption,.design-guides,.design-cut-reference),
+#design-model:not(.show-roads) .slice-road-canvas,
+#design-model.show-roads canvas:not(.slice-road-canvas) { display:none; }
+#design-slice-panel { flex:1; padding:var(--design-edge); overflow:auto; min-height:0; }
+#design-slice-panel [hidden] { display:none; }
+#design-slice-panel .field { font-size:12px; }
+#design-slice-panel section, .slice-views { margin:22px 0 0; }
+#design-slice-panel h3, .slice-views legend, .slice-layer-control label { font-size:14px; font-weight:650; margin:0 0 8px; }
+.slice-views { padding:0; border:0; }
+.slice-views > div { display:flex; }
+.slice-views label { position:relative; flex:1; }
+.slice-views input { position:absolute; opacity:0; inset:0; margin:0; width:100%; height:100%; cursor:pointer; }
+.slice-views span { display:block; border:1px solid #aaa; padding:7px; text-align:center; font-size:13px; }
+.slice-views input:checked + span { background:var(--ink); color:var(--paper); border-color:var(--ink); }
+.slice-views input:focus-visible + span { outline:2px solid var(--ink); outline-offset:2px; }
+.slice-layer-control > div { display:flex; align-items:baseline; gap:8px; }
+.slice-layer-control > div:first-child { justify-content:space-between; }
+#slice-height, #slice-total, #slice-time { font-size:12px; font-variant-numeric:tabular-nums; }
+#slice-layer { width:76px; }
+#slice-range { width:100%; accent-color:var(--ink); }
+.slice-filaments { padding:0; margin:0; list-style:none; }
+.slice-filaments li { display:flex; align-items:center; gap:8px; padding:4px 0; font-size:13px; }
+.slice-filaments i { width:13px; height:13px; border:1px solid #0002; }
+.slice-filaments .inactive { opacity:.49; }
+#slice-time,.slice-message { margin:22px 0 0; }
+[data-slicing] .design-panel-actions { justify-content:flex-end; display:flex; }

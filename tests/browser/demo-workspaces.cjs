@@ -1671,3 +1671,43 @@ test("resizing height bands retains irregular cuts, repeats and independent nest
   assert.deepEqual(merged.map(s => s.to),[16,30,40]);
   assert.equal(merged[0].source.index,1);
 });
+
+test("a sliced Design layer uses real path data, follows its printer profile, and restores the editable model", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1280,height:860});
+    // Keep the browser regression independent of a host slicer installation.
+    // The parser test and the local CLI smoke test cover the actual slicer's output.
+    await page.route("**/api/v1/process-presets", route => route.fulfill({json:{
+      project_export:true, machines:{P1S:["Standard"],P2S:["Standard"]}, plates:["Textured PEI Plate"]}}));
+    const requests=[];
+    await page.route("**/api/v1/design/slice", route => {
+      requests.push(route.request().postDataJSON());
+      const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:2,tools:[2]}],bounds:[0,0,15,15],
+        channels:[{id:1,name:"Mint",color:"#88dd88"},{id:2,name:"Blue",color:"#4455ff"}],seconds:85};
+      const raw=Buffer.from(JSON.stringify(meta)), size=4*Math.ceil(raw.length/4);
+      const head=Buffer.alloc(size+4,32);head.writeUInt32LE(size);raw.copy(head,4);
+      const data=new Float32Array([0,0,.2,15,0,.2,.4,.2,1, 0,1,.4,15,15,.4,.4,.2,2]);
+      return route.fulfill({contentType:"application/octet-stream",body:Buffer.concat([head,Buffer.from(data.buffer)])});
+    });
+    await page.goto(url+"/#design");
+    await page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false);
+    const draft=()=>page.evaluate(()=>sessionStorage.getItem("lab-object-design-v1"));
+    const before=await draft();
+    await page.click("#design-slice");await page.locator(".show-roads").waitFor();
+    assert.equal(await page.locator("#slice-layer").inputValue(),"2");
+    await page.getByLabel("Single layer",{exact:true}).check();
+    await page.locator("#slice-range").press("Home");
+    assert.equal(await page.locator("#slice-height").textContent(),"0.2 mm");
+    assert.match(await page.locator(".slice-filaments li:not(.inactive)").textContent(),/Mint/);
+    assert.equal(requests.length,1);
+    const other=requests[0].standard_machine==="P1S"?"P2S":"P1S";
+    await page.selectOption("#design-slice-panel select",other);
+    await page.locator(".show-roads").waitFor();
+    assert.equal(requests[1].standard_machine,other);
+    assert.equal(await page.locator("#slice-height").textContent(),"0.2 mm");
+    await page.click("#design-slice");await page.click("#design-slice");
+    await page.locator(".show-roads").waitFor();assert.equal(requests.length,2);
+    await page.click("#design-slice");assert.ok(await page.locator("#design-inspector").isVisible());
+    assert.equal(await draft(),before);
+  })
+);

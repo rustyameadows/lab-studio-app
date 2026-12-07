@@ -18,6 +18,8 @@ Choose a filament for a region or use **Repeat colors** to cycle a studio palett
 
 **Save design** keeps an editable recipe in this studio. **Export 3MF** writes a single assembly of registered volumes with per-part material assignments. Choosing a P1S or P2S profile also sets the first and subsequent layer heights. Multicolor sectors can require filament changes on every layer. Three horizontal color bands can use just two changes.
 
+**Slice preview** beside **Regions** runs the design through Bambu Studio on the host using the selected P1S, P2S, or saved print profile. Drag the layer slider or enter a layer number. **Build up** shows deposited roads through that layer in 3D. **Single layer** opens a top view of that layer’s walls, infill and supports. The filament list emphasizes the colors used on the selected layer. The time is the slicer’s estimate for the whole plate. The canvas omits travel, purge and prime-tower moves. Click **Slice preview** again to return to your draft and camera.
+
 The disposable demo includes **Fluted pawn**, **Eighteen-sector rook** and **Herringbone knight** in the object library.
 
 ## Agent access

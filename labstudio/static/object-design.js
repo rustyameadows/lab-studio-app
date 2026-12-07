@@ -17,6 +17,7 @@ import { saveResponse } from "./download.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { fromCheck, scoreForColor } from "./pattern-designer.js";
 import { bindStudy } from "./pattern-gallery.js";
+import { slicePanel, sliceInspector } from "./design-slice.js";
 import { designCanvas } from "./design-canvas.js";
 
 const key = "lab-object-design-v1";
@@ -101,6 +102,7 @@ export async function showObjectDesign(state, returnTo) {
   let alive = true,
     canvas,
     canvasMenuObserver,
+    slicing,
     seq = 0,
     timer,
     controller;
@@ -110,6 +112,7 @@ export async function showObjectDesign(state, returnTo) {
     clearTimeout(timer);
     controller?.abort();
     canvasMenuObserver?.disconnect();
+    slicing?.dispose();
     canvas?.dispose();
   };
   function message(markup) {
@@ -160,6 +163,7 @@ export async function showObjectDesign(state, returnTo) {
           <div class="design-view-tools">
             <button id="design-show-all" hidden title="Show whole model">${icon("x", 15)}<span>Show all</span></button>
             <button id="design-regions" aria-pressed="false" title="Show region boundaries">${icon("regions", 16)}<span>Regions</span></button>
+            <button id="design-slice" aria-pressed="false" title="Slice preview">${icon("bench",16)}<span>Slice preview</span></button>
             <button id="design-canvas-settings" popovertarget="canvas-settings" title="Canvas settings">${icon("sliders", 16)}<span>Canvas</span></button>
             <div id="canvas-settings" popover role="group" aria-label="Canvas settings">
               <div class="canvas-orbit-mode" role="radiogroup" aria-labelledby="canvas-orbit-label">
@@ -190,7 +194,7 @@ export async function showObjectDesign(state, returnTo) {
           </div>
         </header>
         <div id="design-panel-body">
-          <div id="design-inspector"></div>
+          <div id="design-inspector"></div>${sliceInspector}
           <footer class="design-panel-actions"><button id="design-save" class="secondary">Save design</button>
           <button id="design-export" class="primary">Export 3MF</button></footer>
         </div>
@@ -240,6 +244,7 @@ export async function showObjectDesign(state, returnTo) {
       },
     );
     const workspace = q(".design-workspace", main);
+    slicing = slicePanel(workspace, canvas, state, () => doc);
     const regionButton = q("#design-regions", main);
     const background = q("#canvas-color", main);
     const pattern = q("#canvas-pattern", main);
@@ -371,6 +376,7 @@ export async function showObjectDesign(state, returnTo) {
       refresh();
     }
     function replaceDoc(next) {
+      slicing.close();
       undo.length = redo.length = 0;
       dirty = false;
       active = 0;
@@ -440,6 +446,7 @@ export async function showObjectDesign(state, returnTo) {
     function clearFocus() { setFocus(null, "region"); }
     restore.onclick = () => { clearFocus(); stage.focus({preventScroll:true}); };
     workspace.addEventListener("keydown", e => {
+      if (workspace.hasAttribute("data-slicing")) return;
       if (e.key === "Escape" && focusMode && !e.defaultPrevented && !main.querySelector(":popover-open") &&
           !e.target.closest("input,select") && !main.querySelector(".design-cut.moving")) {
         clearFocus();
@@ -938,7 +945,7 @@ export async function showObjectDesign(state, returnTo) {
         download = q("#design-download"),
         open = q("#design-open");
       q("[data-close]").onclick = () => q("#dialog").close();
-      swatchProfile(q("#design-profile"), state, true, null).finally(
+      swatchProfile(q("#design-profile"), state, true, slicing.selectedProfile()).finally(
         () => (download.disabled = false),
       );
       json("slicer")

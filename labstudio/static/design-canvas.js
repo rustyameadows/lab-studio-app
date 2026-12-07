@@ -1,6 +1,7 @@
 import { cameraBasis, cameraControl } from "./design-camera.js";
 import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
+import { sliceRenderer } from "./slice-renderer.js";
 import { surfaceRenderer } from "./surface-renderer.js";
 import { pickSurface, regionVisible } from "./surface-pick.js";
 
@@ -31,6 +32,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     basis[a] = first.map((v, i) => c*v - s*second[i]);
     basis[b] = second.map((v, i) => c*v + s*first[i]);
   }
+  let roads, slice, editingCamera, stackCamera;
   let engine = surfaceRenderer(stage, fallback, false, true);
   const reference = window.document.createElement("div");
   reference.className = "design-cut-reference";
@@ -331,7 +333,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       cameraKey = key;
       camera.update(basis, viewName);
       view = {
-        width, height, showRegions, ...basis, isolate:focusMode === "isolate" ? focusRange : null,
+        width, height, zoom, showRegions, ...basis, isolate:focusMode === "isolate" ? focusRange : null,
         scale:
           zoom *
           Math.min(
@@ -340,6 +342,10 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
           ),
       };
     }
+    if (slice) {
+      roads.draw(view, slice.level, slice.single, document.height);
+      return;
+    }
     engine.draw(mesh, 1, view, colors, section());
     guidePositions();
   }
@@ -347,8 +353,8 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     if (!frame) frame = requestAnimationFrame(paint);
   }
   function reset() {
-    basis = cameraBasis(-.24, stockElevation.get(document?.form) ?? .19);
-    viewName = "";
+    basis = slice?.single ? cameraBasis(0,Math.PI/2) : cameraBasis(-.24, stockElevation.get(document?.form) ?? .19);
+    viewName = slice?.single ? "Top" : "";
     zoom = 1;
     draw();
   }
@@ -415,14 +421,14 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
   }
   bindOrbit(camera.orbit, 2, (_e, face) => camera.snap(face));
   function hitAt(e) {
-    if (!mesh || !view) return null;
+    if (!mesh || !view || stage.closest("[data-slicing]")) return null;
     const rect = stage.getBoundingClientRect();
     const hit = pickSurface(mesh, view, 1, e.clientX - rect.left, e.clientY - rect.top);
     if (!hit) return null;
     const region = mesh.groups[hit.role].region;
     return {region, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
   }
-  bindOrbit(stage, 1, e => onPick(hitAt(e)));
+  bindOrbit(stage, 1, e => { if (!stage.closest("[data-slicing]")) onPick(hitAt(e)); });
   stage.oncontextmenu = e => {
     e.preventDefault();
     if (draggingCut || e.target.closest(".design-cut")) return;
@@ -517,6 +523,27 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     },
     tint,
     reset,
+    showSlice(study, level, single) {
+      if (!slice) editingCamera={basis:structuredClone(basis),viewName,zoom};
+      if (single && !slice?.single) {
+        stackCamera={basis:structuredClone(basis),viewName,zoom};
+        basis=cameraBasis(0,Math.PI/2);viewName="Top";
+      } else if (!single && slice?.single && stackCamera) {
+        ({basis,viewName,zoom}=stackCamera);
+      }
+      slice={level,single};
+      roads??=sliceRenderer(stage,draw);
+      roads.load(study);
+      stage.classList.add("show-roads");
+      draw();
+    },
+    clearSlice() {
+      if (!slice) return;
+      slice=null;
+      ({basis,viewName,zoom}=editingCamera);
+      stage.classList.remove("show-roads");
+      draw();
+    },
     setFocus(mode, range) {
       if (focusMode === mode && focusRange?.[0] === range?.[0] && focusRange?.[1] === range?.[1]) return;
       focusMode = mode;
@@ -526,6 +553,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     setOrbitAssisted(value) { orbitAssisted = value; },
     showRegions(value) { showRegions = value; draw(); },
     dispose() {
+      roads?.dispose();
       stopTracking();
       window.removeEventListener("keydown", escape);
       window.removeEventListener("blur", cancelTracking);
