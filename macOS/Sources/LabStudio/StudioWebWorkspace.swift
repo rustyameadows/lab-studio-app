@@ -25,7 +25,8 @@ struct StudioWebWorkspace: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         let controller = configuration.userContentController
         controller.add(context.coordinator, name: "studioRoute")
-        controller.add(context.coordinator, contentWorld: .page, name: "studioSlicer")
+        controller.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "studioSlicer")
+        controller.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "studioSession")
         controller.add(context.coordinator as WKScriptMessageHandler, contentWorld: StudioDesignInspectorBridge.world,
                        name: StudioDesignInspectorBridge.messageName)
         controller.addUserScript(WKUserScript(source: StudioDesignInspectorBridge.script,
@@ -46,45 +47,77 @@ struct StudioWebWorkspace: NSViewRepresentable {
 
         let studioFocusBeforePause;
         let expectedStudioID = \(Self.stringLiteral(studioID));
-        window.labStudioSetAvailability = (online, active, studioID) => {
+        let nearbySession = \(nearbyAPI == nil ? "null" : "{generation: 0, renewAt: 0}");
+        window.labStudioSetAvailability = (online, active, studioID, session, sessionRecovered) => {
           window.labStudioHostAvailable = online;
           expectedStudioID = studioID;
+          nearbySession = session;
           const root = document.documentElement;
           const paused = !online || !active;
-          if (!root || paused === root.inert) return;
-          if (paused) studioFocusBeforePause = document.activeElement;
-          // A modal dialog can escape the inertness of its document root.
-          for (const dialog of document.querySelectorAll("dialog")) dialog.inert = paused;
-          root.inert = paused;
-          if (!paused) {
-            if (studioFocusBeforePause?.isConnected) studioFocusBeforePause.focus({preventScroll: true});
-            studioFocusBeforePause = null;
+          if (root && paused !== root.inert) {
+            if (paused) studioFocusBeforePause = document.activeElement;
+            // A modal dialog can escape the inertness of its document root.
+            for (const dialog of document.querySelectorAll("dialog")) dialog.inert = paused;
+            root.inert = paused;
+            if (!paused) {
+              if (studioFocusBeforePause?.isConnected) studioFocusBeforePause.focus({preventScroll: true});
+              studioFocusBeforePause = null;
+            }
           }
+          // Only the Studio's connection error screen has this control. A
+          // live editor remains mounted and keeps its working state.
+          if (sessionRecovered && !paused) document.querySelector("#main button#retry")?.click();
         };
         const studioFetch = window.fetch;
-        window.fetch = function(input, init) {
+        const interrupted = (error) => new Response(JSON.stringify({error}), {
+          status: 503, headers: {"Content-Type": "application/json"}
+        });
+        async function refreshNearbySession(rejectedGeneration) {
+          try {
+            const result = await webkit.messageHandlers.studioSession.postMessage({
+              generation: rejectedGeneration ?? null
+            });
+            if (!result || nearbySession === null) return false;
+            if (result.generation >= nearbySession.generation) nearbySession = result;
+            return true;
+          } catch {
+            return false;
+          }
+        }
+        window.fetch = async function(input, init) {
           const address = new URL(input instanceof Request ? input.url : input, location.href);
           if (address.origin !== location.origin || !address.pathname.startsWith("/api/v1/"))
             return studioFetch.call(window, input, init);
-          if (window.labStudioHostAvailable === false) {
-            return Promise.resolve(new Response(JSON.stringify({error: "Reconnect to continue."}), {
-              status: 503, headers: {"Content-Type": "application/json"}
-            }));
-          }
+          if (window.labStudioHostAvailable === false)
+            return interrupted("Reconnect to continue.");
+          if (nearbySession && Date.now() >= nearbySession.renewAt && !await refreshNearbySession())
+            return interrupted("Studio is reconnecting. Try again in a moment.");
+
           const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
           const route = address.pathname;
           const localSlicer = route === "\(StudioLocalSlicer.Route.slicer.rawValue)" ||
             (route === "\(StudioLocalSlicer.Route.design.rawValue)" && method === "POST");
-          if (!localSlicer) {
-            if (method === "GET") return studioFetch.call(window, input, init);
+          if (localSlicer) {
+            const reply = await webkit.messageHandlers.studioSlicer.postMessage({method, route, fields: init?.body ?? ""});
+            return new Response(JSON.stringify(reply.body), {
+              status: reply.status, headers: {"Content-Type": "application/json"}
+            });
+          }
+
+          const originalSession = nearbySession;
+          const send = () => {
+            if (method === "GET" && !originalSession) return studioFetch.call(window, input, init);
             const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
             if (expectedStudioID) headers.set("X-Lab-Studio-ID", expectedStudioID);
             return studioFetch.call(window, input, {...init, headers, redirect: "error"});
-          }
-          return webkit.messageHandlers.studioSlicer.postMessage({method, route, fields: init?.body ?? ""})
-            .then(reply => new Response(JSON.stringify(reply.body), {
-              status: reply.status, headers: {"Content-Type": "application/json"}
-            }));
+          };
+          const response = await send();
+          if (!originalSession || response.status !== 401) return response;
+          const detail = await response.clone().json().catch(() => null);
+          if (detail?.code !== "pairing_revoked") return response;
+          if (!await refreshNearbySession(originalSession.generation)) return response;
+          // An interrupted mutation stays in its editor until the user submits it again.
+          return method === "GET" ? send() : interrupted("Studio reconnected. Try this action again.");
         };
         """
         controller.addUserScript(WKUserScript(
@@ -111,6 +144,7 @@ struct StudioWebWorkspace: NSViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
+        context.coordinator.observeNearbyWake(in: web)
         return web
     }
 
@@ -156,9 +190,14 @@ struct StudioWebWorkspace: NSViewRepresentable {
         private var connectionRevision = UUID()
         private var pendingNavigation: URL?
         private var cookie: HTTPCookie?
-        private var cookieTask: Task<Void, Never>?
+        private var cookieGeneration = 0
+        private var refreshAfter: Date?
+        private var scheduledRefresh: Date?
+        private var cookieTask: Task<Bool, Never>?
         private var cleanupTask: Task<Void, Never>?
         private var renewTask: Task<Void, Never>?
+        private var wakeObserver: (any NSObjectProtocol)?
+        private var activationObserver: (any NSObjectProtocol)?
         private var triedUnauthorizedRecovery = false
         private let designInspector: StudioDesignInspectorBridge
         private let libraryViews = ["spools", "shelf", "wheel", "swatches", "colors", "list"]
@@ -178,6 +217,23 @@ struct StudioWebWorkspace: NSViewRepresentable {
 
         private var hasNearbySession: Bool {
             cookie?.expiresDate.map { $0.timeIntervalSinceNow > 0 } ?? false
+        }
+
+        private var sessionDescription: [String: Double] {
+            ["generation": Double(cookieGeneration), "renewAt": (refreshAfter?.timeIntervalSince1970 ?? 0) * 1000]
+        }
+
+        func observeNearbyWake(in web: WKWebView) {
+            let wake: @Sendable (Notification) -> Void = { [weak self, weak web] _ in
+                Task { @MainActor in
+                    guard let self, let web else { return }
+                    self.maintainNearbySession(in: web)
+                }
+            }
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: wake)
+            activationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: wake)
         }
 
         func updateConnection(origin: URL, api: StudioAPI?, online: Bool, active: Bool,
@@ -201,7 +257,7 @@ struct StudioWebWorkspace: NSViewRepresentable {
             self.online = online
             self.active = active
             self.studioID = studioID
-            if !active || !online { renewTask?.cancel(); renewTask = nil }
+            if !active || !online { cancelScheduledRenewal() }
             if changed || availabilityChanged { setAvailability(in: web) }
         }
 
@@ -224,15 +280,15 @@ struct StudioWebWorkspace: NSViewRepresentable {
             let previousExchange = cookieTask
             previousExchange?.cancel()
             cookieTask = nil
-            renewTask?.cancel()
-            renewTask = nil
+            cancelScheduledRenewal()
             cookie = nil
+            refreshAfter = nil
             guard clearWebCookies else { return }
             let previousCleanup = cleanupTask
             let store = web.configuration.websiteDataStore.httpCookieStore
             cleanupTask = Task {
                 // Serialize removal with any in-flight setCookie call for the previous connection.
-                await previousExchange?.value
+                _ = await previousExchange?.value
                 await previousCleanup?.value
                 for token in await store.allCookies() where token.name == StudioAPI.nearbyCookieName {
                     await store.deleteCookie(token)
@@ -243,22 +299,31 @@ struct StudioWebWorkspace: NSViewRepresentable {
         func stop(in web: WKWebView) {
             connectionRevision = UUID()
             cancelNearbyTasks(clearWebCookies: nearbyAPI != nil, in: web)
+            if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+            if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
             web.stopLoading()
         }
 
         func maintainNearbySession(in web: WKWebView) {
-            guard online, active, let api = nearbyAPI, cookieTask == nil, renewTask == nil else { return }
+            guard online, active, nearbyAPI != nil, cookieTask == nil else { return }
+            // A sleeping Mac can wake after both the timer and the lease have
+            // elapsed, even if the scheduled task has not resumed yet.
+            if let scheduledRefresh, scheduledRefresh > .now { return }
+            if let refreshAfter, refreshAfter > .now, hasNearbySession {
+                scheduleNearbySession(in: web, after: refreshAfter.timeIntervalSinceNow)
+            } else {
+                _ = startNearbyExchange(in: web)
+            }
+        }
+
+        private func startNearbyExchange(in web: WKWebView) -> Task<Bool, Never>? {
+            guard online, active, let api = nearbyAPI else { return nil }
+            if let cookieTask { return cookieTask }
             guard api.isNearby, api.origin == origin else {
                 onNearbySessionFailure(StudioAPIError.address)
-                return
+                return nil
             }
-            if let expires = cookie?.expiresDate {
-                let renewal = expires.timeIntervalSinceNow - 5 * 60
-                if renewal > 0 {
-                    scheduleNearbySession(in: web, after: renewal)
-                    return
-                }
-            }
+            cancelScheduledRenewal()
             let revision = connectionRevision
             let cleanup = cleanupTask
             let expectedStudio = studioID
@@ -266,39 +331,66 @@ struct StudioWebWorkspace: NSViewRepresentable {
                 await cleanup?.value
                 guard let self, let web, !Task.isCancelled, connectionRevision == revision, online, active else {
                     if self?.connectionRevision == revision { self?.cookieTask = nil }
-                    return
+                    return false
                 }
                 cleanupTask = nil
                 defer { if connectionRevision == revision { cookieTask = nil } }
                 do {
                     let token = try await api.pinned(to: expectedStudio).nearbyWebCookie()
                     try Task.checkCancellation()
-                    guard connectionRevision == revision else { return }
+                    guard connectionRevision == revision else { return false }
                     await web.configuration.websiteDataStore.httpCookieStore.setCookie(token)
                     try Task.checkCancellation()
-                    guard connectionRevision == revision else { return }
+                    guard connectionRevision == revision else { return false }
                     cookie = token
-                    setAvailability(in: web)
-                    loadPendingPage(in: web)
+                    cookieGeneration += 1
                     if let expires = token.expiresDate {
-                        // Keep short leases bounded by their actual expiry.
-                        let remaining = expires.timeIntervalSinceNow
-                        scheduleNearbySession(in: web, after: max(1, remaining - min(5 * 60, remaining / 2)))
+                        let remaining = max(0, expires.timeIntervalSinceNow)
+                        let leadTime = min(5 * 60, remaining / 2)
+                        refreshAfter = expires.addingTimeInterval(-leadTime)
+                        scheduleNearbySession(in: web, after: max(0.1, remaining - leadTime))
                     }
+                    setAvailability(in: web, sessionRecovered: true)
+                    loadPendingPage(in: web)
+                    return true
                 } catch is CancellationError {
+                    return false
                 } catch {
-                    guard connectionRevision == revision else { return }
-                    if (error as? StudioAPIError)?.status == 401 {
+                    guard connectionRevision == revision else { return false }
+                    if case StudioAPIError.studioChanged = error {
+                        onNearbySessionFailure(error)
+                    } else if (error as? StudioAPIError)?.status == 401 {
                         cookie = nil
+                        refreshAfter = nil
                         await clearSessionCookie(in: web)
-                    } else if online, active {
-                        scheduleNearbySession(in: web, after: min(30, max(1, cookie?.expiresDate?.timeIntervalSinceNow ?? 30)))
+                        if connectionRevision == revision { onNearbySessionFailure(error) }
+                    } else {
+                        // The native bearer connection can remain healthy during
+                        // a transient WebKit exchange failure. Keep the page usable.
+                        scheduleNearbySession(in: web, after: min(15, max(1, cookie?.expiresDate?.timeIntervalSinceNow ?? 5)))
                     }
-                    guard connectionRevision == revision else { return }
-                    setAvailability(in: web)
-                    if !hasNearbySession { onNearbySessionFailure(error) }
+                    return false
                 }
             }
+            return cookieTask
+        }
+
+        private func getNearbySession(rejectedGeneration: Int?, in web: WKWebView) async -> Bool {
+            guard online, active, nearbyAPI != nil else { return false }
+            let revision = connectionRevision
+            if let rejectedGeneration {
+                if rejectedGeneration != cookieGeneration, hasNearbySession { return true }
+                if rejectedGeneration == cookieGeneration {
+                    cookie = nil
+                    refreshAfter = nil
+                }
+            } else if let refreshAfter, refreshAfter > .now, hasNearbySession {
+                return true
+            } else if let scheduledRefresh, scheduledRefresh > .now {
+                return hasNearbySession
+            }
+            let exchanged = await startNearbyExchange(in: web)?.value ?? false
+            return connectionRevision == revision && online && active && (exchanged || (rejectedGeneration == nil && hasNearbySession))
         }
 
         private func clearSessionCookie(in web: WKWebView) async {
@@ -308,12 +400,20 @@ struct StudioWebWorkspace: NSViewRepresentable {
             }
         }
 
+        private func cancelScheduledRenewal() {
+            renewTask?.cancel()
+            renewTask = nil
+            scheduledRefresh = nil
+        }
+
         private func scheduleNearbySession(in web: WKWebView, after seconds: TimeInterval) {
             guard online, active else { return }
-            renewTask?.cancel()
+            cancelScheduledRenewal()
+            scheduledRefresh = .now.addingTimeInterval(seconds)
             renewTask = Task { [weak self, weak web] in
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 guard let self, let web else { return }
+                scheduledRefresh = nil
                 renewTask = nil
                 maintainNearbySession(in: web)
             }
@@ -339,7 +439,22 @@ struct StudioWebWorkspace: NSViewRepresentable {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                    replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
-            guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, belongsToStudio(url),
+            if message.name == "studioSession" {
+                guard message.frameInfo.isMainFrame, let web = message.webView,
+                      let url = message.frameInfo.request.url, belongsToStudio(url), nearbyAPI != nil,
+                      let payload = message.body as? [String: Any] else {
+                    replyHandler(nil, "The session request did not come from Lab Studio.")
+                    return
+                }
+                let rejectedGeneration = payload["generation"] as? Int
+                Task {
+                    let ready = await getNearbySession(rejectedGeneration: rejectedGeneration, in: web)
+                    replyHandler(ready ? sessionDescription : NSNull(), nil)
+                }
+                return
+            }
+            guard message.name == "studioSlicer", message.frameInfo.isMainFrame,
+                  let url = message.frameInfo.request.url, belongsToStudio(url),
                   let request = message.body as? [String: Any], let method = request["method"] as? String,
                   let path = request["route"] as? String, let route = StudioLocalSlicer.Route(rawValue: path) else {
                 replyHandler(nil, "The slicer request did not come from Lab Studio.")
@@ -381,9 +496,10 @@ struct StudioWebWorkspace: NSViewRepresentable {
             url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
         }
 
-        func setAvailability(in web: WKWebView) {
-            let available = online && (nearbyAPI == nil || hasNearbySession)
-            web.evaluateJavaScript("window.labStudioSetAvailability?.(\(available ? "true" : "false"), \(active ? "true" : "false"), \(StudioWebWorkspace.stringLiteral(studioID)));")
+        func setAvailability(in web: WKWebView, sessionRecovered: Bool = false) {
+            let session = nearbyAPI.flatMap { _ in try? JSONEncoder().encode(sessionDescription) }
+                .map { String(decoding: $0, as: UTF8.self) } ?? "null"
+            web.evaluateJavaScript("window.labStudioSetAvailability?.(\(online), \(active), \(StudioWebWorkspace.stringLiteral(studioID)), \(session), \(sessionRecovered));")
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -420,9 +536,8 @@ struct StudioWebWorkspace: NSViewRepresentable {
                 guard let address = response.response.url, belongsToStudio(address) else { return .cancel }
                 if response.isForMainFrame, http?.statusCode == 401 {
                     cookie = nil
-                    renewTask?.cancel()
-                    renewTask = nil
-                    setAvailability(in: webView)
+                    refreshAfter = nil
+                    cancelScheduledRenewal()
                     if !triedUnauthorizedRecovery {
                         triedUnauthorizedRecovery = true
                         var retry = URLComponents(url: address, resolvingAgainstBaseURL: false)
