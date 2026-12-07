@@ -1,12 +1,22 @@
 # Connecting a second computer or an agent
 
-## Mac on the same network
+## Pair a nearby Mac or iPhone
 
-Start the shared host on Linux and leave it running.
+In the Linux app, open **Connections → Share Studio**, enable **Allow nearby devices**, and choose **Pair a device**. In a Mac build with number comparison, select the Linux studio in **Nearby Studios**. Check that both screens show the same five digits, then choose **Codes match** on each. The request expires after three minutes. The [Mac implementation contract and verification example](nearby-comparison.md) cover the new flow.
 
-```sh
-python3 -m labstudio serve
-```
+For a client that supports invites, choose **Use QR code or invite link**. Scan on iPhone or paste the invite on Mac. Each invite works once, for ten minutes, including when multicast discovery is unavailable.
+
+The Linux library is authoritative. Paired clients use their own credentials and reconnect using the studio UUID and pinned TLS key. **Paired devices → Revoke** disconnects one client. Turning off sharing stops the LAN listener and Bonjour advertisement. Pairing credentials and the TLS key live under the user's private XDG state directory, separately from the Studio database.
+
+Linux nearby sharing uses TCP **8767** on the selected Wi-Fi or Ethernet interface, with Avahi advertising `_labstudio._tcp.local.`. The invite contains the current IPv4 address so it also works without multicast. Bonjour clients can find a changed address after the host wakes. On Debian/Ubuntu, the optional runtime packages are `iproute2`, `avahi-daemon`, `python3-dbus`, `python3-cryptography`, and `libqrencode4`. The local desktop and MCP continue using loopback.
+
+### Disposable pairing test
+
+Run `python3 tools/pairing-smoke.py` on Linux with the usual geometry dependencies installed. Open the printed loopback address, enable sharing, then pair against **Lab Studio pairing test** on port 18767. It seeds its own library and creates its own identity and credentials. Ctrl+C removes that fixture. The regular tester on port 8766 stays local.
+
+Run `python3 -m unittest tests.test_nearby tests.test_sync` for the two-client protocol smoke, including replay, revocation and reconnection. The [pairing contract](https://github.com/rustyameadows/lab-studio-app/issues/1) specifies the invite fields, TLS pin, session cookie and native endpoints.
+
+## Advanced SSH connection
 
 With SSH access to that Linux account, run the following on the Mac. Replace the account and hostname with the Linux login and its LAN hostname or IP.
 

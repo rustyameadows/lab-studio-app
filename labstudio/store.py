@@ -53,6 +53,10 @@ class Conflict(Exception):
     pass
 
 
+class StudioChanged(Conflict):
+    pass
+
+
 def valid_revision(value):
     return type(value) is int and 0 <= value < 2**63
 

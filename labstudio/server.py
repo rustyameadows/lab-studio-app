@@ -18,7 +18,7 @@ from .backup import BackupError, DatabaseLease, backup_database
 from .catalog import CATALOG
 from .printer_links import PrinterLinks
 from .print_profiles import MAX_MODEL, bambu_executable
-from .store import KINDS, Conflict, Missing, Store
+from .store import KINDS, Conflict, Missing, Store, StudioChanged
 from .sync import changes, mutate, snapshot, studio_identity
 
 STATIC = Path(__file__).with_name("static")
@@ -91,16 +91,15 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path, params, method = url.path, parse_qs(url.query), self.command
         store = self.server.store
-        if method != "GET" and path.startswith("/api/v1/"):
+        if self.headers.get("X-Lab-Studio-ID") is not None:
             expected = self.headers.get_all("X-Lab-Studio-ID")
-            if expected is not None:
-                with store.transaction() as db:
-                    current = studio_identity(db)
-                if expected != [current]:
-                    return self.reply(409, {
-                        "error": "This address now opens a different studio. Reconnect before sending edits.",
-                        "code": "studio_changed",
-                    })
+            with store.transaction() as db:
+                current = studio_identity(db)
+            if expected != [current]:
+                return self.reply(409, {
+                    "error": "This address now opens a different studio. Reconnect before sending edits.",
+                    "code": "studio_changed",
+                })
         if method == "GET":
             if path in ("/api/v1/spool-catalog", "/api/v1/filament-catalog"):
                 return self.reply(200, CATALOG)
@@ -143,6 +142,10 @@ class Handler(BaseHTTPRequestHandler):
             if data.get("collection") == "devices" and data.get("method") == "DELETE":
                 self.server.printers.forget(data["record_id"])
             return self.reply(200, result)
+        if parts[:1] == ["sharing"]:
+            if self.server.demo or self.headers.get("X-Lab-Gateway") or not self.server.sharing:
+                raise Missing()
+            return self.server.sharing.admin(self, parts[1:])
         if parts[:1] == ["spool-designs"] and method == "GET":
             from . import reusable_spools as spools
             if len(parts) == 1:
@@ -309,6 +312,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(exc)})
         except Missing:
             self.reply(404, {"error": "Studio item not found."})
+        except StudioChanged as exc:
+            self.reply(409, {"code": "studio_changed", "error": str(exc)})
         except Conflict as exc:
             self.reply(409, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -363,10 +368,14 @@ class StudioServer(ThreadingHTTPServer):
             pools = tuple(self.design_pools.values())
             self.design_pools.clear()
         try:
-            for pool in pools:
-                pool.shutdown(wait=False, cancel_futures=True)
-            if hasattr(self, "printers"):
-                self.printers.close()
+            try:
+                if getattr(self, "sharing", None):
+                    self.sharing.close()
+            finally:
+                for pool in pools:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                if hasattr(self, "printers"):
+                    self.printers.close()
         finally:
             try:
                 super().server_close()
@@ -382,6 +391,10 @@ def make_server(database, port, *, demo=False):
         server.database_lease = DatabaseLease(database)
         server.store = Store(database)
         server.printers = PrinterLinks(server.store, demo)
+        server.sharing = None
+        if not demo:
+            from .sharing import Sharing
+            server.sharing = Sharing(server)
     except Exception:
         server.server_close()
         raise

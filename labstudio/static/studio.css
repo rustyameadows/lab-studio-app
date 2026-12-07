@@ -2252,3 +2252,15 @@ color-select[data-painted] > select { padding-inline-start: 30px !important; }
 .color-options [aria-selected="true"] { font-weight: 700; }
 .color-options [aria-disabled="true"] { opacity: .45; cursor: default; }
 .color-option-group { color: #555; padding: 6px 8px 3px; font-size: 12px; }
+
+.nearby-sharing section, .nearby-invite { display: grid; gap: 0.7rem; justify-items: start; }
+.nearby-sharing section h3, .nearby-invite p { margin: 0; }
+.nearby-sharing section + section, .nearby-sharing details { margin-top: 1.2rem; }
+.nearby-invite img { max-width: 100%; height: auto; }
+.nearby-invite input, .nearby-device { width: 100%; min-width: 0; }
+.nearby-device { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+
+.nearby-compare { display: grid; gap: .65rem; }
+.nearby-compare p { margin: 0; }
+.nearby-code { font-size: 2.75rem; font-weight: 600; line-height: 1; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.nearby-actions { display: flex; gap: .5rem; flex-wrap: wrap; }

@@ -28,7 +28,7 @@ To keep the studio available when the desktop window is closed, start the host i
 ./lab-studio serve
 ```
 
-Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in another terminal to attach the desktop window. The host listens on loopback. The Mac app can connect to it over SSH. [Mac and MCP setup](docs/connections.md)
+Open [the local studio](http://127.0.0.1:8765), or launch `./lab-studio` in another terminal to attach the desktop window. The host listens on loopback. To pair a compatible Mac or iPhone on your LAN, open **Connections → Share Studio** and choose **Pair a device**. Existing SSH tunnels also work. [Mac and MCP setup](docs/connections.md)
 
 ## Try the demo
 

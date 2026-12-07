@@ -45,7 +45,10 @@ def route(handler, device, path, method, params):
             .replace("\\", "/")
             .rsplit("/", 1)[-1]
         )
-        ids = service.jobs.add(row, filename, handler.rfile.read(length))
+        blob = handler.rfile.read(length)
+        if len(blob) != length:
+            raise ValueError("The plate upload was interrupted.")
+        ids = service.jobs.add(row, filename, blob)
         return handler.reply(201, {"jobs": ids})
     if len(path) == 2 and re.fullmatch(r"[1-9][0-9]{0,17}", path[0]):
         job, action = int(path[0]), path[1]
