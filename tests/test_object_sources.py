@@ -7,7 +7,7 @@ from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
 from labstudio import object_design as design
-from labstudio import object_sources as sources
+from labstudio import object_sources as sources, sync
 from labstudio.design_geometry import stock
 from labstudio.store import Conflict, Missing, Store
 from labstudio.swatches import binary_stl
@@ -94,7 +94,7 @@ class PublicLibraries(unittest.TestCase):
         self.assertTrue(any(o["key"] == "poker-chip" for o in updated["objects"]))
         self.requests.clear()
         self.assertFalse(sources.refresh(self.store, source_id=first)["changed"])
-        self.assertEqual(len(self.requests), 1)
+        self.assertFalse(any("raw.githubusercontent.com" in url for url in self.requests))
         self.repos["team/first"] = ("r4", {"bad.stl": b"broken mesh"})
         with self.assertRaisesRegex(ValueError, "bad.stl"):
             sources.refresh(self.store, source_id=first)
@@ -114,6 +114,26 @@ class PublicLibraries(unittest.TestCase):
         blob, name = design.build_design(reopened.path, recipe, False)
         self.assertTrue(blob.startswith(b"PK"))
         self.assertTrue(name.endswith(".3mf"))
+
+    def test_refresh_repairs_older_importer_listing_at_same_commit_and_notifies_peers(self):
+        path = "Figurines/Pocket monster.3mf"
+        model = Path(sources.__file__).with_name("design_objects") / "pocket-monster.3mf"
+        self.repos[sources.CORE] = ("r1", {path: model.read_bytes()})
+        source_id = design.library(self.store)["sources"][0]["id"]
+        with self.store.transaction() as db:
+            db.execute("UPDATE object_sources SET revision='r1' WHERE id=?", (source_id,))
+            studio_id, _, before = sync.studio_info(db)
+
+        self.assertTrue(sources.refresh(self.store, source_id=source_id)["changed"])
+        snapshot = sync.snapshot(self.store, ())
+        library = snapshot["collections"]["object-libraries"][0]
+        self.assertEqual(library["objects"], [{"path": path, "form": "pocket-monster"}])
+        self.assertEqual(library["revision"], "r1")
+        self.assertEqual(sync.changes(self.store, studio_id, before)["changes"], [
+            {"collection": "object-libraries", "id": str(source_id), "action": "upsert"}
+        ])
+        self.assertFalse(sources.refresh(self.store, source_id=source_id)["changed"])
+        self.assertEqual(sync.changes(self.store, studio_id, snapshot["cursor"])["changes"], [])
 
     def test_invalid_and_duplicate_sources_do_not_fetch(self):
         for value in [

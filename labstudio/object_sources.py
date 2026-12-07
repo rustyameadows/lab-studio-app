@@ -179,8 +179,6 @@ def refresh(store, *, slug=None, source_id=None):
         }
 
     revision, tree = head(repo)
-    if revision == previous:
-        return {"id": source_id, "changed": False}
     entries = files(repo, tree)
     if not entries and not previous:
         raise ValueError("No STL or 3MF files found on this repository’s default branch.")
@@ -210,6 +208,13 @@ def refresh(store, *, slug=None, source_id=None):
         cached.add(key)
 
     with store.transaction(begin="BEGIN IMMEDIATE") as db:
+        if source_id is not None and revision == previous:
+            # An older importer can record the same commit while skipping newer file types.
+            current = db.execute("SELECT revision FROM object_sources WHERE id=?", (source_id,)).fetchone()
+            if current and current["revision"] == revision:
+                listed = db.execute("SELECT path,model FROM source_objects WHERE source_id=?", (source_id,))
+                if dict(listed) == dict(membership):
+                    return {"id": source_id, "changed": False}
         if source_id is None:
             if db.execute(
                 "SELECT 1 FROM object_sources WHERE repo=?", (repo,)
