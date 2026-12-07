@@ -81,13 +81,13 @@ nonisolated enum StudioNearbyTLS {
     static func accepts(_ trust: SecTrust, pin: String, host: String? = nil) -> Bool {
         guard Self.pin(for: trust) == pin, let leaf = leaf(in: trust), anchor(trust, to: leaf) else { return false }
         // Keep the caller's SSL hostname policy and certificate checks.
-        var error: CFError?
-        if SecTrustEvaluateWithError(trust, &error) { return true }
+        if SecTrustEvaluateWithError(trust, nil) { return true }
 
         // Early Linux gateways issued pinned P-256 leaves with one SAN extension
-        // and no EKU. Accept only that profile and independently check the name,
-        // date, and anchored X.509 trust before returning a delegate credential.
-        guard let host, error.map(CFErrorGetCode) == Int(errSecInvalidExtendedKeyUsage) else { return false }
+        // and no EKU. The failing SSL policy's error can differ across Apple
+        // platforms. Match the complete legacy profile before checking its name,
+        // date, and anchored X.509 trust.
+        guard let host else { return false }
         let verifyTime = SecTrustGetVerifyTime(trust)
         let date = verifyTime == 0 ? Date() : Date(timeIntervalSinceReferenceDate: verifyTime)
         guard StudioNearbyLegacyLeaf.matches(leaf, host: host, date: date) else { return false }
@@ -121,7 +121,10 @@ private nonisolated enum StudioNearbyLegacyLeaf {
         var root = DER(Array(der))
         guard var envelope = root.take(0x30), root.isEmpty, var body = envelope.take(0x30),
               let version = body.take(0xa0), version.value.elementsEqual([0x02, 0x01, 0x02]),
-              body.take(0x02) != nil, body.take(0x30) != nil, body.take(0x30) != nil,
+              body.take(0x02) != nil, let signature = body.take(0x30),
+              signature.value.elementsEqual([0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]),
+              let outerSignature = envelope.take(0x30), outerSignature.value.elementsEqual(signature.value),
+              body.take(0x30) != nil,
               var validity = body.take(0x30), body.take(0x30) != nil, body.take(0x30) != nil,
               var extensions = body.take(0xa3), body.isEmpty,
               let first = validity.take(0x17).flatMap(utcTime), let last = validity.take(0x17).flatMap(utcTime),

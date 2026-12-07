@@ -64,6 +64,9 @@ nonisolated final class LabStudioUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "13 spools"))
             .firstMatch.waitForExistence(timeout: 10), "Expected the saved filament in the demo library.")
 
+        // URL opening may relaunch the app. Let it restore the Studio saved by Connect.
+        app.launchArguments = ["-studioConnectionMethod", "Studio address"]
+
         // Open the widget's Library URL from inside a pushed Library screen.
         let catalog = app.staticTexts["Filament catalog"].firstMatch
         if !catalog.isHittable { app.scrollViews.firstMatch.swipeDown() }
