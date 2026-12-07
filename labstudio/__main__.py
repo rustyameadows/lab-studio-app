@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .server import make_server
 from .store import default_database
+from .version import BUILD
 
 
 def desktop(url):
@@ -37,6 +38,9 @@ def desktop(url):
     window = Gtk.ApplicationWindow(application=app, title="Lab Studio")
     window.set_icon_from_file(str(ICONS / "lab-studio.svg"))
     window.set_default_size(1280, 830)
+    if BUILD["channel"] in ("beta", "stable"):
+        from .ubuntu_updates import install_menu
+        install_menu(window, Gtk, Gio)
     context = WebKit2.WebContext.new_ephemeral()
     view = WebKit2.WebView.new_with_context(context)
     view.get_settings().set_enable_media_stream(True)
@@ -151,6 +155,7 @@ def desktop(url):
 
 def main():
     parser = argparse.ArgumentParser(description="Run the local Lab Studio workspace.")
+    parser.add_argument("--version", action="version", version=f'Lab Studio {BUILD["version"]} ({BUILD["channel"]})')
     parser.add_argument(
         "mode", nargs="?", choices=["desktop", "serve", "browser", "demo"], default="desktop"
     )

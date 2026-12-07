@@ -1,0 +1,5 @@
+# Private dependency directory, SHA-256, upstream wheel URL
+.swatch-deps/3.12 1c1642378fe23a5b9aabd29c0f069e9a6e7947d032261e4d41ffe6449d1e544a https://files.pythonhosted.org/packages/a4/77/2420b780f35cf362d97bc8987a7c7c2cdf1a2256abb895cac14a1c895ee2/manifold3d-3.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+.swatch-deps/3.13 332e0d5b9be52ee4649c898b25b8fd328a466767be39dcaa0d5a789189fc29d2 https://files.pythonhosted.org/packages/fb/cf/4a529b6e021eb5bba2332d3a161103c4e0f450f815c736ee5f5dacf1a983/manifold3d-3.5.5-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+.swatch-deps/3.14 f2825bc961d939ce15e27dca621656f9aaabf920ef43020c1fdf4fabcdc85a3e https://files.pythonhosted.org/packages/ff/61/98ec11885362bc26222bcff40d300fc201c6aacf5419951b1f7b491db52e/manifold3d-3.5.5-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+. 6db9ba9b34ed5bc6b6e3812718c7e06e2fd7444540df2455d2c51bd58808feee https://files.pythonhosted.org/packages/c4/cb/00451c3cf31790287768bb12c6bec834f5d292eaf3022afc88e14b8afc94/paho_mqtt-2.1.0-py3-none-any.whl

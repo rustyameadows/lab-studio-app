@@ -1,0 +1,33 @@
+name: Ubuntu package
+on:
+  push:
+    branches: [main]
+    paths: ['packaging/ubuntu/**', 'VERSION', 'labstudio/**', '.github/workflows/ubuntu-package.yml']
+  pull_request:
+    paths: ['packaging/ubuntu/**', 'VERSION', 'labstudio/**', '.github/workflows/ubuntu-package.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build and runtime dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y apt-utils gnupg python3-numpy python3-cryptography python3-dbus python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libqrencode4 update-manager avahi-daemon
+      - name: Exercise the installed package and a signed upgrade
+        run: PATH=/usr/bin:/bin bash packaging/ubuntu/test-upgrade.sh
+      - name: Install the actual beta on the clean runner
+        run: |
+          /usr/bin/python3 packaging/ubuntu/build.py --output "$RUNNER_TEMP/debs"
+          sudo apt-get install -y "$RUNNER_TEMP"/debs/*.deb
+          /usr/bin/lab-studio --version
+          scratch=$(mktemp -d)
+          export XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state"
+          /usr/bin/python3 packaging/ubuntu/check-state.py /usr/lib/lab-studio seed "$scratch"

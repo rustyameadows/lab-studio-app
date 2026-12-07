@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Lab Studio
+Exec=/usr/bin/lab-studio desktop
+Icon=io.github.rustyameadows.LabStudio
+Categories=Graphics;3DGraphics;
+Terminal=false
+StartupNotify=true

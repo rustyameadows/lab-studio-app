@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .sync import changes, mutate, snapshot, studio_identity
+from .version import BUILD
 from .catalog import CATALOG
 from .printer_links import PrinterLinks
 from .print_profiles import MAX_MODEL
@@ -104,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/v1/ui-build":
                 return self.reply(200, {"build": ui_build()})
             if path == "/api/v1/health":
-                return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo})
+                return self.reply(200, {"service": "lab-studio", "api": 1, "demo": self.server.demo, "build": BUILD})
             if path == "/" or re.fullmatch(
                 r"/[a-z][a-z0-9-]*\.(html|css|js|png|jpg|ico|glb)", path
             ):

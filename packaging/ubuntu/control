@@ -1,0 +1,11 @@
+Package: lab-studio
+Version: @VERSION@
+Architecture: amd64
+Section: graphics
+Priority: optional
+Maintainer: Lab Studio <1144445+rustyameadows@users.noreply.github.com>
+Homepage: https://github.com/rustyameadows/lab-studio-app
+Depends: python3 (>= 3.12), python3 (<< 3.15), python3-numpy, python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, python3-dbus, python3-cryptography, avahi-daemon, iproute2, libqrencode4, ca-certificates, libstdc++6, update-manager
+Recommends: gir1.2-ayatanaappindicator3-0.1, python3-gi-cairo, gstreamer1.0-plugins-bad
+Description: Local 3D printing studio and design workspace
+ Manage filament, design printable objects, and connect local printers.
