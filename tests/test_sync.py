@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from labstudio import surface_library
 from labstudio.server import make_server
-from labstudio.store import Conflict, KINDS, Missing, Store
+from labstudio.store import KINDS, Conflict, Missing, Store
 from labstudio.sync import CHANGE_LIMIT, changes, mutate, snapshot
 
 

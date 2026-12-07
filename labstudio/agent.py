@@ -23,7 +23,7 @@ mcp = FastMCP(
         "Use owned filament and recorded loads and preferences. Catalog settings are manufacturer guidance. "
         "Use effective slots in get_print_context for loaded material. Unresolved AMS observations need confirmation. Rear slots are manually assigned. A load changes the studio record only. "
         "For a physical finish, find_surface_profiles and reuse the saved revision. Use prepared tile codes to look up actual print results. "
-        "For object design, use get_object_library to choose a form or import_design_object for a closed STL. Save its region assignments with save_object_design and export_object_design for slicing. "
+        "For object design, use get_object_library to choose a form or import_design_object for a closed STL or multipart 3MF. Save its region assignments with save_object_design and export_object_design for slicing. "
         "When designing something with hardware, call find_parts before choosing fasteners or dimensions. "
         "Use min_quantity for a known required count. An uncounted part has unknown availability. "
         "For kit photos, search the kit first and record one part per distinct variant. Preserve labeled sizes and units. "
@@ -1043,18 +1043,36 @@ def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
 
 @mcp.tool(annotations=READ)
 def get_object_library(design_id: Id | None = None) -> dict[str, Any]:
-    """List stock games, vessels, primitives, imported objects and saved designs. Pass a design ID for its editable recipe."""
+    """List bundled objects, connected public libraries, their current objects and saved designs. Pass a design ID for its editable recipe."""
     return request(f"design/documents/{design_id}" if design_id else "design")
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+def connect_object_library(repository: str) -> dict[str, Any]:
+    """Connect a public GitHub owner/repo and cache its default branch's STL and 3MF files."""
+    return request("design/sources", "POST", {"repository": repository})
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+def refresh_object_library(source_id: Id) -> dict[str, Any]:
+    """Refresh a connected library by its ID from get_object_library. Saved designs keep their geometry."""
+    return request(f"design/sources/{source_id}/refresh", "POST")
+
+
+@mcp.tool(annotations=EDIT)
+def disconnect_object_library(source_id: Id) -> dict[str, Any]:
+    """Remove a source from the object chooser. Designs can still use cached models."""
+    return request(f"design/sources/{source_id}", "DELETE")
 
 
 @mcp.tool(annotations=CREATE)
 def import_design_object(stl_path: str, name: str | None = None) -> dict[str, Any]:
-    """Register a closed, outward-facing STL in millimeters for use on the Design canvas."""
+    """Import a closed STL or a 3MF assembly. The returned parts list follows the assignment order for layout="parts"."""
     path = Path(stl_path).expanduser()
     with path.open("rb") as source:
         blob = source.read(8*1024*1024+1)
     if len(blob)>8*1024*1024:
-        raise ValueError("Choose an STL up to 8 MiB.")
+        raise ValueError("Choose an STL or 3MF up to 8 MiB.")
     return request("design/objects","POST",dict(name=name or path.stem,stl_base64=base64.b64encode(blob).decode("ascii")))
 
 
@@ -1064,9 +1082,10 @@ def save_object_design(name: str, form: str, regions: list[dict[str, Any]], cuts
                        width: float | None = None, height: float | None = None, waist: float = 100,
                        design_id: Id | None = None, revision: Id | None = None,
                        pattern_specs: dict[str, Any] | None = None, band_sectors: list[int] | None = None,
-                       band_repeats: list[list[int]] | None = None, face_inlays: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Create or revise a Design recipe. Form is an object-library key. Cuts are ascending absolute Z heights in mm, snapped to layer. Sectors divide a turn counterclockwise from rotation in degrees. Use sectors for a uniform layout or band_sectors for one count per height band (bottom first). Supply one region per sector, up to 96 total, ordered by band then sector. Optional band_repeats gives an ordered list of owned filament IDs per band, empty for manual coloring. A sequence restarts at each band and leaves pattern and surface inks intact. Each accepts filament (owned ID or 0), surface (relief profile id@revision), pattern (saved pattern id@revision), or surface_inks=true for the surface’s own color bindings. Optional region.surface_settings adjusts that placement only: pitch and height in mm, angle in degrees, seed for stipple, band_width (%) for weave, color_stops ([lower%, upper%]) for relief, and bindings (ground/relief/crest or ground/warp/weft filament IDs, 0 inherits). Enable surface_inks for color assignments. A poker chip accepts face_inlays keyed by front or back, each with a filament ID (0 for unassigned), layers (default 3), and diameter_ratio (default 27.2/39). Preserve face_inlays and pattern_specs on edits. Width scales XY uniformly, height scales Z. Supply id and revision to update."""
-    data = dict(name=name,form=form,regions=regions,cuts=cuts or [],sectors=sectors,rotation=rotation,layer=layer,waist=waist,
+                       band_repeats: list[list[int]] | None = None, face_inlays: dict[str, Any] | None = None,
+                       layout: str = "regions") -> dict[str, Any]:
+    """Create or revise a Design recipe. For a multipart form choose layout="parts" and supply regions in library parts order. Form is an object-library key. Cuts are ascending absolute Z heights in mm, snapped to layer. Sectors divide a turn counterclockwise from rotation in degrees. Use sectors for a uniform layout or band_sectors for one count per height band (bottom first). Supply one region per sector, up to 96 total, ordered by band then sector. Optional band_repeats gives an ordered list of owned filament IDs per band, empty for manual coloring. A sequence restarts at each band and leaves pattern and surface inks intact. Each accepts filament (owned ID or 0), surface (relief profile id@revision), pattern (saved pattern id@revision), or surface_inks=true for the surface’s own color bindings. Optional region.surface_settings adjusts that placement only: pitch and height in mm, angle in degrees, seed for stipple, band_width (%) for weave, color_stops ([lower%, upper%]) for relief, and bindings (ground/relief/crest or ground/warp/weft filament IDs, 0 inherits). Enable surface_inks for color assignments. A poker chip accepts face_inlays keyed by front or back, each with a filament ID (0 for unassigned), layers (default 3), and diameter_ratio (default 27.2/39). Preserve face_inlays and pattern_specs on edits. Width scales XY uniformly, height scales Z. Supply id and revision to update."""
+    data = dict(name=name,form=form,layout=layout,regions=regions,cuts=cuts or [],sectors=sectors,rotation=rotation,layer=layer,waist=waist,
                 pattern_specs=pattern_specs or {},revision=revision)
     if face_inlays is not None:
         data["face_inlays"] = face_inlays

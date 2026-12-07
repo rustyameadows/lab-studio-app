@@ -1,0 +1,16 @@
+{
+  "becb38c76cf50e36a96cf3041a1f617079362d64": "pawn",
+  "485f04650547a13a542d29a3a89ca22a527de752": "knight",
+  "f07eae198300c32ffffaea7f48b33d73d4b76add": "bishop",
+  "db2fb91be5c07999daeda548055b4f991874f161": "rook",
+  "b569a427de3a986af417f1789b0af729859016e6": "queen",
+  "c987fbcc6adeec04162f7a8b93d9a7b4d1647723": "king",
+  "dbc0f4e1a85dc41d8414cdcc9e77b698bf3439f1": "poker-chip",
+  "7d288e59ffbcf9a39e24ce55f3f69ce3ac840024": "vase",
+  "888bdf4f3a9c72afb4a30494ccdb71ab59bb4f66": "espresso-cup",
+  "59e54b98ef3d4010831d6a6ae8d087683dc29c4c": "pencil-cup",
+  "8ae5cfecf3613deb3b25ee81582fb2e63a262e07": "cylinder",
+  "87bed389f330c40a03502dccb8bbc27cf145aa1d": "cube",
+  "d4886ff4fcc7d3ada69d5712a690c8a91a912551": "sphere",
+  "54bbf0ee1454427cf45db6f5d9ce2b6d76da1790": "pocket-monster"
+}

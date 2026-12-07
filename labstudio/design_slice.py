@@ -58,6 +58,9 @@ def deposition(source, channels):
                 width = float(line.split(b":", 1)[1])
             elif line.startswith(b"; LAYER_HEIGHT:"):
                 height = float(line.split(b":", 1)[1])
+                if layers and height > 0:
+                    # Later feature markers may override the bead height for individual paths.
+                    layers[-1].setdefault("height", height)
             elif line.startswith(b"; FEATURE:"):
                 feature = line.split(b":", 1)[1].strip().lower()
             continue
@@ -191,6 +194,18 @@ def material_breakdown(lengths, channels, settings, report, has_tower=None):
     return {"use": rows, "changes": changes, "feature_seconds": times}
 
 
+def design_placement(model):
+    """The Design export is one assembly. Studio can turn and move it during slicing."""
+    items = ET.parse(model).findall("{*}build/{*}item")
+    if len(items) != 1:
+        raise ValueError("Expected one design assembly on the sliced plate.")
+    values = items[0].get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()
+    placement = [float(value) for value in values]
+    if len(placement) != 12 or not all(math.isfinite(v) for v in placement):
+        raise ValueError("The sliced plate contains an invalid assembly placement.")
+    return placement
+
+
 def preview_plate(blob, machine, reports=None):
     (plate,) = read_plates(blob, machine)
     channels = {c["id"]: c for c in plate["channels"]}
@@ -200,6 +215,10 @@ def preview_plate(blob, machine, reports=None):
             if "Metadata/project_settings.config" in archive.namelist()
             else {}
         )
+        nozzle = number(plate["nozzle"])
+        configured = settings.get("nozzle_diameter")
+        if not nozzle and isinstance(configured, list) and len(configured) == 1:
+            nozzle = number(configured[0])
         # This is the sliced plate's footprint; a profile may enable a tower
         # without actually printing one on this plate.
         footprint = f"Metadata/plate_{plate['plate']}.json"
@@ -225,14 +244,18 @@ def preview_plate(blob, machine, reports=None):
             raise ValueError(
                 "This plate is too large for the canvas. Open the 3MF in your slicer."
             )
+        with archive.open("3D/3dmodel.model") as model:
+            placement = design_placement(model)
         with archive.open(member) as source:
             layers, bounds, paths, lengths = deposition(source, channels)
     header = json.dumps(
         {
             "layers": layers,
             "bounds": bounds,
+            "placement": placement,
             "channels": list(channels.values()),
             "machine": machine,
+            "nozzle_mm": nozzle,
             "seconds": plate["estimate_seconds"],
             "breakdown": material_breakdown(
                 lengths,

@@ -4,7 +4,6 @@ import hashlib
 import json
 from uuid import UUID, uuid4
 
-
 CHANGE_LIMIT = 4096
 
 
@@ -32,6 +31,10 @@ def initialize_sync(db):
                 VALUES ({row}.kind, {row}.id, '{action}');
             END""")
         for table, column, collection, change in (
+            ("object_designs", "id", "design-documents", action),
+            ("pattern_designs", "id", "pattern-designs", action),
+            ("object_sources", "id", "object-libraries", action),
+            ("design_imports", "key", "design-objects", action),
             ("custom_swatches", "id", "custom-swatches", action),
             ("filament_prints", "filament_id", "filament-prints", "invalidate"),
             ("stand_style", "id", "stand-style", action),
@@ -76,6 +79,7 @@ def studio_info(db):
 
 
 def snapshot(store, kinds):
+    from .object_sources import sources
     from .surface_library import profiles
 
     with store.transaction(begin="BEGIN") as db:
@@ -83,6 +87,21 @@ def snapshot(store, kinds):
         collections = {kind: store.list(kind, connection=db) for kind in kinds}
         collections["custom-swatches"] = store.custom_swatches(connection=db)
         collections["surface-profiles"] = profiles(store, connection=db)
+        for collection, table in (("design-documents", "object_designs"), ("pattern-designs", "pattern_designs")):
+            collections[collection] = [
+                dict(json.loads(row["body"]), id=row["id"], revision=row["revision"])
+                for row in db.execute(f"SELECT id,revision,body FROM {table} ORDER BY id")
+            ]
+        libraries = {s["id"]: dict(s, objects=[]) for s in sources(db)}
+        for row in db.execute("SELECT source_id,path,model FROM source_objects ORDER BY source_id,path"):
+            libraries[row["source_id"]]["objects"].append({"path": row["path"], "form": row["model"]})
+        collections["object-libraries"] = list(libraries.values())
+        collections["design-objects"] = [dict(row) for row in db.execute(
+            "SELECT key AS id,name,width,height FROM design_imports ORDER BY key")]
+        part_lists = dict(db.execute("SELECT model,parts FROM design_part_catalog"))
+        for obj in collections["design-objects"]:
+            if obj["id"] in part_lists:
+                obj["parts"] = json.loads(part_lists[obj["id"]])
         print_history = {}
         for row in db.execute("""SELECT filament_id, id, name, printed_on, photo IS NOT NULL AS has_photo
             FROM filament_prints ORDER BY filament_id, printed_on DESC, id DESC"""):
@@ -146,7 +165,7 @@ def append_observation(store, resource, item, data, save):
 
 
 def mutate(store, kinds, data):
-    from .store import Conflict, valid_revision
+    from .store import Conflict, StudioChanged, valid_revision
     from .surface_library import save as save_surface
 
     operation_id = data.get("operation_id")
@@ -183,7 +202,7 @@ def mutate(store, kinds, data):
     with store.transaction(begin="BEGIN IMMEDIATE") as db:
         studio_id = studio_identity(db)
         if data.get("studio_id") != studio_id:
-            raise Conflict("This sync operation belongs to a different studio.")
+            raise StudioChanged("This sync operation belongs to a different studio.")
         receipt = db.execute("SELECT fingerprint, record FROM sync_receipts WHERE operation_id=?",
                              (canonical_id,)).fetchone()
         if receipt is not None:

@@ -9,7 +9,8 @@ from contextlib import closing
 from functools import lru_cache
 
 from . import design_geometry as geometry
-from . import face_inlays, patterns, surface_library
+from .design_assembly import Assembly
+from . import face_inlays, object_sources, patterns, surface_library
 from .store import Conflict, Missing
 
 MAX_STL = 8 * 1024 * 1024
@@ -23,13 +24,16 @@ def initialize(db):
     db.execute(
         "CREATE TABLE IF NOT EXISTS design_imports(key TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL, height REAL, mesh BLOB NOT NULL)"
     )
+    db.execute("CREATE TABLE IF NOT EXISTS design_part_catalog(model TEXT PRIMARY KEY REFERENCES design_imports(key), parts TEXT NOT NULL)")
+    object_sources.initialize(db)
 
 
 def library(store):
     objects = []
     for group, keys in geometry.STOCK_GROUPS.items():
         for key in keys:
-            width, height = geometry.size(geometry.stock(key))
+            assembly = geometry.stock_assembly(key)
+            width, height = geometry.size(assembly or geometry.stock(key))
             objects.append(
                 {
                     "key": key,
@@ -37,13 +41,40 @@ def library(store):
                     "group": group,
                     "width": width,
                     "height": height,
+                    **({"parts": assembly.metadata()} if assembly else {}),
                 }
             )
-    with closing(store.connect()) as db:
+    with store.transaction(begin="BEGIN") as db:
+        models = {o["key"]: o for o in objects}
+        part_lists = {r[0]: json.loads(r[1]) for r in db.execute("SELECT model,parts FROM design_part_catalog")}
+        for row in db.execute("""SELECT d.key,d.name,d.width,d.height,p.model IS NOT NULL AS portrait
+                FROM design_imports d LEFT JOIN object_portraits p ON d.key=p.model ORDER BY d.name,d.key"""):
+            obj = dict(row, group="Imported")
+            if obj["key"] in part_lists:
+                obj["parts"] = part_lists[obj["key"]]
+            models[obj["key"]] = obj
+            if obj["key"].startswith("import-"):
+                objects.append(obj)
+        subscriptions = object_sources.sources(db)
+        active = set()
         for row in db.execute(
-            "SELECT key,name,width,height FROM design_imports ORDER BY name,key"
+            "SELECT source_id,path,model FROM source_objects ORDER BY source_id,path COLLATE NOCASE"
         ):
-            objects.append(dict(row, group="Imported"))
+            path = row["path"]
+            obj = models[row["model"]]
+            active.add(obj["key"])
+            group = path.rpartition("/")[0].replace("/", " / ") or "Objects"
+            objects.append(
+                dict(
+                    obj,
+                    source=row["source_id"],
+                    group=group,
+                    name=object_sources.label(path),
+                )
+            )
+        archived = [
+            o for k, o in models.items() if k.startswith("repo-") and k not in active
+        ]
         designs = [
             dict(r)
             for r in db.execute("""
@@ -51,45 +82,60 @@ def library(store):
                    json_extract(body,'$.form') AS form FROM object_designs ORDER BY id DESC
         """)
         ]
-    return {"objects": objects, "designs": designs}
+    return {
+        "objects": objects,
+        "designs": designs,
+        "sources": subscriptions,
+        "archived_objects": archived,
+    }
 
 
 def register(store, data):
     name = surface_library.string(data.get("name"), 80, "Object name").strip()
-    encoded = data.get("stl_base64")
+    encoded = data.get("model_base64", data.get("stl_base64"))
     if (
         not name
         or not isinstance(encoded, str)
         or len(encoded) > 4 * ((MAX_STL + 2) // 3)
     ):
-        raise ValueError("Name the object and choose an STL up to 8 MiB.")
+        raise ValueError("Name the object and choose an STL or 3MF up to 8 MiB.")
     raw = base64.b64decode(encoded, validate=True)
     if not 0 < len(raw) <= MAX_STL:
-        raise ValueError("Choose an STL up to 8 MiB.")
+        raise ValueError("Choose an STL or 3MF up to 8 MiB.")
     key = "import-" + hashlib.sha256(raw).hexdigest()[:24]
-    dimensions, packed = geometry.imported(raw)
+    dimensions, packed, parts = geometry.import_object(raw)
+    image = object_sources.thumbnail(packed) if parts else None
     with closing(store.connect()) as db, db:
         db.execute(
             "INSERT OR IGNORE INTO design_imports VALUES(?,?,?,?,?)",
             (key, name, *dimensions, packed),
         )
+        if parts and not db.execute("SELECT 1 FROM design_part_catalog WHERE model=?", (key,)).fetchone():
+            db.execute("UPDATE design_imports SET mesh=? WHERE key=?", (packed, key))
+            db.execute("INSERT INTO design_part_catalog VALUES(?,?)", (key, json.dumps(parts)))
+        if image:
+            db.execute("INSERT OR IGNORE INTO object_portraits VALUES(?,?)", (key, image))
         r = db.execute(
             "SELECT key,name,width,height FROM design_imports WHERE key=?", (key,)
         ).fetchone()
-    return dict(r, group="Imported")
+    return dict(r, group="Imported", **({"parts": parts, "portrait": bool(image)} if parts else {}))
 
 
-def object_model(store, key):
-    if isinstance(key, str) and re.fullmatch(r"import-[a-f0-9]{24}", key):
+def object_model(store, key, *, parts=False):
+    if isinstance(key, str) and re.fullmatch(
+        r"(?:import-[a-f0-9]{24}|repo-[a-f0-9]{40})", key
+    ):
         with closing(store.connect()) as db:
             row = db.execute(
                 "SELECT mesh FROM design_imports WHERE key=?", (key,)
             ).fetchone()
         if not row:
             raise Missing()
-        return geometry.unpack(io.BytesIO(row[0]))
+        return geometry.unpack(io.BytesIO(row[0]), parts=parts)
     if not isinstance(key, str) or key not in geometry.STOCK_KEYS:
         raise ValueError("Choose a library object.")
+    if parts and (assembly := geometry.stock_assembly(key)):
+        return assembly
     return geometry.stock(key)
 
 
@@ -99,7 +145,13 @@ def validated(store, data):
     if not name:
         raise ValueError("Name your design.")
     form = data.get("form")
-    solid = object_model(store, form)
+    layout = data.get("layout", "regions")
+    if layout not in ("parts", "regions"):
+        raise ValueError("Choose a parts or regions layout.")
+    part_mode = layout == "parts"
+    solid = object_model(store, form, parts=part_mode)
+    if part_mode and not isinstance(solid, Assembly):
+        raise ValueError("This form has no separate parts.")
     default_width, default_height = geometry.size(solid)
     width = numeric(data.get("width", default_width), 5, 150, "Width")
     height = numeric(
@@ -132,7 +184,12 @@ def validated(store, data):
             "Place band boundaries at least one layer apart, in ascending order."
         )
     regions = data.get("regions")
-    if not isinstance(regions, list) or len(regions) != sum(counts):
+    if part_mode and (cuts or counts != [1] or sectors != 1):
+        raise ValueError("Use one assignment per named part without band or sector divisions.")
+    expected = len(solid.parts) if part_mode else sum(counts)
+    if part_mode and (not isinstance(regions, list) or len(regions) != expected):
+        raise ValueError("Supply one assignment per part, in object library order.")
+    if not isinstance(regions, list) or len(regions) != expected:
         raise ValueError(
             "Supply one assignment per region, from bottom to top and counterclockwise."
         )
@@ -142,6 +199,8 @@ def validated(store, data):
         raise ValueError(
             "Supply one filament sequence per band, or an empty sequence for manual colors."
         )
+    if part_mode and any(repeats):
+        raise ValueError("Assign colors to individual parts.")
     repeat_colors = []
     for count, sequence in zip(counts, repeats):
         if (
@@ -158,7 +217,7 @@ def validated(store, data):
     snapshots = data.get("pattern_specs", {})
     if not isinstance(snapshots, dict):
         raise ValueError("Invalid pattern collection.")
-    for r, repeat_color in zip(regions, repeat_colors):
+    for r, repeat_color in zip(regions, [None] * expected if part_mode else repeat_colors):
         if not isinstance(r, dict):
             raise ValueError("Invalid region settings.")
         filament, surface, pattern = (
@@ -241,6 +300,8 @@ def validated(store, data):
         "regions": assignments,
         "pattern_specs": prints,
     }
+    if part_mode:
+        doc.update(layout="parts", part_names=[name for name, _, _ in solid.parts])
     if len(set(counts)) > 1:
         doc["band_sectors"] = counts
     if any(repeats):
@@ -282,6 +343,28 @@ def route(handler, parts, method):
     store, reply = handler.server.store, handler.reply
     if not parts and method == "GET":
         return reply(200, library(store))
+    if parts == ["sources"] and method == "POST":
+        return reply(
+            201, object_sources.refresh(store, slug=handler.body().get("repository"))
+        )
+    if len(parts) >= 2 and parts[0] == "sources" and parts[1].isdigit():
+        if parts[2:] == ["refresh"] and method == "POST":
+            return reply(200, object_sources.refresh(store, source_id=int(parts[1])))
+        if len(parts) == 2 and method == "DELETE":
+            return reply(200, object_sources.disconnect(store, int(parts[1])))
+    if (
+        len(parts) == 3
+        and parts[0] == "objects"
+        and parts[2] == "portrait"
+        and method == "GET"
+    ):
+        with store.transaction() as db:
+            row = db.execute(
+                "SELECT png FROM object_portraits WHERE model=?", (parts[1],)
+            ).fetchone()
+            if not row:
+                raise Missing()
+            return reply(200, row[0], "image/png")
     if parts == ["objects"] and method == "POST":
         return reply(
             201, register(store, handler.body(4 * ((MAX_STL + 2) // 3) + 2048))
@@ -297,7 +380,11 @@ def route(handler, parts, method):
     if parts == ["slice"] and method == "POST":
         from .design_slice import design_slice
 
-        return reply(200, design_slice(handler.server, handler.body()), "application/octet-stream")
+        return reply(
+            200,
+            design_slice(handler.server, handler.body()),
+            "application/octet-stream",
+        )
     if parts in (["preview"], ["export"], ["open"]) and method == "POST":
         data = handler.body()
         if parts == ["open"] and handler.server.demo:

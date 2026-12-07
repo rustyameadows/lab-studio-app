@@ -19,6 +19,38 @@ function printTime(seconds) {
   return Math.floor(minutes / 60) + " h" + (remainder ? " " + remainder + " min" : "");
 }
 
+// The ring and its legend use the same descending sequence of reported durations.
+function renderFeatureTimes(details, featureSeconds) {
+  const times = Object.entries(featureSeconds).filter(([, seconds]) => seconds > 0)
+    .sort((a, b) => b[1] - a[1]);
+  details.hidden = !times.length;
+  if (!times.length) return;
+  const colors = {
+    Flush: "#2d6980", "Prime tower": "#cd8056", Travel: "#85aaa2", Undefined: "#8c82ac",
+    "Outer wall": "#d5af5e", "Inner wall": "#648784", "Internal solid infill": "#b78194",
+    Custom: "#8596b4", "Gap infill": "#a49d78", "Sparse infill": "#66768a",
+    "Bottom surface": "#be9a85", "Top surface": "#90a7a9",
+  };
+  const total = times.reduce((sum, [, seconds]) => sum + seconds, 0);
+  const stops = [];
+  let elapsed = 0;
+  const rows = times.map(([name, seconds], index) => {
+    const color = colors[name] ?? `hsl(${(index * 137.5) % 360} 40% 51%)`;
+    const start = 100 * elapsed / total;
+    elapsed += seconds;
+    stops.push(`${color} ${start}%`, `${color} ${100 * elapsed / total}%`);
+    const label = name === "Flush" ? "Color-change purge" : name;
+    const duration = seconds < 60 ? Math.max(1, Math.round(seconds)) + " s" : printTime(seconds);
+    return `<div><dt><i style="background:${color}" aria-hidden="true"></i>${esc(label)}</dt><dd>${duration}</dd></div>`;
+  });
+  const chart = q(".slice-donut", details);
+  chart.style.background = `conic-gradient(${stops.join(",")})`;
+  q("figcaption", details).textContent = printTime(total) + " in reported features";
+  q("strong", chart).textContent = Math.round(100 * times[0][1] / total) + "%";
+  q("small", chart).textContent = times[0][0] === "Flush" ? "Color-change purge" : times[0][0];
+  q("dl", details).innerHTML = rows.join("");
+}
+
 export function slicePanel(workspace, canvas, state, recipe) {
   const button = q("#design-slice", workspace),
     panel = q("#design-slice-panel", workspace);
@@ -82,7 +114,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
     const end = start + shown;
     const tool = shown ? cached.paths[(end - 1) * 9 + 8] : null;
     toolpath.value = shown;
-    pathCount.textContent = shown.toLocaleString() + " / " + count.toLocaleString();
+    pathCount.firstElementChild.textContent = shown.toLocaleString();
     const channel = cached.meta.channels.find((c) => c.id === tool);
     const name = channel?.name || channel?.material;
     toolpath.setAttribute(
@@ -99,6 +131,9 @@ export function slicePanel(workspace, canvas, state, recipe) {
       current = layers[level];
     const start = level ? layers[level - 1].end : 0;
     const count = current.end - start;
+    pathCount.lastElementChild.textContent = count.toLocaleString();
+    const thickness = current.height ?? current.z - (level ? layers[level - 1].z : 0);
+    q("#slice-thickness", workspace).textContent = thickness > 0 ? Number(thickness.toFixed(3)) + " mm thick" : "";
     range.value = layer.value = level + 1;
     range.disabled = layers.length === 1;
     q("#slice-height", workspace).textContent = Number(current.z.toFixed(3)) + " mm";
@@ -141,6 +176,8 @@ export function slicePanel(workspace, canvas, state, recipe) {
     range.max = layer.max = layers.length;
     q("#slice-total", workspace).textContent = "/ " + layers.length;
     q("#slice-time", panel).textContent = printTime(seconds);
+    const nozzle = cached.meta.nozzle_mm;
+    q("#slice-nozzle", workspace).textContent = nozzle > 0 ? nozzle + " mm nozzle" : "";
     const grams = (value) =>
       Number.isFinite(value) ? Number(value.toFixed(2)).toLocaleString() + " g" : "—";
     const total = channels.every((c) => Number.isFinite(c.grams))
@@ -165,15 +202,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
     const swaps = q(".slice-changes", panel);
     swaps.hidden = !Number.isFinite(changes);
     q("b", swaps).textContent = changes;
-    const details = q(".slice-timing", panel);
-    const times = Object.entries(feature_seconds).sort((a, b) => b[1] - a[1]);
-    details.hidden = times.length === 0;
-    q("dl", details).innerHTML = times
-      .map(
-        ([name, seconds]) =>
-          `<div><dt>${esc(name === "Flush" ? "Color-change purge" : name)}</dt><dd>${seconds < 60 ? Math.max(1, Math.round(seconds)) + " s" : printTime(seconds)}</dd></div>`,
-      )
-      .join("");
+    renderFeatureTimes(q(".slice-timing", panel), feature_seconds);
     const usage = q(".slice-usage", panel);
     usage.hidden = !total;
     usage.innerHTML = total
@@ -347,25 +376,30 @@ export const sliceInspector = `<div id="design-slice-panel" hidden>
       <thead><tr><th>Material use</th><th>mm³</th><th>Weight</th></tr></thead><tbody></tbody></table>
     <p class="slice-changes" hidden>Filament changes <b></b></p></section>
     <section><h3>Filaments</h3><div class="slice-usage" aria-hidden="true"></div><ul class="slice-filaments"></ul></section>
-    <details class="slice-timing" hidden><summary>Time by feature</summary><dl></dl></details>
+    <details class="slice-timing" hidden><summary>Time by feature</summary>
+      <figure><div class="slice-donut"><div><strong></strong><small></small></div></div><figcaption></figcaption></figure><dl></dl></details>
   </div></div>`;
+
+export const sliceTransport = `<div class="slice-transport" role="group" aria-label="Preview playback">
+    <button id="slice-play" type="button" aria-label="Play preview">Play</button>
+    <select id="slice-scope" aria-label="Playback range"><option value="whole">Whole toolpath</option><option value="layer">Current layer</option><option value="buildup">Layer by layer</option></select>
+    <select id="slice-speed" aria-label="Preview speed"><option value=".5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option></select>
+</div>`;
 
 export const sliceRails = `<div class="slice-tools">
   <fieldset class="slice-views"><legend class="sr-only">Slice view</legend>
     <label><input type="radio" name="slice-view" value="stack" checked><span>Build up</span></label>
     <label><input type="radio" name="slice-view" value="single"><span>Single layer</span></label></fieldset>
-  <div class="slice-transport" role="group" aria-label="Preview playback">
-    <button id="slice-play" type="button" aria-label="Play preview">Play</button>
-    <select id="slice-scope" aria-label="Playback range"><option value="whole">Whole toolpath</option><option value="layer">Current layer</option><option value="buildup">Layer by layer</option></select>
-    <select id="slice-speed" aria-label="Preview speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
-  </div></div><div class="slice-layer-rail">
+</div><div class="slice-layer-rail">
   <label for="slice-layer">Layer</label><div class="slice-layer-number">
   <input type="number" id="slice-layer" min="1" step="1"><span id="slice-total"></span></div>
-  <span id="slice-height"></span>
+  <span class="slice-measure">Z <span id="slice-height"></span></span>
+  <span class="slice-measure" id="slice-thickness"></span>
   <div class="slice-layer-track"><input type="range" id="slice-range" aria-label="Preview layer" aria-orientation="vertical" min="1" step="1"></div>
 </div>
 <div class="slice-path-rail">
-  <label for="slice-path">Toolpath</label>
+  <div class="slice-path-readout"><label for="slice-path">Toolpath</label>
+    <span id="slice-path-count"><b></b> / <span></span></span>
+    <span class="slice-measure" id="slice-nozzle"></span></div>
   <input type="range" id="slice-path" min="0" step="1">
-  <span id="slice-path-count"></span>
 </div>`;
