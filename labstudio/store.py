@@ -7,7 +7,7 @@ import json
 import os
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,6 +21,7 @@ from .catalog import (
 )
 from .custom_swatches import import_stl, is_custom
 from .markings import marking_fields, marking_placement
+from .sync import initialize_sync
 
 KINDS = ("filaments", "devices", "preferences", "palettes", "parts")
 FIELDS = {
@@ -50,6 +51,14 @@ class Missing(Exception):
 
 class Conflict(Exception):
     pass
+
+
+class StudioChanged(Conflict):
+    pass
+
+
+def valid_revision(value):
+    return type(value) is int and 0 <= value < 2**63
 
 
 def default_database():
@@ -299,13 +308,14 @@ class Store:
                 db.execute("ALTER TABLE swatch_style ADD COLUMN separate_text INTEGER NOT NULL DEFAULT 0")
                 db.execute("ALTER TABLE swatch_style ADD COLUMN text_filament_id INTEGER REFERENCES records(id) ON DELETE SET NULL")
             db.execute("INSERT OR IGNORE INTO swatch_style(id,style,label,sticker,version) VALUES (1, 'medallion', 1, 0, 1)")
+            initialize_sync(db)
 
     @staticmethod
     def _custom_row(row):
         return {**row, "mark_areas":json.loads(row["mark_areas"])}
 
-    def custom_swatches(self):
-        with closing(self.connect()) as db:
+    def custom_swatches(self, *, connection=None):
+        with self.transaction(connection) as db:
             return [self._custom_row(row) for row in db.execute(
                 "SELECT id,name,width,depth,thickness,mark_areas,version FROM custom_swatches ORDER BY name COLLATE NOCASE,id")]
 
@@ -343,10 +353,10 @@ class Store:
                 raise ValueError("This custom swatch is unavailable in this studio.")
             return self._custom_row(row)
 
-    def stand_style(self):
+    def stand_style(self, *, connection=None):
         from dataclasses import asdict
         from .stands import STAND_CAPACITIES, StandSettings
-        with closing(self.connect()) as db:
+        with self.transaction(connection) as db:
             body, version = db.execute("SELECT body,version FROM stand_style WHERE id=1").fetchone()
         values = json.loads(body)
         if values.get("layout") == "radial" and values.get("count") not in STAND_CAPACITIES:
@@ -359,7 +369,7 @@ class Store:
         from .stands import StandSettings
         data = dict(data)
         version = data.pop("version", None)
-        if type(version) is not int:
+        if not valid_revision(version):
             raise ValueError("The stand settings revision is required.")
         settings = asdict(StandSettings.parse(data))
         with closing(self.connect()) as db, db:
@@ -369,8 +379,8 @@ class Store:
                 raise Conflict("Stand settings changed. Reopen the maker to see the latest version.")
         return {**settings, "version": version + 1}
 
-    def swatch_style(self):
-        with closing(self.connect()) as db:
+    def swatch_style(self, *, connection=None):
+        with self.transaction(connection) as db:
             return self._saved_style(db)
 
     @staticmethod
@@ -389,7 +399,7 @@ class Store:
             raise ValueError("Choose a swatch shape.")
         if type(sticker) is not bool:
             raise ValueError("Choose a swatch shape and valid marking options.")
-        if type(version) is not int:
+        if not valid_revision(version):
             raise ValueError("The swatch style revision is required.")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -423,9 +433,18 @@ class Store:
         conn.row_factory = sqlite3.Row
         return conn
 
-    def list(self, kind, query="", material=""):
-        with closing(self.connect()) as db:
-            db.execute("BEGIN")
+    @contextmanager
+    def transaction(self, connection=None, *, begin=None):
+        if connection is not None:
+            yield connection
+            return
+        with closing(self.connect()) as db, db:
+            if begin:
+                db.execute(begin)
+            yield db
+
+    def list(self, kind, query="", material="", *, connection=None):
+        with self.transaction(connection, begin="BEGIN") as db:
             rows = db.execute(
                 """SELECT id, version, updated, body, photo IS NOT NULL AS has_photo
                                 FROM records WHERE kind=? ORDER BY id""",
@@ -485,8 +504,7 @@ class Store:
             return row[0]
 
     def list_prints(self, filament_id):
-        with closing(self.connect()) as db:
-            db.execute("BEGIN")
+        with self.transaction(begin="BEGIN") as db:
             if not db.execute(
                 "SELECT 1 FROM records WHERE kind='filaments' AND id=?", (filament_id,)
             ).fetchone():
@@ -544,18 +562,17 @@ class Store:
             ).rowcount:
                 raise Missing()
 
-    def save(self, kind, data, item=None):
+    def save(self, kind, data, item=None, *, connection=None):
         row = validate(kind, data)
         photo = decode_photo(data.get("photo")) if kind == "filaments" else None
         updated = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with closing(self.connect()) as db, db:
+        with self.transaction(connection, begin="BEGIN IMMEDIATE") as db:
             if (
                 kind == "filaments"
                 and item is not None
                 and not {"profile_id", "diameter_mm", "material_id"} <= data.keys()
             ):
                 # Clients predating the catalog do not send packaging fields.
-                db.execute("BEGIN IMMEDIATE")
                 old = db.execute(
                     "SELECT body FROM records WHERE kind=? AND id=?", (kind, item)
                 ).fetchone()
@@ -565,14 +582,12 @@ class Store:
                         if field not in data and field in previous:
                             row[field] = previous[field]
             if kind == "preferences" and item is not None and "print_profile" not in data:
-                db.execute("BEGIN IMMEDIATE")
                 old = db.execute("SELECT body FROM records WHERE kind='preferences' AND id=?", (item,)).fetchone()
                 if old and json.loads(old[0]).get("print_profile"):
                     row["print_profile"] = json.loads(old[0])["print_profile"]
             if kind == "filaments":
                 resolve_legacy_carrier(row)
             if kind == "devices":
-                db.execute("BEGIN IMMEDIATE")
                 old = db.execute("SELECT body FROM records WHERE kind='devices' AND id=?", (item,)).fetchone()
                 previous = json.loads(old[0]) if old else {}
                 accessory = data.get("accessory", previous.get("accessory", ""))
@@ -599,7 +614,7 @@ class Store:
                 item, version = cursor.lastrowid, 1
             else:
                 version = data.get("version")
-                if type(version) is not int:
+                if not valid_revision(version):
                     raise ValueError("The record revision is required.")
                 cursor = db.execute(
                     """UPDATE records SET body=?,updated=?,version=version+1,
@@ -632,6 +647,8 @@ class Store:
                 "SELECT slot,filament_id,observation FROM ams_confirmations WHERE device_id=?", (device,))}
 
     def confirm_ams(self, device, slot, spool, stamp, version):
+        if not valid_revision(version):
+            raise ValueError("The printer revision is required.")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("""UPDATE records SET version=version+1, updated=?
@@ -702,8 +719,10 @@ class Store:
             "This item changed in another window. Close and reopen it to edit the latest version."
         )
 
-    def remove(self, kind, item, version):
-        with closing(self.connect()) as db, db:
+    def remove(self, kind, item, version, *, connection=None):
+        if not valid_revision(version):
+            raise ValueError("The record revision is required.")
+        with self.transaction(connection, begin="BEGIN IMMEDIATE") as db:
             if kind == "filaments":
                 db.execute("UPDATE swatch_style SET version=version+1 WHERE text_filament_id=?", (item,))
             try:

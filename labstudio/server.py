@@ -13,10 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from .sync import changes, mutate, snapshot, studio_identity
 from .catalog import CATALOG
 from .printer_links import PrinterLinks
 from .print_profiles import MAX_MODEL
-from .store import KINDS, Conflict, Missing, Store
+from .store import KINDS, Conflict, Missing, Store, StudioChanged
 
 STATIC = Path(__file__).with_name("static")
 def ui_build():
@@ -32,6 +33,8 @@ MAX_BODY = 1_300_000
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30
+
     def reply(self, status, body=b"", content_type="application/json", filename=None, headers=()):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, allow_nan=False).encode()
@@ -86,6 +89,15 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path, params, method = url.path, parse_qs(url.query), self.command
         store = self.server.store
+        if self.headers.get("X-Lab-Studio-ID") is not None:
+            expected = self.headers.get_all("X-Lab-Studio-ID")
+            with store.transaction() as db:
+                current = studio_identity(db)
+            if expected != [current]:
+                return self.reply(409, {
+                    "error": "This address now opens a different studio. Reconnect before sending edits.",
+                    "code": "studio_changed",
+                })
         if method == "GET":
             if path in ("/api/v1/spool-catalog", "/api/v1/filament-catalog"):
                 return self.reply(200, CATALOG)
@@ -110,6 +122,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"value": scan_label(self.body().get("photo"))})
         prefix = "/api/v1/"
         parts = path[len(prefix) :].split("/") if path.startswith(prefix) else []
+        if parts == ["sync", "snapshot"] and method == "GET":
+            return self.reply(200, snapshot(store, KINDS))
+        if parts == ["sync", "changes"] and method == "GET":
+            after = params.get("after", ["0"])[0]
+            if not re.fullmatch(r"[0-9]{1,19}", after) or int(after) >= 2**63:
+                raise ValueError("Use a valid sync cursor.")
+            return self.reply(200, changes(store, params.get("studio_id", [None])[0], int(after)))
+        if parts == ["sync", "mutations"] and method == "POST":
+            data = self.body()
+            result = mutate(store, KINDS, data)
+            if data.get("collection") == "devices" and data.get("method") == "DELETE":
+                self.server.printers.forget(data["record_id"])
+            return self.reply(200, result)
+        if parts[:1] == ["sharing"]:
+            if self.server.demo or self.headers.get("X-Lab-Gateway") or not self.server.sharing:
+                raise Missing()
+            return self.server.sharing.admin(self, parts[1:])
         if parts[:1] == ["spool-designs"] and method == "GET":
             from . import reusable_spools as spools
             if len(parts) == 1:
@@ -267,6 +296,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(exc)})
         except Missing:
             self.reply(404, {"error": "Studio item not found."})
+        except StudioChanged as exc:
+            self.reply(409, {"code": "studio_changed", "error": str(exc)})
         except Conflict as exc:
             self.reply(409, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
@@ -311,6 +342,8 @@ class StudioServer(ThreadingHTTPServer):
             ) from exc
 
     def server_close(self):
+        if getattr(self, "sharing", None):
+            self.sharing.close()
         for pool in self.design_pools.values():
             pool.shutdown(wait=False, cancel_futures=True)
         if hasattr(self, "printers"):
@@ -324,6 +357,10 @@ def make_server(database, port, *, demo=False):
         server.demo = demo
         server.store = Store(database)
         server.printers = PrinterLinks(server.store, demo)
+        server.sharing = None
+        if not demo:
+            from .sharing import Sharing
+            server.sharing = Sharing(server)
     except Exception:
         server.server_close()
         raise

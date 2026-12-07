@@ -1,10 +1,10 @@
+import { connections } from "./sharing.js";
 import {
   api,
   esc,
   header,
   icon,
   idLabel,
-  modal,
   notice,
   primary,
   q,
@@ -108,14 +108,7 @@ q("#navigation").innerHTML = Object.entries(views)
   )
   .join("");
 q('[data-icon="link"]').innerHTML = icon("link", 17);
-q("#connections").onclick = () =>
-  modal(
-    "Studio connections",
-    `<div class="dialog-body connections-body"><h3>Studio address</h3><p><code>${esc(location.origin)}</code></p>
-      <h3>Connect from another computer</h3><p>Forward this port over SSH, then open the studio address on that computer.</p>
-      <pre>ssh -NT -L 127.0.0.1:${Number(location.port)}:127.0.0.1:${Number(location.port)} user@linux-host</pre>
-      <h3>Agent access</h3><p>Set <code>LAB_STUDIO_PORT=${Number(location.port)}</code> for the MCP bridge. Client setup is in <code>docs/connections.md</code>.</p></div>`,
-  );
+q("#connections").onclick = () => connections().catch(e => notice(e.message));
 
 async function refresh() {
   const number = ++refreshNumber;

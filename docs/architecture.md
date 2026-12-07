@@ -1,13 +1,14 @@
 # One studio, one host
 
-The Linux computer owns a SQLite database. The desktop window, browser and future Mac client use the same versioned HTTP API. Each computer sees the same shelves and preferences when it connects to that host. If the host sleeps, remote access pauses.
+The Linux computer owns a SQLite database. The desktop window, browser and paired Mac client use the same versioned HTTP API. Each computer sees the same shelves and preferences when it connects to that host. If the host sleeps, remote access pauses.
 
     Linux desktop / browser ──┐
                              ├── local HTTP API ── SQLite on Linux
-    Mac via SSH tunnel ──────┘
+    Paired native/WebKit ── pinned HTTPS gateway ──┘
+    Mac via SSH tunnel ───────────────────────────┘
     Agent ── stdio MCP ── HTTP API
 
-Run the service on loopback. A Mac on the same network can forward its own loopback port over SSH to the host. SSH authenticates the computer user. This keeps the first version usable across computers while we design pairing and discovery for the Mac release. Keep the database on the host filesystem.
+The engine runs on loopback. Nearby sharing adds an opt-in TLS listener on a selected LAN interface. It forwards authenticated requests to that same engine. Native replicas use the snapshot, change feed and idempotent mutation endpoints. Pairing administration is local. Existing SSH tunnels use the loopback engine directly.
 
 ## Components
 
