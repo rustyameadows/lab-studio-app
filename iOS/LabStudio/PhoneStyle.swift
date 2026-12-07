@@ -12,12 +12,14 @@ enum PhoneColor {
     static let actionFill = adaptive(light: 0x215c4a, dark: 0x488067)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        Color(uiColor: UIColor { traits in
+        // SwiftUI also resolves dynamic colors on its rendering executor.
+        let provider: @Sendable (UITraitCollection) -> UIColor = { traits in
             let value = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: CGFloat((value >> 16) & 255) / 255,
                            green: CGFloat((value >> 8) & 255) / 255,
                            blue: CGFloat(value & 255) / 255, alpha: 1)
-        })
+        }
+        return Color(uiColor: UIColor(dynamicProvider: provider))
     }
 
     static func filament(_ hex: String) -> Color {

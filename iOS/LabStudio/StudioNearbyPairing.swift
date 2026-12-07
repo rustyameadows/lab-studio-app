@@ -658,7 +658,9 @@ private nonisolated final class StudioNearbyPairingTransport: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         do {
-            let (stream, response) = try await session.bytes(for: request)
+            // Supply the task delegate explicitly so the streaming request reaches
+            // the pinned TLS challenge handler before sending pairing messages.
+            let (stream, response) = try await session.bytes(for: request, delegate: delegate)
             try Task.checkCancellation()
             let maximum = 8 * 1024
             guard let http = response as? HTTPURLResponse, http.url == url,
