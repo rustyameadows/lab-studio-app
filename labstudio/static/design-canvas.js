@@ -1,3 +1,4 @@
+import { cameraBasis, cameraControl } from "./design-camera.js";
 import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
 import { surfaceRenderer } from "./surface-renderer.js";
@@ -8,17 +9,23 @@ const stockElevation = new Map([
   ["poker-chip", 0.56], ["vase", 0.32], ["espresso-cup", 0.42], ["pencil-cup", 0.42],
 ]);
 
-export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
+export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh) {
   let mesh,
     document,
     colors,
     view,
     frame = 0,
-    pointer,
-    moved = false;
-  let basis, zoom = 1, showRegions = false;
+    pointer;
+  let basis, viewName = "", zoom = 1, showRegions = false;
+  const camera = cameraControl(cameraRoot, (next, name) => {
+    if (draggingCut || pointer) return;
+    basis = next;
+    viewName = name;
+    draw();
+  });
   // Rotate about the screen axes. They stay independent even at the poles.
   function turn(a, b, angle) {
+    viewName = "";
     const c = Math.cos(angle), s = Math.sin(angle);
     const first = basis[a], second = basis[b];
     basis[a] = first.map((v, i) => c*v - s*second[i]);
@@ -318,10 +325,11 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     const width = stage.clientWidth,
       height = stage.clientHeight;
     if (!width || !height) return;
-    const key = [width, height, ...basis.right, ...basis.up, zoom, showRegions,
+    const key = [width, height, ...basis.right, ...basis.up, viewName, zoom, showRegions,
       document.width, document.height].join("/");
     if (key !== cameraKey) {
       cameraKey = key;
+      camera.update(basis, viewName);
       view = {
         width, height, showRegions, ...basis,
         scale:
@@ -339,35 +347,43 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
     if (!frame) frame = requestAnimationFrame(paint);
   }
   function reset() {
-    const az = -.24, el = stockElevation.get(document?.form) ?? .19;
-    const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
-    basis = {right:[ca, sa, 0], up:[-sa*se, ca*se, ce], eye:[sa*ce, -ca*ce, se]};
+    basis = cameraBasis(-.24, stockElevation.get(document?.form) ?? .19);
+    viewName = "";
     zoom = 1;
     draw();
   }
-  stage.onpointerdown = (e) => {
-    if (!mesh || pointer || draggingCut || e.button !== 0) return;
-    stage.setPointerCapture(e.pointerId);
-    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    moved = false;
-  };
-  stage.onpointermove = (e) => {
-    if (e.pointerId !== pointer?.id) return;
-    const dx = e.clientX - pointer.x,
-      dy = e.clientY - pointer.y;
-    if (Math.hypot(dx, dy) > 4) moved = true;
-    if (moved) {
-      turn("right", "eye", -dx * .009);
-      turn("up", "eye", dy * .008);
+  function bindOrbit(target, speed, onTap) {
+    target.onpointerdown = (e) => {
+      if (!mesh || pointer || draggingCut || e.button !== 0) return;
+      pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false, face:e.target.dataset.face};
+      target.setPointerCapture(e.pointerId);
+    };
+    function move(e) {
+      if (e.pointerId !== pointer?.id) return;
+      const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
+      if (!pointer.moved && Math.hypot(dx, dy) <= 4) return;
+      pointer.moved = true;
+      turn("right", "eye", -dx * speed * .009);
+      turn("up", "eye", dy * speed * .008);
       pointer.x = e.clientX;
       pointer.y = e.clientY;
       draw();
     }
-  };
-  stage.onpointerup = (e) => {
-    if (pointer?.id !== e.pointerId) return;
-    pointer = null;
-    if (!moved && mesh && view) {
+    target.onpointermove = move;
+    target.onpointerup = (e) => {
+      if (e.pointerId !== pointer?.id) return;
+      move(e);
+      const {moved, face} = pointer;
+      pointer = null;
+      if (!moved) onTap(e, face);
+    };
+    target.onlostpointercapture = target.onpointercancel = (e) => {
+      if (pointer?.id === e.pointerId) pointer = null;
+    };
+  }
+  bindOrbit(camera.orbit, 2, (_e, face) => camera.snap(face));
+  bindOrbit(stage, 1, (e) => {
+    if (view) {
       const rect = stage.getBoundingClientRect();
       const hit = pickSurface(
         mesh,
@@ -381,10 +397,7 @@ export function designCanvas(stage, onPick, onCut, onTrack, readMesh) {
         onPick(region, chipFaceAt(document, region, hit.point));
       }
     }
-  };
-  stage.onlostpointercapture = stage.onpointercancel = () => {
-    pointer = null;
-  };
+  });
   stage.onwheel = (e) => {
     e.preventDefault();
     if (draggingCut) return;

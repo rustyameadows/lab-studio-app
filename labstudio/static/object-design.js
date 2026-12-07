@@ -165,7 +165,10 @@ export async function showObjectDesign(state, returnTo) {
           </div>
         </header>
         <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."><output id="design-status" role="status"></output></div>
-        <footer class="design-stage-foot"><span id="design-measures"></span><h1 id="design-title"></h1></footer>
+        <footer class="design-stage-foot">
+          <div class="design-caption"><span id="design-measures"></span><h1 id="design-title"></h1></div>
+          <div class="design-camera" role="group" aria-label="Camera controls"></div>
+        </footer>
       </section>
       <aside class="design-panel" aria-label="Object properties">
         <header class="design-panel-head"><h2>Inspector</h2>
@@ -194,6 +197,7 @@ export async function showObjectDesign(state, returnTo) {
     }
     canvas = designCanvas(
       q("#design-model"),
+      q(".design-camera", main),
       (i, face) => {
         if (status.textContent) return;
         editingFace = face;

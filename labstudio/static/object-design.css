@@ -105,11 +105,76 @@
 #design-fit { width: 100%; border-top: 1px solid #ddd; padding-top: 8px; justify-content: flex-start; }
 .design-stage-foot {
   display: grid;
-  align-content: end;
-  justify-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: 12px;
   min-width: 0;
   padding: 0 var(--design-edge) var(--design-edge);
+}
+.design-caption { display: grid; gap: 12px; min-width: 0; }
+.design-camera {
+  position: relative;
+  z-index: 2;
+  justify-self: end;
+}
+.camera-orbit {
+  --side: 38px;
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 64px;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.camera-orbit:active { cursor: grabbing; }
+.camera-cube {
+  position: relative;
+  width: var(--side);
+  height: var(--side);
+  transform-style: preserve-3d;
+}
+.camera-cube [data-face] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--canvas-ink) 46%, var(--canvas-color));
+  background: color-mix(in srgb, var(--canvas-ink) var(--shade, 5%), var(--canvas-color));
+  color: var(--canvas-ink);
+  font-size: 9px;
+  font-weight: 650;
+  backface-visibility: hidden;
+  transform: var(--turn) translateZ(calc(var(--side) / 2));
+}
+.camera-cube [data-face="Front"]  { --turn: rotateY(0deg); }
+.camera-cube [data-face="Rear"]   { --turn: rotateY(180deg); }
+.camera-cube [data-face="Right"]  { --turn: rotateY(90deg); --shade: 15%; }
+.camera-cube [data-face="Left"]   { --turn: rotateY(-90deg); --shade: 15%; }
+.camera-cube [data-face="Top"]    { --turn: rotateX(90deg); --shade: 0%; }
+.camera-cube [data-face="Bottom"] { --turn: rotateX(-90deg); --shade: 20%; }
+@media (hover: hover) and (pointer: fine) {
+  .camera-cube [data-face]:hover { border-color: var(--canvas-ink); background: var(--canvas-ink); color: var(--canvas-color); }
+}
+.design-camera select {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+  border: 0;
+  background-color: transparent;
+  padding: 3px 1px;
+  cursor: pointer;
+}
+.design-camera select:focus-visible { outline-color: var(--canvas-ink); }
+.design-camera option { background: var(--paper); color: var(--ink); }
+@media (pointer: coarse) {
+  .design-camera select { min-height: 44px; }
 }
 #design-title {
   font-size: clamp(28px, 3vw, 48px);

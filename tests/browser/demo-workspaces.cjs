@@ -1470,3 +1470,47 @@ test("Design can flip past the poles and reset its canvas without changing the o
     assert.equal(await page.getAttribute("#design-regions", "aria-pressed"), "true");
   })
 );
+
+test("Design camera snaps to six faces and isometric, and shares free orbit with the model", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1500, height:1008});
+    await page.goto(url + "/#design");
+    const picker = page.getByRole("combobox", {name:"Camera view", exact:true});
+    const model = page.locator("#design-model");
+    await page.waitForFunction(() => document.querySelector(".design-camera select")?.disabled === false);
+    const recipe = await page.evaluate(() => sessionStorage.getItem("lab-object-design-v1"));
+    // The direction pointing toward the viewer in CSS cube coordinates (right, down, front).
+    const axes = {Front:[0,0,1], Rear:[0,0,-1], Left:[-1,0,0], Right:[1,0,0],
+      Top:[0,-1,0], Bottom:[0,1,0], Isometric:[1,-1,1].map(x => x / Math.sqrt(3))};
+    for (const [name, axis] of Object.entries(axes)) {
+      await picker.selectOption(name);
+      await page.waitForFunction(expected => {
+        const m = new DOMMatrix(getComputedStyle(document.querySelector(".camera-cube")).transform);
+        return [m.m13, m.m23, m.m33].every((v,i) => Math.abs(v - expected[i]) < .0001);
+      }, axis);
+      assert.equal(await page.locator(".design-guides").isHidden(), ["Top","Bottom"].includes(name));
+    }
+    const face = page.locator('.camera-cube [data-face="Right"]');
+    await face.click();
+    await page.waitForFunction(() => document.querySelector(".design-camera select").value === "Right");
+    const cube = await page.locator(".camera-orbit").boundingBox();
+    await page.mouse.move(cube.x + cube.width/2, cube.y + cube.height/2);
+    await page.mouse.down();
+    await page.mouse.move(cube.x + cube.width/2 - 30, cube.y + cube.height/2 + 10, {steps:5});
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector(".design-camera select").value === "");
+    await picker.selectOption("Top");
+    await page.waitForFunction(() => document.querySelector(".design-guides").hidden);
+    await model.press("ArrowDown");
+    await page.waitForFunction(() => document.querySelector(".design-camera select").value === "");
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("lab-object-design-v1")), recipe);
+    assert.ok(await page.locator("#design-undo").isDisabled());
+    await page.setViewportSize({width:390,height:844});
+    const layout = await page.evaluate(() => {
+      const rect = s => document.querySelector(s).getBoundingClientRect();
+      return [rect(".design-camera").bottom, rect(".design-panel").top,
+        rect("#design-title").right, rect(".design-camera").left, document.documentElement.scrollWidth];
+    });
+    assert.ok(layout[0] <= layout[1] && layout[2] <= layout[3] && layout[4] === 390);
+  })
+);
