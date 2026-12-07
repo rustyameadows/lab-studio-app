@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .custom_swatches import mesh_faces
+from .markings import CHANNEL_MARGIN, channel_text_box
 
 
 @lru_cache(maxsize=1)
@@ -100,7 +101,7 @@ def marking_box(mesh, face, relief, specified):
     solid = oriented_solid(mesh, back)
     _, _, _, w, d, h = solid.bounding_box()
     # Project every void in the required backing slab, including buried cavities.
-    depth = 1.2 if relief == "recessed" else 0.4
+    depth = 0.4 if relief == "raised" else 1.2
     if h < depth - 1e-6:
         raise ValueError(
             f"The {face} needs {depth:g} mm of solid material behind the lettering."
@@ -117,7 +118,7 @@ def marking_box(mesh, face, relief, specified):
         raise ValueError(
             f"No usable flat marking area on the {face}. Choose another face, specify a clear area, or clear the marking fields."
         )
-    return box
+    return channel_text_box(box) if relief == "channel" else box
 
 
 def marked_faces(mesh, mark, face, relief, part):
@@ -126,10 +127,27 @@ def marked_faces(mesh, mark, face, relief, part):
     m, _ = kernel()
     solid = oriented_solid(mesh, face == "back")
     h = solid.bounding_box()[5]
-    if mark and (part != "body" or relief == "recessed"):
+    if mark and (part != "body" or relief != "raised"):
         strokes = [rectangle(x, y, xx, yy) for x, y, xx, yy, _ in glyph_patches(mark)]
         ink = m.CrossSection.batch_boolean(strokes, m.OpType.Add)
-        if relief == "recessed":
+        if relief == "channel":
+            # The entire label sits in one pocket. Its letter tops share the rim
+            # plane, so both the rim and letters also touch the bed on a back print.
+            floor = h - RELIEF
+            window = rectangle(*ink.bounds()).offset(
+                CHANNEL_MARGIN, m.JoinType.Round, circular_segments=24
+            )
+            if part == "text":
+                solid = ink.extrude(RELIEF).translate((0, 0, floor))
+            else:
+                cut = window if part == "body" else window - ink
+                # Remove collinear floor triangles before writing STL normals.
+                solid = (
+                    (solid - cut.extrude(RELIEF + 0.02).translate((0, 0, floor)))
+                    .as_original()
+                    .simplify(1e-5)
+                )
+        elif relief == "recessed":
             # Both printable parts use exactly the same pocket boundary.
             cutter = ink.extrude(RELIEF + 0.02).translate((0, 0, h - RELIEF))
             solid = solid ^ cutter if part == "text" else solid - cutter

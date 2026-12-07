@@ -2,6 +2,10 @@
 
 import json
 import logging
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from threading import Lock
 import mimetypes
 import re
 import shutil
@@ -14,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from .backup import BackupError, DatabaseLease, backup_database
 from .catalog import CATALOG
 from .printer_links import PrinterLinks
-from .print_profiles import MAX_MODEL
+from .print_profiles import MAX_MODEL, bambu_executable
 from .store import KINDS, Conflict, Missing, Store
 from .sync import append_observation, changes, mutate, snapshot, studio_identity
 
@@ -190,9 +194,32 @@ class Handler(BaseHTTPRequestHandler):
                     store, resource, item, self.body(), partial(observe, store, item),
                 ))
             raise Missing()
+        if parts[:1] == ["spool-designs"] and method == "GET":
+            from . import reusable_spools as spools
+            if len(parts) == 1:
+                return self.reply(200, {"designs": [spools.design(k) for k in spools.STYLES],
+                                        "can_prepare": bool(bambu_executable())})
+            if len(parts) == 3 and parts[1] in spools.STYLES:
+                style, view = parts[1:]
+                if view == "kit":
+                    return self.reply(200, spools.kit(style), "application/zip", f"Lab-{style}-R2-spool.zip")
+                if view == "lock-test":
+                    return self.reply(200, spools.model_file(style, view), "model/stl", f"Lab-{style}-R2-lock-test.stl")
+                if view in ("assembled", "exploded"):
+                    return self.reply(200, spools.model_file(style, view), "model/stl")
+            raise Missing()
+        if parts[:1] == ["print-queue"] and method == "GET":
+            from .studio_queue import route
+            return route(self, parts[1:], params)
+        if parts[:1] == ["design"]:
+            from .object_design import route
+            return route(self, parts[1:], method)
         if parts[:1] == ["surfaces"]:
             from .surface_api import route
             return route(self, parts[1:], method, params)
+        if len(parts)>=3 and parts[0]=="devices" and parts[2]=="queue" and re.fullmatch(r"[1-9][0-9]{0,17}",parts[1]):
+            from .queue_api import route
+            return route(self,int(parts[1]),parts[3:],method,params)
         if parts == ["printer-status"] and method == "GET":
             return self.reply(200, self.server.printers.all())
         if (len(parts) == 3 and parts[0] == "devices" and re.fullmatch(r"[1-9][0-9]{0,17}", parts[1])):
@@ -368,15 +395,48 @@ class Handler(BaseHTTPRequestHandler):
 class StudioServer(ThreadingHTTPServer):
     closing = False
 
-    def server_close(self):
-        self.closing = True
+    def build_design(self, data, *, preview):
+        from .object_design import build_design
+
+        pool = None
         try:
+            # An export may take minutes. Reserve an independent lane for editing.
+            with self.design_lock:
+                if self.closing:
+                    raise ValueError("Lab Studio is shutting down.")
+                pool = self.design_pools.get(preview)
+                if pool is None:
+                    pool = ProcessPoolExecutor(
+                        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+                    )
+                    self.design_pools[preview] = pool
+                pending = pool.submit(build_design, self.store.path, data, preview)
+            return pending.result()
+        except BrokenProcessPool as exc:
+            with self.design_lock:
+                if pool is not None and self.design_pools.get(preview) is pool:
+                    self.design_pools.pop(preview)
+                    pool.shutdown(wait=False, cancel_futures=True)
+            raise ValueError(
+                "The geometry worker stopped. Try the design again."
+            ) from exc
+
+    def server_close(self):
+        with self.design_lock:
+            self.closing = True
+            pools = tuple(self.design_pools.values())
+            self.design_pools.clear()
+        try:
+            for pool in pools:
+                pool.shutdown(wait=False, cancel_futures=True)
             if hasattr(self, "printers"):
                 self.printers.close()
-            super().server_close()
         finally:
-            if hasattr(self, "database_lease"):
-                self.database_lease.close()
+            try:
+                super().server_close()
+            finally:
+                if hasattr(self, "database_lease"):
+                    self.database_lease.close()
 
 
 def make_server(database, port, *, demo=False):
@@ -387,6 +447,8 @@ def _bind_server(database, address, *, demo):
     if address[0] != "127.0.0.1" and not demo:
         raise ValueError("A personal studio must use the loopback address.")
     server = StudioServer(address, Handler)
+    server.design_lock = Lock()
+    server.design_pools = {}
     try:
         server.ui_build = ui_build()
         server.demo = demo

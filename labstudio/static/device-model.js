@@ -1,4 +1,5 @@
 import { printerModel, printerPieces, visibleParts } from "./device-scene.js";
+import { bindCardOrbit } from "./card-orbit.js";
 
 export { printerModel, printerModels } from "./device-scene.js";
 
@@ -48,7 +49,7 @@ function draw(
   const size = Math.min(w / 0.72, h / (interactive ? height + 0.24 : 0.93));
   const floor = interactive
     ? h * 0.51 + height * cp * size * 0.45
-    : h * 0.9 - size * 0.066;
+    : h * 0.9 - size * 0.066 + (cp - Math.cos(PITCH)) * height * size * 0.5;
   const center = w * 0.5;
   const shadow = {
     x: center,
@@ -194,6 +195,22 @@ export class DevicePortrait extends HTMLElement {
     this.pitch = PITCH;
     this.observer = new ResizeObserver(() => this.schedule());
     this.observer.observe(this);
+    const card = this.closest(".device-card");
+    if (card) {
+      this.cardHandlers = new AbortController();
+      bindCardOrbit(card, this.canvas, {
+        move: (dx, dy, dragging = false) => {
+          this.draggingCard = dragging;
+          this.rotateBy(dx, dy);
+        },
+        reset: () => this.faceRear(false),
+        settle: () => {
+          this.draggingCard = false;
+          this.schedule();
+        },
+      }, this.cardHandlers.signal);
+      return;
+    }
     this.canvas.onpointerdown = (event) => {
       if (!this.interactive || event.button !== 0) return;
       this.pointer = {
@@ -205,14 +222,9 @@ export class DevicePortrait extends HTMLElement {
     };
     this.canvas.onpointermove = (event) => {
       if (event.pointerId !== this.pointer?.id) return;
-      this.angle -= (event.clientX - this.pointer.x) * 0.012;
-      this.pitch = Math.min(
-        0.92,
-        Math.max(-0.1, this.pitch + (event.clientY - this.pointer.y) * 0.008),
-      );
+      this.rotateBy(event.clientX - this.pointer.x, event.clientY - this.pointer.y);
       this.pointer.x = event.clientX;
       this.pointer.y = event.clientY;
-      this.schedule();
     };
     this.canvas.onlostpointercapture = () => {
       this.pointer = null;
@@ -235,18 +247,26 @@ export class DevicePortrait extends HTMLElement {
     };
   }
   disconnectedCallback() {
+    this.cardHandlers?.abort();
+    this.draggingCard = false;
     this.observer?.disconnect();
     this.observer = null;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.canvas?.remove();
   }
+  rotateBy(dx, dy) {
+    this.angle -= dx * 0.012;
+    this.pitch = Math.min(0.92, Math.max(-0.1, this.pitch + dy * 0.008));
+    this.schedule();
+  }
   async configure(model, accessory, loads, interactive = false) {
     this.spec = printerModel(model);
     this.loads = loads;
     this.accessory = accessory === "ams-2-pro";
     this.interactive = interactive;
-    this.canvas.tabIndex = interactive ? 0 : -1;
+    if (interactive) this.canvas.tabIndex = 0;
+    else this.canvas.removeAttribute("tabindex");
     this.canvas.setAttribute("role", "img");
     this.canvas.setAttribute(
       "aria-label",
@@ -280,7 +300,7 @@ export class DevicePortrait extends HTMLElement {
         this.angle,
         this.pitch,
         this.interactive,
-        Boolean(this.pointer),
+        Boolean(this.pointer || this.draggingCard),
       );
     });
   }

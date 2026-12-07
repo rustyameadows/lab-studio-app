@@ -8,16 +8,18 @@ Use **Catalog material** to relink a saved spool. Choose whether to apply a veri
 
 | Workspace | iPhone workflows |
 | --- | --- |
-| Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, and printer loads |
+| Library | Reel gallery, shelf, color wheel with original reel miniatures, inventory search, exact catalog SKU and package lookup, label scans, print history, printer loads, and Spool maker |
 | Palettes | Color proportions and filament roles, recorded and matched printer slots, joined or separate Metal previews, and 3MF plate export |
 | Bench | Print queue, editable swatch lettering, draft stand previews and comparison plates, batch STL imports with marking guides, and print exports |
-| Studio | Parts inventory with size and kit search, surface recipes and printed samples, printer monitoring and AMS confirmation, print profiles, and backups |
+| Studio | Parts inventory with size and kit search, surface recipes and printed samples, Print Queue and history, printer monitoring and AMS confirmation, print profiles, and backups |
 
 The host prepares profile-based projects using its Bambu Studio installation. Composed printer GLB exports use Node.js 22.12 or newer on the host. The packaged desktop engine includes Node.js.
 
 Use the iPhone Share Sheet to save or send an export. A connected Studio can also offer **Open in slicer on Studio host**. That action opens the prepared project on the host’s desktop using its installed slicer.
 
 Stand Maker shows the measured size and occupied slots for the current preview before export. In **Surface library**, choose **Compare finishes** to select test plate finishes and choose the P1S or P2S standard process, a saved profile, or a portable 3MF.
+
+An updated Studio adds **Spool maker** in the Library. Inspect both halves of a refill spool in Metal, then share the STL kit or lock test. **Studio → Print Queue** shows current, waiting, and historical jobs with printer filters. Open a job to see its preview and share its archived plate when available. Surface recipes can also edit the supported Basket Weave and Layered Check settings and show their assigned filament colors in the preview.
 
 **Print Comparison** previews the actual lettering for each selected shape, including shortened or missing fields. In the Swatch Bench queue, **Mark as printed** moves to the next waiting spool.
 

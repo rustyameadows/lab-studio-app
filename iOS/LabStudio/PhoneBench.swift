@@ -978,6 +978,7 @@ struct PhoneMeshStage: View {
     var camera: StudioSTLCamera = .orbit
     var onMeshChange: ((Data?) -> Void)? = nil
     var onRendered: (@MainActor (StudioFields, UUID, HTTPURLResponse) -> Void)? = nil
+    var method = PhonePreviewMethod.post
     @State private var result: ResultMesh?
     @State private var issue: String?
 
@@ -987,6 +988,7 @@ struct PhoneMeshStage: View {
         let waitsForSync: Bool
         let scope: PhonePreviewScope?
         let resource: String
+        let method: PhonePreviewMethod
         let subject: String
         let body: StudioFields?
     }
@@ -999,13 +1001,13 @@ struct PhoneMeshStage: View {
         Request(connection: studio.connectionID, online: studio.online && !studio.opening,
                 waitsForSync: bodyFields.map { studio.previewWaitsForFilamentSync(resource, body: $0) } ?? false,
                 scope: studio.previewScope(for: resource),
-                resource: resource, subject: subject, body: bodyFields)
+                resource: resource, method: method, subject: subject, body: bodyFields)
     }
 
     var body: some View {
         let previous = result.flatMap { mesh -> ResultMesh? in
             guard !request.waitsForSync, mesh.request.connection == request.connection, mesh.request.subject == subject,
-                  mesh.request.resource == request.resource else { return nil }
+                  mesh.request.resource == request.resource, mesh.request.method == request.method else { return nil }
             let exact = mesh.request.body == request.body && mesh.request.scope == request.scope
             return request.online || (request.scope != nil && exact) ? mesh : nil
         }
@@ -1048,7 +1050,7 @@ struct PhoneMeshStage: View {
             do {
                 if request.online { try await Task.sleep(for: .milliseconds(180)) }
                 let preview = try await studio.geometryPreview(request.resource, body: body, scope: request.scope,
-                                                               connection: request.connection)
+                                                               connection: request.connection, method: request.method)
                 guard !Task.isCancelled, request == self.request else { return }
                 result = ResultMesh(request: request, data: preview.data, isSaved: preview.response == nil)
                 onMeshChange?(preview.data)

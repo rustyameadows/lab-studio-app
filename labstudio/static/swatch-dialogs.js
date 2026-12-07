@@ -1,4 +1,5 @@
 import { canvasFor, mountModels, paintedPose, rgb, textColor } from "./gallery.js";
+import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { swatchMesh } from "./models.js";
 import { api, esc, idLabel, modal, notice, q } from "./ui.js";
 
@@ -43,7 +44,7 @@ function markingRow(style, filaments) {
     ${Object.entries(markingNames).map(([key, name]) => `<label><input type="checkbox" name="mark" value="${key}" ${fields.includes(key) ? "checked" : ""}>${name}</label>`).join("")}
     </div></fieldset><div class="mark-placement">
       <label><span id="face-label">Face</span> <select name="mark_face" aria-labelledby="face-label"><option value="front">Front · top</option><option value="back" ${style.mark_face === "back" ? "selected" : ""}>Back · build plate</option></select></label>
-      <label><span id="relief-label">Relief</span> <select name="mark_relief" aria-labelledby="relief-label"><option value="raised">Raised</option><option value="recessed" ${style.mark_relief === "recessed" ? "selected" : ""}>Recessed</option></select></label>
+      <label><span id="relief-label">Relief</span> <select name="mark_relief" aria-labelledby="relief-label"><option value="raised">Raised</option><option value="recessed" ${style.mark_relief === "recessed" ? "selected" : ""}>Recessed</option><option value="channel" ${style.mark_relief === "channel" ? "selected" : ""}>Recessed channel</option></select></label>
     </div><label class="swatch-setting text-filament" ${fields.length ? "" : "hidden"}>Text filament
       <select name="text_filament"><option value="same">Same as swatch</option>
       <option value="slicer" ${style.text_filament === "slicer" ? "selected" : ""}>Choose in slicer</option>
@@ -163,8 +164,11 @@ export function editStyle(state, download, saved, refresh, draft = state.house, 
     fields.text_filament.options[0].textContent = recessed ? "Unfilled engraving" : "Same as swatch";
     q(".text-filament", form).hidden = !marks.fields.length;
     const help = q(".text-filament-help", form);
-    help.hidden = !marks.fields.length || marks.text_filament === "same";
-    help.textContent = recessed
+    const channel = marks.mark_relief === "channel";
+    help.hidden = !marks.fields.length || (!channel && marks.text_filament === "same");
+    help.textContent = channel
+      ? "The letters stand in an open pocket, level with the swatch face."
+      : recessed
       ? "The second filament fills the letters flush with the surface."
       : "In Bambu Studio, choose the filaments for Body and Raised text under Objects.";
     showMarkings();
@@ -284,6 +288,7 @@ function printComparison(state, download, style, back) {
     ).join("") || '<option value="0">Sample filament</option>'}</select></div>
     <fieldset class="plate-shapes"><legend>Shapes on plate</legend>${Object.entries(shapes).map(([key, s]) =>
       `<label><input type="checkbox" name="shape" value="${key}" ${initialShapes.includes(key) ? "checked" : ""}>${esc(s.name)}</label>`).join("")}</fieldset>
+    <div class="swatch-profile"></div>
     <div class="plate-preview"></div>
     <div class="marking-proof" aria-live="polite"></div>
     <p class="error" role="alert"></p></div><div class="dialog-foot">
@@ -292,6 +297,7 @@ function printComparison(state, download, style, back) {
     <button type="button" class="primary" id="open-plate" hidden>Open in slicer</button></div></div></form>`);
   const form = q("#comparison-form"), stage = q(".plate-preview", form);
   const file = q("#download-plate"), slicer = q("#open-plate");
+  const profileReady = swatchProfile(q(".swatch-profile", form), state, Boolean(style.fields.length && style.text_filament !== "same"));
   let unmount;
   const proof = markingProof(form, shapes);
   function chosen() {
@@ -317,10 +323,11 @@ function printComparison(state, download, style, back) {
   const stop = () => { unmount?.(); q("#dialog").removeEventListener("close", stop); };
   q("#dialog").addEventListener("close", stop, { once: true });
   q("#leave-comparison").onclick = () => { stop(); back(); q("#style-compare").focus(); };
-  form.onchange = render;
+  form.onchange = event => { if (event.target.name !== "project_profile") render(); };
   form.onsubmit = event => event.preventDefault();
-  file.onclick = () => {
-    const data = chosen();
+  file.onclick = async () => {
+    await profileReady;
+    const data = {...chosen(), ...profileRequest(form, state.preferences)};
     download(file, "comparison", data, (data.filament_id ? idLabel(data.filament_id) : "SAMPLE") + "-comparison.3mf", q(".error", form));
   };
   function showSlicer(name) {
@@ -333,7 +340,8 @@ function printComparison(state, download, style, back) {
     slicer.dataset.busy = "true";
     slicer.disabled = true;
     try {
-      const result = await (await api("slicer", "POST", chosen())).json();
+      await profileReady;
+      const result = await (await api("slicer", "POST", {...chosen(), ...profileRequest(form, state.preferences)})).json();
       notice("Opened in " + result.name + " on the studio host.");
     } catch (error) { q(".error", form).textContent = error.message; }
     finally { delete slicer.dataset.busy; slicer.disabled = !chosen().shapes.length; }

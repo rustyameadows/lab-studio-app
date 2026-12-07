@@ -1,0 +1,139 @@
+"""Draw the visible relief and its color contours without constructing buried print interfaces."""
+
+import json
+import struct
+
+from . import design_geometry as geometry
+from .marking_mesh import kernel
+from .surface_library import DEFAULT_COLOR_STOPS, RELIEF_TYPES
+
+
+def split_contour(points, faces, levels, stop):
+    """Split triangles at an interpolated height, preserving winding and shading."""
+    _, np = kernel()
+    high = levels[faces] >= stop
+    count = high.sum(axis=1)
+    low_faces, high_faces = [faces[count == 0]], [faces[count == 3]]
+    vertices, values = [points], [levels]
+    size = len(points)
+    for inside, select, odd_faces, rest_faces in (
+        (1, high, high_faces, low_faces),
+        (2, ~high, low_faces, high_faces),
+    ):
+        mask = count == inside
+        rows = faces[mask]
+        if not len(rows):
+            continue
+        odd = select[mask].argmax(axis=1)
+        a, b, c = rows[
+            np.arange(len(rows))[:, None], (odd[:, None] + np.arange(3)) % 3
+        ].T
+
+        def intersection(other):
+            t = ((stop - levels[a]) / (levels[other] - levels[a]))[:, None]
+            return points[a] + t * (points[other] - points[a])
+
+        vertices.extend((intersection(b), intersection(c)))
+        values.append(np.full(len(rows) * 2, stop, dtype=levels.dtype))
+        ab = np.arange(size, size + len(rows), dtype=np.uint32)
+        ac = ab + len(rows)
+        size += len(rows) * 2
+        odd_faces.append(np.column_stack((a, ab, ac)))
+        rest_faces.extend((np.column_stack((ab, b, c)), np.column_stack((ab, c, ac))))
+    return (
+        np.concatenate(vertices),
+        np.concatenate(values),
+        np.concatenate(low_faces),
+        np.concatenate(high_faces),
+    )
+
+
+def display_relief(volume, doc, profile, band, sector):
+    _, np = kernel()
+    warp, field = geometry.relief_mapping(volume, doc, profile, band, sector)
+    step = max(0.38, profile["pitch"] / 6, max(doc["height"], doc["width"]) / 140)
+    skin = (
+        volume.refine_to_length(step)
+        .warp_batch(warp)
+        .simplify(min(0.04, profile["height"] / 18))
+    )
+    mesh = skin.calculate_normals(0, 40).to_mesh()
+    points, faces = mesh.vert_properties[:, :6], mesh.tri_verts
+    amounts, coverage = field(points[:, :3])
+    levels = np.where(coverage > 0.001, amounts, 0).astype(np.float32)
+    lower, upper = profile.get("color_stops", DEFAULT_COLOR_STOPS)
+    points, levels, ground, raised = split_contour(points, faces, levels, lower / 100)
+    points, _, relief, crest = split_contour(points, raised, levels, upper / 100)
+    return points, (ground, relief, crest)
+
+
+def design_preview(solid, doc, profiles, patterns):
+    # Chip inlays intersect arbitrary region finishes. Use their exact cut faces.
+    if doc.get("face_inlays"):
+        return geometry.preview(
+            geometry.make_parts(solid, doc, profiles, patterns), doc["height"]
+        )
+    vertices, faces, groups = [], [], []
+    nv = ni = 0
+    for index, band, sector, volume, profile in geometry.placed_regions(
+        solid, doc, profiles
+    ):
+        region = doc["regions"][index]
+        if profile and profile["kind"] in RELIEF_TYPES and not region["pattern"]:
+            points, contours = display_relief(volume, doc, profile, band, sector)
+            bindings = profile.get("bindings", {})
+            ground = (
+                region.get("surface_settings", {}).get("bindings", {}).get("ground")
+                or region["filament"]
+            )
+            relief = bindings.get("relief") or ground
+            colors = (ground, relief, bindings.get("crest") or relief)
+            base_bindings = profiles[region["surface"]].get("bindings", {})
+            meshes = [
+                (
+                    points,
+                    [
+                        (
+                            tri,
+                            color if region["surface_inks"] else region["filament"],
+                            {"ink": role, "bindings": base_bindings},
+                        )
+                        for tri, color, role in zip(
+                            contours, colors, ("ground", "relief", "crest")
+                        )
+                    ],
+                )
+            ]
+        else:
+            meshes = []
+            for color, piece in geometry.region_pieces(
+                volume, doc, profile, patterns, index, band, sector
+            ):
+                if piece.volume() > 1e-7:
+                    mesh = piece.calculate_normals(0, 40).to_mesh()
+                    meshes.append(
+                        (mesh.vert_properties[:, :6], [(mesh.tri_verts, color, {})])
+                    )
+        for points, entries in meshes:
+            points = points.copy()
+            points[:, 2] -= doc["height"] / 2
+            vertices.append(points.astype("<f4", copy=False).tobytes())
+            for tris, color, metadata in entries:
+                if not tris.size:
+                    continue
+                faces.append((tris + nv).astype("<u4", copy=False).tobytes())
+                groups.append(
+                    dict(
+                        region=index,
+                        filament=color,
+                        role=len(groups),
+                        offset=ni,
+                        count=tris.size,
+                        **metadata,
+                    )
+                )
+                ni += tris.size
+            nv += len(points)
+    header = json.dumps({"vertices": nv, "groups": groups}).encode()
+    header += b" " * (-len(header) % 4)
+    return b"".join([struct.pack("<I", len(header)), header, *vertices, *faces])

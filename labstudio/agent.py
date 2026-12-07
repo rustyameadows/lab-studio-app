@@ -12,6 +12,7 @@ from mcp.types import ToolAnnotations
 
 from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, StandOptions, TextFilament
 from .custom_swatches import MAX_FILE
+from .sample_size import size_fields
 from .agent_io import current, download, records, request, response
 from .printer_export import printer_filename, write_printer_model
 
@@ -22,6 +23,7 @@ mcp = FastMCP(
         "Use owned filament and recorded loads and preferences. Catalog settings are manufacturer guidance. "
         "Use effective slots in get_print_context for loaded material. Unresolved AMS observations need confirmation. Rear slots are manually assigned. A load changes the studio record only. "
         "For a physical finish, find_surface_profiles and reuse the saved revision. Use prepared tile codes to look up actual print results. "
+        "For object design, use get_object_library to choose a form or import_design_object for a closed STL. Save its region assignments with save_object_design and export_object_design for slicing. "
         "When designing something with hardware, call find_parts before choosing fasteners or dimensions. "
         "Use min_quantity for a known required count. An uncounted part has unknown availability. "
         "For kit photos, search the kit first and record one part per distinct variant. Preserve labeled sizes and units. "
@@ -71,6 +73,22 @@ def find_spool_profiles(query: str = "") -> list[dict]:
             entry["sources"] = [catalog["sources"][key] for key in profile["sources"]]
             result.append(entry)
     return result
+
+
+@mcp.tool(annotations=READ)
+def export_refill_spool(style: Literal["slim", "sweep"], machine: Literal["P1S", "P2S"] | None = None,
+                        filament_id: Id | None = None) -> dict:
+    """Download both twist-lock halves as STLs with assembly instructions, or a two-plate 3MF for a machine. Optional owned filament, otherwise generic PLA."""
+    if machine:
+        return download("exports/reusable-spool", "POST", {
+            "style": style, "standard_machine": machine, "filament_id": filament_id or 0})
+    return download(f"spool-designs/{style}/kit")
+
+
+@mcp.tool(annotations=CREATE)
+def queue_refill_spool(printer_id: Id, style: Literal["slim", "sweep"], filament_id: Id) -> dict:
+    """Prepare both refill spool halves as separate waiting plates for this printer and library filament."""
+    return request(f"devices/{printer_id}/queue/spool", "POST", {"style": style, "filament_id": filament_id})
 
 
 @mcp.tool(annotations=READ)
@@ -185,6 +203,90 @@ def find_catalog_materials(
 def list_printers(query: str = "") -> list[dict]:
     """List manually registered Bambu Lab printers by nickname, model or location. These records contain no live status."""
     return records("devices", query)
+
+
+@mcp.tool(annotations=READ)
+def get_print_queue(printer_id: Id, before: Id | None = None) -> dict[str, Any]:
+    """Get this printer's waiting plates, observed activity, history and material estimates. For older history pass the last history ID as before. External jobs may have unknown usage or only partially observed time."""
+    return request(
+        f"devices/{printer_id}/queue", **({"before": before} if before else {})
+    )
+
+
+@mcp.tool(annotations=READ)
+def get_studio_print_queue(printer_id: Id | None = None, before: str = "") -> dict[str, Any]:
+    """See current, waiting and historical prints across the studio, including manual print logs. Each printer job identifies its printer and available preview. Pass the returned before cursor for older history."""
+    return request("print-queue", **({"printer": printer_id} if printer_id else {}), before=before)
+
+
+@mcp.tool(annotations=CREATE)
+def queue_sliced_plate(printer_id: Id, file_path: str) -> dict[str, Any]:
+    """Queue each sliced plate in the user-selected local .gcode.3mf file. This stages the job without starting hardware."""
+    from .print_plate import MAX_FILE
+
+    path = Path(file_path)
+    if (
+        path.suffix.lower() != ".3mf"
+        or not path.is_file()
+        or path.stat().st_size > MAX_FILE
+    ):
+        raise ValueError("Choose a sliced .3mf file up to 96 MiB.")
+    return request(
+        f"devices/{printer_id}/queue", "POST", path.read_bytes(), name=path.name
+    )
+
+
+@mcp.tool(annotations=CREATE)
+def queue_filament_swatch(
+    printer_id: Id,
+    filament_id: Id,
+    house_version: Id,
+    print_profile_id: Id | None = None,
+) -> dict[str, Any]:
+    """Slice a library swatch for this printer and add it to its queue. Does not start a print."""
+    return request(
+        f"devices/{printer_id}/queue/swatch",
+        "POST",
+        dict(
+            filament_id=filament_id,
+            house_version=house_version,
+            print_profile_id=print_profile_id,
+        ),
+    )
+
+
+@mcp.tool(annotations=EDIT)
+def edit_waiting_plate(
+    printer_id: Id, job_id: Id, version: Id, action: Literal["next", "remove"]
+) -> dict[str, Any]:
+    """Move a waiting plate to the front of its printer's queue or remove it."""
+    return request(
+        f"devices/{printer_id}/queue/{job_id}/{action}", "POST", {"version": version}
+    )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=False,
+        openWorldHint=True,
+    )
+)
+def start_queued_plate(
+    printer_id: Id,
+    job_id: Id,
+    version: Id,
+    token: str,
+    mapping: dict[str, str],
+    bed_clear: bool,
+) -> dict[str, Any]:
+    """Physically start the next plate only on explicit user request and confirmation the bed is clear. Read get_print_queue for a fresh start_token, revision and loaded sources. Map each sliced filament number to rear or ams1–ams4. Verify printer confirmation afterwards."""
+    return request(
+        f"devices/{printer_id}/queue/{job_id}/start",
+        "POST",
+        dict(version=version, token=token, mapping=mapping, bed_clear=bed_clear),
+    )
 
 
 @mcp.tool(annotations=READ)
@@ -581,9 +683,9 @@ def set_swatch_style(
     version: Id, style: Shape, fields: list[Mark], sticker: bool,
     text_filament: TextFilament | None = None,
     mark_face: Literal["front","back"] | None = None,
-    mark_relief: Literal["raised","recessed"] | None = None,
+    mark_relief: Literal["raised","recessed","channel"] | None = None,
 ) -> dict[str, Any]:
-    """Save shape, identifying fields ([] for blank), lettering face and relief, and sticker recess. For text_filament use 'same', 'slicer' for an assignable second part, or an owned filament ID. Omit it to keep the current choice."""
+    """Save shape, identifying fields ([] for blank), lettering face and relief, and sticker recess. Channel lettering stands in a recessed window with its tops level with the face. For text_filament use 'same', 'slicer' for an assignable second part, or an owned filament ID. Omit it to keep the current choice."""
     data = {"version": version, "style": style, "fields": fields, "sticker": sticker}
     if mark_face is not None:
         data["mark_face"] = mark_face
@@ -601,7 +703,7 @@ def set_swatch_style(
 @mcp.tool(annotations=READ)
 def preview_swatch_markings(
     fields: list[Mark], sticker: bool, filament_id: Id | None = None, shapes: list[Shape] | None = None,
-    mark_face: Literal["front","back"] = "front", mark_relief: Literal["raised","recessed"] = "raised",
+    mark_face: Literal["front","back"] = "front", mark_relief: Literal["raised","recessed","channel"] = "raised",
 ) -> dict[str, Any]:
     """See the lines or fit error for each requested stock or custom shape, using the specified face and lettering."""
     return request(
@@ -632,7 +734,7 @@ def open_swatch_in_slicer(
     sticker: bool | None = None,
     text_filament: TextFilament | None = None,
     mark_face: Literal["front","back"] | None = None,
-    mark_relief: Literal["raised","recessed"] | None = None,
+    mark_relief: Literal["raised","recessed","channel"] | None = None,
 ) -> dict[str, Any]:
     """Open a swatch or selected comparison plate in the installed host slicer. Use current swatch style version. This opens the slicer UI without starting a printer."""
     data = {"version": version, "filament_id": filament_id or 0, "print_profile_id":print_profile_id}
@@ -698,11 +800,11 @@ def export_swatches(
     sticker: bool | None = None,
     text_filament: TextFilament | None = None,
     mark_face: Literal["front","back"] | None = None,
-    mark_relief: Literal["raised","recessed"] | None = None,
+    mark_relief: Literal["raised","recessed","channel"] | None = None,
     shape: Shape | None = None,
     stand: StandOptions | None = None,
 ) -> dict[str, Any]:
-    """Save a swatch, stand, library ZIP or comparison plate. The front faces up in the slicer; back inlays touch the build plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text or flush Text inlay part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. Pass shape for a single swatch or a fitted stand. For kind=stand, omit stand to use the studio layout or pass stand options for a one-off STL."""
+    """Save a swatch, stand, library ZIP or comparison plate. The front faces up in the slicer; back inlays touch the build plate. On either face, text_filament='slicer' or an owned filament ID exports an independently assignable Raised text, flush Text inlay or Channel lettering part in the 3MF. 'same' exports a single-material swatch STL. Omit to use the saved style. Use the current style version. Pass shape for a single swatch or a fitted stand. For kind=stand, omit stand to use the studio layout or pass stand options for a one-off STL."""
     data = {
         "filament_id": filament_id or 0,
         "house_version": version,
@@ -773,14 +875,28 @@ def get_surface_profile(profile_id: Id, revision: Id | None = None) -> dict[str,
 
 
 @mcp.tool(annotations=EDIT)
-def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ribs","knurl"],
+def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ribs","knurl","weave","layered_check"],
                          height: float, pitch: float, angle: float = 0, seed: int = 17,
                          description: str = "", notes: str = "", nozzle: float = .4,
                          layer: float = .16, wall: float = 1.2,
-                         profile_id: Id | None = None, revision: Id | None = None) -> dict[str, Any]:
-    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is repeat spacing in mm."""
+                         profile_id: Id | None = None, revision: Id | None = None,
+                         band_width: float = 60, bindings: dict[Literal["ground","warp","weft","relief","crest"], Id] | None = None,
+                         band_layers: int = 39, edge_layers: int | None = None,
+                         line_paint: dict[str,list[Literal["ground","warp","weft"]]] | None = None,
+                         color_stops: list[int] | None = None) -> dict[str, Any]:
+    """Create a named profile, or update an existing one using all settings and its current revision. Height is peak relief in mm; pitch is ribbon spacing in mm. For ribs, bumps, stipple and knurl, bind ground (base), relief (features) and optionally crest (feature tops) to owned filament IDs. Set color_stops to two increasing integer percentages of relief height (default [18,62]) where feature and top colors begin. Unassigned features follow the base and unassigned tops follow the features. For weave, band_width is 40–92 percent of pitch; bindings maps ground, warp, weft to owned filament IDs. For layered_check these roles mean ground, column, band. Use height=0, layer for each printed course, and band_layers for courses per row; edge_layers reserves solid band-colored courses at both edges. Between them, the mixed check alternates every course. line_paint maps crossing:1, plain:1, lower:1 or upper:1 (1-based from the bottom of each section) to [left, right] roles. Rim roles must match."""
     data = dict(name=name,kind=kind,height=height,pitch=pitch,angle=angle,seed=seed,
                 description=description,notes=notes,nozzle=nozzle,layer=layer,wall=wall,revision=revision)
+    if kind in ("ribs","bumps","stipple","knurl"):
+        data["bindings"] = bindings or {}
+        if color_stops is not None:
+            data["color_stops"] = color_stops
+    if kind == "weave":
+        data.update(band_width=band_width, bindings=bindings or {})
+    if kind == "layered_check":
+        data.update(band_layers=band_layers,bindings=bindings or {},line_paint=line_paint or {})
+        if edge_layers is not None:
+            data["edge_layers"] = edge_layers
     return request("surfaces/profiles" + (f"/{profile_id}" if profile_id else ""), "PUT" if profile_id else "POST", data)
 
 
@@ -788,9 +904,24 @@ def save_surface_profile(name: str, kind: Literal["smooth","bumps","stipple","ri
 def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
                           mode: Literal["single","relief","filaments"]="single",
                           standard_machine: Literal["P1S","P2S"] | None = None,
-                          print_profile_id: Id | None = None, print_profile_version: Id | None = None) -> dict[str, Any]:
-    """Prepare a labeled 3MF in mm. Use one owned filament for a tile or three relief levels, or choose up to three distinct filaments for a material comparison. No print is started."""
-    data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode)
+                          print_profile_id: Id | None = None, print_profile_version: Id | None = None,
+                          shape: Literal["tile","cylinder","cube","sphere"] = "tile",
+                          warp_id: Id | None = None, weft_id: Id | None = None,
+                          relief_id: int | None = None, crest_id: int | None = None,
+                          sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                          sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                          sample_layers: Id | None = None) -> dict[str, Any]:
+    """Prepare a labeled 3MF in mm. Choose a tile, cylinder, cube or sphere. Use one owned filament for one sample or three relief levels, or choose up to three distinct filaments for a material comparison. For weave, filaments sets the ground and optional warp_id and weft_id override saved ribbon filaments. Unassigned ribbons use the ground. For textured relief, filaments sets the base. Override relief_id or crest_id with an owned filament, or 0 to inherit the preceding color. Omit overrides to use the saved bindings. No print is started."""
+    data = dict(id=profile_id,revision=revision,filaments=filaments,mode=mode,shape=shape)
+    data.update(size_fields(locals()))
+    if relief_id is not None:
+        data["relief_id"] = relief_id
+    if crest_id is not None:
+        data["crest_id"] = crest_id
+    if warp_id is not None:
+        data["warp_id"] = warp_id
+    if weft_id is not None:
+        data["weft_id"] = weft_id
     if standard_machine:
         data["standard_machine"] = standard_machine
     if print_profile_id:
@@ -804,12 +935,66 @@ def prepare_surface_plate(profile_id: Id, revision: Id, filaments: list[Id],
 
 @mcp.tool(annotations=CREATE)
 def prepare_surface_sampler(profiles: list[dict[str, int]], filament_id: Id,
-                            standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
-    """Compare one to six distinct finishes in one owned filament. Each profile needs id and revision. Returns a 3MF plate and the tile identities."""
-    data = dict(mode="profiles",profiles=profiles,filaments=[filament_id],standard_machine=standard_machine)
+                            standard_machine: Literal["P1S","P2S"] | None = None,
+                            shape: Literal["tile","cylinder","cube","sphere"] = "tile",
+                            sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                            sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                            sample_layers: Id | None = None) -> dict[str, Any]:
+    """Compare one to six distinct finishes on the same sample shape in one owned filament. Each profile needs id and revision. Returns a 3MF plate and the tile identities."""
+    data = dict(mode="profiles",profiles=profiles,filaments=[filament_id],standard_machine=standard_machine,shape=shape)
+    data.update(size_fields(locals()))
     tiles = request("surfaces/plan","POST",data)
     data["expected_codes"] = [t["code"] for t in tiles]
     return dict(download("surfaces/plate","POST",data,"surface-sampler.3mf"),tiles=tiles)
+
+
+@mcp.tool(annotations=READ)
+def list_pattern_designs() -> list[dict[str, Any]]:
+    """Read editable filament patterns, their saved forms, palette IDs and bottom-up repeat rows."""
+    return request("surfaces/patterns")
+
+
+@mcp.tool(annotations=READ)
+def get_pattern_collection(slug: str | None = None) -> dict[str, Any]:
+    """Browse the built-in pattern collection. Pass a slug for its colors and printable repeat. To save a personal copy, bind the inks in order to owned filament IDs and call save_pattern_design."""
+    if slug is not None:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,79}", slug):
+            raise ValueError("Choose a slug from the pattern collection.")
+        return request(f"surfaces/patterns/collection/{slug}")
+    return {"patterns": [
+        {key: item[key] for key in ("slug", "name", "shape", "inks")}
+        for item in request("surfaces/patterns/collection")
+    ]}
+
+
+@mcp.tool(annotations=EDIT)
+def save_pattern_design(name: str, palette: list[Id], rows: list[list[int]],
+                        shape: Literal["tile","cube","cylinder","sphere","spindle"]="tile",
+                        repeats: int=4, stretch: int=1, layer: float=0.2, phase: int=0,
+                        design_id: Id | None=None, revision: Id | None=None,
+                        sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                        sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                        sample_layers: Id | None = None) -> dict[str, Any]:
+    """Save a pattern. Palette holds 1–8 distinct owned filament IDs. Each bottom-up course has 1–8 zero-based palette indices; use 1–192 courses. Repeats is 1–12 per wrap or flat face; stretch is 1–8 print layers per course; phase is a zero-based starting course. Specify width and depth or a diameter in mm. Set height in mm or whole layers at the authored layer height. Supply the current revision when editing."""
+    data=dict(name=name,palette=palette,rows=rows,shape=shape,repeats=repeats,stretch=stretch,
+              layer=layer,phase=phase,revision=revision)
+    data.update(size_fields(locals()))
+    return request("surfaces/patterns"+(f"/{design_id}" if design_id else ""),
+                   "PUT" if design_id else "POST",data)
+
+
+@mcp.tool(annotations=CREATE)
+def prepare_pattern_sample(design_id: Id, standard_machine: Literal["P1S","P2S"] | None=None,
+                           sample_width_mm: float | None = None, sample_depth_mm: float | None = None,
+                           sample_diameter_mm: float | None = None, sample_height_mm: float | None = None,
+                           sample_layers: Id | None = None) -> dict[str, Any]:
+    """Export the saved patterned form as a multipart 3MF. A machine project includes filament mappings and the authored print layer height."""
+    data=request(f"surfaces/patterns/{design_id}")
+    if sample_height_mm is not None or sample_layers is not None:
+        data.pop("sample_layers", None)
+        data.pop("sample_height_mm", None)
+    data.update(size_fields(locals()))
+    return download("surfaces/patterns/export","POST",dict(data,standard_machine=standard_machine),"pattern.3mf")
 
 
 @mcp.tool(annotations=READ)
@@ -841,15 +1026,66 @@ def get_surface_result_photo(result_id: Id) -> Image:
 @mcp.tool(annotations=CREATE)
 def apply_surface_to_face(stl_path: str, profile_id: Id, revision: Id,
                           face: Literal["top","bottom","front","back","left","right"],
-                          width: float, height: float, offset_u: float = 0, offset_v: float = 0) -> dict[str, Any]:
-    """Produce a new STL with a physical relief fused to an exterior axis-aligned planar face. Use a closed STL in mm up to 2 MiB. Width, height (2–80 mm), right and up offsets are measured looking at the face, relative to its bounding-box center. Front looks toward +Y, top looks toward -Z with +Y up. The patch must be fully backed. Preserves the original part coordinates."""
+                          width: float, height: float, offset_u: float = 0, offset_v: float = 0,
+                          filament_id: Id | None = None, standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
+    """Produce a new STL with a physical relief fused to an exterior axis-aligned planar face. Use a closed STL in mm up to 2 MiB. Width, height (2–80 mm), right and up offsets are measured looking at the face, relative to its bounding-box center. Front looks toward +Y, top looks toward -Z with +Y up. The patch must be fully backed. Pass filament_id for a multipart 3MF using the raised profile’s saved accent colors. Optionally include standard_machine for a native slicer project. Preserves the original part coordinates."""
     with Path(stl_path).expanduser().open("rb") as source:
         mesh = source.read(MAX_FILE+1)
     if len(mesh)>MAX_FILE:
         raise ValueError("Choose an STL up to 2 MiB.")
     data = dict(stl_base64=base64.b64encode(mesh).decode("ascii"), id=profile_id,revision=revision,
                 face=face,width=width,height=height,offset_u=offset_u,offset_v=offset_v)
+    if filament_id is not None:
+        data.update(format="3mf",filament_id=filament_id,standard_machine=standard_machine)
+        return download("surfaces/apply","POST",data,"surfaced-part.3mf")
     return download("surfaces/apply","POST",data,"surfaced-part.stl")
+
+
+@mcp.tool(annotations=READ)
+def get_object_library(design_id: Id | None = None) -> dict[str, Any]:
+    """List stock games, vessels, primitives, imported objects and saved designs. Pass a design ID for its editable recipe."""
+    return request(f"design/documents/{design_id}" if design_id else "design")
+
+
+@mcp.tool(annotations=CREATE)
+def import_design_object(stl_path: str, name: str | None = None) -> dict[str, Any]:
+    """Register a closed, outward-facing STL in millimeters for use on the Design canvas."""
+    path = Path(stl_path).expanduser()
+    with path.open("rb") as source:
+        blob = source.read(8*1024*1024+1)
+    if len(blob)>8*1024*1024:
+        raise ValueError("Choose an STL up to 8 MiB.")
+    return request("design/objects","POST",dict(name=name or path.stem,stl_base64=base64.b64encode(blob).decode("ascii")))
+
+
+@mcp.tool(annotations=EDIT)
+def save_object_design(name: str, form: str, regions: list[dict[str, Any]], cuts: list[float] | None = None,
+                       sectors: int = 1, rotation: float = 0, layer: float = .2,
+                       width: float | None = None, height: float | None = None, waist: float = 100,
+                       design_id: Id | None = None, revision: Id | None = None,
+                       pattern_specs: dict[str, Any] | None = None, band_sectors: list[int] | None = None,
+                       band_repeats: list[list[int]] | None = None, face_inlays: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create or revise a Design recipe. Form is an object-library key. Cuts are ascending absolute Z heights in mm, snapped to layer. Sectors divide a turn counterclockwise from rotation in degrees. Use sectors for a uniform layout or band_sectors for one count per height band (bottom first). Supply one region per sector, up to 96 total, ordered by band then sector. Optional band_repeats gives an ordered list of owned filament IDs per band, empty for manual coloring. A sequence restarts at each band and leaves pattern and surface inks intact. Each accepts filament (owned ID or 0), surface (relief profile id@revision), pattern (saved pattern id@revision), or surface_inks=true for the surface’s own color bindings. Optional region.surface_settings adjusts that placement only: pitch and height in mm, angle in degrees, seed for stipple, band_width (%) for weave, color_stops ([lower%, upper%]) for relief, and bindings (ground/relief/crest or ground/warp/weft filament IDs, 0 inherits). Enable surface_inks for color assignments. A poker chip accepts face_inlays keyed by front or back, each with a filament ID (0 for unassigned), layers (default 3), and diameter_ratio (default 27.2/39). Preserve face_inlays and pattern_specs on edits. Width scales XY uniformly, height scales Z. Supply id and revision to update."""
+    data = dict(name=name,form=form,regions=regions,cuts=cuts or [],sectors=sectors,rotation=rotation,layer=layer,waist=waist,
+                pattern_specs=pattern_specs or {},revision=revision)
+    if face_inlays is not None:
+        data["face_inlays"] = face_inlays
+    if band_sectors is not None:
+        data["band_sectors"]=band_sectors
+    if band_repeats is not None:
+        data["band_repeats"]=band_repeats
+    if width is not None:
+        data["width"]=width
+    if height is not None:
+        data["height"]=height
+    return request(f"design/documents/{design_id}" if design_id else "design/documents","PUT" if design_id else "POST",data)
+
+
+@mcp.tool(annotations=CREATE)
+def export_object_design(design_id: Id, standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
+    """Export one assembled 3MF with touching printable regions, their physical finishes and filament assignments."""
+    data=request(f"design/documents/{design_id}")
+    return download("design/export","POST",dict(data,standard_machine=standard_machine),"object-design.3mf")
 
 
 if __name__ == "__main__":

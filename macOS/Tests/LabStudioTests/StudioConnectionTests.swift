@@ -331,3 +331,37 @@ func aLostReplyOrSnapshotKeepsTheOriginalOperationID(lostReply: Bool) async thro
     #expect(source.requests == 1)
     #expect(target.requests == 0)
 }
+
+@MainActor @Test func designAndSpoolUsePinnedExportsBeforeOpeningTheLocalSlicer() async throws {
+    let port = 30_782
+    let requests = Mutex<[URLRequest]>([])
+    StudioStubProtocol.routes.withLock { routes in
+        routes[port] = { request in
+            requests.withLock { $0.append(request) }
+            return StubReply("prepared model")
+        }
+    }
+    defer { StudioStubProtocol.routes.withLock { _ = $0.removeValue(forKey: port) } }
+
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [StudioStubProtocol.self]
+    let address = try StudioAPI.loopbackAddress("127.0.0.1:\(port)")
+    let api = StudioAPI(origin: address, configuration: configuration).pinned(to: "fixture-studio")
+    let paths: [(StudioLocalSlicer.Route, StudioFields)] = [(.design, ["name": .string("Pawn study")]),
+                                                            (.slicer, ["kind": .string("reusable-spool")])]
+    for (route, fields) in paths {
+        var checkedAfterExport = false
+        do {
+            _ = try await StudioLocalSlicer.open(api: api, route: route, request: fields) {
+                checkedAfterExport = true
+                return false
+            }
+            Issue.record("The local slicer should stay closed once the connection view changes.")
+        } catch StudioAPIError.studioChanged {}
+        #expect(checkedAfterExport)
+    }
+    let sent = requests.withLock { $0 }
+    #expect(sent.map { $0.url?.path } == ["/api/v1/design/export", "/api/v1/exports/reusable-spool"])
+    #expect(sent.allSatisfy { $0.httpMethod == "POST" && $0.value(forHTTPHeaderField: "X-Lab-Studio-ID") == "fixture-studio" })
+    #expect(sent.allSatisfy { $0.timeoutInterval == 110 })
+}

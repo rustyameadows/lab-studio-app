@@ -9,6 +9,14 @@ from .catalog import MATERIALS
 from .server import make_server
 
 
+# Exact fixtures also identify these sample models in existing disposable studios.
+SAMPLE_PRINT_MODELS = {
+    ("Ice Blue", "Desk tray", "2026-10-12"): "blue-tray",
+    ("Ice Blue", "Viewfinder sample", "2026-10-14"): "frame",
+    ("Black", "Bracket prototype", "2026-10-16"): "bracket",
+    ("Blue", "Press-fit foot", "2026-10-18"): "foot",
+}
+
 def seed_parts(store):
     fasteners = "Metric fastener kit"
     for category, name, size, material, count, kit, location in (
@@ -26,6 +34,16 @@ def seed_parts(store):
 
 def seed_surfaces(store):
     from .surface_library import plan, register, samples, observe
+    from .surface_library import profiles, save
+    owned = {f["name"]: f["id"] for f in store.list("filaments")}
+    existing = {p["name"]: p for p in profiles(store)}
+    for name, source, colors in (
+        ("Porcelain dots", "Coarse Bump", ("Ice Blue", "Jade White")),
+        ("Signal ribs", "Ribbed Grip", ("Dark Green", "Ice Blue", "Lemon Yellow")),
+    ):
+        if name not in existing and source in existing and all(c in owned for c in colors):
+            bindings = dict(zip(("ground", "relief", "crest"), (owned[c] for c in colors)))
+            save(store, dict(existing[source], name=name, bindings=bindings))
     # Illustrative observations belong only to a disposable tester.
     if samples(store, 5):
         return
@@ -34,6 +52,52 @@ def seed_surfaces(store):
         tiles = plan(store, dict(id=5, revision=1, filaments=[spool["id"]], mode="relief"))
         register(store, tiles)
         observe(store, tiles[1]["code"], dict(notes="Demo example · Preferred rib height for a drawer pull.", favorite=True))
+
+
+def seed_pattern(store):
+    """A four-filament draft the tester can open and edit immediately."""
+    from .patterns import list_designs, save
+    if any(p["name"] == "Signal stripe" for p in list_designs(store)):
+        return
+    owned = {row["name"]: row["id"] for row in store.list("filaments")}
+    colors = ("Ice Blue", "Jade White", "Pumpkin Orange", "Lavender Purple")
+    if all(name in owned for name in colors):
+        rows = [[1] * 4 if i < 6 else [0] * 4 for i in range(16)]
+        for i in range(2, 6):
+            rows[i][1] = 2
+        for i in range(10, 14):
+            rows[i][3] = 2
+        for i in (3, 6, 8, 10, 12):
+            rows[i][2] = 3
+        save(store, dict(name="Signal stripe", palette=[owned[c] for c in colors],
+                         rows=rows, shape="spindle", repeats=5, stretch=2))
+
+
+def seed_object_designs(store):
+    """Three editable studies for disposable studios, using their own filament IDs."""
+    from .object_design import library, save
+    from .pattern_collection import get_study
+    from .surface_library import profiles
+    if library(store)["designs"]:
+        return
+    spools = {f["name"]: f["id"] for f in store.list("filaments")}
+    needed = ("Ice Blue","Mint Green","Lemon Yellow","Sakura Pink","Lavender Purple","Jade White","Dark Green")
+    if any(c not in spools for c in needed):
+        return
+    ribs = next(p for p in profiles(store) if p["kind"]=="ribs")
+    rib_ref = f"{ribs['id']}@{ribs['revision']}"
+    def region(name, surface="", pattern=""):
+        return dict(filament=spools[name],surface=surface,pattern=pattern)
+    save(store, dict(name="Fluted pawn", form="pawn", cuts=[11.2,29], regions=[
+        region("Dark Green"),region("Jade White",rib_ref),region("Mint Green")]))
+    sequence = ("Ice Blue","Mint Green","Lemon Yellow")
+    save(store, dict(name="Eighteen-sector rook", form="rook", sectors=18, rotation=10,
+        band_repeats=[[spools[c] for c in sequence]],
+        regions=[region(sequence[i%3]) for i in range(18)]))
+    study = dict(get_study("herringbone"),palette=[spools["Sakura Pink"],spools["Lavender Purple"]])
+    save(store, dict(name="Herringbone knight", form="knight", cuts=[8.4],
+        regions=[region("Sakura Pink",pattern="study-herringbone"),region("Jade White")],
+        pattern_specs={"study-herringbone":study}))
 
 
 def seed(store):
@@ -91,13 +155,12 @@ def seed(store):
     ):
         store.save("palettes", dict(name=name, focus=focus, notes=notes, members=[
             dict(spool_id=spools[color], role=role, parts=parts) for color, role, parts in members]))
-    for color, name, day in (
-        ("Ice Blue", "Desk tray", "2026-10-12"), ("Ice Blue", "Viewfinder sample", "2026-10-14"),
-        ("Black", "Bracket prototype", "2026-10-16"), ("Blue", "Press-fit foot", "2026-10-18"),
-    ):
+    for color, name, day in SAMPLE_PRINT_MODELS:
         store.log_print(spools[color], dict(name=name, printed_on=day))
     seed_parts(store)
     seed_surfaces(store)
+    seed_pattern(store)
+    seed_object_designs(store)
 
 
 def serve_demo(port):

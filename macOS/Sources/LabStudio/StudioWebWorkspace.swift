@@ -60,14 +60,17 @@ struct StudioWebWorkspace: NSViewRepresentable {
               status: 503, headers: {"Content-Type": "application/json"}
             }));
           }
-          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-          if (address.pathname !== "/api/v1/slicer") {
-            if (method.toUpperCase() === "GET") return studioFetch.call(window, input, init);
+          const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+          const route = address.pathname;
+          const localSlicer = route === "\(StudioLocalSlicer.Route.slicer.rawValue)" ||
+            (route === "\(StudioLocalSlicer.Route.design.rawValue)" && method === "POST");
+          if (!localSlicer) {
+            if (method === "GET") return studioFetch.call(window, input, init);
             const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
             if (expectedStudioID) headers.set("X-Lab-Studio-ID", expectedStudioID);
             return studioFetch.call(window, input, {...init, headers, redirect: "error"});
           }
-          return webkit.messageHandlers.studioSlicer.postMessage({method, fields: init?.body ?? ""})
+          return webkit.messageHandlers.studioSlicer.postMessage({method, route, fields: init?.body ?? ""})
             .then(reply => new Response(JSON.stringify(reply.body), {
               status: reply.status, headers: {"Content-Type": "application/json"}
             }));
@@ -164,15 +167,16 @@ struct StudioWebWorkspace: NSViewRepresentable {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                    replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
             guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, belongsToStudio(url),
-                  let request = message.body as? [String: Any], let method = request["method"] as? String else {
+                  let request = message.body as? [String: Any], let method = request["method"] as? String,
+                  let path = request["route"] as? String, let route = StudioLocalSlicer.Route(rawValue: path) else {
                 replyHandler(nil, "The slicer request did not come from Lab Studio.")
                 return
             }
-            guard online else {
+            guard online, active else {
                 replyHandler(["status": 503, "body": ["error": "Reconnect to continue."]], nil)
                 return
             }
-            if method == "GET" {
+            if method == "GET", route == .slicer {
                 let name: Any = demo ? NSNull() : StudioLocalSlicer.name.map { $0 as Any } ?? NSNull()
                 replyHandler(["status": 200, "body": ["name": name]], nil)
                 return
@@ -182,10 +186,13 @@ struct StudioWebWorkspace: NSViewRepresentable {
                 replyHandler(["status": 403, "body": ["error": "Download the file to open it in a slicer."]], nil)
                 return
             }
-            let api = StudioAPI(origin: origin).pinned(to: studioID)
+            let expectedStudio = studioID
+            let api = StudioAPI(origin: origin).pinned(to: expectedStudio)
             Task {
                 do {
-                    let name = try await StudioLocalSlicer.open(api: api, request: fields)
+                    let name = try await StudioLocalSlicer.open(api: api, route: route, request: fields) {
+                        self.online && self.active && !self.demo && self.origin == api.origin && self.studioID == expectedStudio
+                    }
                     replyHandler(["status": 200, "body": ["name": name]], nil)
                 } catch {
                     let status = (error as? StudioAPIError)?.status ?? 0

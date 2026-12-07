@@ -170,13 +170,14 @@ export function inspectPrinter(row, filaments, edit, updated) {
       '<div class="device-config">' +
       context +
       '<div class="device-panel"></div></div></div>',
-    '<button type="button" class="secondary device-small" id="edit-device">Edit printer</button>',
+    '<button type="button" class="secondary device-small" id="printer-queue">Print queue</button><button type="button" class="secondary device-small" id="edit-device">Edit printer</button>',
   );
   const dialog = q("#dialog"),
     panel = q(".device-panel", dialog),
     portrait = q("device-portrait", dialog);
   const editButton = q("#edit-device", dialog);
   editButton.onclick = () => edit(row);
+  q("#printer-queue",dialog).onclick=()=>{dialog.close(); location.hash="queue/"+row.id;};
   if (portrait) {
     portrait.configure(
       row.model,

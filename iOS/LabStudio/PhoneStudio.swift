@@ -13,6 +13,70 @@ nonisolated struct PhonePreview {
     let response: HTTPURLResponse?
 }
 
+nonisolated enum PhonePreviewMethod: String, Sendable {
+    case get = "GET"
+    case post = "POST"
+}
+
+nonisolated struct StudioPrintQueue: Decodable, Sendable {
+    struct Printer: Decodable, Identifiable, Sendable {
+        let id: Int
+        let name: String
+    }
+
+    struct Job: Decodable, Identifiable, Sendable {
+        let id: Int
+        let name: String
+        let phase: String
+        let printerID: Int?
+        let printerName: String
+        let progress: Double?
+        let filament: String?
+        let printedOn: String?
+        let endedAt: Double?
+        let hasFile: Bool?
+        let previewURL: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, phase, progress, filament
+            case printerID = "printer_id", printerName = "printer_name"
+            case printedOn = "printed_on", endedAt = "ended_at"
+            case hasFile = "has_file", previewURL = "preview_url"
+        }
+
+        var phaseTitle: String {
+            switch phase {
+            case "queued": "Waiting"
+            case "sent": "Sent to printer"
+            case "unknown": "Status unknown"
+            default: phase.replacingOccurrences(of: "_", with: " ").capitalized
+            }
+        }
+
+        var progressFraction: Double? {
+            guard ["printing", "paused", "preparing"].contains(phase), let progress, (0...100).contains(progress) else { return nil }
+            return progress / 100
+        }
+        var endedOn: Date? { endedAt.map(Date.init(timeIntervalSince1970:)) }
+        var plateResource: String? {
+            guard id > 0, hasFile == true, let printerID, printerID > 0 else { return nil }
+            return "devices/\(printerID)/queue/\(id)/file"
+        }
+        var previewResource: String? {
+            if id > 0 && hasFile == true { return "print-queue/\(id)/preview" }
+            guard id < 0, let previewURL,
+                  previewURL.range(of: "^/api/v1/filaments/[1-9][0-9]*/prints/[1-9][0-9]*/photo$", options: .regularExpression) != nil else { return nil }
+            return String(previewURL.dropFirst("/api/v1/".count))
+        }
+    }
+
+    let printers: [Printer]
+    let current: [Job]
+    let queue: [Job]
+    var history: [Job]
+    var before: String?
+}
+
 nonisolated struct StudioReplacement: LocalizedError, Equatable, Sendable {
     let origin: URL
     let originalStudioID: String
@@ -313,6 +377,7 @@ final class PhoneStudio {
         let dependentCollections: Set<String>
         switch resource {
         case "previews/palette": dependentCollections = []
+        case let path where path.hasPrefix("spool-designs/"): dependentCollections = []
         case "previews/swatch", "previews/stand", "previews/comparison":
             dependentCollections = ["filaments", "custom-swatches"]
         case "surfaces/preview", "surfaces/tile-preview":
@@ -325,7 +390,8 @@ final class PhoneStudio {
         return PhonePreviewScope(studio: studioID, cursor: snapshot.cursor, copyID: previewCopyID)
     }
 
-    func geometryPreview(_ resource: String, body: StudioFields, scope: PhonePreviewScope?, connection source: UUID) async throws -> PhonePreview {
+    func geometryPreview(_ resource: String, body: StudioFields, scope: PhonePreviewScope?, connection source: UUID,
+                         method: PhonePreviewMethod = .post) async throws -> PhonePreview {
         func requireCurrent() throws {
             try Task.checkCancellation()
             guard source == connectionID, !opening, scope == previewScope(for: resource) else { throw StudioAPIError.studioChanged }
@@ -335,13 +401,18 @@ final class PhoneStudio {
         }
 
         try requireCurrent()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let content = try encoder.encode(body)
+        let content: Data?
+        if method == .post {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            content = try encoder.encode(body)
+        } else {
+            content = nil
+        }
         let key = scope.map {
             // A Studio restored from backup can reuse cursor numbers for different records.
             PhonePreviewKey(studio: $0.studio, cursor: $0.cursor, resource: resource,
-                            request: Data($0.copyID.uuidString.utf8) + content)
+                            request: Data($0.copyID.uuidString.utf8) + (content ?? Data(method.rawValue.utf8)))
         }
 
         guard online, let api else {
@@ -353,7 +424,7 @@ final class PhoneStudio {
         }
 
         do {
-            let reply = try await api.transfer(resource, method: "POST", body: content)
+            let reply = try await api.transfer(resource, method: method.rawValue, body: content)
             try requireCurrent()
             guard !reply.data.isEmpty else { throw StudioAPIError.response }
             if let key { try? await previewCache.store(reply.data, for: key) }
@@ -831,6 +902,26 @@ final class PhoneStudio {
         try Task.checkCancellation()
         guard source == connectionID, !opening else { throw StudioAPIError.studioChanged }
         return try exportURL(file.data, suggested: file.response.suggestedFilename ?? fallback, fallback: fallback)
+    }
+
+    func printQueue(printer: Int?, before: String?, connection source: UUID) async throws -> StudioPrintQueue {
+        guard source == connectionID, online, !opening, let api else { throw StudioAPIError.retry }
+        var query: [URLQueryItem] = []
+        if let printer { query.append(URLQueryItem(name: "printer", value: String(printer))) }
+        if let before { query.append(URLQueryItem(name: "before", value: before)) }
+        let queue: StudioPrintQueue = try await api.read("print-queue", query: query)
+        try Task.checkCancellation()
+        guard source == connectionID, !opening else { throw StudioAPIError.studioChanged }
+        return queue
+    }
+
+    func printQueueImage(_ resource: String, connection source: UUID) async throws -> Data? {
+        guard source == connectionID, online, !opening, let api else { return nil }
+        let result = try await api.transfer(resource)
+        try Task.checkCancellation()
+        guard source == connectionID, !opening, !result.data.isEmpty, result.data.count <= 12 * 1024 * 1024,
+              let mime = result.response.mimeType, ["image/jpeg", "image/png"].contains(mime) else { return nil }
+        return result.data
     }
 
     func openInHostSlicer(_ kind: StudioSlicerKind, fields: StudioFields, connectionID source: UUID) async throws -> String {

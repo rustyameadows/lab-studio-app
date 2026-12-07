@@ -265,6 +265,7 @@ nonisolated struct StudioAPI: Sendable {
         if let timeout { request.timeoutInterval = timeout }
         request.httpMethod = method
         request.httpBody = body
+        if let timeout { request.timeoutInterval = timeout }
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if method != "GET", let studioID { request.setValue(studioID, forHTTPHeaderField: "X-Lab-Studio-ID") }
         if let pairing { request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization") }

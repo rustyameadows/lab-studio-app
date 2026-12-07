@@ -76,9 +76,9 @@ def plate_preview(data, store):
     return join_stls(
         [
             design.preview(
-                1 if accent or (design.relief == "recessed" and design.mark != "") else 0,
+                1 if accent or (design.relief != "raised" and design.mark) else 0,
                 2 if accent else 0,
-                shade_recess=design.relief == "recessed" and not accent,
+                shade_recess=design.relief == "channel" or (design.relief == "recessed" and not accent),
                 transform=lambda x, y, z, dx=dx, dy=dy: (x + dx, y + dy, z),
             )
             for design, dx, dy in parts

@@ -363,6 +363,7 @@ struct PhoneStudioHub: View {
             }
             Section("Workshop") {
                 NavigationLink { PhoneDevices() } label: { Label("Devices", systemImage: "printer") }
+                NavigationLink { PhonePrintQueue() } label: { Label("Print Queue", systemImage: "list.bullet.rectangle") }
                 NavigationLink { PhoneInventory(section: .parts) } label: { Label("Parts library", systemImage: "shippingbox") }
                 NavigationLink { PhoneSurfaces() } label: { Label("Surface library", systemImage: "square.3.layers.3d") }
                 NavigationLink { PhoneInventory(section: .preferences) } label: { Label("Print preferences", systemImage: "slider.horizontal.3") }

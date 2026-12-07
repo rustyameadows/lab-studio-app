@@ -52,3 +52,23 @@ import Testing
     #expect(body == ["name": .string("Lemon"), "photo": .null])
     #expect(StudioMutation.content(nil) == nil)
 }
+
+@Test func macSlicerSeparatesLocalHandoffFromHostLaunchRoutes() throws {
+    let spool: StudioFields = ["kind": .string("reusable-spool"), "style": .string("sweep"), "filament_id": .int(3)]
+    let spoolExport = try StudioLocalSlicer.Route.slicer.export(spool)
+    #expect(spoolExport.resource == "exports/reusable-spool")
+    #expect(spoolExport.fields == ["style": .string("sweep"), "filament_id": .int(3)])
+    #expect(spoolExport.fallback == "reusable-spool.3mf")
+
+    let design: StudioFields = ["object": .string("pawn"), "version": .int(4), "name": .string("Pawn study")]
+    let designExport = try StudioLocalSlicer.Route.design.export(design)
+    #expect(designExport.resource == "design/export")
+    #expect(designExport.fields == design)
+    #expect(designExport.fallback == "design.3mf")
+
+    let swatch = try StudioLocalSlicer.Route.slicer.export(["version": .int(2), "filament_id": .int(3)])
+    #expect(swatch.resource == "exports/swatch")
+    #expect(swatch.fields == ["house_version": .int(2), "filament_id": .int(3)])
+    #expect(StudioLocalSlicer.Route(rawValue: "/api/v1/design/export") == nil)
+    #expect(throws: StudioAPIError.self) { try StudioLocalSlicer.Route.slicer.export(["kind": .string("design/open")]) }
+}

@@ -1,0 +1,818 @@
+import {
+  bandsOf,
+  containingBand,
+  resizeBands,
+  applySequences,
+  writeSequences,
+} from "./design-bands.js";
+import { defaultChipInlay, editChipFace, inlaysFit } from "./design-face.js";
+import { isRelief } from "./surface-weave.js";
+import { editRegionSurface } from "./design-surface.js";
+import { editColorRepeat } from "./design-repeat.js";
+import { api, esc, icon, q, modal, notice } from "./ui.js";
+import { saveResponse } from "./download.js";
+import { swatchProfile, profileRequest } from "./print-profiles.js";
+import { fromCheck, scoreForColor } from "./pattern-designer.js";
+import { bindStudy } from "./pattern-gallery.js";
+import { designCanvas } from "./design-canvas.js";
+
+const key = "lab-object-design-v1";
+const panelChoices = new Map();
+let leave;
+export function leaveObjectDesign() {
+  leave?.();
+  leave = null;
+}
+const json = async (path, method, data) =>
+  (await api(path, method, data)).json();
+const option = (value, label, selected) =>
+  `<option value="${esc(value)}" ${String(value) === String(selected) ? "selected" : ""}>${esc(label)}</option>`;
+const blank = () => ({ filament: 0, surface: "", pattern: "" });
+const snap = (n, layer) => +(Math.round(n / layer) * layer).toFixed(4);
+const ref = (p) => p.id + "@" + p.revision;
+const num = (id, label, value, min, max, step = 1) =>
+  `<label>${label}<input id="${id}" type="number" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+const rgb = (color) =>
+  [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+function nearest(filaments, hexes) {
+  const pool = [...filaments];
+  return hexes.map((hex) => {
+    if (!pool.length) return 0;
+    const target = rgb(hex);
+    const dist = (f) =>
+      rgb(f.color).reduce((n, c, i) => n + (c - target[i]) ** 2, 0);
+    pool.sort((a, b) => dist(a) - dist(b));
+    return pool.shift().id;
+  });
+}
+function newObject(obj, filaments, demo = false) {
+  const cuts = demo
+    ? [snap(obj.height * 0.25, 0.2), snap(obj.height * 0.65, 0.2)]
+    : [];
+  const colors = demo
+    ? nearest(
+        filaments.filter((f) => f.material?.startsWith("PLA")).length >= 3
+          ? filaments.filter((f) => f.material?.startsWith("PLA"))
+          : filaments,
+        ["#314d38", "#e6ebdf", "#af97bd"],
+      )
+    : [];
+  const design = {
+    name: demo ? "Pawn study" : obj.name,
+    form: obj.key,
+    height: obj.height,
+    width: obj.width,
+    sectors: 1,
+    rotation: 0,
+    waist: 100,
+    layer: 0.2,
+    cuts,
+    regions: Array.from({ length: cuts.length + 1 }, (_, i) => ({
+      ...blank(),
+      filament: colors[i] || 0,
+    })),
+    pattern_specs: {},
+  };
+  if (obj.key === "poker-chip") {
+    const pla = filaments.filter(f => f.material?.toUpperCase().startsWith("PLA"));
+    const [base] = nearest(pla.length ? pla : filaments, ["#28449C"]);
+    const material = filaments.find(f => f.id === base)?.material;
+    const compatible = pla.length ? pla : filaments.filter(f => f.material === material);
+    const [spot] = nearest(compatible.filter(f => f.id !== base), ["#F5F1DF"]);
+    const center = spot || base;
+    design.face_inlays = {front:defaultChipInlay(center), back:defaultChipInlay(center)};
+    design.cuts = [0.6, 2.6];
+    design.band_sectors = [1, 24, 1];
+    design.rotation = -7.5;
+    design.regions = Array.from({length: 26}, () => ({...blank(), filament: base}));
+    if (spot) {
+      design.band_repeats = [[], [spot, base, base], []];
+      applySequences(design);
+    }
+  }
+  return design;
+}
+export async function showObjectDesign(state, returnTo) {
+  const main = q("#main");
+  const brand = esc(q(".brand").textContent.trim());
+  const back = `<a class="design-exit" href="${esc(returnTo)}" aria-label="Back to ${brand}">${icon("arrow", 16)}${brand}</a>`;
+  const compact = matchMedia("(max-width: 700px), (max-height: 500px)");
+  let alive = true,
+    canvas,
+    seq = 0,
+    timer,
+    controller;
+  leave = () => {
+    alive = false;
+    seq++;
+    clearTimeout(timer);
+    controller?.abort();
+    compact.removeEventListener("change", syncPanel);
+    canvas?.dispose();
+  };
+  function syncPanel() {
+    const panel = q(".design-panel", main);
+    if (!panel) return;
+    const open = panelChoices.get(compact.matches) ?? !compact.matches;
+    const trigger = q("#design-panel-toggle", panel);
+    if (
+      !open &&
+      q("#design-panel-body", panel).contains(document.activeElement)
+    )
+      trigger.focus({ preventScroll: true });
+    trigger.setAttribute("aria-expanded", String(open));
+    panel.toggleAttribute("data-open", open);
+    q("#design-panel-body", panel).hidden = !open;
+  }
+  function message(markup) {
+    main.innerHTML = `<section class="design-workspace design-pending" aria-label="Design editor">${back}${markup}</section>`;
+  }
+  message('<p role="status">Opening object library…</p>');
+  try {
+    const [catalog, profiles, patterns, studies] = await Promise.all(
+      [
+        "design",
+        "surfaces/profiles",
+        "surfaces/patterns",
+        "surfaces/patterns/collection",
+      ].map((p) => json(p)),
+    );
+    if (!alive) return;
+    const objects = catalog.objects,
+      documents = catalog.designs,
+      filaments = state.filaments;
+    const library = new Map(filaments.map((f) => [f.id, f]));
+    const checks = filaments.length
+      ? profiles
+          .filter((p) => p.kind === "layered_check")
+          .map((p) => ({
+            key: "study-check-" + p.id + "-" + p.revision,
+            spec: fromCheck(p, filaments),
+          }))
+      : [];
+    const finishes = profiles.filter((p) => p.kind !== "layered_check");
+    const revisions = new Map(profiles.map(p => [ref(p), p]));
+    const loadingRevisions = new Set();
+    let editingSurface = false, editingFace, lastEditGroup;
+    let doc;
+    try {
+      doc = JSON.parse(sessionStorage.getItem(key));
+    } catch {}
+    if (!doc || !objects.some((o) => o.key === doc.form))
+      doc = newObject(objects[0], filaments, true);
+    let active = 0,
+      dirty = sessionStorage.getItem(key + "-dirty") === "true";
+    let repeatPreview;
+    const undo = [],
+      redo = [];
+    main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
+      <section class="design-stage" aria-label="Object viewport">
+        <header class="design-stage-head">
+          <div class="design-navigation">${back}<button id="object-library">${icon("design", 16)} Object library</button></div>
+          <div class="design-object-heading"><span id="design-collection"></span><h1 id="design-title"></h1></div>
+        </header>
+        <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click a region to select it."></div>
+        <div class="design-stage-foot"><span id="design-measures"></span><div class="design-history">
+          <button id="design-undo" aria-label="Undo" title="Undo">↶</button><button id="design-redo" aria-label="Redo" title="Redo">↷</button>
+          <button id="design-fit" aria-label="Reset camera">${icon("rotate", 14)} Fit view</button></div></div>
+        <output id="design-status" role="status"></output>
+      </section>
+      <aside class="design-panel" aria-label="Object properties">
+        <button id="design-panel-toggle" aria-controls="design-panel-body">${icon("sliders", 16)} Inspector<span class="panel-indicator" aria-hidden="true"></span></button>
+        <div id="design-panel-body" hidden>
+          <div id="design-inspector"></div>
+          <footer class="design-panel-actions"><button id="design-save" class="secondary">Save design</button>
+          <button id="design-export" class="primary">Export 3MF</button></footer>
+        </div>
+      </aside></div>`;
+    const pane = q("#design-inspector"),
+      status = q("#design-status");
+    syncPanel();
+    compact.addEventListener("change", syncPanel);
+    q("#design-panel-toggle").onclick = (event) => {
+      panelChoices.set(
+        compact.matches,
+        event.currentTarget.getAttribute("aria-expanded") !== "true",
+      );
+      syncPanel();
+    };
+    async function readMesh(recipe, signal) {
+      const res = await fetch("/api/v1/design/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(recipe),
+        signal,
+      });
+      if (!res.ok) throw Error((await res.json()).error);
+      return res.arrayBuffer();
+    }
+    canvas = designCanvas(
+      q("#design-model"),
+      (i, face) => {
+        if (status.textContent) return;
+        editingFace = face;
+        editingSurface = false;
+        if (i >= 0) active = Math.min(i, doc.regions.length - 1);
+        inspector();
+      },
+      (i, z) => {
+        if (i < doc.cuts.length) change(() => (doc.cuts[i] = z));
+      },
+      (index, value) => {
+        const band = containingBand(bandsOf(doc), active).index;
+        const input =
+          band === index
+            ? q("#band-to", pane)
+            : band === index + 1
+              ? q("#band-from", pane)
+              : null;
+        if (input) input.value = value;
+      },
+      readMesh,
+    );
+    function persist() {
+      try {
+        sessionStorage.setItem(key, JSON.stringify(doc));
+        sessionStorage.setItem(key + "-dirty", String(dirty));
+      } catch {}
+    }
+    let queuedMesh, meshReady = false;
+    // A slider can change faster than an exact multicolor solid can be split.
+    // Keep one rebuild running and collapse intervening values to the latest.
+    async function buildPreview() {
+      if (!alive || controller || !meshReady || !queuedMesh) return;
+      const job = queuedMesh;
+      queuedMesh = null;
+      meshReady = false;
+      controller = new AbortController();
+      try {
+        const bytes = await readMesh(job.recipe, controller.signal);
+        if (alive && seq === job.id) {
+          canvas.update(bytes, job.recipe, library);
+          canvas.tint(repeatPreview || doc, library);
+          status.textContent = "";
+        }
+      } catch (e) {
+        if (alive && seq === job.id && e.name !== "AbortError") {
+          geometryKey = null;
+          status.textContent = e.message;
+        }
+      } finally {
+        controller = null;
+        if (alive && meshReady) buildPreview();
+      }
+    }
+    let geometryKey;
+    function preview() {
+      const hasFaces = Object.keys(doc.face_inlays || {}).length > 0;
+      const regions = doc.regions.map(r => {
+        if (hasFaces || r.pattern || !isRelief(revisions.get(r.surface)?.kind)) return r;
+        const {bindings, ...settings} = r.surface_settings || {};
+        return {...r, filament:0, surface_inks:false, surface_settings:settings};
+      });
+      const key = JSON.stringify([doc.form, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
+        doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays]);
+      if (key === geometryKey) { canvas.tint(doc, library); return; }
+      geometryKey = key;
+      queuedMesh = {id: ++seq, recipe: structuredClone(doc)};
+      meshReady = false;
+      clearTimeout(timer);
+      status.textContent = "Updating model…";
+      timer = setTimeout(() => { meshReady = true; buildPreview(); }, 80);
+    }
+    function refresh(rebuild = true, rebuildInspector = true) {
+      const obj = objects.find((o) => o.key === doc.form);
+      q("#design-collection").textContent = obj.group.replace(" / ", "  /  ");
+      q("#design-title").textContent = doc.name;
+      q("#design-measures").textContent =
+        `${doc.width} × ${doc.height} mm　·　${doc.regions.length} ${doc.regions.length === 1 ? "region" : "regions"}`;
+      q("#design-undo").disabled = !undo.length;
+      q("#design-redo").disabled = !redo.length;
+      active = Math.max(0, Math.min(active, doc.regions.length - 1));
+      if (rebuildInspector) inspector();
+      persist();
+      if (rebuild) preview();
+      else canvas.tint(doc, library);
+    }
+    function change(fn, geometry = true, rebuildInspector = true, group) {
+      const before = JSON.stringify(doc);
+      fn();
+      applySequences(doc);
+      if (before === JSON.stringify(doc)) return;
+      if (!group || lastEditGroup !== group) undo.push(before);
+      lastEditGroup = group;
+      if (undo.length > 35) undo.shift();
+      redo.length = 0;
+      dirty = true;
+      refresh(geometry, rebuildInspector);
+    }
+    function historyStep(from, to) {
+      if (!from.length) return;
+      lastEditGroup = null;
+      to.push(JSON.stringify(doc));
+      doc = JSON.parse(from.pop());
+      dirty = true;
+      refresh();
+    }
+    function replaceDoc(next) {
+      undo.length = redo.length = 0;
+      dirty = false;
+      active = 0;
+      editingSurface = false;
+      editingFace = null;
+      doc = next;
+      canvas.reset();
+      q("#dialog").close();
+      refresh();
+    }
+    function reshape(number, allSectors, selectedBand, localSectors) {
+      const old = bandsOf(doc);
+      const cuts =
+        number === old.length
+          ? doc.cuts
+          : Array.from({ length: number - 1 }, (_, i) =>
+              snap(((i + 1) * doc.height) / number, doc.layer),
+            );
+      const sources = [...cuts, doc.height].map((to, i) => {
+        const middle = ((cuts[i - 1] || 0) + to) / 2;
+        return old.find((b) => b.to > middle) || old[old.length - 1];
+      });
+      const counts = sources.map(
+        (source, i) =>
+          allSectors ?? (i === selectedBand ? localSectors : source.count),
+      );
+      if (
+        counts.reduce((sum, n) => sum + n, 0) > 96 ||
+        !validCuts(cuts, doc.height, doc.layer)
+      ) {
+        notice("Use up to 96 regions, at least one layer high each.");
+        inspector();
+        return;
+      }
+      change(() => {
+        active = resizeBands(doc, cuts, sources, counts, active);
+      });
+    }
+    const colorOf = (r) => library.get((r.surface_inks && r.surface_settings?.bindings?.ground) || r.filament)?.color || "#C4C0B8";
+    function inspector() {
+      if (editingFace && doc.form === "poker-chip") {
+        editChipFace(pane, doc, editingFace, filaments, change, side => {
+          editingFace = side;
+          inspector();
+          q(side ? "#face-filament" : "#design-face", pane)?.focus({preventScroll:true});
+        });
+        return;
+      }
+      const bands = bandsOf(doc),
+        current = containingBand(bands, active);
+      const band = current.index,
+        sector = active - current.start;
+      const r = doc.regions[active],
+        obj = objects.find((o) => o.key === doc.form);
+      const surf = revisions.get(r.surface);
+      if (r.surface && !surf && !loadingRevisions.has(r.surface)) {
+        const requested = r.surface;
+        const [id, revision] = requested.split("@");
+        loadingRevisions.add(requested);
+        json("surfaces/profiles/" + id + "?revision=" + revision).then(profile => {
+          revisions.set(requested, profile);
+          if (alive && doc.regions[active]?.surface === requested) inspector();
+        }).catch(e => { if (alive) notice(e.message); }).finally(() => loadingRevisions.delete(requested));
+      }
+      const editable = surf && surf.kind !== "smooth";
+      if (editingSurface && editable) {
+        const focused = pane.contains(document.activeElement) ? document.activeElement.id : "";
+        const scroll = pane.scrollTop;
+        editRegionSurface(pane, surf, r, filaments,
+          current.count === 1 ? "Band " + (band + 1) : "Band " + (band + 1) + " · Sector " + (sector + 1), {
+          commit: (next, keepControls = false, group) => change(() => { doc.regions[active] = next; }, true, !keepControls, group),
+          back: () => {
+            editingSurface = false;
+            inspector();
+            q("#adjust-region-surface", pane)?.focus({preventScroll:true});
+          },
+        });
+        if (focused) document.getElementById(focused)?.focus({preventScroll:true});
+        pane.scrollTop = scroll;
+        return;
+      }
+      editingSurface = false;
+      const selectedPattern =
+        doc.pattern_specs[r.pattern] ||
+        patterns.find((p) => ref(p) === r.pattern);
+      const swatches = doc.regions
+        .slice(current.start, current.start + current.count)
+        .map((item, i) => {
+          const inks = doc.pattern_specs[item.pattern]?.palette;
+          const fill = inks?.length
+            ? library.get(inks[0])?.color || "#bbb"
+            : colorOf(item);
+          return `<button class="region-chip" style="--chip:${esc(fill)}" data-region="${current.start + i}" aria-pressed="${sector === i}" aria-label="Sector ${i + 1}"><i></i>${i + 1}</button>`;
+        })
+        .join("");
+      const savedOptions = patterns
+        .map((p) => option(ref(p), p.name, r.pattern))
+        .join("");
+      const oldOption =
+        r.pattern &&
+        !checks.some((p) => p.key === r.pattern) &&
+        !studies.some((p) => "study-" + p.slug === r.pattern) &&
+        !patterns.some((p) => ref(p) === r.pattern)
+          ? option(
+              r.pattern,
+              selectedPattern?.name || "Saved pattern",
+              r.pattern,
+            )
+          : "";
+      pane.innerHTML = `<section><h3>Form ${doc.form === "poker-chip" ? '<button class="text-action" id="design-face">Center face</button>' : `<span>${esc(obj.name)}</span>`}</h3><div class="design-pair">
+        ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, Math.min(5, obj.height), 150, 0.01)}
+        ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div></section>
+        <section><h3>Regions<button id="design-repeat" class="text-action">Repeat colors</button></h3><div class="design-pair">
+        ${num("form-bands", "Height bands", bands.length, 1, 48)}
+        <label>${bands.length > 1 ? "Sectors · all bands" : "Radial sectors"}<input id="form-sectors" type="number" min="1" max="48" step="1" placeholder="Mixed" value="${doc.band_sectors ? "" : doc.sectors}"></label></div>
+        ${bands.some((b) => b.count > 1) ? num("form-angle", "Sector rotation · °", doc.rotation, -180, 180, 1) : ""}
+        ${bands.length > 1 ? `<div class="design-band-fields design-pair"><label>Height band<select id="design-band">${bands.map((b) => option(b.index, `Band ${b.index + 1} of ${bands.length}`, band)).join("")}</select></label>${num("band-sectors", "Sectors in band", current.count, 1, 48)}</div>` : ""}
+        ${current.count > 1 ? `<div class="region-list" aria-label="Select sector">${swatches}</div>` : ""}</section>
+        <section><h3>${current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span>${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}</span></h3>
+        ${doc.cuts.length ? `<div class="design-pair design-boundaries">${band > 0 ? num("band-from", "From · mm", doc.cuts[band - 1], doc.layer, doc.height - doc.layer, doc.layer) : "<label>From · mm<output>0</output></label>"}${band < doc.cuts.length ? num("band-to", "To · mm", doc.cuts[band], doc.layer, doc.height - doc.layer, doc.layer) : `<label>To · mm<output>${doc.height}</output></label>`}</div>` : ""}
+        <label>Filament<div class="design-color-input"><i style="--chip:${esc(library.get(r.filament)?.color || "#C4C0B8")}"></i><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></div></label>
+        <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !finishes.some(p => ref(p) === r.surface) ? option(r.surface, surf ? surf.name + " · rev " + surf.revision : "Saved finish", r.surface) : ""}</select></label>
+        ${editable ? `<div class="design-adjust-row"><small>${r.surface_settings?.pitch ?? surf.pitch} mm spacing</small><button class="text-action" id="adjust-region-surface">Adjust surface</button></div>` : ""}
+        <label>Print pattern<select id="region-pattern">${option("", "Solid filament", r.surface_inks ? "finish" : r.pattern)}${editable ? option("finish", "Surface filaments", r.surface_inks ? "finish" : r.pattern) : ""}${oldOption}${checks.length ? `<optgroup label="Layered surfaces">${checks.map((p) => option(p.key, p.spec.name, r.pattern)).join("")}</optgroup>` : ""}${savedOptions ? `<optgroup label="Saved patterns">${savedOptions}</optgroup>` : ""}<optgroup label="Pattern collection">${studies
+          .filter((p) => p.inks.length <= filaments.length)
+          .map((p) => option("study-" + p.slug, p.name, r.pattern))
+          .join("")}</optgroup></select></label>
+        ${selectedPattern ? `<div class="design-inks">${selectedPattern.palette.map((k, i) => `<label>Ink ${i + 1}<select data-ink="${i}">${filaments.map((f) => option(f.id, f.name, k)).join("")}</select></label>`).join("")}</div>` : ""}
+        ${
+          current.count > 1 &&
+          doc.regions
+            .slice(current.start, current.start + current.count)
+            .some(
+              (other) =>
+                other.surface !== r.surface ||
+                JSON.stringify(other.surface_settings || {}) !== JSON.stringify(r.surface_settings || {}) ||
+                other.pattern !== r.pattern ||
+                !!other.surface_inks !== !!r.surface_inks,
+            )
+            ? '<button type="button" class="text-action band-finish" id="band-finish">Apply this finish to whole band</button>'
+            : ""
+        }
+        </section>`;
+      const face = q("#design-face", pane);
+      if (face) face.onclick = () => {
+        editingFace = "front";
+        inspector();
+        q("#face-filament", pane)?.focus({preventScroll:true});
+      };
+      function input(id, apply) {
+        const e = q("#" + id, pane);
+        if (!e) return;
+        e.onchange = () => {
+          if (!e.checkValidity() || !Number.isFinite(e.valueAsNumber)) {
+            e.reportValidity();
+            return;
+          }
+          apply(e.valueAsNumber);
+        };
+      }
+      input("form-waist", (v) => change(() => (doc.waist = v)));
+      input("form-width", (v) => change(() => (doc.width = v)));
+      input("form-height", (v) => {
+        const cuts = doc.cuts.map((z) => snap((z * v) / doc.height, doc.layer));
+        if (!inlaysFit(doc, v, doc.layer)) {
+          notice("Reduce the center inlay depth before shortening the chip.");
+          inspector();
+          return;
+        }
+        if (!validCuts(cuts, v, doc.layer)) {
+          notice("The bands need at least one layer each.");
+          inspector();
+          return;
+        }
+        change(() => {
+          doc.cuts = cuts;
+          doc.height = v;
+        });
+      });
+      input("form-bands", (v) => reshape(v));
+      input("form-sectors", (v) => reshape(bands.length, v));
+      input("band-sectors", (v) => reshape(bands.length, null, band, v));
+      const bandSelect = q("#design-band", pane);
+      if (bandSelect)
+        bandSelect.onchange = () => {
+          const next = bands[+bandSelect.value];
+          active = next.start + Math.min(sector, next.count - 1);
+          inspector();
+          q("#design-band", pane).focus({ preventScroll: true });
+        };
+      input("form-angle", (v) => change(() => (doc.rotation = v)));
+      function setCut(index, value) {
+        const cuts = doc.cuts.slice();
+        cuts[index] = snap(value, doc.layer);
+        if (!validCuts(cuts, doc.height, doc.layer)) {
+          notice("Keep boundaries a layer apart and in order.");
+          inspector();
+          return;
+        }
+        change(() => (doc.cuts = cuts));
+      }
+      input("band-from", (v) => setCut(band - 1, v));
+      input("band-to", (v) => setCut(band, v));
+      input("design-layer", (v) => {
+        const cuts = doc.cuts.map((z) => snap(z, v));
+        if (!inlaysFit(doc, doc.height, v)) {
+          notice("Reduce the center inlay depth before increasing layer height.");
+          inspector();
+          return;
+        }
+        if (!validCuts(cuts, doc.height, v)) {
+          notice("This layer height merges adjacent bands.");
+          inspector();
+          return;
+        }
+        change(() => {
+          doc.layer = v;
+          doc.cuts = cuts;
+        });
+      });
+      pane.querySelectorAll("[data-region]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            active = +b.dataset.region;
+            inspector();
+          }),
+      );
+      q("#region-filament").onchange = (e) =>
+        change(() => {
+          if (doc.band_repeats?.[band]?.length && !r.surface_inks) {
+            const sequences = doc.band_repeats.slice();
+            sequences[band] = [];
+            writeSequences(doc, sequences);
+          }
+          r.filament = +e.target.value;
+        }, !!r.surface_inks);
+      const adjust = q("#adjust-region-surface", pane);
+      if (adjust) adjust.onclick = () => {
+        editingSurface = true;
+        inspector();
+        pane.scrollTop = 0;
+        q("#design-surface-back", pane).focus({preventScroll:true});
+      };
+      q("#region-surface").onchange = (e) =>
+        change(() => {
+          r.surface = e.target.value;
+          delete r.surface_settings;
+          const finish = finishes.find((p) => ref(p) === r.surface);
+          r.surface_inks =
+            !r.pattern && !!Object.keys(finish?.bindings || {}).length;
+          if (r.surface_inks && library.has(finish.bindings.ground))
+            r.filament = finish.bindings.ground;
+        });
+      q("#region-pattern").onchange = (e) =>
+        change(() => {
+          r.surface_inks = e.target.value === "finish";
+          r.pattern = r.surface_inks ? "" : e.target.value;
+          if (r.pattern && !doc.pattern_specs[r.pattern]) {
+            const study = studies.find((p) => "study-" + p.slug === r.pattern);
+            if (study) {
+              const bound = bindStudy(study, filaments, scoreForColor);
+              if (bound.palette.some((k) => !k))
+                bound.palette = nearest(
+                  filaments,
+                  study.inks.map((i) => i.color),
+                );
+              doc.pattern_specs[r.pattern] = bound;
+            } else {
+              const source =
+                checks.find((p) => p.key === r.pattern)?.spec ||
+                patterns.find((p) => ref(p) === r.pattern);
+              doc.pattern_specs[r.pattern] = structuredClone(source);
+            }
+          }
+        });
+      pane.querySelectorAll("[data-ink]").forEach(
+        (el) =>
+          (el.onchange = () => {
+            const index = +el.dataset.ink,
+              id = +el.value;
+            change(() => {
+              if (
+                doc.regions.some(
+                  (other, i) => i !== active && other.pattern === r.pattern,
+                )
+              ) {
+                const local = "study-local-" + crypto.randomUUID();
+                doc.pattern_specs[local] = structuredClone(selectedPattern);
+                r.pattern = local;
+              }
+              const p = doc.pattern_specs[r.pattern],
+                prev = p.palette[index],
+                other = p.palette.indexOf(id);
+              if (other >= 0) p.palette[other] = prev;
+              p.palette[index] = id;
+            });
+          }),
+      );
+      const finishBand = q("#band-finish", pane);
+      if (finishBand)
+        finishBand.onclick = () =>
+          change(() => {
+            for (const other of doc.regions.slice(
+              current.start,
+              current.start + current.count,
+            )) {
+              other.surface = r.surface;
+              if (r.surface_settings) other.surface_settings = structuredClone(r.surface_settings);
+              else delete other.surface_settings;
+              other.pattern = r.pattern;
+              other.surface_inks = !!r.surface_inks;
+            }
+          });
+      q("#design-repeat").onclick = repeatColors;
+    }
+    function validCuts(cuts, h, layer) {
+      const values = [0, ...cuts, h];
+      return values.slice(1).every((z, i) => z - values[i] >= layer - 0.00001);
+    }
+    function repeatColors() {
+      editColorRepeat(
+        doc,
+        active,
+        filaments,
+        state.palettes,
+        (draft) => {
+          repeatPreview = draft;
+          if (alive) canvas.tint(draft || doc, library);
+        },
+        (sequences, regions) => {
+          const rebuild = doc.regions.some(
+            (r, i) =>
+              r.pattern !== regions[i].pattern ||
+              r.surface_inks !== regions[i].surface_inks,
+          );
+          change(() => {
+            writeSequences(doc, sequences);
+            doc.regions = regions;
+          }, rebuild);
+        },
+      );
+    }
+    function objectLibrary() {
+      const groups = [...new Set(objects.map((o) => o.group))];
+      modal(
+        "Object library",
+        `<div class="dialog-body object-browser">${documents.length ? `<h3>Saved designs</h3><div class="design-saved">${documents.map((d) => `<button class="secondary" data-document="${d.id}">${esc(d.name)}</button>`).join("")}</div>` : ""}
+        ${groups
+          .map(
+            (group) =>
+              `<h3>${esc(group)}</h3><div class="object-grid">${objects
+                .filter((o) => o.group === group)
+                .map(
+                  (o) =>
+                    `<button data-object="${esc(o.key)}">${o.group !== "Imported" ? `<img src="/design-${o.key}.png" alt="">` : ""}<b>${esc(o.name)}</b><small>${o.height} mm</small></button>`,
+                )
+                .join("")}</div>`,
+          )
+          .join("")}</div>
+        <div class="dialog-foot"><label class="file-btn">Import STL<input id="object-import" type="file" accept=".stl" hidden></label></div>`,
+      );
+      const switchTo = async (next) => {
+        if (dirty) {
+          modal(
+            "Switch object?",
+            '<div class="dialog-body"><p>Your current design has unsaved changes.</p></div><div class="dialog-foot"><button class="secondary" id="switch-cancel">Keep editing</button><button class="primary" id="switch-confirm">Discard and switch</button></div>',
+          );
+          q("#switch-cancel").onclick = () => q("#dialog").close();
+          q("#switch-confirm").onclick = () => replaceDoc(next);
+        } else replaceDoc(next);
+      };
+      q("#dialog")
+        .querySelectorAll("[data-object]")
+        .forEach(
+          (b) =>
+            (b.onclick = () =>
+              switchTo(
+                newObject(
+                  objects.find((o) => o.key === b.dataset.object),
+                  filaments,
+                ),
+              )),
+        );
+      q("#dialog")
+        .querySelectorAll("[data-document]")
+        .forEach(
+          (b) =>
+            (b.onclick = async () => {
+              try {
+                await switchTo(
+                  await json("design/documents/" + b.dataset.document),
+                );
+              } catch (e) {
+                notice(e.message);
+              }
+            }),
+        );
+      q("#object-import").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 8 * 1024 * 1024) {
+          notice("Choose an STL up to 8 MiB.");
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            const obj = await json("design/objects", "POST", {
+              name: file.name.replace(/\.stl$/i, "").slice(0, 80),
+              stl_base64: reader.result.split(",")[1],
+            });
+            if (!objects.some((o) => o.key === obj.key)) objects.push(obj);
+            await switchTo(newObject(obj, filaments));
+          } catch (err) {
+            notice(err.message);
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+    }
+    q("#object-library").onclick = objectLibrary;
+    q("#design-undo").onclick = () => historyStep(undo, redo);
+    q("#design-redo").onclick = () => historyStep(redo, undo);
+    q("#design-fit").onclick = canvas.reset;
+    q("#design-save").onclick = () => {
+      modal(
+        "Save design",
+        `<form id="object-save-form"><div class="dialog-body"><label class="field">Name<input name="name" maxlength="80" required value="${esc(doc.name)}"></label></div><div class="dialog-foot"><button type="button" class="secondary" data-close>Cancel</button><div class="design-actions">${doc.id ? '<button class="secondary" value="copy">Save a copy</button>' : ""}<button class="primary">Save design</button></div></div></form>`,
+      );
+      q("[data-close]").onclick = () => q("#dialog").close();
+      q("#object-save-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const data = { ...doc, name: e.target.elements.name.value.trim() },
+          id = e.submitter?.value === "copy" ? 0 : doc.id;
+        e.submitter.disabled = true;
+        try {
+          doc = await json(
+            "design/documents" + (id ? "/" + id : ""),
+            id ? "PUT" : "POST",
+            data,
+          );
+          const ix = documents.findIndex((d) => d.id === doc.id);
+          if (ix < 0) documents.unshift(doc);
+          else documents[ix] = doc;
+          undo.length = redo.length = 0;
+          dirty = false;
+          refresh(false);
+          q("#dialog").close();
+          notice("Design saved.");
+        } catch (err) {
+          notice(err.message);
+        } finally {
+          e.submitter.disabled = false;
+        }
+      };
+    };
+    q("#design-export").onclick = () => {
+      modal(
+        "Export design",
+        `<div class="dialog-body"><h3>${esc(doc.name)}</h3><p>${doc.regions.length} regions · ${doc.layer} mm layers</p><div id="design-profile"></div><p class="error" role="alert"></p></div>
+        <div class="dialog-foot"><button data-close class="secondary">Cancel</button><div class="design-actions"><button id="design-open" class="secondary" hidden>Open in slicer</button><button id="design-download" class="primary" disabled>Download 3MF</button></div></div>`,
+      );
+      const panel = q("#dialog-content"),
+        download = q("#design-download"),
+        open = q("#design-open");
+      q("[data-close]").onclick = () => q("#dialog").close();
+      swatchProfile(q("#design-profile"), state, true, null).finally(
+        () => (download.disabled = false),
+      );
+      json("slicer")
+        .then((r) => (open.hidden = !r.name))
+        .catch(() => {});
+      async function exportFile(opening) {
+        open.disabled = download.disabled = true;
+        const button = opening ? open : download,
+          caption = button.textContent;
+        button.textContent = "Preparing…";
+        try {
+          const res = await api(
+            "design/" + (opening ? "open" : "export"),
+            "POST",
+            { ...doc, ...profileRequest(panel, state.preferences) },
+          );
+          if (!opening) await saveResponse(res, doc.name + ".3mf");
+          if (alive) q("#dialog").close();
+        } catch (err) {
+          const box = q(".error", panel);
+          if (box) box.textContent = err.message;
+        } finally {
+          open.disabled = download.disabled = false;
+          button.textContent = caption;
+        }
+      }
+      download.onclick = () => exportFile(false);
+      open.onclick = () => exportFile(true);
+    };
+    refresh();
+  } catch (err) {
+    if (alive) message(`<p class="error" role="alert">${esc(err.message)}</p>`);
+  }
+}

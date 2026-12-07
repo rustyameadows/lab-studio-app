@@ -127,7 +127,7 @@ struct PhonePairingSmoke {
         try await checkOfflineRebase(writer: restored, address: address, cache: cache, vault: vault)
         try await checkPaletteRosterRebase(restored)
         try await checkPaletteArtifactVersions(restored)
-        try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault)
+        try await checkPrintHistory(filament: id, writer: restored, address: address, cache: cache, vault: vault, photo: jpeg)
         try await checkObservationRetry(studio: restored, filament: id, profile: sample.profile,
                                         tile: try require(sample.history.first?["code"]?.string))
         try await checkLegacyUpgrade(address: address, studioID: fixture.studioID, cache: cache, vault: vault, photo: jpeg)
@@ -136,7 +136,7 @@ struct PhonePairingSmoke {
         try await checkReviewedSwatchArtifacts(restored)
         try await checkReplacementRecovery(fixture, cache: cache, vault: vault)
         try await checkAddressChange(fixture, cache: cache, vault: vault)
-        print("iPhone transport passed pairing, scoped printer refresh, offline photos, samples and meshes, replay, print history, result retries, conflict recovery, legacy upgrade, slow export, pending swatch exports, replacement recovery, and Studio address changes.")
+        print("iPhone transport passed pairing, scoped printer refresh, offline photos, samples and meshes, replay, print history and Print Queue, result retries, conflict recovery, legacy upgrade, slow export, pending swatch exports, replacement recovery, and Studio address changes.")
     }
 
     @MainActor private static func checkPaletteArtifactVersions(_ studio: PhoneStudio) async throws {
@@ -866,7 +866,7 @@ struct PhonePairingSmoke {
     }
 
     @MainActor private static func checkPrintHistory(filament: Int, writer: PhoneStudio, address: String,
-                                                     cache: URL, vault: TestPairings) async throws {
+                                                     cache: URL, vault: TestPairings, photo: Data) async throws {
         let observer = PhoneStudio(cacheDirectory: cache.appending(path: "observer"), pairingStore: vault.store)
         await observer.restore(address)
         let changed = Mutex(false)
@@ -878,11 +878,22 @@ struct PhonePairingSmoke {
         precondition(initial == [], "An empty authoritative history is already loaded.")
 
         try await writer.logPrint(for: filament, fields: ["name": .string("Print on second client"),
-                                                         "printed_on": .string("2026-12-05")])
+                                                         "printed_on": .string("2026-12-05"),
+                                                         "photo": .string("data:image/jpeg;base64," + photo.base64EncodedString())])
         await observer.refresh()
         precondition(changed.withLock { $0 }, "An open detail view must observe snapshot updates.")
         let entry = try require(observer.printHistory(for: filament)?.first)
         precondition(entry.title == "Print on second client")
+
+        let queue = try await observer.printQueue(printer: nil, before: nil, connection: observer.connectionID)
+        let job = try require(queue.history.first { $0.name == entry.title })
+        precondition(job.id < 0 && job.phaseTitle == "Completed" && job.plateResource == nil)
+        let preview = try require(job.previewResource)
+        let reviewedPhoto = try await observer.printQueueImage(preview, connection: observer.connectionID)
+        precondition(reviewedPhoto == photo)
+        let printer = try require(queue.printers.first)
+        let filtered = try await observer.printQueue(printer: printer.id, before: nil, connection: observer.connectionID)
+        precondition(!filtered.history.contains { $0.id == job.id })
 
         try await observer.removePrint(try require(entry.recordID), from: filament)
         await writer.refresh()

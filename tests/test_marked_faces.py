@@ -92,6 +92,105 @@ class MarkedFacesTest(unittest.TestCase):
         )[0]
         self.assertEqual(blank, self.store.custom_swatch(self.model["id"])["mesh"])
 
+    def test_channel_is_one_open_pocket_with_supported_letters_on_either_face(self):
+        from labstudio.marking_mesh import kernel, oriented_solid, rectangle
+        from labstudio.swatch_design import make_design
+        from labstudio.swatches import binary_stl
+
+        m, _ = kernel()
+        for style in ("tile", "viewfinder", "medallion", "capsule", self.model["id"]):
+            custom = (
+                self.store.custom_swatch(style) if style == self.model["id"] else None
+            )
+            for face in ("front", "back"):
+                with self.subTest(style=style, face=face):
+                    d = make_design(
+                        style,
+                        custom,
+                        self.row,
+                        self.data["fields"],
+                        True,
+                        dict(mark_face=face, mark_relief="channel"),
+                    )
+
+                    def solid(part):
+                        part_mesh = oriented_solid(binary_stl(d.faces(part)), False)
+                        return (
+                            part_mesh.rotate((0, 180, 0)).translate(
+                                (d.size[0], 0, d.size[2])
+                            )
+                            if face == "back"
+                            else part_mesh
+                        )
+
+                    body, letters, whole = [
+                        solid(part) for part in ("body", "text", "whole")
+                    ]
+                    top = whole.bounding_box()[5]
+                    self.assertAlmostEqual(top, d.size[2], places=5)
+                    self.assertAlmostEqual(
+                        letters.bounding_box()[2], top - 0.6, places=5
+                    )
+                    self.assertAlmostEqual(letters.bounding_box()[5], top, places=5)
+                    self.assertAlmostEqual((body ^ letters).volume(), 0, places=5)
+                    self.assertAlmostEqual(
+                        (body + letters - whole).volume(), 0, places=5
+                    )
+                    self.assertAlmostEqual(
+                        whole.volume(), body.volume() + letters.volume(), places=4
+                    )
+                    # The blank band around the label is air, including the gaps
+                    # between glyphs. Immediately below the letters it is solid.
+                    z = top - 0.3
+                    ink = letters.slice(z)
+                    window = rectangle(*ink.bounds()).offset(
+                        0.8, m.JoinType.Round, circular_segments=24
+                    )
+                    self.assertLess((window ^ body.slice(z)).area(), 1e-4)
+                    self.assertLess((window - body.slice(top - 0.61)).area(), 1e-4)
+                    self.assertAlmostEqual(
+                        (whole.slice(z) ^ window).area(), ink.area(), places=4
+                    )
+                    preview = d.preview(1, 2, shade_recess=True)
+                    tags = {f[-1] for f in struct.iter_unpack("<12fH", preview[84:])}
+                    self.assertEqual(tags, {1, 2, 3})
+
+        data = {
+            **self.data,
+            "style": "tile",
+            "mark_relief": "channel",
+            "mark_face": "back",
+            "text_filament": "slicer",
+        }
+        blob, mime, _ = export("swatch", data, self.store)
+        self.assertEqual(mime, "model/3mf")
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            config = ET.fromstring(archive.read("Metadata/model_settings.config"))
+            parts = config.findall("object/part")
+            self.assertEqual(
+                [p.find("metadata[@key='extruder']").get("value") for p in parts],
+                ["1", "2"],
+            )
+            self.assertEqual(
+                parts[1].find("metadata[@key='name']").get("value"), "Channel lettering"
+            )
+        blank = dict(data, text_filament="same", fields=[])
+        self.assertEqual(
+            export("swatch", blank, self.store)[0],
+            export("swatch", {**blank, "mark_relief": "raised"}, self.store)[0],
+        )
+
+    def test_channel_checks_padding_and_depth_of_custom_marking_area(self):
+        from labstudio.marking_mesh import marking_box
+        from labstudio.swatches import binary_stl, triangles
+
+        thin = binary_stl(triangles([(0, 0, 24, 16, 1.0)]))
+        with self.assertRaisesRegex(ValueError, "1.2 mm"):
+            marking_box(thin, "back", "channel", (2, 2, 18, 10))
+        mesh = self.store.custom_swatch(self.model["id"])["mesh"]
+        with self.assertRaisesRegex(ValueError, "too small for a recessed channel"):
+            marking_box(mesh, "front", "channel", (10, 10, 12, 3))
+
     def test_inlay_occupies_only_the_letter_pockets(self):
         from labstudio.marking_mesh import kernel, oriented_solid
 

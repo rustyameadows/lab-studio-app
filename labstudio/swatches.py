@@ -6,7 +6,7 @@ import re
 import struct
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import atan2, ceil, cos, pi, sin, sqrt, tau
 
 from .custom_swatches import is_custom
@@ -531,8 +531,8 @@ def render_swatch_file(selection, *, preview=False):
             raise ValueError("Use up to 10 uppercase letters, digits, spaces or dashes.")
         name = literal.strip().replace(" ", "-") or "blank"
     design = make_design(selection.style, custom, row, fields, selection.sticker, data, literal)
-    if preview and fields and design.relief == "recessed" and not accent:
-        return design.preview(1, shade_recess=True), "model/stl", "preview.stl"
+    if preview and fields and (design.relief == "channel" or (design.relief == "recessed" and not accent)):
+        return design.preview(1, 2 if accent else 0, shade_recess=True), "model/stl", "preview.stl"
     if preview and (not custom or design.mark or accent):
         return design.preview(1 if accent else 0, 2 if accent else 0), "model/stl", "preview.stl"
     return swatch_file(design, name, row, accent)
@@ -540,7 +540,7 @@ def render_swatch_file(selection, *, preview=False):
 
 def export(action, data, store, *, preview=False):
     from .swatch_design import make_design
-    if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview:
+    if (data.get("print_profile_id") is not None or data.get("standard_machine") is not None) and not preview and action != "library":
         from .print_profiles import project_file
         return project_file(action, data, store)
     if action == "palette":
@@ -577,9 +577,14 @@ def export(action, data, store, *, preview=False):
             )
             for row in selection.rows:
                 label = label_text(row)
-                design = make_design(selection.style, selection.custom, row, selection.fields,
-                                     selection.sticker, selection.settings)
-                mesh, _, filename = swatch_file(design, label, row, selection.accent)
+                if data.get("print_profile_id") is not None or data.get("standard_machine") is not None:
+                    from .print_profiles import project_file
+                    reviewed = replace(selection, settings={**selection.settings, "filament_id": row["id"]}, rows=[row])
+                    mesh, _, filename = project_file("swatch", data, store, swatch=reviewed)
+                else:
+                    design = make_design(selection.style, selection.custom, row, selection.fields,
+                                         selection.sticker, selection.settings)
+                    mesh, _, filename = swatch_file(design, label, row, selection.accent)
                 archive.writestr(filename, mesh)
                 values = [
                     row[key]

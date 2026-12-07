@@ -49,9 +49,20 @@ struct PhoneLibrary: View {
     private var heading: some View {
         VStack(alignment: .leading, spacing: 12) {
             PhoneHeading(title: "Filament library", detail: "\(all.count) \(all.count == 1 ? "spool" : "spools") · \(all.filter { $0.flag("swatched") }.count) swatched")
-            NavigationLink { PhoneCatalog() } label: {
-                Label("Filament catalog", systemImage: "square.grid.2x2").font(.subheadline.weight(.semibold))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { libraryLinks }
+                VStack(alignment: .leading, spacing: 12) { libraryLinks }
             }
+            .font(.subheadline.weight(.semibold))
+        }
+    }
+
+    @ViewBuilder private var libraryLinks: some View {
+        NavigationLink { PhoneCatalog() } label: {
+            Label("Filament catalog", systemImage: "square.grid.2x2")
+        }
+        NavigationLink { PhoneSpoolMaker() } label: {
+            Label("Spool maker", systemImage: "circle.hexagongrid")
         }
     }
 

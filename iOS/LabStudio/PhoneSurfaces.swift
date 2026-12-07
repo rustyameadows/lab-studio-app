@@ -56,36 +56,111 @@ struct PhoneSurfaces: View {
     }
 }
 
+private enum PhoneSurfacePattern: String, CaseIterable {
+    case smooth, bumps, stipple, ribs, knurl, weave
+    case layeredCheck = "layered_check"
+
+    var title: String {
+        switch self {
+        case .weave: "Basket Weave"
+        case .layeredCheck: "Layered Check"
+        default: rawValue.capitalized
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .smooth: "square"
+        case .bumps: "circle.grid.3x3"
+        case .stipple: "circle.dotted"
+        case .ribs: "line.3.horizontal"
+        case .knurl: "square.grid.3x3"
+        case .weave: "square.grid.3x3"
+        case .layeredCheck: "square.grid.2x2.fill"
+        }
+    }
+
+    var requiresNewerHost: Bool { self == .weave || self == .layeredCheck }
+    var hasRelief: Bool { self != .smooth && self != .layeredCheck }
+
+    static func supportsRegionSettings(in finishes: [StudioRecord]) -> Bool {
+        finishes.contains { Self(rawValue: $0.text("kind"))?.requiresNewerHost == true }
+    }
+
+    var roles: [PhoneSurfaceRole] {
+        switch self {
+        case .smooth: []
+        case .weave, .layeredCheck: [.ground, .warp, .weft]
+        default: [.ground, .relief, .crest]
+        }
+    }
+
+    func title(for role: PhoneSurfaceRole) -> String {
+        switch role {
+        case .ground: return requiresNewerHost ? "Ground" : "Base"
+        case .warp: return self == .layeredCheck ? "Column" : "Warp"
+        case .weft: return self == .layeredCheck ? "Band" : "Weft"
+        case .relief:
+            switch self {
+            case .bumps: return "Bumps"
+            case .stipple: return "Stipple"
+            case .ribs: return "Ribs"
+            case .knurl: return "Diamonds"
+            default: return "Relief"
+            }
+        case .crest:
+            switch self {
+            case .bumps: return "Bump tops"
+            case .ribs: return "Rib tops"
+            default: return "Peaks"
+            }
+        }
+    }
+}
+
+private enum PhoneSurfaceRole: String {
+    case ground, warp, weft, relief, crest
+
+    var overrideField: String { rawValue + "_id" }
+}
+
 private struct PhoneSurfaceTexture {
     let record: StudioRecord
 
     init(_ record: StudioRecord) { self.record = record }
 
-    var title: String {
-        switch record.text("kind") {
-        case "smooth": "Smooth"
-        case "bumps": "Bumps"
-        case "stipple": "Stipple"
-        case "ribs": "Ribs"
-        case "knurl": "Knurl"
-        default: "Texture"
-        }
-    }
-
-    var symbol: String {
-        switch record.text("kind") {
-        case "smooth": "square"
-        case "bumps": "circle.grid.3x3"
-        case "stipple": "circle.dotted"
-        case "ribs": "line.3.horizontal"
-        case "knurl": "square.grid.3x3"
-        default: "square.3.layers.3d"
-        }
-    }
+    var pattern: PhoneSurfacePattern? { PhoneSurfacePattern(rawValue: record.text("kind")) }
+    var title: String { pattern?.title ?? "Texture" }
+    var symbol: String { pattern?.symbol ?? "square.3.layers.3d" }
 
     var summary: String {
-        guard record.text("kind") != "smooth", let height = record.fields["height"]?.number else { return title }
+        if pattern == .layeredCheck, let layers = record.fields["band_layers"]?.int {
+            return "\(title) · \(layers) layers per band"
+        }
+        guard pattern?.hasRelief == true, let height = record.fields["height"]?.number else { return title }
         return title + " · " + height.formatted(.number.precision(.fractionLength(0...3))) + " mm relief"
+    }
+
+    func filament(for role: PhoneSurfaceRole) -> Int? { record.fields["bindings"]?.object?[role.rawValue]?.int }
+}
+
+private struct PhoneSurfaceTileMaterials {
+    let base: String
+    let parts: [String]
+
+    init(_ tile: StudioFields) {
+        let ground = tile["filament"]?.object?["color"]?.string ?? "#aea392"
+        base = ground
+        // STL material tags are one-based and retain the printed role order.
+        if let yarns = tile["yarns"]?.object {
+            parts = [ground, yarns["warp"]?.object?["color"]?.string ?? ground,
+                     yarns["weft"]?.object?["color"]?.string ?? ground]
+        } else if let accents = tile["accents"]?.object {
+            let relief = accents["relief"]?.object?["color"]?.string ?? ground
+            parts = [ground, relief, accents["crest"]?.object?["color"]?.string ?? relief]
+        } else {
+            parts = []
+        }
     }
 }
 
@@ -96,6 +171,7 @@ private struct PhoneSurfaceViewport: View {
     let color: String
     let modelHeight: CGFloat
     var showsSection = true
+    var colors: [String] = []
     @State private var camera = StudioSTLCamera.orbit
     @State private var mesh: Data?
     @State private var meshRevision = 0
@@ -120,7 +196,7 @@ private struct PhoneSurfaceViewport: View {
     private var model: some View {
         let listener: ((Data?) -> Void)? = showsSection ? { receiveMesh($0) } : nil
         return PhoneMeshStage(resource: resource, bodyFields: bodyFields, subject: subject, color: color,
-                              camera: camera, onMeshChange: listener)
+                              colors: colors, camera: camera, onMeshChange: listener)
             .frame(height: modelHeight)
     }
 
@@ -281,7 +357,8 @@ private struct PhoneSurfaceDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 PhoneSurfaceViewport(resource: "surfaces/preview", bodyFields: chartFields, subject: profile.id,
-                                     color: "#aea392", modelHeight: 276)
+                                     color: "#aea392", modelHeight: 276,
+                                     showsSection: PhoneSurfaceTexture(profile).pattern != .layeredCheck)
                 HStack {
                     Label(PhoneSurfaceTexture(profile).summary, systemImage: "square.3.layers.3d")
                         .font(.subheadline)
@@ -318,13 +395,15 @@ private struct PhoneSurfaceDetail: View {
                 Menu {
                     Button("Edit finish", systemImage: "square.and.pencil") { presented = .edit }
                         .disabled(profile.flag("pending"))
-                    Button("Apply to STL", systemImage: "square.and.arrow.up.on.square") {
-                        guard studio.online, !studio.opening,
-                              let selection = PhoneSurfaceApplySelection(profile: profile, connectionID: studio.connectionID,
-                                                                         studioID: studio.studioID, origin: studio.api?.origin) else { return }
-                        presented = .stencil(selection)
+                    if PhoneSurfaceTexture(profile).pattern != .layeredCheck {
+                        Button("Apply to STL", systemImage: "square.and.arrow.up.on.square") {
+                            guard studio.online, !studio.opening,
+                                  let selection = PhoneSurfaceApplySelection(profile: profile, connectionID: studio.connectionID,
+                                                                             studioID: studio.studioID, origin: studio.api?.origin) else { return }
+                            presented = .stencil(selection)
+                        }
+                        .disabled(!studio.online || studio.opening || !validRevision)
                     }
-                    .disabled(!studio.online || studio.opening || !validRevision)
                 } label: {
                     Label("Finish actions", systemImage: "ellipsis.circle")
                 }
@@ -437,12 +516,35 @@ private struct PhoneSurfaceEditor: View {
         ])
     }
 
-    private var preview: StudioFields {
-        var draft = fields
-        if text("name").wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            draft["name"] = .string("Untitled finish")
+    private var pattern: PhoneSurfacePattern? {
+        fields["kind"]?.string.flatMap(PhoneSurfacePattern.init(rawValue:))
+    }
+    private var canEditRegions: Bool {
+        pattern?.requiresNewerHost == true || PhoneSurfacePattern.supportsRegionSettings(in: studio.records("surface-profiles"))
+    }
+    private var filaments: [StudioRecord] { studio.records("filaments").filter { $0.recordID != nil } }
+    private var bandLayers: Int { min(80, max(4, fields["band_layers"]?.int ?? 39)) }
+    private var maximumEdgeLayers: Int { (bandLayers - 2) / 2 }
+    private var edgeLayers: Int { min(maximumEdgeLayers, max(1, fields["edge_layers"]?.int ?? 4)) }
+    private var colorStops: (relief: Int, crest: Int) {
+        if let stops = fields["color_stops"]?.array?.compactMap(\.int), stops.count == 2,
+           1 <= stops[0], stops[0] < stops[1], stops[1] <= 99 { return (stops[0], stops[1]) }
+        return (18, 62)
+    }
+    private var draft: StudioFields {
+        var result = fields
+        if let pattern, let bindings = fields["bindings"]?.object {
+            let active = Set(pattern.roles.map(\.rawValue))
+            result["bindings"] = .object(bindings.filter { active.contains($0.key) })
         }
-        return draft
+        return result
+    }
+    private var preview: StudioFields {
+        var request = draft
+        if (request["name"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            request["name"] = .string("Untitled finish")
+        }
+        return request
     }
 
     var body: some View {
@@ -450,19 +552,22 @@ private struct PhoneSurfaceEditor: View {
             Form {
                 Section {
                     PhoneSurfaceViewport(resource: "surfaces/preview", bodyFields: preview, subject: "surface-draft",
-                                         color: "#aea392", modelHeight: 220)
+                                         color: "#aea392", modelHeight: 220, showsSection: pattern != .layeredCheck)
                 }
                 Section("Finish") {
                     TextField("Name", text: text("name"))
                     Picker("Pattern", selection: text("kind")) {
-                        ForEach(["smooth", "bumps", "stipple", "ribs", "knurl"], id: \.self) { Text($0.capitalized).tag($0) }
+                        if let value = fields["kind"]?.string, pattern == nil { Text("Current pattern").tag(value) }
+                        ForEach(PhoneSurfacePattern.allCases.filter { canEditRegions || !$0.requiresNewerHost }, id: \.self) {
+                            Text($0.title).tag($0.rawValue)
+                        }
                     }
-                    if fields["kind"]?.string != "smooth" {
+                    if pattern?.hasRelief == true {
                         PhoneNumberField("Relief", value: number("height", fallback: 0.32), unit: "mm")
                         PhoneNumberField("Pitch", value: number("pitch", fallback: 1.8), unit: "mm")
                         PhoneNumberField("Orientation", value: number("angle", fallback: 0), unit: "°")
                     }
-                    if fields["kind"]?.string == "stipple" {
+                    if pattern == .stipple {
                         LabeledContent("Seed") {
                             TextField("Seed", value: Binding(get: { fields["seed"]?.int ?? 17 },
                                                              set: { fields["seed"] = .int($0) }), format: .number.grouping(.never))
@@ -472,7 +577,24 @@ private struct PhoneSurfaceEditor: View {
                                 #endif
                         }
                     }
+                    if pattern == .weave {
+                        PhoneNumberField("Ribbon width", value: number("band_width", fallback: 60), unit: "%")
+                    }
+                    if pattern == .layeredCheck {
+                        PhoneNumberField("Pitch", value: number("pitch", fallback: 7.8), unit: "mm")
+                        Stepper("Layers per band · \(bandLayers)", value: Binding(get: { bandLayers }, set: { layers in
+                            let retainedEdge = min(edgeLayers, (layers - 2) / 2)
+                            fields["band_layers"] = .int(layers)
+                            fields["edge_layers"] = .int(retainedEdge)
+                        }), in: 4...80)
+                        Stepper("Layers per edge · \(edgeLayers)", value: Binding(get: { edgeLayers }, set: {
+                            fields["edge_layers"] = .int($0)
+                        }), in: 1...maximumEdgeLayers)
+                        Text("Use the desktop Surface library to paint individual lines.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
+                if canEditRegions, let pattern, !pattern.roles.isEmpty { filamentRegionSection(pattern) }
                 Section("Print recipe") {
                     PhoneNumberField("Layer height", value: number("layer", fallback: 0.16), unit: "mm")
                     PhoneNumberField("Nozzle", value: number("nozzle", fallback: 0.4), unit: "mm")
@@ -492,10 +614,46 @@ private struct PhoneSurfaceEditor: View {
             }
         }
         .interactiveDismissDisabled(saving)
-        .onChange(of: fields["kind"]?.string) {
-            if fields["kind"]?.string != "smooth", fields["height"]?.number == 0 {
+        .onChange(of: pattern) { _, next in
+            if next?.hasRelief == true, fields["height"]?.number == 0 {
                 fields["height"] = .double(0.32)
             }
+            if next == .layeredCheck, !(0.12...0.28).contains(fields["layer"]?.number ?? 0.2) {
+                fields["layer"] = .double(0.2)
+            }
+        }
+    }
+
+    private func filamentRegionSection(_ pattern: PhoneSurfacePattern) -> some View {
+        Section("Color regions") {
+            ForEach(pattern.roles, id: \.self) { role in
+                let choice = binding(for: role)
+                Picker(pattern.title(for: role), selection: choice) {
+                    Text("Use default").tag(nil as Int?)
+                    if let id = choice.wrappedValue, !filaments.contains(where: { $0.recordID == id }) {
+                        Text("Choose a replacement").tag(id as Int?)
+                    }
+                    ForEach(filaments) { spool in Text(spool.title).tag(spool.recordID) }
+                }
+            }
+            if !pattern.requiresNewerHost {
+                Stepper("Relief begins · \(colorStops.relief)%", value: Binding(get: { colorStops.relief }, set: {
+                    fields["color_stops"] = .array([.int($0), .int(colorStops.crest)])
+                }), in: 1...(colorStops.crest - 1))
+                Stepper("Peaks begin · \(colorStops.crest)%", value: Binding(get: { colorStops.crest }, set: {
+                    fields["color_stops"] = .array([.int(colorStops.relief), .int($0)])
+                }), in: (colorStops.relief + 1)...99)
+            }
+        }
+    }
+
+    private func binding(for role: PhoneSurfaceRole) -> Binding<Int?> {
+        Binding {
+            fields["bindings"]?.object?[role.rawValue]?.int
+        } set: { id in
+            var values = fields["bindings"]?.object ?? [:]
+            values[role.rawValue] = id.map(StudioValue.int)
+            fields["bindings"] = .object(values)
         }
     }
 
@@ -511,7 +669,7 @@ private struct PhoneSurfaceEditor: View {
         saving = true
         defer { saving = false }
         do {
-            try await studio.save(collection: "surface-profiles", record: original, fields: fields)
+            try await studio.save(collection: "surface-profiles", record: original, fields: draft)
             dismiss()
         } catch { issue = error.localizedDescription }
     }
@@ -524,6 +682,7 @@ private struct PhoneSurfacePlate: View {
     @State private var mode: Mode
     @State private var primary: Int?
     @State private var nextFilaments: Set<Int> = []
+    @State private var filamentOverrides: [PhoneSurfaceRole: Int] = [:]
     @State private var nextFinishes: Set<String>
     @State private var printProfile = PhonePrintProfileSelection()
     @State private var standardMachine: StandardMachine?
@@ -587,22 +746,59 @@ private struct PhoneSurfacePlate: View {
     private var alternatives: [StudioRecord] {
         Self.selectableFinishes(studio.records("surface-profiles")).filter { $0.id != profile?.id }
     }
+    private var activeFinishes: [StudioRecord] {
+        let anchor = profile.map { [$0] } ?? []
+        return mode == .profiles ? anchor + alternatives.filter { nextFinishes.contains($0.id) } : anchor
+    }
+    private var checkLayerHeight: String? {
+        let heights = Set(activeFinishes.compactMap { finish in
+            PhoneSurfaceTexture(finish).pattern == .layeredCheck ? finish.fields["layer"]?.number : nil
+        })
+        guard heights.count == 1, let height = heights.first else { return nil }
+        return height.formatted(.number.precision(.fractionLength(2)))
+    }
+    private var materialRoles: [PhoneSurfaceRole] {
+        guard mode != .profiles, let profile, let pattern = PhoneSurfaceTexture(profile).pattern,
+              pattern.requiresNewerHost || PhoneSurfacePattern.supportsRegionSettings(in: studio.records("surface-profiles"))
+        else { return [] }
+        return Array(pattern.roles.dropFirst())
+    }
     private var selectedFilaments: [Int] {
         guard let primary else { return [] }
         let extra = mode == .filaments ? nextFilaments.subtracting([primary]).sorted() : []
         return [primary] + extra
     }
-    private var previewKey: PreviewKey? {
-        guard studio.online, !studio.opening else { return nil }
-        let selected = selectedFilaments
-        let rows = filaments
-        let revisions = selected.compactMap { id in
-            rows.first { $0.recordID == id && !$0.flag("pending") }?.version
+    private var relevantFilaments: Set<Int> {
+        var ids = Set(selectedFilaments)
+        for finish in activeFinishes {
+            let texture = PhoneSurfaceTexture(finish)
+            guard let pattern = texture.pattern else { continue }
+            for role in pattern.roles.dropFirst() {
+                let override = materialRoles.contains(role) ? filamentOverrides[role] : nil
+                if let id = override ?? texture.filament(for: role), id > 0 { ids.insert(id) }
+            }
         }
-        guard !selected.isEmpty, revisions.count == selected.count else { return nil }
+        return ids
+    }
+    private var waitingForFilaments: Bool {
+        let ids = relevantFilaments
+        return filaments.contains { spool in spool.flag("pending") && spool.recordID.map(ids.contains) == true }
+    }
+    private var previewKey: PreviewKey? {
+        guard studio.online, !studio.opening, !waitingForFilaments else { return nil }
+        let selected = selectedFilaments
+        let versions = Dictionary(uniqueKeysWithValues: filaments.compactMap { row -> (Int, Int)? in
+            guard let id = row.recordID, let revision = row.version else { return nil }
+            return (id, revision)
+        })
+        guard !selected.isEmpty, selected.allSatisfy({ versions[$0] != nil }) else { return nil }
+        let revisions = relevantFilaments.sorted().map { versions[$0] ?? 0 }
         var input: StudioFields = ["mode": .string(mode.rawValue), "filaments": .array(selected.map(StudioValue.int))]
+        for role in materialRoles {
+            if let id = filamentOverrides[role] { input[role.overrideField] = .int(id) }
+        }
         if mode == .profiles {
-            let finishes = (profile.map { [$0] } ?? []) + alternatives.filter { nextFinishes.contains($0.id) }
+            let finishes = activeFinishes
             guard !finishes.isEmpty else { return nil }
             input["profiles"] = .array(finishes.compactMap { row in
                 guard let id = row.recordID, let revision = row.version else { return nil }
@@ -628,13 +824,17 @@ private struct PhoneSurfacePlate: View {
                 Section(profile?.title ?? "Finishes") {
                     if let profile {
                         Picker("Layout", selection: $mode) {
-                            ForEach(Mode.allCases.filter { $0 != .relief || profile.text("kind") != "smooth" }, id: \.self) {
+                            ForEach(Mode.allCases.filter { $0 != .relief || PhoneSurfaceTexture(profile).pattern?.hasRelief == true }, id: \.self) {
                                 Text($0.title).tag($0)
                             }
                         }
                     }
                     Picker("Filament", selection: $primary) {
+                        if primary == nil { Text("Choose a filament").tag(nil as Int?) }
                         ForEach(filaments) { spool in Text(spool.title).tag(spool.recordID) }
+                    }
+                    if let profile, let pattern = PhoneSurfaceTexture(profile).pattern {
+                        ForEach(materialRoles, id: \.self) { role in materialPicker(role, in: pattern, profile: profile) }
                     }
                     if mode == .filaments {
                         ForEach(filaments.filter { $0.recordID != primary }) { spool in
@@ -677,13 +877,41 @@ private struct PhoneSurfacePlate: View {
             .modifier(PhoneShare(url: $file))
         }
         .onChange(of: filaments.compactMap(\.recordID), initial: true) { _, ids in
-            if primary.map(ids.contains) != true { primary = ids.first }
+            if primary.map(ids.contains) != true {
+                if let ground = profile.flatMap({ PhoneSurfaceTexture($0).filament(for: .ground) }) {
+                    primary = ids.contains(ground) ? ground : nil
+                } else {
+                    primary = ids.first
+                }
+            }
             nextFilaments.formIntersection(ids)
         }
         .onChange(of: primary) { if let primary { nextFilaments.remove(primary) } }
         .onChange(of: alternatives.map(\.id)) { _, ids in nextFinishes.formIntersection(ids) }
         .task(id: previewKey) { [previewKey] in
             await prepare(previewKey)
+        }
+    }
+
+    private func materialPicker(_ role: PhoneSurfaceRole, in pattern: PhoneSurfacePattern, profile: StudioRecord) -> some View {
+        let saved = PhoneSurfaceTexture(profile).filament(for: role)
+        let savedFilament = filaments.first { $0.recordID == saved }
+        let defaultLabel: String
+        if let savedFilament {
+            defaultLabel = "Finish setting · \(savedFilament.title)"
+        } else {
+            defaultLabel = saved == nil ? "Use finish setting" : "Choose a replacement"
+        }
+        return Picker(pattern.title(for: role), selection: Binding(get: { filamentOverrides[role] }, set: {
+            filamentOverrides[role] = $0
+        })) {
+            Text(defaultLabel).tag(nil as Int?)
+            if role == .relief { Text("Same as base").tag(0 as Int?) }
+            if role == .crest { Text("Same as \(pattern.title(for: .relief).lowercased())").tag(0 as Int?) }
+            if let id = filamentOverrides[role], id > 0, !filaments.contains(where: { $0.recordID == id }) {
+                Text("Filament unavailable").tag(id as Int?)
+            }
+            ForEach(filaments) { spool in Text(spool.title).tag(spool.recordID) }
         }
     }
 
@@ -713,7 +941,8 @@ private struct PhoneSurfacePlate: View {
         Picker("Print profile", selection: profileChoice) {
             Text("Portable geometry").tag(PrintChoice.portable)
             ForEach(StandardMachine.allCases, id: \.self) { machine in
-                Text("\(machine.rawValue) · Standard 0.20 mm").tag(PrintChoice.standard(machine))
+                let process = checkLayerHeight.map { "\($0) mm" } ?? "Standard 0.20 mm"
+                Text("\(machine.rawValue) · \(process)").tag(PrintChoice.standard(machine))
             }
             if printProfile.needsReview(using: printProfiles) {
                 Text("Select a profile again").tag(PrintChoice.unavailable)
@@ -723,6 +952,10 @@ private struct PhoneSurfacePlate: View {
             }
         }
         .pickerStyle(.menu)
+        if profileChoice.wrappedValue == .portable, let checkLayerHeight {
+            Text("Use \(checkLayerHeight) mm for the first and subsequent layers in the slicer.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         if printProfile.needsReview(using: printProfiles) {
             PhoneProblem(message: PhonePrintProfileSelection.reviewMessage)
             Button("Refresh print profiles", systemImage: "arrow.clockwise") {
@@ -738,9 +971,9 @@ private struct PhoneSurfacePlate: View {
             Section {
                 var request = plan.key.input
                 let _ = request.updateValue(.string(code), forKey: "code")
+                let materials = PhoneSurfaceTileMaterials(tile)
                 PhoneSurfaceViewport(resource: "surfaces/tile-preview", bodyFields: request, subject: code,
-                                     color: tile["filament"]?.object?["color"]?.string ?? "#aea392", modelHeight: 210,
-                                     showsSection: false)
+                                     color: materials.base, modelHeight: 210, showsSection: false, colors: materials.parts)
                 if plan.samples.count > 1 {
                     Picker("Preview sample", selection: $variant) {
                         ForEach(plan.samples.compactMap { $0["code"]?.string }, id: \.self) { code in
@@ -753,9 +986,7 @@ private struct PhoneSurfacePlate: View {
             }
         } else if previewKey != nil && previewIssue == nil {
             Section { ProgressView("Preparing samples") }
-        } else if studio.online && filaments.contains(where: { spool in
-            spool.flag("pending") && spool.recordID.map(selectedFilaments.contains) == true
-        }) {
+        } else if studio.online && waitingForFilaments {
             Section { Text("Waiting for the selected filament changes to sync.").foregroundStyle(.secondary) }
         }
     }

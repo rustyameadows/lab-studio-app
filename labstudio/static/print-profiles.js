@@ -13,8 +13,35 @@ export function profileChoice(preferences, selected = "", machines = []) {
     ${profiles.map(p => option(String(p.id), p.name + " · " + p.print_profile.machine, selected)).join("")}</select></label>`;
 }
 
+// Only two-material swatches need a printer project by default. The portable
+// download remains available for slicers that read standard 3MF materials.
+let swatchPresets;
+export async function swatchProfile(container, state, multicolor, selected, onChange) {
+  let machines = [];
+  if (multicolor) {
+    swatchPresets ??= api("process-presets").then(r => r.json()).catch(() => {
+      swatchPresets = null;
+      return {machines: {}};
+    });
+    const choices = await swatchPresets;
+    if (choices.project_export) machines = ["P2S", "P1S"].filter(m => choices.machines[m]?.length);
+  }
+  const printers = state.devices.filter(d => machines.includes(d.model));
+  const preferred = printers.find(d => d.accessory === "ams-2-pro") || printers[0];
+  const value = selected ?? preferred?.model ?? machines[0] ?? "";
+  container.innerHTML = profileChoice(state.preferences, value, machines);
+  const menu = container.querySelector("select");
+  if (menu) {
+    if (machines.length) menu.dataset.portableOption = "true";
+    menu.onchange = () => onChange?.(menu.value);
+    onChange?.(menu.value, true);
+  }
+}
+
 export function profileRequest(root, preferences) {
-  const value = q('[name="project_profile"]', root)?.value;
+  const menu = q('[name="project_profile"]', root);
+  const value = menu?.value;
+  if (value === "" && menu.dataset.portableOption) return {portable: true};
   if (["P1S","P2S"].includes(value)) return {standard_machine:value};
   const id = Number(value);
   const p = preferences.find(p => p.id === id);
