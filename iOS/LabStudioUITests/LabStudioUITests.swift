@@ -12,8 +12,8 @@ nonisolated final class LabStudioUITests: XCTestCase {
         XCTAssertTrue((1...65535).contains(address.port ?? 0))
 
         let app = XCUIApplication()
-        // Keep manual test launches isolated from a previously saved studio address and library layout.
-        app.launchArguments = ["-studioAddress", "", "-phoneLibraryLayout", "spools"]
+        // Start disconnected. Preserve the library preference's ability to change during the test.
+        app.launchArguments = ["-studioAddress", ""]
         app.launch()
 
         let studioAddress = app.textFields["studio-address"].firstMatch
@@ -27,15 +27,19 @@ nonisolated final class LabStudioUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Filament library"].firstMatch.waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "12 spools")).firstMatch.exists)
 
-        app.buttons["Spools"].firstMatch.tap()
-        let wheel = app.buttons["Spool color wheel"].firstMatch
-        if !wheel.waitForExistence(timeout: 2) {
-            let submenu = app.buttons["Library view"].firstMatch
-            XCTAssertTrue(submenu.waitForExistence(timeout: 4))
-            submenu.tap()
+        let libraryView = app.buttons["filament-library-view"].firstMatch
+        XCTAssertTrue(libraryView.waitForExistence(timeout: 4))
+        if libraryView.label != "Spool color wheel" {
+            libraryView.tap()
+            let wheel = app.buttons["Spool color wheel"].firstMatch
+            if !wheel.waitForExistence(timeout: 2) {
+                let submenu = app.buttons["Library view"].firstMatch
+                XCTAssertTrue(submenu.waitForExistence(timeout: 4))
+                submenu.tap()
+            }
+            XCTAssertTrue(wheel.waitForExistence(timeout: 4))
+            wheel.tap()
         }
-        XCTAssertTrue(wheel.waitForExistence(timeout: 4))
-        wheel.tap()
 
         let colors = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spool-color-sector-"))
         XCTAssertTrue(colors.firstMatch.waitForExistence(timeout: 6), "Expected the native color wheel controls.")

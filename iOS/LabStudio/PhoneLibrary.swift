@@ -76,6 +76,7 @@ struct PhoneLibrary: View {
                     ForEach(PhoneLibraryLayout.allCases) { option in Label(option.title, systemImage: option.symbol).tag(option) }
                 }
             } label: { Label(layout.title, systemImage: layout.symbol) }
+            .accessibilityIdentifier("filament-library-view")
             if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
             filters
         }
