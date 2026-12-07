@@ -282,6 +282,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class StudioServer(ThreadingHTTPServer):
+    def __init__(self, server_address, RequestHandlerClass, bind_and_activate=True):
+        # TCPServer calls server_close() even when binding the socket fails.
+        self.design_lock = Lock()
+        self.design_pools = {}
+        super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+
     def build_design(self, data, *, preview):
         from .object_design import build_design
 
@@ -314,8 +320,6 @@ class StudioServer(ThreadingHTTPServer):
 
 def make_server(database, port, *, demo=False):
     server = StudioServer(("127.0.0.1", port), Handler)
-    server.design_lock = Lock()
-    server.design_pools = {}
     try:
         server.ui_build = ui_build()
         server.demo = demo
