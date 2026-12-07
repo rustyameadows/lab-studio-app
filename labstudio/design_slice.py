@@ -57,6 +57,9 @@ def deposition(source, channels):
                 width = float(line.split(b":", 1)[1])
             elif line.startswith(b"; LAYER_HEIGHT:"):
                 height = float(line.split(b":", 1)[1])
+                if layers and height > 0:
+                    # Later feature markers may override the bead height for individual paths.
+                    layers[-1].setdefault("height", height)
             elif line.startswith(b"; FEATURE:"):
                 feature = line.split(b":", 1)[1].strip().lower()
             continue
@@ -211,6 +214,10 @@ def preview_plate(blob, machine, reports=None):
             if "Metadata/project_settings.config" in archive.namelist()
             else {}
         )
+        nozzle = number(plate["nozzle"])
+        configured = settings.get("nozzle_diameter")
+        if not nozzle and isinstance(configured, list) and len(configured) == 1:
+            nozzle = number(configured[0])
         # This is the sliced plate's footprint; a profile may enable a tower
         # without actually printing one on this plate.
         footprint = f"Metadata/plate_{plate['plate']}.json"
@@ -247,6 +254,7 @@ def preview_plate(blob, machine, reports=None):
             "placement": placement,
             "channels": list(channels.values()),
             "machine": machine,
+            "nozzle_mm": nozzle,
             "seconds": plate["estimate_seconds"],
             "breakdown": material_breakdown(
                 lengths,

@@ -17,7 +17,7 @@ import { saveResponse } from "./download.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 import { fromCheck, scoreForColor } from "./pattern-designer.js";
 import { bindStudy } from "./pattern-gallery.js";
-import { slicePanel, sliceInspector, sliceRails } from "./design-slice.js";
+import { slicePanel, sliceInspector, sliceRails, sliceTransport } from "./design-slice.js";
 import { decodeDesignMesh } from "./design-mesh.js";
 import { openSavedDesigns } from "./saved-designs.js";
 import { openObjectLibrary } from "./object-library.js";
@@ -165,6 +165,7 @@ export async function showObjectDesign(state, returnTo) {
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
           <div class="design-navigation">${back}<button id="object-library" title="Reference forms" aria-label="Reference forms">${icon("design", 16)}<span>Reference forms</span></button><button id="saved-designs" aria-label="Saved designs" title="Saved designs">${icon("savedDesigns", 19)}</button></div>
+          <h1 id="design-title"></h1>
           <div class="design-view-tools">
             <button id="design-show-all" hidden title="Show whole model">${icon("x", 15)}<span>Show all</span></button>
             <button id="design-regions" aria-pressed="false" title="Show region boundaries">${icon("regions", 16)}<span>Regions</span></button>
@@ -188,7 +189,8 @@ export async function showObjectDesign(state, returnTo) {
         <div id="design-region-menu" popover role="group" aria-label="Region actions"></div>
         ${sliceRails}
         <footer class="design-stage-foot">
-          <div class="design-caption"><div class="design-readout"><span id="design-measures"></span><span id="design-focus-caption" role="status"></span></div><h1 id="design-title"></h1></div>
+          <div class="design-readout"><span id="design-measures"></span><span id="design-focus-caption" role="status"></span></div>
+          ${sliceTransport}
           <div class="design-camera" role="group" aria-label="Camera controls"></div>
         </footer>
       </section>
@@ -355,7 +357,8 @@ export async function showObjectDesign(state, returnTo) {
       timer = setTimeout(() => { meshReady = true; buildPreview(); }, 80);
     }
     function refresh(rebuild = true, rebuildInspector = true, savedMesh) {
-      q("#design-title").textContent = doc.name;
+      const title = q("#design-title");
+      title.textContent = title.title = doc.name;
       q("#design-measures").textContent =
         `${doc.width} × ${doc.height} mm　·　${doc.regions.length} ${doc.regions.length === 1 ? "region" : "regions"}`;
       q("#design-undo").disabled = !undo.length;

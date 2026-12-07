@@ -35,8 +35,9 @@ T0
 ; FEATURE: Sparse infill
 G3 X106 Y100 I1 J0 E.5
 ; CHANGE_LAYER
-; Z_HEIGHT: 0.4
-G1 Z.4
+; Z_HEIGHT: 0.36
+; LAYER_HEIGHT: 0.16
+G1 Z.36
 M82
 G92 E20
 G91
@@ -47,7 +48,8 @@ G92 X0 Y0
 G1 Y200 E300
 """
         layers, bounds, paths, _ = deposition(BytesIO(gcode), {1, 2})
-        self.assertEqual([l["z"] for l in layers], [0.2, 0.4])
+        self.assertEqual([l["z"] for l in layers], [0.2, 0.36])
+        self.assertEqual([l["height"] for l in layers], [0.2, 0.16])
         self.assertEqual([l["tools"] for l in layers], [[1, 2], [1]])
         self.assertGreater(layers[0]["end"], 3)
         self.assertEqual(layers[1]["end"], layers[0]["end"] + 1)

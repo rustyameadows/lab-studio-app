@@ -1434,22 +1434,18 @@ test("the chip center can be picked, filled on either face, saved and inherited 
   })
 );
 
-test("Design aligns the footer type and lets a keyboard or touch user choose by filament swatch", () =>
+test("Design centers the title in the canvas toolbar and lets keyboard and touch users choose a filament swatch", () =>
   withDemo(async (page, url) => {
     await page.setViewportSize({width:1545, height:1001});
     await page.goto(url + "/#design");
-    await page.click("#object-library");
-    await page.getByRole("button", {name:/Herringbone knight/}).click();
+    await page.click("#saved-designs");
+    await page.getByRole("button", {name:"Herringbone knight",exact:true}).click();
     await page.waitForFunction(() => document.querySelector("#design-title")?.textContent === "Herringbone knight" &&
       !document.querySelector("dialog[open]") && document.querySelector("#design-status")?.textContent === "");
     const ink = page.getByRole("combobox", {name:"Ink 1", exact:true});
-    const bounds = await page.evaluate(() => {
-      const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
-      return [innerHeight, bottom(".design-panel"), bottom("#design-title"), bottom("#design-measures")];
-    });
-    assert.equal(bounds[0] - bounds[1], 16);
-    assert.ok(Math.abs(bounds[2] - bounds[1]) < 1);
-    assert.ok(bounds[3] < bounds[2]);
+    const title = await page.locator(".design-stage-head #design-title").boundingBox();
+    const stage = await page.locator(".design-stage").boundingBox();
+    assert.ok(Math.abs(title.x + title.width/2 - stage.x - stage.width/2) < 1);
     const original = await ink.inputValue();
     await ink.focus();
     await ink.press("Space");
@@ -1554,7 +1550,7 @@ test("Design camera snaps to six faces and isometric, and shares free orbit with
     const layout = await page.evaluate(() => {
       const rect = s => document.querySelector(s).getBoundingClientRect();
       return [rect(".design-camera").bottom, rect(".design-panel").top,
-        rect("#design-title").right, rect(".design-camera").left, document.documentElement.scrollWidth];
+        rect(".design-camera select").right, rect(".camera-orbit").left, document.documentElement.scrollWidth];
     });
     assert.ok(layout[0] <= layout[1] && layout[2] <= layout[3] && layout[4] === 390);
   })
@@ -1727,10 +1723,10 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     const requests=[];
     await page.route("**/api/v1/design/slice", route => {
       requests.push(route.request().postDataJSON());
-      const meta={layers:[{z:.2,end:1,tools:[1]},{z:.4,end:4,tools:[1,2]}],bounds:[0,0,15,15],
+      const meta={nozzle_mm:.6,layers:[{z:.2,height:.2,end:1,tools:[1]},{z:.36,height:.16,end:4,tools:[1,2]}],bounds:[0,0,15,15],
         placement:[0,1,0,-1,0,0,0,0,1,15,15,0],
         channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85,
-        breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18}}};
+        breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18,Travel:6}}};
       const raw=Buffer.from(JSON.stringify(meta)), size=4*Math.ceil(raw.length/4);
       const head=Buffer.alloc(size+4,32);head.writeUInt32LE(size);raw.copy(head,4);
       const data=new Float32Array([0,0,.2,15,0,.2,.4,.2,1, 0,1,.4,15,15,.4,.4,.2,2, 15,15,.4,1,15,.4,.4,.2,1, 1,15,.4,14,2,.4,.4,.2,2]);
@@ -1753,7 +1749,18 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     assert.equal(await page.locator("#slice-time").textContent(),"2 min");
     assert.match(await page.locator(".slice-material").innerText(), /Color-change purge\s+750\s+0.94 g/);
     await page.selectOption("#slice-scope","layer");
-    await page.selectOption("#slice-speed","4");
+    assert.equal(await page.inputValue("#slice-speed"),"4");
+    assert.equal(await page.locator("#slice-thickness").textContent(),"0.16 mm thick");
+    assert.equal(await page.locator("#slice-nozzle").textContent(),"0.6 mm nozzle");
+    const printProfile = page.locator(".slice-profile select");
+    const profileWidth = (await printProfile.boundingBox()).width;
+    await page.locator(".slice-timing summary").click();
+    assert.equal(await page.locator(".slice-donut strong").innerText(),"75%");
+    assert.equal(await page.locator(".slice-timing dl div").count(),2);
+    assert.equal((await printProfile.boundingBox()).width,profileWidth);
+    const player = await page.locator(".design-stage-foot .slice-transport").boundingBox();
+    const stageBounds = await page.locator(".design-stage").boundingBox();
+    assert.ok(Math.abs(player.x + player.width/2 - stageBounds.x - stageBounds.width/2) < 1);
     await page.getByRole("button",{name:"Play preview"}).click();
     await page.waitForFunction(()=>+document.querySelector("#slice-path").value > 0);
     assert.equal(await page.locator("#slice-layer").inputValue(),"2");
