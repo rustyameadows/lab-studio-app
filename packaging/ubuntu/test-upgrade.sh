@@ -43,6 +43,21 @@ for build in 1 2; do
         candidate=$(apt-cache "${apt_opts[@]}" policy lab-studio | awk '/Candidate:/{print $2}')
         [[ "$candidate" == "0.0.0~beta.2" ]]
         (cd "$scratch" && apt-get "${apt_opts[@]}" download "lab-studio=$candidate")
+        # Exercise the same scoped, signed check and exact download as the desktop menu.
+        python3 - "$scratch" "$candidate" "$deb" <<'PYTEST'
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from labstudio import ubuntu_feed as feed
+
+scratch, version, deb = sys.argv[1:]
+with TemporaryDirectory() as temp:
+    folder = Path(temp)
+    actual = feed.refresh(folder, Path(scratch) / "test.sources")
+    assert actual == version
+    assert feed.newer(actual, "0.0.0~beta.1") and not feed.newer(actual, actual)
+    assert feed.download(folder, actual).read_bytes() == Path(deb).read_bytes()
+PYTEST
         cmp "$scratch/$(basename "$deb")" "$deb"
         dpkg --root="$root" --force-not-root --force-depends --install "$scratch/$(basename "$deb")"
         python3 packaging/ubuntu/check-state.py "$root/usr/lib/lab-studio" verify "$scratch"
@@ -53,4 +68,17 @@ if apt-get "${apt_opts[@]}" update; then
     echo "APT accepted an altered signed index" >&2
     exit 1
 fi
+python3 - "$scratch/test.sources" <<'PYTEST'
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from labstudio import ubuntu_feed as feed
+with TemporaryDirectory() as temp:
+    try:
+        feed.refresh(Path(temp), Path(sys.argv[1]))
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("The desktop updater accepted a tampered index")
+PYTEST
 echo 'Signed upgrade and tampered-feed rejection verified.'
