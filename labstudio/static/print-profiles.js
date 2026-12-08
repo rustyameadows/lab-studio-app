@@ -24,6 +24,7 @@ export async function swatchProfile(container, state, multicolor, selected, onCh
       return {machines: {}};
     });
     const choices = await swatchPresets;
+    if (choices.orca_preview) container.dataset.orcaPreview = "";
     if (choices.project_export) machines = ["P2S", "P1S"].filter(m => choices.machines[m]?.length);
   }
   const printers = state.devices.filter(d => machines.includes(d.model));

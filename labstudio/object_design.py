@@ -377,9 +377,11 @@ def route(handler, parts, method):
         if method == "GET":
             with closing(store.connect()) as db:
                 return reply(200, document(db, int(parts[1])))
-    if parts == ["slice"] and method == "POST":
+    if parts in (["slice"], ["slice-report"]) and method == "POST":
         from .design_slice import design_slice
 
+        if parts == ["slice-report"]:
+            return reply(200, design_slice(handler.server, handler.body(), report_only=True))
         return reply(
             200,
             design_slice(handler.server, handler.body()),
@@ -424,10 +426,17 @@ def build_design(database, data, preview):
     from .custom_swatches import filename_stem
 
     name = filename_stem({"name": doc["name"], "id": "object-design"}) + ".3mf"
+    if "purge_plan" in data and not (data.get("standard_machine") or data.get("print_profile_id")):
+        raise ValueError("Choose a printer profile to export purge settings.")
     if data.get("standard_machine") or data.get("print_profile_id"):
         from .print_profiles import project_file
 
         blob, _, name = project_file(
-            "design", data, store, design_project=(blob, name, rows, doc["layer"])
+            "design", {**data, "height": doc["height"]}, store, design_project=(blob, name, rows, doc["layer"])
         )
+    if data.get("slice_engine") == "orca":
+        from . import orca_slice
+        if not (data.get("standard_machine") or data.get("print_profile_id")):
+            raise ValueError("Choose a printer profile for an OrcaSlicer project.")
+        blob = orca_slice.run(blob, sliced=False)
     return blob, name

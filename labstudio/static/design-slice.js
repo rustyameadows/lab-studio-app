@@ -1,4 +1,5 @@
 import { esc, q } from "./ui.js";
+import { purgeInspector, purgeStudio } from "./purge-studio.js";
 import { slicePlayback } from "./slice-playback.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 
@@ -75,7 +76,17 @@ export function slicePanel(workspace, canvas, state, recipe) {
     cachedRecipe,
     controller;
   let level = 0;
-  const options = () => profileRequest(profile, state.preferences);
+  const engine = q(".slice-engine select", panel);
+  const profileOptions = () => ({...profileRequest(profile, state.preferences),
+    ...(engine.value === "orca" ? {slice_engine: "orca"} : {})});
+  const stockKey = () => JSON.stringify([recipe(), profileOptions()]);
+  const purge = purgeStudio(q(".purge-studio", panel), build, printTime, next => {
+    playback.pause();
+    level = next;
+    step = null;
+    renderLayer();
+  });
+  const options = () => ({...profileOptions(), ...purge.options(stockKey())});
   function requestKey() {
     return JSON.stringify([recipe(), options()]);
   }
@@ -168,10 +179,12 @@ export function slicePanel(workspace, canvas, state, recipe) {
     renderPath();
   }
   function show() {
+    q("#design-export", workspace).disabled = false;
     message.hidden = true;
     controls.hidden = false;
     workspace.dataset.sliceReady = "";
     const { layers, channels, seconds } = cached.meta;
+    purge.show(cached.meta, stockKey(), recipe().height);
     level = Math.min(layers.length - 1, Math.max(0, level));
     range.max = layer.max = layers.length;
     q("#slice-total", workspace).textContent = "/ " + layers.length;
@@ -186,12 +199,12 @@ export function slicePanel(workspace, canvas, state, recipe) {
     q("#slice-weight", panel).textContent = grams(total);
     const { use = {}, changes, feature_seconds = {} } = cached.meta.breakdown || {};
     const uses = [
-      ["model", "Model + supports"],
+      ["model", cached.meta.has_bead ? "Objects + supports" : "Model + supports"],
       ["purge", "Color-change purge"],
       ["tower", "Prime tower"],
     ];
     const rows = Object.keys(use).length ? uses : [];
-    const table = q(".slice-material", panel);
+    const table = q(".slice-material", controls);
     table.hidden = rows.length === 0;
     q("tbody", table).innerHTML = rows
       .map(([role, label]) => {
@@ -223,6 +236,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
   }
   function status(text, retry = false) {
     playback.pause(false);
+    q("#design-export", workspace).disabled = Boolean(purge.options(stockKey()).purge_plan) || engine.value === "orca";
     message.hidden = false;
     controls.hidden = true;
     delete workspace.dataset.sliceReady;
@@ -242,7 +256,8 @@ export function slicePanel(workspace, canvas, state, recipe) {
       return;
     }
     canvas.clearSlice();
-    status("Slicing with Bambu Studio…");
+    purge.pending(stockKey());
+    status("Slicing with " + (engine.value === "orca" ? "OrcaSlicer" : "Bambu Studio") + "…");
     if (busy) return;
     busy = true;
     controller = new AbortController();
@@ -271,7 +286,10 @@ export function slicePanel(workspace, canvas, state, recipe) {
       }
       if (active && key === requestKey()) show();
     } catch (error) {
-      if (active && !disposed && key === requestKey()) status(error.message, true);
+      if (active && !disposed && key === requestKey()) {
+        status(error.message, true);
+        purge.failed();
+      }
     } finally {
       busy = false;
       if (active && !disposed && key !== requestKey()) build();
@@ -280,6 +298,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
   function close() {
     if (!active) return;
     active = false;
+    q("#design-export", workspace).disabled = false;
     playback.pause(false);
     canvas.clearSlice();
     delete workspace.dataset.sliceReady;
@@ -303,6 +322,8 @@ export function slicePanel(workspace, canvas, state, recipe) {
     status("Loading print profiles…");
     try {
       initialized ??= swatchProfile(profile, state, true).then(() => {
+        engine.parentElement.hidden = !("orcaPreview" in profile.dataset);
+        engine.onchange = build;
         const select = q("select", profile);
         select?.querySelector('option[value=""]')?.remove();
         if (select) {
@@ -355,6 +376,8 @@ export function slicePanel(workspace, canvas, state, recipe) {
   };
   return {
     close,
+    selectedEngine: () => active ? engine.value : "bambu",
+    exportPlan: () => active && cached && cacheKey === requestKey() ? purge.options(stockKey()).purge_plan : null,
     selectedProfile: () => (active ? q("select", profile)?.value : undefined),
     dispose() {
       disposed = true;
@@ -366,7 +389,9 @@ export function slicePanel(workspace, canvas, state, recipe) {
 
 export const sliceInspector = `<div id="design-slice-panel" hidden>
   <div class="slice-profile"></div>
+  <label class="field slice-engine" hidden>Slicing engine<select><option value="bambu">Bambu Studio</option><option value="orca">OrcaSlicer</option></select></label>
   <div class="slice-message"><p role="status"></p><button class="secondary" type="button" hidden>Retry slice</button></div>
+  ${purgeInspector}
   <div class="slice-result" hidden>
     <section><h3>Plate estimate</h3><dl class="slice-estimate">
       <div><dt>Print time</dt><dd id="slice-time"></dd></div>

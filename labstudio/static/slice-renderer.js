@@ -213,7 +213,7 @@ export function sliceRenderer(stage, redraw) {
       }
       const { placement, layers } = study.meta,
         layer = layers[level];
-      const scale = view.scale;
+      let scale = view.scale;
       // Roads and bead cross sections are in plate coordinates. Move the
       // shared camera into that frame using the slicer's rigid build placement.
       // In 3MF each consecutive triple is a model axis expressed on the plate.
@@ -223,6 +223,13 @@ export function sliceRenderer(stage, redraw) {
         x * placement[2] + y * placement[5] + z * placement[8],
       ];
       const center = placement.slice(9).map((origin, i) => origin + placement[6 + i] * modelHeight / 2);
+      if (study.meta.has_bead) {
+        const [x0, y0, x1, y1] = study.meta.bounds;
+        center[0] = (x0 + x1) / 2;
+        center[1] = (y0 + y1) / 2;
+        const span = Math.hypot(x1 - x0, y1 - y0, modelHeight);
+        scale = view.zoom * Math.min(view.width, view.height) * .87 / span;
+      }
       const right = onPlate(view.right), up = onPlate(view.up), eye = onPlate(view.eye);
       const start = level ? layers[level - 1].end : 0;
       tip.hidden = end <= start || end >= layer.end;

@@ -38,7 +38,23 @@ Choose a filament for a region or use **Repeat colors** to cycle a studio palett
 
 The inspector shows the filament at the cursor, total plate time and weight, and each filament’s share. The model figure includes supports. Color-change purge and prime-tower figures use marked G-code extrusions with the profile’s filament diameter and density. Unavailable measurements appear as a dash. Expand **Time by feature** to see each reported duration and its share of the breakdown. The canvas omits travel, purge and prime-tower moves. Click **Slice preview** again to return to your draft. The solid and its toolpaths share the same position, orientation and zoom, including any camera adjustments you make while inspecting layers.
 
-The disposable demo includes **Fluted pawn**, **Eighteen-sector rook** and **Herringbone knight** in the object library.
+### Purge Studio
+
+In **Design → Slice preview → Purge Studio**, start with a plate using two or more PLA filaments and an enabled prime tower. In the demo, open **Saved designs → Purge study chip** for a 16-layer example.
+
+Set the percentage of the profile’s flush volume for all changes, or override a particular direction. For example, enter 50% for blue to white and leave white to blue at the profile value. **Add recovery bead** places a drilled blank on the plate. Its initial height reaches the last observed filament change. Adjust its height or diameter to change how much material it can accept. **Slice study** runs the slicer again and compares the result with the stock slice of the same design, engine and printer profile. Select a change to inspect its layer and scrub the toolpath.
+
+The stock and study columns show the slicer’s estimates. Bead purge paths are depositions the slicer marked for wiping into the bead. Other bead paths consume additional material. Total filament includes both, the primary object, supports, chute flush and the prime tower. A lower chute figure can coexist with higher overall use. A zero requested flush still runs the machine’s loading and priming routines. Print a small sample to evaluate the color boundary.
+
+**Export 3MF** from the study keeps its settings and recovery object in the editable project. **Restore stock** returns to the original slice. These controls apply to this slice preview and its export.
+
+Lab uses Bambu Studio to resolve the installed machine and filament presets. The Linux host can also slice and export with OrcaSlicer. Install OrcaSlicer 2.5.3 or newer and expose its executable as `orca-slicer` on the host process’s PATH, or set `LAB_STUDIO_ORCA_SLICER` to the executable path. Choose the slicing engine beneath the print profile. Both engines handle placement, tool changes and priming through their native project settings.
+
+On a 30 × 3.2 mm, two-color PLA chip with 16 changes, Bambu Studio 2.9.2.62 estimated 9.07 g of chute flush at stock settings. A 16 mm bead with a 4 mm bore and stock flush volumes received 0.54 g on marked wiping paths. Chute flush fell to 8.51 g, total use moved from 12.47 to 12.46 g, and print time increased by 53 seconds. At 50% flush without the bead, the same chip used 4.53 g of chute flush. These are software estimates for that color pair.
+
+The P2S slice records the machine’s filament-change routine and virtual flush commands inside the tower sequence. Tower blocks can contain a tool change, chute operations and the supported tower extrusion in the same block. Replacing an entire block would also remove machine operations. This implementation delegates path scheduling to the slicer and measures deposited bead paths. An arbitrary prime-tower shape needs integration with the tower generator and physical validation of priming and color quality.
+
+For MCP, call `inspect_design_slice` first with the stock settings, then with a `purge_plan`. Pass the same plan, engine and printer to `export_object_design` for the corresponding 3MF.
 
 ## Agent access
 

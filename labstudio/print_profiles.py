@@ -79,7 +79,8 @@ def preset_choices():
                     choices[key].append(name)
         except (OSError, ValueError, KeyError):
             continue
-    return {"machines": {key: sorted(names) for key, names in choices.items()}, "plates": PLATES,
+    from . import orca_slice
+    return {"orca_preview": bool(orca_slice.executable()), "machines": {key: sorted(names) for key, names in choices.items()}, "plates": PLATES,
             "project_export": bool(shutil.which("bambu-studio"))}
 
 
@@ -162,8 +163,18 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None, 
     if any(row.get("diameter_mm") not in (None, 1.75) for row in rows):
         raise ValueError("P1S and P2S projects require 1.75 mm filament.")
     extra_models = []
+    purge = None
     if action == "design":
         blob, name = design_project[:2]
+        if "purge_plan" in data:
+            from . import purge_studio
+            if len(rows) < 2 or any(row.get("material") != "PLA" for row in rows):
+                raise ValueError("Choose at least two PLA filaments for Purge Studio.")
+            purge = purge_studio.plan(data["purge_plan"], len(rows), float(data["height"]))
+            if purge["bead_height"] is not None:
+                if purge["bead_height"] < design_project[3] - 1e-6:
+                    raise ValueError("The bead must cover at least the first print layer.")
+                extra_models.append((purge_studio.BEAD + ".stl", purge_studio.bead_stl(purge["bead_height"], purge["bead_diameter"])))
     elif action == "reusable-spool":
         from .reusable_spools import design, model_file, part_name, verify_plate_layout
         style = data.get("style")
@@ -250,6 +261,9 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None, 
             raise ValueError("Bambu Studio could not combine these settings. Check the process and filament presets.")
         project = target.read_bytes()
         stem = source.stem
+        if purge is not None:
+            project = purge_studio.configure(project, purge, len(rows))
+            stem += "-purge-study"
         if action == "reusable-spool":
             verify_plate_layout(project, style)
             stem = f"Lab-{label}-R2-spool"

@@ -929,9 +929,10 @@ export async function showObjectDesign(state, returnTo) {
       };
     };
     q("#design-export").onclick = () => {
+      const purgePlan = slicing.exportPlan(), sliceEngine = slicing.selectedEngine();
       modal(
         "Export design",
-        `<div class="dialog-body"><h3>${esc(doc.name)}</h3><p>${doc.regions.length} ${doc.layout === "parts" ? "parts" : "regions"} · ${doc.layer} mm layers</p><div id="design-profile"></div><p class="error" role="alert"></p></div>
+        `<div class="dialog-body"><h3>${esc(doc.name)}</h3><p>${doc.regions.length} ${doc.layout === "parts" ? "parts" : "regions"} · ${doc.layer} mm layers</p><div id="design-profile"></div>${purgePlan ? "<p>Includes the Purge Studio settings from this slice.</p>" : ""}<p class="error" role="alert"></p></div>
         <div class="dialog-foot"><button data-close class="secondary">Cancel</button><div class="design-actions"><button id="design-open" class="secondary" hidden>Open in slicer</button><button id="design-download" class="primary" disabled>Download 3MF</button></div></div>`,
       );
       const panel = q("#dialog-content"),
@@ -939,7 +940,11 @@ export async function showObjectDesign(state, returnTo) {
         open = q("#design-open");
       q("[data-close]").onclick = () => q("#dialog").close();
       swatchProfile(q("#design-profile"), state, true, slicing.selectedProfile()).finally(
-        () => (download.disabled = false),
+        () => {
+          const select = q("#design-profile select");
+          if ((purgePlan || sliceEngine === "orca") && select) select.disabled = true;
+          download.disabled = false;
+        },
       );
       json("slicer")
         .then((r) => (open.hidden = !r.name))
@@ -953,7 +958,7 @@ export async function showObjectDesign(state, returnTo) {
           const res = await api(
             "design/" + (opening ? "open" : "export"),
             "POST",
-            { ...doc, ...profileRequest(panel, state.preferences) },
+            { ...doc, ...profileRequest(panel, state.preferences), slice_engine: sliceEngine, ...(purgePlan ? {purge_plan: purgePlan} : {}) },
           );
           if (!opening) await saveResponse(res, doc.name + ".3mf");
           if (alive) q("#dialog").close();

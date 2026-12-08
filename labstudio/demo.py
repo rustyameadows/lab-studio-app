@@ -74,7 +74,7 @@ def seed_pattern(store):
 
 
 def seed_object_designs(store):
-    """Three editable studies for disposable studios, using their own filament IDs."""
+    """Editable studies for disposable studios, using their own filament IDs."""
     from .object_design import library, save
     from .pattern_collection import get_study
     from .surface_library import profiles
@@ -88,6 +88,8 @@ def seed_object_designs(store):
     rib_ref = f"{ribs['id']}@{ribs['revision']}"
     def region(name, surface="", pattern=""):
         return dict(filament=spools[name],surface=surface,pattern=pattern)
+    save(store, dict(name="Purge study chip", form="poker-chip", width=30, height=3.2, sectors=2,
+        regions=[region("Ice Blue"), region("Lemon Yellow")]))
     save(store, dict(name="Fluted pawn", form="pawn", cuts=[11.2,29], regions=[
         region("Dark Green"),region("Jade White",rib_ref),region("Mint Green")]))
     sequence = ("Ice Blue","Mint Green","Lemon Yellow")

@@ -25,8 +25,8 @@ def response(path, method="GET", data=None, **params):
         req.data = json.dumps(data, allow_nan=False).encode()
         req.add_header("Content-Type", "application/json")
     try:
-        # Preparing both spool plates includes a project build and a full slice.
-        timeout = 360 if path.endswith("/queue/spool") else 120
+        # These requests may combine a geometry build, profile resolution and a full slice.
+        timeout = 360 if (path.endswith("/queue/spool") or path in ("design/slice-report", "design/export")) else 120
         with urlopen(req, timeout=timeout) as result:
             yield result
     except HTTPError as error:

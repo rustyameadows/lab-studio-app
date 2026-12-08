@@ -12,6 +12,7 @@ from threading import BoundedSemaphore
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
+from . import orca_slice, purge_studio
 from .plate_preview import arc_points
 from .print_plate import number, read_plates, slice_project_report
 
@@ -20,7 +21,7 @@ slice_slot = BoundedSemaphore(1)
 STRIDE = 9
 
 
-def deposition(source, channels):
+def deposition(source, channels, recovery_id=None):
     """Read modal coordinates even during purge/travel so the next bead starts correctly."""
     x = y = z = extruder = 0.0
     relative = relative_e = False
@@ -34,10 +35,23 @@ def deposition(source, channels):
     purge_kind = None
     tower_block = False
     amounts = {"purge": defaultdict(float), "tower": defaultdict(float)}
+    active_object = None
+    last_selected = event = None
+    # Object deposition before PURGING FINISHED belongs to the slicer's
+    # wiping pass only when it emits that closing marker for the tool/layer.
+    pending_bead = defaultdict(float)
     for raw in source:
         line = raw.strip()
         if line.startswith(b";"):
-            if line in (b"; FLUSH_START", b"; VFLUSH_START"):
+            if line.startswith(b"; start printing object, unique label id:"):
+                active_object = line.rsplit(b":", 1)[1].strip()
+            elif line.startswith(b"; stop printing object, unique label id:"):
+                active_object = None
+            elif line == b"; PURGING FINISHED" and recovery_id is not None:
+                marked = amounts.setdefault("recovery_wipe", defaultdict(float))
+                marked[tool] += pending_bead[tool]
+                pending_bead.clear()
+            elif line in (b"; FLUSH_START", b"; VFLUSH_START"):
                 purge_kind = line
                 amounts["purge"][tool] += 0
             elif line in (b"; FLUSH_END", b"; VFLUSH_END"):
@@ -45,12 +59,17 @@ def deposition(source, channels):
             elif purge_kind == b"; VFLUSH_START" and line.startswith(b";VG1 "):
                 for word in line.partition(b" ")[2].partition(b";")[0].split():
                     if word.startswith(b"E"):
-                        amounts["purge"][tool] += float(word[1:])
+                        length = float(word[1:])
+                        amounts["purge"][tool] += length
+                        if event is not None:
+                            event["flush_mm"] += length
             elif line == b"; WIPE_TOWER_START":
                 tower_block = True
             elif line == b"; WIPE_TOWER_END":
                 tower_block = False
             elif line.startswith(b"; Z_HEIGHT:"):
+                event = None
+                pending_bead.clear()
                 level = float(line.split(b":", 1)[1])
                 layers.append({"z": level, "end": len(paths) // STRIDE, "tools": set()})
             elif line.startswith(b"; LINE_WIDTH:"):
@@ -76,7 +95,13 @@ def deposition(source, channels):
         if command.startswith(b"T") and command[1:].isdigit():
             number = int(command[1:]) + 1
             if number in channels:
-                tool = number
+                if last_selected != number:
+                    event = None
+                    pending_bead.clear()
+                    if layers and last_selected is not None:
+                        event = {"from": last_selected, "to": number, "flush_mm": 0.0}
+                        layers[-1].setdefault("changes", []).append(event)
+                tool = last_selected = number
             continue
         if command not in (b"G0", b"G1", b"G2", b"G3", b"G92"):
             continue
@@ -101,6 +126,8 @@ def deposition(source, channels):
         planar = (x, y) != (nx, ny) or arc
         if purge_kind == b"; FLUSH_START":
             amounts["purge"][tool] += feed
+            if event is not None:
+                event["flush_mm"] += feed
         elif (
             not purge_kind
             and tower_block
@@ -117,6 +144,9 @@ def deposition(source, channels):
             and feature not in (b"", b"custom", b"prime tower", b"wipe tower")
             and planar
         ):
+            if recovery_id is not None and recovery_id == active_object:
+                amounts.setdefault("bead", defaultdict(float))[tool] += feed
+                pending_bead[tool] += feed
             if arc and b"I" not in v and b"J" not in v:
                 raise ValueError(
                     "This slice contains an unsupported arc. Open the project in your slicer."
@@ -193,9 +223,11 @@ def material_breakdown(lengths, channels, settings, report, has_tower=None):
     return {"use": rows, "changes": changes, "feature_seconds": times}
 
 
-def design_placement(model):
+def design_placement(model, recovery_object_id=None):
     """The Design export is one assembly. Studio can turn and move it during slicing."""
     items = ET.parse(model).findall("{*}build/{*}item")
+    if recovery_object_id is not None:
+        items = [item for item in items if item.get("objectid") != recovery_object_id]
     if len(items) != 1:
         raise ValueError("Expected one design assembly on the sliced plate.")
     values = items[0].get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()
@@ -205,7 +237,7 @@ def design_placement(model):
     return placement
 
 
-def preview_plate(blob, machine, reports=None):
+def preview_plate(blob, machine, reports=None, *, report_only=False):
     (plate,) = read_plates(blob, machine)
     channels = {c["id"]: c for c in plate["channels"]}
     with ZipFile(BytesIO(blob)) as archive:
@@ -233,46 +265,60 @@ def preview_plate(blob, machine, reports=None):
         )
         # Lab's exported part labels retain the user's filament names.
         config = ET.fromstring(archive.read("Metadata/model_settings.config"))
+        bead = purge_studio.bead_object(config)
+        bead_id = bead.get("id") if bead is not None else None
+        label = None
+        if bead_id is not None:
+            for instance in config.findall("plate/model_instance"):
+                ids = {m.get("key"): m.get("value") for m in instance.findall("metadata")}
+                if ids.get("object_id") == bead_id and ids.get("identify_id"):
+                    label = ids["identify_id"].encode()
         for part in config.iter("part"):
             meta = {m.get("key"): m.get("value", "") for m in part.findall("metadata")}
             channel = channels.get(int(meta.get("extruder", "0")))
             if channel and " · " in meta.get("name", ""):
                 channel["name"] = meta["name"].split(" · ", 1)[1]
+        report = (reports or {}).get(plate["plate"]) or orca_slice.statistics(archive, plate["plate"]) or {}
         member = archive.getinfo(f"Metadata/plate_{plate['plate']}.gcode")
         if member.file_size > 160 * 1024**2:
             raise ValueError(
                 "This plate is too large for the canvas. Open the 3MF in your slicer."
             )
         with archive.open("3D/3dmodel.model") as model:
-            placement = design_placement(model)
+            placement = design_placement(model, bead_id)
         with archive.open(member) as source:
-            layers, bounds, paths, lengths = deposition(source, channels)
-    header = json.dumps(
-        {
-            "layers": layers,
-            "bounds": bounds,
-            "placement": placement,
-            "channels": list(channels.values()),
-            "machine": machine,
-            "nozzle_mm": nozzle,
-            "seconds": plate["estimate_seconds"],
-            "breakdown": material_breakdown(
-                lengths,
-                channels,
-                settings,
-                (reports or {}).get(plate["plate"], {}),
-                has_tower,
-            ),
-        },
-        allow_nan=False,
-    ).encode()
+            layers, bounds, paths, lengths = deposition(source, channels, label)
+    meta = {
+        "layers": layers,
+        "bounds": bounds,
+        "placement": placement,
+        "purge_matrix": purge_studio.profile(settings),
+        "has_bead": bead_id is not None,
+        "channels": list(channels.values()),
+        "machine": machine,
+        "nozzle_mm": nozzle,
+        "seconds": plate["estimate_seconds"],
+        "breakdown": material_breakdown(
+            lengths,
+            channels,
+            settings,
+            report,
+            has_tower,
+        ),
+    }
+    if report_only:
+        return {**meta, "layers": [
+            {"layer": i, "z": layer["z"], "changes": layer.get("changes", [])}
+            for i, layer in enumerate(layers, 1) if layer.get("changes")
+        ], "layer_count": len(layers)}
+    header = json.dumps(meta, allow_nan=False).encode()
     header += b" " * (-len(header) % 4)
     if sys.byteorder != "little":
         paths.byteswap()
     return b"".join((struct.pack("<I", len(header)), header, paths.tobytes()))
 
 
-def design_slice(server, data):
+def design_slice(server, data, *, report_only=False):
     if not shutil.which("bambu-studio"):
         raise ValueError(
             "Install Bambu Studio on the Studio host to preview sliced layers."
@@ -293,8 +339,13 @@ def design_slice(server, data):
     if not slice_slot.acquire(blocking=False):
         raise ValueError("Another design is slicing. Try again when it finishes.")
     try:
-        project, name = server.build_design(data, preview=False)
+        engine = data.get("slice_engine", "bambu")
+        if engine not in ("bambu", "orca"):
+            raise ValueError("Choose a supported slicing engine.")
+        project, name = server.build_design({**data, "slice_engine": "bambu"}, preview=False)
+        if engine == "orca":
+            return preview_plate(orca_slice.run(project, sliced=True), machine, report_only=report_only)
         _, sliced, reports = slice_project_report(project, name)
-        return preview_plate(sliced, machine, reports)
+        return preview_plate(sliced, machine, reports, report_only=report_only)
     finally:
         slice_slot.release()

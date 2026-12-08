@@ -12,7 +12,7 @@ from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 
-from .agent_fields import Id, Mark, Record, RecordKind, Shape, Slot, StandOptions, TextFilament
+from .agent_fields import Id, Mark, PurgePlan, Record, RecordKind, Shape, Slot, StandOptions, TextFilament
 from .custom_swatches import MAX_FILE
 from .sample_size import size_fields
 from .agent_io import current, download, records, request, response
@@ -1128,11 +1128,34 @@ def save_object_design(name: str, form: str, regions: list[dict[str, Any]], cuts
     return request(f"design/documents/{design_id}" if design_id else "design/documents","PUT" if design_id else "POST",data)
 
 
+def design_project_request(design_id, machine, engine, purge_plan):
+    data = request(f"design/documents/{design_id}")
+    data.update(standard_machine=machine, slice_engine=engine)
+    if purge_plan is not None:
+        data["purge_plan"] = purge_plan.model_dump(exclude_none=True)
+    return data
+
+
+@mcp.tool(annotations=READ)
+def inspect_design_slice(design_id: Id, standard_machine: Literal["P1S","P2S"],
+                         slice_engine: Literal["bambu","orca"] = "bambu",
+                         purge_plan: PurgePlan | None = None) -> dict[str, Any]:
+    """Slice a saved design and report plate estimates and changes by layer. Omit purge_plan for the stock baseline.
+    For PLA experiments set percent (0–100), pairs (e.g. {"1>2": 50}), and optional bead_height and bead_diameter in mm.
+    The purge matrix is row-major outgoing → incoming, in mm³ before the profile multiplier. Channel IDs start at 1.
+    A change's flush_mm is marked filament feed length. Bead and recovery_wipe are subsets of model use.
+    """
+    data = design_project_request(design_id, standard_machine, slice_engine, purge_plan)
+    return request("design/slice-report", "POST", data)
+
+
 @mcp.tool(annotations=CREATE)
-def export_object_design(design_id: Id, standard_machine: Literal["P1S","P2S"] | None = None) -> dict[str, Any]:
-    """Export one assembled 3MF with touching printable regions, their physical finishes and filament assignments."""
-    data=request(f"design/documents/{design_id}")
-    return download("design/export","POST",dict(data,standard_machine=standard_machine),"object-design.3mf")
+def export_object_design(design_id: Id, standard_machine: Literal["P1S","P2S"] | None = None,
+                         slice_engine: Literal["bambu","orca"] = "bambu",
+                         purge_plan: PurgePlan | None = None) -> dict[str, Any]:
+    """Export an assembled 3MF. Use the same machine, engine and purge_plan as inspect_design_slice to export the study."""
+    data = design_project_request(design_id, standard_machine, slice_engine, purge_plan)
+    return download("design/export", "POST", data, "object-design.3mf")
 
 
 if __name__ == "__main__":

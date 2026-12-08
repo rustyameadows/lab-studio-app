@@ -1723,7 +1723,7 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     const requests=[];
     await page.route("**/api/v1/design/slice", route => {
       requests.push(route.request().postDataJSON());
-      const meta={nozzle_mm:.6,layers:[{z:.2,height:.2,end:1,tools:[1]},{z:.36,height:.16,end:4,tools:[1,2]}],bounds:[0,0,15,15],
+      const meta={purge_matrix:[0,600,200,0],nozzle_mm:.6,layers:[{z:.2,height:.2,end:1,tools:[1]},{z:.36,height:.16,end:4,tools:[1,2]}],bounds:[0,0,15,15],
         placement:[0,1,0,-1,0,0,0,0,1,15,15,0],
         channels:[{id:1,name:"Mint",color:"#88dd88",grams:1.25},{id:2,name:"Blue",color:"#4455ff",grams:2.5}],seconds:85,
         breakdown:{changes:1,use:{model:{volume:2060,grams:2.6},purge:{volume:750,grams:.94},tower:{volume:170,grams:.21}},feature_seconds:{Flush:18,Travel:6}}};
@@ -1827,12 +1827,24 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     assert.match(await page.locator(".slice-filaments li:not(.inactive)").textContent(),/Mint/);
     assert.equal(requests.length,1);
     const other=requests[0].standard_machine==="P1S"?"P2S":"P1S";
-    await page.selectOption("#design-slice-panel select",other);
+    await page.selectOption(".slice-profile select",other);
     await page.locator(".show-roads").waitFor();
     assert.equal(requests[1].standard_machine,other);
     assert.equal(await page.locator("#slice-height").textContent(),"0.2 mm");
     await page.click("#design-slice");await page.click("#design-slice");
     await page.locator(".show-roads").waitFor();assert.equal(requests.length,2);
+    await page.getByText("Purge Studio",{exact:true}).click();
+    await page.getByLabel("Add recovery bead").check();
+    await page.getByText("Directional overrides",{exact:true}).click();
+    await page.getByRole("spinbutton",{name:"Mint to Blue flush percent"}).fill("25");
+    await page.getByRole("button",{name:"Slice study"}).click();
+    await page.getByText("Slice comparison",{exact:true}).waitFor();
+    assert.equal(requests[2].purge_plan.pairs["1>2"],25);
+    assert.ok(requests[2].purge_plan.bead_height > 0);
+    assert.match(await page.locator(".purge-compare table").innerText(),/Bead · purge paths/);
+    await page.getByRole("button",{name:"Restore stock"}).click();
+    await page.locator(".show-roads").waitFor();
+    assert.ok(!("purge_plan" in requests[3]));
     await page.click("#design-slice");assert.ok(await page.locator("#design-inspector").isVisible());
     assert.equal(await draft(),before);
     await page.setViewportSize({width:375,height:812});

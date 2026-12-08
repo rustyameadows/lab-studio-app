@@ -12,6 +12,14 @@ Id = Annotated[int, Field(gt=0, lt=10**18, strict=True)]
 TextFilament = Literal["same", "slicer"] | Id
 
 
+class PurgePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    percent: int = Field(100, ge=0, le=100, description="Percentage of the profile's directional flush volumes.")
+    pairs: dict[str, int] = Field(default_factory=dict, description='Per-direction percentages keyed by 1-based channel IDs, e.g. {"1>2": 50}.')
+    bead_height: float | None = Field(None, gt=0, description="Add a drilled recovery bead of this height in mm.")
+    bead_diameter: float | None = Field(None, ge=8, le=32, description="Outer diameter of the bead in mm.")
+
+
 class StandOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     layout: Literal["strip", "radial", "stacked"] = "strip"

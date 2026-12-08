@@ -1051,3 +1051,27 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 .slice-timing dl { margin:8px 0 0; }
 .slice-timing dl div { padding:2px 0; }
 .slice-timing dd { margin:0; font-variant-numeric:tabular-nums; }
+
+.purge-studio { margin:16px 0; border-block:1px solid var(--line, #d7d7d2); padding:10px 0; font-size:13px; }
+.purge-studio summary { cursor:pointer; font-weight:600; }
+.purge-studio form { display:grid; gap:10px; margin-top:12px; }
+.purge-studio [hidden] { display:none; }
+.purge-studio .field { margin:0; }
+.purge-pairs summary, .purge-check { font-size:12px; }
+.purge-pairs label { display:grid; grid-template-columns:1fr 68px; align-items:center; column-gap:8px; margin-top:8px; }
+.purge-pairs input { min-width:0; width:100%; padding:5px; }
+.purge-pairs small { display:block; margin-top:2px; color:#575752; }
+.purge-pairs i { display:inline-block; width:11px; height:11px; margin-right:4px; border:1px solid #0003; vertical-align:baseline; }
+.purge-check { display:flex; gap:8px; align-items:center; }
+.purge-hint { font-size:12px; line-height:1.45; color:#555550; margin:0; }
+.purge-actions { display:flex; align-items:center; gap:12px; }
+.purge-compare:empty { display:none; }
+.purge-compare h4 { margin:16px 0 0; }
+.purge-compare .slice-material { margin-top:4px; }
+.purge-net { font-weight:600; margin:8px 0 0; }
+.purge-jump { margin-top:12px; }
+.purge-jump select { min-width:0; max-width:100%; }
+.purge-unavailable { font-size:12px; line-height:1.4; }
+.purge-size { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.purge-size input { min-width:0; }
+.purge-draft { font-size:12px; margin:10px 0; }
