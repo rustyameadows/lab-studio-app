@@ -1,13 +1,5 @@
 #!/bin/sh
 set -eu
-# Older GNOME sessions may still invoke this checkout from the packaged app's ID.
-case "${GIO_LAUNCHED_DESKTOP_FILE:-}" in
-    */io.github.rustyameadows.LabStudio.desktop)
-        if [ "$#" -eq 1 ] && [ "$1" = desktop ] && [ -x /usr/bin/lab-studio ]; then
-            exec /usr/bin/lab-studio desktop
-        fi
-        ;;
-esac
 cd "$(dirname "$0")"
 if [ -d .desktop-deps ]; then
     export GI_TYPELIB_PATH="$PWD/.desktop-deps${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
