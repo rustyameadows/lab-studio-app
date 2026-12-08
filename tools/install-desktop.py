@@ -17,9 +17,9 @@ def desktop_string(value):
 command = str(root / "lab-studio").replace("%", "%%")
 for special in ('\\', '"', '`', '$'):
     command = command.replace(special, "\\" + special)
-entry = applications / "io.github.rustyameadows.LabStudio.desktop"
+entry = applications / "io.github.rustyameadows.LabStudio.Development.desktop"
 entry.write_text(
-    "[Desktop Entry]\nType=Application\nName=Lab Studio\n"
+    "[Desktop Entry]\nType=Application\nName=Lab Studio (Development)\n"
     f'Exec="{desktop_string(command)}" desktop\n'
     f"Icon={desktop_string(root / 'labstudio/icons/lab-studio.svg')}\n"
     "Categories=Graphics;\nTerminal=false\nStartupNotify=true\n",

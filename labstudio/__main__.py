@@ -26,16 +26,19 @@ def desktop(url):
     except (ImportError, ValueError, RuntimeError):
         return False
     port = urlsplit(url).port
-    app_id = APP_ID if port == 8765 else f"{APP_ID}.port{port}"
+    development = BUILD["channel"] == "source"
+    name = "Lab Studio (Development)" if development else "Lab Studio"
+    base_id = APP_ID + ".Development" if development else APP_ID
+    app_id = base_id if port == 8765 else f"{base_id}.port{port}"
     GLib.set_prgname(app_id)
-    GLib.set_application_name("Lab Studio")
+    GLib.set_application_name(name)
     app = Gtk.Application(application_id=app_id)
     app.register(None)
     if app.get_is_remote():
         # Let GApplication deliver activation and flush its D-Bus connection on exit.
         app.run([app_id])
         return True
-    window = Gtk.ApplicationWindow(application=app, title="Lab Studio")
+    window = Gtk.ApplicationWindow(application=app, title=name)
     window.set_icon_from_file(str(ICONS / "lab-studio.svg"))
     window.set_default_size(1280, 830)
     if BUILD["channel"] in ("beta", "stable"):
