@@ -158,6 +158,7 @@ def deposition(source, channels, recovery_id=None):
                 if arc
                 else [(nx, ny)]
             )
+            start = len(paths) // STRIDE
             px, py, pz = x, y, z
             for i, (qx, qy) in enumerate(points, 1):
                 qz = z + (nz - z) * i / len(points)
@@ -174,6 +175,13 @@ def deposition(source, channels, recovery_id=None):
                 raise ValueError(
                     "This slice is too detailed for the canvas. Open the 3MF in your slicer."
                 )
+            auxiliary = recovery_id is not None and recovery_id == active_object
+            if auxiliary or any(tag in feature for tag in (b"support", b"brim", b"skirt", b"raft", b"tower")):
+                runs = layers[-1].setdefault("unpaintable", [])
+                if runs and runs[-1][1] == start:
+                    runs[-1][1] = end
+                else:
+                    runs.append([start, end])
             layers[-1]["end"] = end
             layers[-1]["tools"].add(tool)
         x, y, z = nx, ny, nz
@@ -223,17 +231,49 @@ def material_breakdown(lengths, channels, settings, report, has_tower=None):
     return {"use": rows, "changes": changes, "feature_seconds": times}
 
 
-def design_placement(model, recovery_object_id=None):
-    """The Design export is one assembly. Studio can turn and move it during slicing."""
-    items = ET.parse(model).findall("{*}build/{*}item")
-    if recovery_object_id is not None:
-        items = [item for item in items if item.get("objectid") != recovery_object_id]
+def _transform(element):
+    values = element.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()
+    transform = [float(value) for value in values]
+    if len(transform) != 12 or not all(math.isfinite(v) for v in transform):
+        raise ValueError("The sliced plate contains an invalid assembly placement.")
+    return transform
+
+
+def _rotate(vector, matrix):
+    return [sum(value * matrix[axis * 3 + i] for axis, value in enumerate(vector)) for i in range(3)]
+
+
+def design_placement(model, recovery_object_id=None, config=None):
+    """Map Lab's original model coordinates to plate coordinates, including slicer recentering."""
+    root = ET.parse(model).getroot()
+    items = [item for item in root.findall("{*}build/{*}item") if item.get("objectid") != recovery_object_id]
     if len(items) != 1:
         raise ValueError("Expected one design assembly on the sliced plate.")
-    values = items[0].get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()
-    placement = [float(value) for value in values]
-    if len(placement) != 12 or not all(math.isfinite(v) for v in placement):
-        raise ValueError("The sliced plate contains an invalid assembly placement.")
+    item = items[0]
+    placement = _transform(item)
+    if config is None:
+        return placement
+    object_id = item.get("objectid")
+    components = root.findall(f"{{*}}resources/{{*}}object[@id='{object_id}']/{{*}}components/{{*}}component")
+    # Bambu centers each mesh on load. For a single-volume design it can move
+    # that offset onto the build item. Multipart exports usually keep it on
+    # each component instead. A registered component maps either case back to
+    # the common source frame used by Lab's exported volumes.
+    for component in components:
+        part_id = component.get("objectid")
+        part = config.find(f"object[@id='{object_id}']/part[@id='{part_id}']")
+        if part is None:
+            continue
+        fields = {m.get("key"): m.get("value") for m in part.findall("metadata")}
+        if not all("source_offset_" + axis in fields for axis in "xyz"):
+            continue
+        offset = [float(fields["source_offset_" + axis]) for axis in "xyz"]
+        if not all(math.isfinite(v) for v in offset):
+            raise ValueError("The sliced plate contains an invalid source offset.")
+        local = _transform(component)
+        shift = [a - b for a, b in zip(local[9:], _rotate(offset, local))]
+        basis = [value for axis in range(0, 9, 3) for value in _rotate(local[axis:axis + 3], placement)]
+        return basis + [a + b for a, b in zip(placement[9:], _rotate(shift, placement))]
     return placement
 
 
@@ -285,7 +325,7 @@ def preview_plate(blob, machine, reports=None, *, report_only=False):
                 "This plate is too large for the canvas. Open the 3MF in your slicer."
             )
         with archive.open("3D/3dmodel.model") as model:
-            placement = design_placement(model, bead_id)
+            placement = design_placement(model, bead_id, config)
         with archive.open(member) as source:
             layers, bounds, paths, lengths = deposition(source, channels, label)
     meta = {

@@ -446,8 +446,10 @@ def start(store, data, *, background=True, token=None, provider: exploration_pro
             source = _source_revision(db, data)
             if source:
                 data = dict(data, _source_digest=_digest(source))
-                if source.get("surface_masks") and "surface_masks" not in data["design"]:
-                    data["design"] = dict(data["design"], surface_masks=source["surface_masks"])
+                inherited = {key: source[key] for key in ("surface_masks", "stamps", "slice_paint")
+                             if key in source and key not in data["design"]}
+                if inherited:
+                    data["design"] = {**data["design"], **inherited}
             if (
                 db.execute(
                     "SELECT count(*) FROM exploration_sessions WHERE status='generating'"

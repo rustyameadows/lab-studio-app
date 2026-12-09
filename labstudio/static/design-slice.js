@@ -1,5 +1,6 @@
-import { esc, q } from "./ui.js";
+import { esc, notice, q } from "./ui.js";
 import { purgeInspector, purgeStudio } from "./purge-studio.js";
+import { paintControls, slicePainter } from "./slice-paint.js";
 import { decodeSlice } from "./slice-renderer.js";
 import { cloneStudio } from "./clone-studio.js";
 import { explainSlice } from "./slice-insights.js";
@@ -46,7 +47,7 @@ function renderFeatureTimes(details, featureSeconds) {
   q("dl", details).innerHTML = rows.join("");
 }
 
-export function slicePanel(workspace, canvas, state, recipe) {
+export function slicePanel(workspace, canvas, state, recipe, applyPaint) {
   const button = q("#design-slice", workspace),
     panel = q("#design-slice-panel", workspace);
   const header = q(".design-panel-head h2", workspace);
@@ -86,7 +87,12 @@ export function slicePanel(workspace, canvas, state, recipe) {
   }
   // The path index is local to this layer. At zero, Build up still shows
   // the completed layers below; Single layer shows an empty build surface.
-  let step = null;
+  let step = null, preserveHeight;
+  const painter = slicePainter(workspace, state, recipe, async strokes => {
+    preserveHeight = cached.meta.layers[level].z;
+    applyPaint(strokes);
+    await build();
+  });
   const playback = slicePlayback(
     workspace,
     () => ({
@@ -130,6 +136,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
       row.querySelector(".slice-current").hidden = Number(row.dataset.channel) !== tool;
     }
     canvas.showSlice(cached, level, end, single.checked);
+    painter.update(level, end);
   }
   function renderLayer() {
     const { layers, channels } = cached.meta,
@@ -177,6 +184,8 @@ export function slicePanel(workspace, canvas, state, recipe) {
     message.hidden = true;
     controls.hidden = false;
     workspace.dataset.sliceReady = "";
+    workspace.toggleAttribute("data-slice-painted", Array.isArray(recipe().slice_paint));
+    q("#slice-paint", workspace).disabled = !applyPaint || !state.filaments.length;
     const { layers, channels, seconds } = cached.meta;
     purge.show(cached.meta, stockKey(), recipe().height);
     level = Math.min(layers.length - 1, Math.max(0, level));
@@ -267,7 +276,8 @@ export function slicePanel(workspace, canvas, state, recipe) {
       if (!res.ok) throw Error((await res.json()).error || "The slice could not be prepared.");
       const data = decodeSlice(await res.arrayBuffer());
       if (disposed || (active && key !== requestKey())) return;
-      const height = cachedRecipe === source ? cached.meta.layers[level].z : null;
+      const height = preserveHeight ?? (cachedRecipe === source ? cached.meta.layers[level].z : null);
+      preserveHeight = undefined;
       step = null;
       playback.reset();
       cached = data;
@@ -294,6 +304,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
   function close() {
     if (!active) return;
     active = false;
+    painter.close();
     q("#design-export", workspace).disabled = false;
     playback.pause(false);
     canvas.clearSlice();
@@ -306,7 +317,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
   }
   async function open() {
     if (active) {
-      close();
+      if (painter.canExit()) close();
       return;
     }
     active = true;
@@ -348,6 +359,16 @@ export function slicePanel(workspace, canvas, state, recipe) {
       !cached.meta.layers.some(l => l.changes?.some(e => e.flush_mm > 0)) ? "This slice has no color-change flush to reclaim." : "";
     clones.open(cached, {...recipe(), ...settings}, constraint);
   };
+  q("#slice-paint",workspace).onclick = () => {
+    if (painter.active) { if (painter.canExit()) painter.close(); return; }
+    if (!cached || cachedRecipe !== JSON.stringify(recipe())) return;
+    playback.pause(false);
+    single.checked = true;
+    step = null;
+    renderPath();
+    try { painter.open(cached, level, cached.meta.layers[level].end); }
+    catch (error) { notice(error.message); }
+  };
   button.onclick = open;
   range.onpointerdown = layer.onfocus = toolpath.onpointerdown = () => playback.pause();
   range.oninput = () => {
@@ -388,6 +409,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
     selectedProfile: () => (active ? q("select", profile)?.value : undefined),
     dispose() {
       disposed = true;
+      painter.dispose();
       clones.close();
       playback.dispose();
       controller?.abort();
@@ -399,6 +421,7 @@ export const sliceInspector = `<div id="design-slice-panel" hidden>
   <div class="slice-profile"></div>
   <label class="field slice-engine" hidden>Slicing engine<select><option value="bambu">Bambu Studio</option><option value="orca">OrcaSlicer</option></select></label>
   <div class="slice-message"><p role="status"></p><button class="secondary" type="button" hidden>Retry slice</button></div>
+  ${paintControls}
   ${purgeInspector}
   <div class="slice-result" hidden>
     <button class="secondary clone-entry" type="button">Slice with clones <span aria-hidden="true">↗</span></button>
@@ -424,7 +447,7 @@ export const sliceTransport = `<div class="slice-transport" role="group" aria-la
 export const sliceRails = `<div class="slice-tools">
   <fieldset class="slice-views"><legend class="sr-only">Slice view</legend>
     <label><input type="radio" name="slice-view" value="stack" checked><span>Build up</span></label>
-    <label><input type="radio" name="slice-view" value="single"><span>Single layer</span></label></fieldset>
+    <label><input type="radio" name="slice-view" value="single"><span>Single layer</span></label></fieldset><button type="button" id="slice-paint" aria-pressed="false">Paint toolpaths</button>
 </div><div class="slice-layer-rail">
   <label for="slice-layer">Layer</label><div class="slice-layer-number">
   <input type="number" id="slice-layer" min="1" step="1"><span id="slice-total"></span></div>

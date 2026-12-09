@@ -387,7 +387,7 @@ def assembly_pieces(assembly, doc, profiles, patterns):
                 yield i, filament, piece.translate((x, y, 0))
 
 
-def make_parts(solid, doc, profiles, patterns):
+def _design_parts(solid, doc, profiles, patterns):
     if doc.get("part_names"):
         return list(assembly_pieces(solid, doc, profiles, patterns))
     parts = []
@@ -406,6 +406,35 @@ def make_parts(solid, doc, profiles, patterns):
 
         parts = apply_masks(parts, solid, doc, profiles, patterns)
     return parts
+
+
+def make_parts(solid, doc, profiles, patterns):
+    parts = _design_parts(solid, doc, profiles, patterns)
+    if doc.get("stamps"):
+        from .design_stamps import apply_stamps
+
+        parts = apply_stamps(parts, doc)
+    if doc.get("slice_paint"):
+        from .design_slice_paint import apply_paint
+
+        parts = apply_paint(parts, doc)
+    return parts
+
+
+def part_label(region, doc):
+    if region < 0:
+        return {-1: "Front center", -2: "Back center"}[region]
+    index = region - len(doc["regions"])
+    if index < 0:
+        return doc["part_names"][region] if doc.get("part_names") else f"Region {region + 1:02}"
+    masks = doc.get("surface_masks", {}).get("regions", [])
+    if index < len(masks):
+        return masks[index]["name"]
+    index -= len(masks)
+    stamps = doc.get("stamps", [])
+    if index < len(stamps):
+        return stamps[index]["name"]
+    return "Slice paint"
 
 
 def preview(parts, height):
@@ -456,14 +485,7 @@ def project(parts, doc, library):
     metadata(settings, "name", doc["name"])
     metadata(settings, "extruder", 1)
     for i, (region, filament, solid) in enumerate(parts, 2):
-        label = {-1: "Front center", -2: "Back center"}.get(
-            region, f"Region {region + 1:02}"
-        )
-        if region >= len(doc["regions"]) and doc.get("surface_masks"):
-            label = doc["surface_masks"]["regions"][region-len(doc["regions"])]["name"]
-        if doc.get("part_names"):
-            label = doc["part_names"][region]
-        name = f"{label} · {library[filament]['name']}"
+        name = f"{part_label(region, doc)} · {library[filament]['name']}"
         channel = order.index(filament)
         indexed_mesh_object(resources, i, name, channel, solid.to_mesh())
         part = ET.SubElement(settings, "part", id=str(i), subtype="normal_part")

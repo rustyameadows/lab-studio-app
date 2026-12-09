@@ -33,7 +33,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     basis[a] = first.map((v, i) => c*v - s*second[i]);
     basis[b] = second.map((v, i) => c*v + s*first[i]);
   }
-  let roads, slice;
+  let roads, slice, overlay;
   let engine = surfaceRenderer(stage, fallback, false, true);
   const reference = window.document.createElement("div");
   reference.className = "design-cut-reference";
@@ -349,6 +349,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     }
     engine.draw(mesh, 1, view, colors, section());
     guidePositions();
+    overlay?.(view);
   }
   function draw() {
     if (!frame) frame = requestAnimationFrame(paint);
@@ -427,7 +428,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     const hit = pickSurface(mesh, view, 1, (e.clientX-rect.left)*view.width/rect.width, (e.clientY-rect.top)*view.height/rect.height);
     if (!hit) return null;
     const region = mesh.groups[hit.role].region;
-    return {region, point:hit.point, eye:view.eye, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
+    return {region, point:hit.point, normal:hit.normal, eye:view.eye, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
   }
   bindOrbit(stage, 1, e => { if (!stage.closest("[data-slicing]")) onPick(hitAt(e)); });
   stage.oncontextmenu = e => {
@@ -491,6 +492,9 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       tint(doc, filaments);
     },
     tint,
+    hitAt,
+    setOverlay(fn) { overlay=fn; },
+    redrawOverlay() { overlay?.(view); },
     cameraPose: () => basis && ({basis:structuredClone(basis),zoom}),
     reset,
     showSlice(study, level, end, single) {

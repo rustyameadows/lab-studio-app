@@ -110,6 +110,8 @@ def paint_preview(solid, doc):
 
 
 def design_preview(solid, doc, profiles, patterns):
+    if doc.get("stamps") or doc.get("slice_paint"):
+        return geometry.preview(geometry.make_parts(solid, doc, profiles, patterns), doc["height"])
     masks = doc.get("surface_masks")
     if masks and len(doc["regions"]) == 1 and not doc.get("face_inlays"):
         if all(not r["pattern"] and profiles.get(r["surface"], {}).get("kind", "smooth") == "smooth"

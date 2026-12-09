@@ -66,3 +66,15 @@ For MCP, call `inspect_design_slice` first with the stock settings, then with a 
 ### Poker chip center
 
 The poker chip starts with a separate inlay on each face. Both faces have a circular groove and sixteen edge pockets. The center disk and outer rim sit on the same plane so either face can rest on the bed. Click the center of either face, or open **Form → Center face**. Choose a library filament to fill that circle. The diameter starts at the molded groove (27.2 mm on the 39 mm chip) and the depth starts at three print layers. Set a diameter in millimeters, fit it back to the groove, or copy the settings to the opposite face. **Inherit sectors** restores the underlying region colors. The 3MF contains a flush, separately assigned volume for each center, with the back facing the build plate.
+
+### Paint a sliced layer
+
+Open **Design → Slice preview → Paint toolpaths**. Choose a layer on the vertical slider. In the inspector, choose a filament and **Entire line** to recolor a deposited segment, or **Brush** to mark a shorter length of the line under the pointer. Scroll to zoom and hold Space while dragging to pan. The horizontal toolpath slider can isolate the moment you want to paint. **Eraser** removes brushwork. **Apply & reslice** returns to the slicer so you can inspect the resulting paths. Use **Save design** to keep the editable strokes or **Export 3MF** to take the material assignments into your slicer.
+
+Paint occupies the selected line’s width and layer thickness in physical model coordinates. Reslicing can route the new filament along several shorter paths. After resizing a form or changing print profiles, inspect the new slice to see where the marks land. The build plate, supports, brim and prime tower are excluded from painting.
+
+### Stamp a surface
+
+In Design, open **Inspector → Surface stamps → Add stamp**. Choose a star, dot, sphere cap or heart, then click the model where the stamp should sit. Set its width, relief depth and rotation. Use **Raised** to add printable material in an inherited or chosen filament, or **Recessed** to cut an impression. The repeat count places evenly spaced copies around the object's vertical axis. Each copy finds the local surface. You can also place individual stamps at different heights or angles.
+
+Apply the stamp to see its physical geometry. Click its entry in **Surface stamps** to move, resize or remove it even after reopening the design. Stamps are present in the exported 3MF and can themselves receive toolpath paint.

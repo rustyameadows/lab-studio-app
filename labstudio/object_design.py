@@ -335,18 +335,29 @@ def validated(store, data):
     )
     if inlays:
         doc["face_inlays"] = inlays
+    if data.get("stamps") is not None:
+        from .design_stamps import validated as validated_stamps
+
+        stamps = validated_stamps(data["stamps"], filaments)
+        if stamps:
+            doc["stamps"] = stamps
+    if data.get("slice_paint") is not None:
+        from .design_slice_paint import validated as validated_paint
+
+        paint = validated_paint(data["slice_paint"], filaments)
+        if paint:
+            doc["slice_paint"] = paint
     return doc, solid, surfaces, prints, filaments
 
 
 def save(store, data, item=None):
-    if item is not None and ("surface_masks" not in data or "monster_shape" not in data):
-        # Older clients omit newer fields on PUT. Deletion requires an explicit null.
+    # Preserve newer features when a client with an older schema updates this form.
+    features = ("monster_shape", "surface_masks", "stamps", "slice_paint")
+    if item is not None and any(key not in data for key in features):
         with closing(store.connect()) as db:
             previous = document(db, item)
-        if "monster_shape" not in data and previous.get("monster_shape") and data.get("form") == previous["form"]:
-            data = dict(data, monster_shape=previous["monster_shape"])
-        if "surface_masks" not in data and previous.get("surface_masks"):
-            data = dict(data, surface_masks=previous["surface_masks"])
+        if data.get("form") == previous["form"]:
+            data = {**{key: previous[key] for key in features if key in previous}, **data}
     doc, *_ = validated(store, data)
     body = json.dumps(doc)
     with closing(store.connect()) as db, db:

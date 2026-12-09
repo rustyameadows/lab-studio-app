@@ -1919,3 +1919,68 @@ test("Explore reopens a host shortlist and refines its native variation as a sep
     await fresh.close();
   })
 );
+
+test("Design stamps follow the visible curved face, repeat, edit, undo, save and reopen", () =>
+  withDemo(async (page,url)=>{
+    await page.setViewportSize({width:1420,height:900});
+    const errors=[];page.on("pageerror",e=>errors.push(e.message));
+    const ready=()=>page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false && !document.querySelector("#design-status").textContent);
+    const recipe=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    const clickApply=async()=>{
+      await page.click("#stamp-apply");
+      await page.waitForFunction(()=>!document.querySelector("#stamp-form") || !!document.querySelector(".stamp-error")?.textContent,{},{timeout:90000});
+      assert.equal(await page.locator(".stamp-error").allTextContents()+"","");
+      await ready();
+    };
+    await page.goto(url+"/#design");
+    await page.click("#object-library");
+    await page.click("[data-object='espresso-cup']");
+    await ready();
+    await page.getByLabel("Camera view").selectOption("Front");
+    await page.waitForFunction(()=>document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length===1);
+    await page.click("#stamp-add");
+    assert.equal(await page.locator("#stamp-apply").isEnabled(),false);
+    const stage=page.locator("#design-model"), box=await stage.boundingBox();
+    const position={x:box.width*.57,y:box.height*.52};
+    await stage.hover({position});
+    await page.locator(".stamp-footprint").waitFor();
+    await stage.click({position});
+    await page.fill("#stamp-size","4.2");
+    await page.fill("#stamp-depth","0.7");
+    await page.fill("#stamp-rotation","20");
+    await page.fill("#stamp-repeat","5");
+    await page.fill("#stamp-name","Orbit");
+    const color=await page.locator("#stamp-filament option").nth(1).getAttribute("value");
+    await page.selectOption("#stamp-filament",color);
+    if(process.env.STAMP_SHOTS) await page.screenshot({path:path.join(process.env.STAMP_SHOTS,"placement.png")});
+    await clickApply();
+    const mark=(await recipe()).stamps[0];
+    assert.equal(mark.name,"Orbit"); assert.equal(mark.shape,"star"); assert.equal(mark.repeat,5);
+    assert.equal(mark.filament,+color);assert.equal(mark.size,4.2);assert.equal(mark.rotation,20);
+    assert.ok(mark.normal[0]>.1 && mark.normal[1]<-.5,JSON.stringify(mark));
+    assert.ok(mark.anchor[0]>0 && mark.anchor[1]<0 && mark.anchor[2]>.3 && mark.anchor[2]<.6);
+    if(process.env.STAMP_SHOTS) await page.screenshot({path:path.join(process.env.STAMP_SHOTS,"stamped-cup.png")});
+    // Select the generated stamp on the canvas, then change its shape and operation.
+    await stage.click({position});
+    await page.waitForSelector("#stamp-form");
+    await page.click('[data-stamp-shape="dot"]');await page.click('[data-stamp-shape="dome"]');
+    await page.click('[data-stamp-shape="heart"]');
+    await page.selectOption("#stamp-mode","recessed");
+    await page.fill("#stamp-depth","0.35"); await clickApply();
+    assert.equal((await recipe()).stamps[0].shape,"heart");
+    assert.equal((await recipe()).stamps[0].filament,0);
+    await page.click("#design-undo");await ready();assert.deepEqual((await recipe()).stamps[0],mark);
+    await page.click("#design-redo");await ready();
+    await page.click("#design-save");
+    await page.locator("#object-save-form .primary").click();await page.getByRole("dialog").waitFor({state:"hidden"});
+    const saved=await recipe();
+    const stored=await (await page.request.get(url+"/api/v1/design/documents/"+saved.id)).json();
+    assert.deepEqual(stored.stamps,saved.stamps);
+    await page.reload();await ready();await page.click('[data-stamp-index="0"]');
+    assert.equal(await page.inputValue("#stamp-mode"),"recessed");
+    await page.click(".stamp-remove"); await page.waitForSelector("#stamp-add");assert.equal((await recipe()).stamps.length,0);
+    await page.click("#design-save");await page.locator("#object-save-form .primary").click();await page.getByRole("dialog").waitFor({state:"hidden"});
+    const cleared=await (await page.request.get(url+"/api/v1/design/documents/"+saved.id)).json();
+    assert.deepEqual(cleared.stamps||[],[]);assert.deepEqual(errors,[]);
+  })
+);

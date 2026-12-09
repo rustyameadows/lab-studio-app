@@ -635,4 +635,6 @@ def used_filaments(doc, profiles):
         for face in doc.get("face_inlays", {}).values()
         if isinstance(face, dict) and face.get("filament")
     )
+    used.update(stroke["filament"] for stroke in doc.get("slice_paint", []))
+    used.update(stamp["filament"] for stamp in doc.get("stamps", []) if stamp.get("filament"))
     return used

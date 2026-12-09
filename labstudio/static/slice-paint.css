@@ -1,0 +1,106 @@
+#slice-paint {
+  align-self: stretch;
+  padding: 5px 9px;
+  background: var(--canvas-color);
+  color: var(--canvas-ink);
+  border: 1px solid var(--grid-ink);
+  font: inherit;
+  font-weight: 550;
+}
+#slice-paint[aria-pressed="true"] {
+  background: var(--canvas-ink);
+  color: var(--canvas-color);
+}
+.slice-paint-deck {
+  grid-area: 2 / 1 / 5 / -1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  z-index: 2;
+}
+.slice-paint-deck[hidden],
+#slice-paint-controls[hidden] {
+  display: none;
+}
+.slice-paint-deck canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.slice-paint-deck canvas:last-child {
+  cursor: crosshair;
+  touch-action: none;
+}
+.slice-paint-deck canvas:focus-visible {
+  outline: 2px solid var(--canvas-ink);
+  outline-offset: -3px;
+}
+[data-slice-painting] :is(#design-model, .slice-views, .slice-transport, .design-camera) {
+  visibility: hidden;
+}
+[data-slice-painting] #design-slice-panel > :not(#slice-paint-controls) {
+  display: none;
+}
+[data-slice-painting] #design-export {
+  visibility: hidden;
+}
+[data-slicing][data-slice-painted]:not([data-slice-painting]) #design-save {
+  display: inline-flex;
+}
+#design-slice-panel #slice-paint-controls {
+  margin: 0;
+}
+#slice-paint-controls .field {
+  margin-bottom: 0.7rem;
+}
+.paint-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#slice-paint-controls p,
+#slice-paint-controls output {
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+#slice-paint-controls output {
+  display: block;
+  margin-top: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+.paint-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0.6rem 0;
+}
+.paint-buttons button,
+#slice-paint-controls [data-at-cursor] {
+  border: 1px solid #c4c4c2;
+  padding: 0.42rem 0.6rem;
+  background: white;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.paint-buttons .primary {
+  background: black;
+  color: white;
+  border-color: black;
+}
+.paint-buttons button:disabled,
+#slice-paint-controls button:disabled {
+  color: #777;
+  opacity: 0.6;
+}
+@media (max-width: 700px) {
+  .slice-paint-deck {
+    grid-row: 3;
+  }
+}
+
+[data-slice-painting] .slice-views {
+  display: none;
+}
