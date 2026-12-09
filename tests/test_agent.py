@@ -68,6 +68,15 @@ class AgentTest(unittest.TestCase):
                         break
                     await asyncio.sleep(.05)
             self.assertEqual(snapshot["status"], "ready", snapshot["error"])
+            cid = str(snapshot["candidates"][0]["id"])
+            mark = await call("review_design_exploration", session_id=session_id, action="shortlist", selected=True,
+                              request_id="agent-shortlist", revision=snapshot["revision"], candidate_id=cid)
+            self.assertTrue(mark["selected"])
+            child = await call("explore_object_design", request_id="agent-refine", parent_session_id=session_id,
+                               parent_candidate_id=cid, mode="prompt", prompt="Make the cup 77 mm tall")
+            self.assertEqual(child["parent_candidate"]["candidate_id"], cid)
+            self.assertEqual(child["source_design"], snapshot["candidates"][0]["design"])
+
             action = dict(session_id=session_id, action="accept", request_id="agent-accept",
                           revision=snapshot["revision"], candidate_id=str(snapshot["candidates"][0]["id"]))
             accepted = (await call("review_design_exploration", **action))["accepted_design"]
