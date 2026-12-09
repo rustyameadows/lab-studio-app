@@ -5,7 +5,7 @@ const steps = ["Analysis", "Receivers", "Transitions", "Material balance", "Prin
 const titles = ["How much can you reclaim?", "Place the receivers", "Follow the color changes", "Balance the material", "Verify the print plate"];
 const volume = n => Number.isFinite(n) ? Math.round(n).toLocaleString() + " mm³" : "—";
 const grams = n => Number.isFinite(n) ? n.toFixed(2) + " g" : "—";
-const pct = n => Math.min(100, Math.max(0, n * 100)).toFixed(1).replace(/\.0$/, "") + "%";
+const pct = n => n > 0 && n < .0005 ? "<0.1%" : n > .9995 && n < 1 ? ">99.9%" : Number((100*Math.max(0, Math.min(1,n))).toFixed(1)) + "%";
 const number = n => Number(n.toFixed(2)).toLocaleString();
 const color = v => /^#[a-f\d]{6}$/i.test(v || "") ? v : "#aaa";
 const metric = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
@@ -55,6 +55,7 @@ function bedMap(plan, selected) {
     return `<g class="cl-box-${role}"><rect x="${x}" y="${256-t}" width="${r-x}" height="${t-y}"/><title>${esc(label)}</title></g>`;
   };
   const objects = plan.objects.map(o => rectangle(o.bbox, o.name === "wipe_tower" ? "tower" : "display", o.name));
+  const laneTop = 256 - (8 + plan.usableDepth);
   const clones = plan.slots.map(([dx,dy], i) => {
     const b = plan.bounds.map((v,k) => v + (k%2 ? dy : dx));
     return rectangle(b, i < selected ? "receiver" : "empty", "Receiver " + (i+1));
@@ -62,20 +63,19 @@ function bedMap(plan, selected) {
   return `<figure class="cl-bed"><header><b>Plate layout</b><span>Top view · 256 × 256 mm</span></header><svg viewBox="-6 -6 268 268" role="img" aria-label="Top view of the P2S plate showing the display, prime tower and ${selected} selected receivers">
     <defs><pattern id="cl-grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#d5d8d4" stroke-width=".7"/></pattern></defs>
     <rect width="256" height="256" fill="#f8f9f6" stroke="#87918b"/><rect width="256" height="256" fill="url(#cl-grid)"/>
+    <rect x="8" y="${laneTop}" width="240" height="${plan.usableDepth}" fill="#7a9a7a" fill-opacity=".1" stroke="#738c75" stroke-width=".7" stroke-dasharray="3 2"><title>Front area for receivers</title></rect>
     ${objects.join("")}${clones.join("")}</svg><figcaption><span><i class="cl-display"></i>Display</span><span><i class="cl-tower"></i>Prime tower</span><span><i class="cl-receiver"></i>Receiver</span></figcaption></figure>`;
 }
 
 function ledger(plan, count, finish) {
-  let room = plan.capacity * count, sum = 0;
+  let room = plan.capacity * count;
   const last = plan.events.findLastIndex(e => e.volume > 0);
   return plan.events.map((event, index) => {
     const take = Math.min(room, event.volume);
-    const start = sum;
     room -= take;
     const fresh = index === last && finish ? room : 0;
     room -= fresh;
-    sum += take + fresh;
-    return {...event, take, fresh, left:event.volume-take, start, end:sum};
+    return {...event, take, fresh, left:event.volume-take};
   });
 }
 
@@ -141,9 +141,9 @@ export function cloneStudio(workspace, printTime) {
     } catch (e) { s.error = e.message; }
     finally { s.pending = ""; if (session === s) repaint(); }
   }
-  function change(s) {
+  function change(s, keepInput = false) {
     s.result = s.receiver = null; s.downloaded = false; s.error = ""; s.visited = Math.min(3, s.visited);
-    repaint();
+    if (keepInput) render(true); else repaint();
   }
   function open(study, recipe, constraint) {
     const key = JSON.stringify([recipe, constraint]);
@@ -177,9 +177,11 @@ export function cloneStudio(workspace, printTime) {
     const weight = key => events.reduce((a,e) => a + e[key]*p.density[e.to-1]/1000, 0);
     const measured = (vol,g) => volume(vol) + (Number.isFinite(g) ? " · "+grams(g) : "");
     const ok = Boolean(p?.slots.length && p.available > 0);
-    const hint = s.constraint || (p && !ok ? (!p.available ? "This slice has no color-change flush to reclaim." : "This form needs more head clearance than the available receiver lane.") : "");
+    const hint = s.constraint || (p && !ok ? (!p.available ? "This slice has no color-change flush to reclaim." : p.layoutReason) : "");
     const channels = (p?.channels || meta.channels).map(chip).join("");
-    const grouped = p && s.count ? Math.min(s.count, Math.floor(p.available/p.capacity)) : 0;
+    const fill = p && s.count ? Math.min(1,p.available/(p.capacity*s.count)) : 0;
+    const capacityCount = p ? Math.ceil(p.available / p.capacity) : 0;
+    const suggested = p ? Math.min(capacityCount, p.slots.length) : 0;
     let content = "";
     if (step === 0) {
       const fraction = p ? p.available / p.capacity : null;
@@ -187,14 +189,15 @@ export function cloneStudio(workspace, printTime) {
         <div class="cl-figure-caption"><b>${esc(name)}</b><span>${meta.layers.length} layers</span></div></div>
         <section class="cl-reading"><h3>Clones from transition material</h3><strong class="cl-hero">${p ? p.full : "—"} <small>whole ${p?.full === 1 ? "clone" : "clones"}</small></strong>
         <p>${p ? (fraction < 1 ? "The available flush fills " + pct(fraction) + " of one receiver." : pct(fraction-p.full) + " of another receiver can be printed from the remaining material.") : "Re-slicing the display in its plate position and measuring a matching receiver."}</p>
-        <dl class="cl-metrics">${metric("Color-change flush",measured(p?.available ?? use.purge?.volume,use.purge?.grams))}${metric("One matching receiver",volume(p?.capacity))}${metric("Prime tower",grams(use.tower?.grams))}${metric("Clear receiver positions",p ? (p.slots.length + (p.slots.length===1?" receiver":" receivers")) : "—")}</dl>
+        <dl class="cl-metrics">${metric("Color-change flush",measured(p?.available ?? use.purge?.volume,use.purge?.grams))}${metric("One matching receiver",volume(p?.capacity))}${metric("Prime tower",grams(use.tower?.grams))}${metric("Fit on this plate",p ? p.slots.length + (p.slots.length===1?" clone":" clones") : "—")}</dl>
         <div class="cl-chips">${channels}</div></section>`;
     } else if (step === 1) {
       content = `${bedMap(p,s.count)}<section class="cl-reading"><h3>Matching copies of ${esc(name)}</h3>
-        <p>Each receiver uses the display’s shape and builds up in the colors arriving at each change.</p>
-        <label for="cl-count">Receivers on this plate</label><div class="cl-counter"><button data-count="-1" aria-label="Remove a receiver" ${s.count<=1?"disabled":""}>−</button><output id="cl-count">${s.count}</output><button data-count="1" aria-label="Add a receiver" ${s.count>=p.slots.length?"disabled":""}>+</button></div>
-        <dl class="cl-metrics">${metric("Receiver capacity",volume(s.count*p.capacity))}${metric("Material available",volume(p.available))}${metric("Positions with clearance",p.slots.length)}${metric("Planned clearance",number(p.clearance)+" mm")}</dl>
-        <p>${grouped} of ${s.count} selected ${s.count===1?"receiver can":"receivers can"} finish on transition material alone.</p></section>`;
+        <p>Each color change is shared equally. Every receiver gets its share before the display resumes, and they rise one layer at a time.</p>
+        <label for="cl-count">Receivers on this plate</label><div class="cl-counter"><button data-count="-1" aria-label="Remove a receiver" ${s.count<=1?"disabled":""}>−</button><input id="cl-count" type="number" required min="1" max="${p.slots.length}" step="1" value="${s.count}"><button data-count="1" aria-label="Add a receiver" ${s.count>=p.slots.length?"disabled":""}>+</button></div>
+        <button type="button" class="text-button" data-suggested ${suggested===s.count?"hidden":""}>${suggested===capacityCount ? "Capture all purge in "+suggested+(suggested===1?" clone":" clones") : "Use all "+suggested+" positions"}</button>
+        <dl class="cl-metrics">${metric("Receiver capacity",volume(s.count*p.capacity))}${metric("Material available",volume(p.available))}${metric("Fit on this layout",p.rows+" rows × "+p.columns+" positions")}${metric("Gap between receivers",number(p.receiverGap)+" mm")}${metric("Gap to display and tower","at least "+number(p.clearance)+" mm")}</dl>
+        <p>Transition material fills <b>${pct(fill)} of each selected receiver</b>. The rear gap leaves room for the printhead when the display and receivers are at different heights.</p></section>`;
     } else if (step === 2) {
       const stride = Math.max(1, Math.ceil(events.length/120));
       const bars = [];
@@ -204,21 +207,17 @@ export function cloneStudio(workspace, printTime) {
         const active = i<=s.event && s.event<i+stride;
         bars.push(`<i style="height:${Math.max(3,100*sample.volume/max)}%;background:${color(channel(active?selected.to:sample.to)?.color)}" class="${active?"current":""}"></i>`);
       }
-      const destinations = [];
-      for(let i=0; i<s.count;i++){
-        const amount = Math.min((i+1)*p.capacity,selected.start+selected.take)-Math.max(i*p.capacity,selected.start);
-        if (amount>.00001) destinations.push(metric("Receiver "+(i+1),volume(amount)));
-      }
+      const destinations = metric(s.count===1 ? "Into receiver" : "Into each of "+s.count+" receivers",volume(selected.take/s.count));
       content = `<section class="cl-timeline"><h3>Flush volume by change</h3><div class="cl-bars" aria-hidden="true">${bars.join("")}</div>
         <div class="cl-axis"><span>First change</span>${stride>1?`<span>Peak per ${stride} changes</span>`:""}<span>Last change</span></div><label for="cl-event">Inspect change</label>
         <div class="cl-scrub"><button data-event="-1" aria-label="Previous change" ${s.event===0?"disabled":""}>←</button><input type="range" min="1" max="${events.length}" value="${s.event+1}" id="cl-event"><button data-event="1" aria-label="Next change" ${s.event===events.length-1?"disabled":""}>→</button></div></section>
         <section class="cl-reading"><h3>Change ${s.event+1} <small>of ${events.length}</small></h3><div class="cl-pair">${chip(channel(selected.from))}<span>→</span>${chip(channel(selected.to))}</div>
-        <dl class="cl-metrics">${metric("Display layer",selected.layer+" · "+number(selected.z)+" mm")}${metric("Programmed flush",volume(selected.volume))}${destinations.join("")}${metric("Left in chute",volume(selected.left))}</dl>
-        <p>The prime tower runs first. The receiver then resumes at its last extrusion before the display continues.</p></section>`;
+        <dl class="cl-metrics">${metric("Display layer",selected.layer+" · "+number(selected.z)+" mm")}${metric("Programmed flush",volume(selected.volume))}${destinations}${metric("Left in chute",volume(selected.left))}</dl>
+        <p>The prime tower runs first. The receivers then share the transition evenly before the display continues.</p></section>`;
     } else if (step === 3) {
       const amount = sum("take"), fresh = sum("fresh"), left = sum("left");
       content = `<section class="cl-balance"><h3>Receiver fill</h3>${Array.from({length:s.count},(_,i)=>{
-        const stored = Math.min(1,Math.max(0,amount/p.capacity-i));
+        const stored = fill;
         const topped = s.finish ? 1-stored : 0;
         return `<div class="cl-fill"><span>Receiver ${i+1} <b>${pct(stored+topped)}</b></span><div><i style="width:${100*stored}%"></i><i style="width:${100*topped}%"></i></div></div>`;
       }).join("")}<div class="cl-key"><span><i class="cl-receiver"></i>Transition</span><span><i class="cl-fresh"></i>Fresh</span></div></section>
@@ -236,10 +235,20 @@ export function cloneStudio(workspace, printTime) {
           ${[["Print time",printTime(p.seconds),printTime(result.seconds)],["Total filament",grams(result.stockGrams),grams(result.grams)],["Chute flush",grams(use.purge?.grams),grams(weight("left"))],["Into receivers",grams(0),grams(weight("take"))],["Fresh top-up",grams(0),grams(result.freshGrams)]].map(row=>"<tr>"+row.map((v,i)=>i?"<td>"+v+"</td>":"<th>"+v+"</th>").join("")+"</tr>").join("")}</tbody></table>
           <p>Both columns use the same display placement and prime tower. Time includes estimated receiver travel. Initial loading is outside the recovery budget.</p>` : "<p>Lab checks the exported extrusion for each receiver against the transition budget.</p>"}</section>`;
     }
-    if (scrubbing && step===2) {
-      // Keep the range under the pointer while its readout tracks every input.
+    if (scrubbing) {
+      // Update the readouts around the active input so its caret or drag survives.
       const view = document.createElement("template");
       view.innerHTML = content;
+      if (step===1) {
+        for (const selector of [".cl-bed",".cl-metrics",".cl-reading p:last-child"])
+          q(selector,dialog).replaceWith(q(selector,view.content));
+        q("[data-suggested]",dialog).hidden = suggested===s.count;
+        for (const b of dialog.querySelectorAll("[data-count]"))
+          b.disabled = +b.dataset.count<0 ? s.count<=1 : s.count>=p.slots.length;
+        for (const b of dialog.querySelectorAll("[data-step]")) b.disabled = +b.dataset.step>s.visited;
+        q(".cl-next",dialog).disabled = false;
+        return;
+      }
       q(".cl-reading",dialog).replaceWith(q(".cl-reading",view.content));
       q(".cl-bars",dialog).replaceChildren(...q(".cl-bars",view.content).children);
       for (const b of dialog.querySelectorAll("[data-event]"))
@@ -257,6 +266,20 @@ export function cloneStudio(workspace, printTime) {
     q(".cl-back",dialog).onclick = () => step ? go(step-1) : close();
     q(".cl-next",dialog).onclick = () => step===4 ? download(s) : step===3 ? verify(s) : go(step+1);
     dialog.querySelectorAll("[data-step]").forEach(b => b.onclick = () => +b.dataset.step===4 && !s.result ? verify(s) : go(+b.dataset.step));
+    if (step===1) {
+      const countField = q("#cl-count",dialog);
+      countField.oninput = () => {
+        if (!countField.validity.valid || !Number.isInteger(countField.valueAsNumber)) {
+          q(".cl-next",dialog).disabled = true;
+          dialog.querySelectorAll("[data-step]").forEach(b => { if (+b.dataset.step>1) b.disabled = true; });
+          countField.reportValidity();
+          return;
+        }
+        s.count = countField.valueAsNumber; change(s,true);
+      };
+      const suggestedButton = q("[data-suggested]",dialog);
+      if (suggestedButton) suggestedButton.onclick = () => { s.count = suggested; change(s); q("#cl-count",dialog).focus(); };
+    }
     dialog.querySelectorAll("[data-count]").forEach(b => b.onclick = () => {
       s.count = Math.min(p.slots.length,Math.max(1,s.count + Number(b.dataset.count))); change(s);
       q(`[data-count="${b.dataset.count}"]:enabled`,dialog)?.focus();

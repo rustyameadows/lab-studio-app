@@ -25,7 +25,7 @@ def blocks(gcode):
     require(gcode.count(start) == gcode.count(end) == 1, "Unrecognized P2S start or end sequence.")
     header, body = gcode.split(start)
     body, footer = body.split(end)
-    require(not re.search(r"^(?:G91\b|M82\b|G92\s+[^;\n]*[XYZ])", body, re.M),
+    require(not re.search(r"^[ \t]*(?:G91\b|M82\b|G92\s+[^;\n]*[XYZ])", body, re.M),
             "This plate uses a coordinate mode that clone routing cannot replay.")
     return header + start, body.splitlines(True), end + footer
 
@@ -165,63 +165,80 @@ def style_lines(style):
 
 
 class Cursor:
+    """Replay each incoming tool's share on every receiver at the same path position."""
+
     def __init__(self, path, offsets):
+        require(bool(path and offsets), "Choose at least one receiver with printable paths.")
         self.path, self.offsets = path, offsets
-        self.slot = self.index = 0
+        self.index = 0
         self.used = self.max_z = self.seconds = self.deposited = 0.
+        self.output_bytes = 0
 
-    def draw(self, volume, resume):
-        remaining = volume / AREA
-        rows = ["; LAB CLONE START"]
-        previous = resume.start
-        old_style = slot = None
-        first = True
-        while remaining > 1e-7:
-            require(self.slot < len(self.offsets), "The route exceeds the sliced receiver capacity.")
-            a, b, capacity, rate, style = self.path[self.index]
-            dx, dy = self.offsets[self.slot]
-            if slot != self.slot:
-                slot = self.slot
-                rows.append(f"; LAB RECEIVER {slot + 1}")
-                old_style = None
-            take = min(capacity - self.used, remaining)
+    def layer_chunk(self, budget):
+        """Advance one shared bookmark, stopping at a layer boundary or mid-line."""
+        require(self.index < len(self.path), "The route exceeds the sliced receiver capacity.")
+        layer = self.path[self.index][0][2]
+        moves = []
+        while budget > 1e-9 and self.index < len(self.path):
+            a, b, capacity, feed, style = self.path[self.index]
+            if abs(a[2] - layer) > .00001:
+                break
+            left = capacity - self.used
+            # Summing a long native path and subtracting each replayed move
+            # can differ below the eight-decimal E resolution of the export.
+            take = left if left <= budget + 1e-8 else budget
 
-            def point(fraction):
-                return tuple(u + (v - u) * fraction + offset for u, v, offset in zip(a, b, (dx, dy, 0)))
+            def at(length):
+                fraction = length / capacity
+                return tuple(u + (v - u) * fraction for u, v in zip(a,b))
 
-            start = point(self.used / capacity)
-            stop = point((self.used + take) / capacity)
-            if first or math.dist(previous, start) > .00001:
-                gap = math.dist(previous[:2], start[:2])
-                if first or gap > 1.5 or abs(start[2] - previous[2]) > .00001:
-                    high = max(previous[2], start[2], self.max_z) + (2 if first or gap > 40 else .4)
-                    rows.extend(["G1 E-0.8 F1800", f"G1 Z{high:.5f} F900",
-                                 f"G1 X{start[0]:.5f} Y{start[1]:.5f} F9000",
-                                 f"G1 Z{start[2]:.5f} F900", "G1 E0.8 F1800"])
-                    self.seconds += gap / 150 + (2 * high - start[2] - previous[2]) / 15 + .1
-                else:
-                    rows.append(f"G1 X{start[0]:.5f} Y{start[1]:.5f} F3600")
-                    self.seconds += gap / 60
-            if old_style != style:
-                rows.extend(style_lines(style))
-            speed = min(rate, 1200 if self.index == 0 or start[2] <= self.path[0][0][2] else 3000)
-            rows.append(f"G1 X{stop[0]:.5f} Y{stop[1]:.5f} E{take:.8f} F{speed:.2f}")
-            self.seconds += math.dist(start, stop) / (speed / 60)
-            self.deposited += take * AREA
-            self.max_z = max(self.max_z, stop[2])
-            previous, old_style, first = stop, style, False
-            remaining -= take
+            moves.append((at(self.used), at(self.used + take), take, feed, style))
             self.used += take
-            if capacity - self.used < 1e-9:
-                self.used = 0
+            budget = max(0., budget - take)
+            if capacity - self.used < 1e-10:
                 self.index += 1
-                if self.index == len(self.path):
-                    self.index = 0
-                    self.slot += 1
-        x, y, z = resume.start
-        high = max(self.max_z, z) + 2
-        rows.extend(["G1 E-0.8 F1800", f"G1 Z{high:.5f} F900", f"G1 X{x:.5f} Y{y:.5f} F9000",
-                     f"G1 Z{z:.5f} F900", "G1 E0.8 F1800", *style_lines(resume.style),
-                     f"G1 F{resume.previous_feed:.4f}", "; LAB CLONE END"])
-        self.seconds += math.dist(previous[:2], (x, y)) / 150 + (2 * high - previous[2] - z) / 15 + .1
-        return "\n".join(rows) + "\n"
+                self.used = 0.
+        return moves, budget
+
+    def travel(self, rows, previous, dest, lift):
+        x, y, z = dest
+        gap = math.dist(previous[:2], dest[:2])
+        if lift or gap > 1.5 or abs(z - previous[2]) > .00001:
+            high = max(previous[2], z, self.max_z) + (2 if lift else .4)
+            rows.extend(["G1 E-0.8 F1800", f"G1 Z{high:.5f} F900", f"G1 X{x:.5f} Y{y:.5f} F9000",
+                         f"G1 Z{z:.5f} F900", "G1 E0.8 F1800"])
+            self.seconds += gap / 150 + (2 * high - z - previous[2]) / 15 + .1
+        elif gap > .00001:
+            rows.append(f"G1 X{x:.5f} Y{y:.5f} F3600")
+            self.seconds += gap / 60
+
+    def sections(self, volume, resume):
+        share = volume / (AREA * len(self.offsets))
+        yield 0, "; LAB CLONE START\n"
+        previous = resume.start
+        while share > 1e-7:
+            moves, share = self.layer_chunk(share)
+            for slot, (dx, dy) in enumerate(self.offsets, 1):
+                old_style = None
+                rows = [f"; LAB RECEIVER {slot}"]
+                for a, b, length, rate, style in moves:
+                    start = (a[0]+dx, a[1]+dy, a[2])
+                    stop = (b[0]+dx, b[1]+dy, b[2])
+                    self.travel(rows, previous, start, lift=old_style is None)
+                    if old_style != style:
+                        rows.extend(style_lines(style))
+                    speed = min(rate, 1200 if start[2] <= self.path[0][0][2] else 3000)
+                    rows.append(f"G1 X{stop[0]:.5f} Y{stop[1]:.5f} E{length:.8f} F{speed:.2f}")
+                    self.seconds += math.dist(start, stop) / (speed / 60)
+                    self.deposited += length * AREA
+                    self.max_z = max(self.max_z, stop[2])
+                    previous, old_style = stop, style
+                section = "\n".join(rows) + "\n"
+                self.output_bytes += len(section)
+                require(self.output_bytes <= 256*1024**2,
+                        "This routing exceeds the toolpath export size limit. Select fewer receivers or stop at the last transition.")
+                yield slot, section
+        rows = []
+        self.travel(rows, previous, resume.start, lift=True)
+        rows.extend([*style_lines(resume.style), f"G1 F{resume.previous_feed:.4f}", "; LAB CLONE END"])
+        yield 0, "\n".join(rows) + "\n"

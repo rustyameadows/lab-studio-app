@@ -8,6 +8,7 @@ import re
 import secrets
 import struct
 import sys
+import tempfile
 from collections import Counter, OrderedDict
 from threading import Lock
 from xml.etree import ElementTree as ET
@@ -35,11 +36,18 @@ def members(blob):
         return {name: z.read(name) for name in z.namelist()}
 
 
-def packed(files):
+def packed(files, gcode_chunks=None):
     out = io.BytesIO()
     with ZipFile(out, "w", ZIP_DEFLATED, compresslevel=3) as z:
         for name, data in files.items():
             z.writestr(name, data)
+        if gcode_chunks is not None:
+            checksum = hashlib.md5()
+            with z.open(GCODE, "w") as member:
+                for chunk in gcode_chunks:
+                    member.write(chunk)
+                    checksum.update(chunk)
+            z.writestr(GCODE+".md5", checksum.hexdigest().upper())
     return out.getvalue()
 
 
@@ -47,7 +55,7 @@ def xml(node):
     return ET.tostring(node, encoding="utf-8", xml_declaration=True)
 
 
-def positioned(project, receiver):
+def positioned(project, receiver, rear_shift=0):
     files = members(project)
     settings = json.loads(files[SETTINGS])
     require(settings.get("printer_model") == "Bambu Lab P2S" and settings.get("nozzle_diameter") == ["0.4"]
@@ -66,9 +74,9 @@ def positioned(project, receiver):
     item = items[0]
     transform = item.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()
     require(len(transform) == 12, "Missing object placement.")
-    transform[9:11] = ["100", "162"]
+    transform[9:11] = ["100", str(162 + rear_shift)]
     item.set("transform", " ".join(transform))
-    settings.update(wipe_tower_x=["175"], wipe_tower_y=["156"])
+    settings.update(wipe_tower_x=["175"], wipe_tower_y=[str(156 + rear_shift)])
     if receiver:
         config = ET.fromstring(files[CONFIG])
         for node in config.findall(".//metadata[@key='extruder']"):
@@ -81,11 +89,68 @@ def positioned(project, receiver):
 
 
 def footprint(path):
-    xs, ys = [], []
-    for a, b, _, _, _ in path:
-        xs.extend((a[0], b[0]))
-        ys.extend((a[1], b[1]))
-    return [min(xs) - .5, min(ys) - .5, max(xs) + .5, max(ys) + .5]
+    box = [math.inf, math.inf, -math.inf, -math.inf]
+    for a, b, _, _, style in path:
+        radius = max(.5, style[1] / 2)
+        box = [min(box[0], a[0]-radius, b[0]-radius), min(box[1], a[1]-radius, b[1]-radius),
+               max(box[2], a[0]+radius, b[0]+radius), max(box[3], a[1]+radius, b[1]+radius)]
+    return box
+
+
+BED_MARGIN = 8.
+RECEIVER_GAP = 6.
+REAR_LIMIT = 230.  # Leave the rear service area free when moving the display and tower.
+
+
+def native_front(lines, move):
+    """Frontmost explicit native XY travel after the first receiver excursion."""
+    x, y = move.start[:2]
+    front = y
+    for raw in lines[move.line:]:
+        words = raw.partition(";")[0].split()
+        if not words or words[0] not in ("G0","G1","G2","G3"):
+            continue
+        values = {k:float(v) for k,v in paths.WORD.findall(" ".join(words[1:]))}
+        nx, ny = values.get("X", x), values.get("Y", y)
+        front = min(front, ny)
+        if words[0] in ("G2","G3") and ("I" in values or "J" in values):
+            cx, cy = x + values.get("I", 0), y + values.get("J", 0)
+            a, b = math.atan2(y-cy, x-cx), math.atan2(ny-cy, nx-cx)
+            direction = -1 if words[0] == "G2" else 1
+            sweep = ((b-a)*direction) % math.tau or math.tau
+            if ((-math.pi/2-a)*direction) % math.tau <= sweep:
+                front = min(front, cy-math.hypot(x-cx,y-cy))
+        x, y = nx, ny
+    return front
+
+
+def receiver_layout(box, height, front, settings, layer_step):
+    gap = max(float(settings[k]) for k in ("extruder_clearance_max_radius", "extruder_clearance_dist_to_rod")) + BED_MARGIN
+    limit = min(float(settings[k]) for k in ("extruder_clearance_height_to_lid","printable_height"))
+    low_clearance = min(float(settings[k]) for k in ("extruder_clearance_height_to_rod","nozzle_height"))
+    width, depth = box[2]-box[0], box[3]-box[1]
+    usable_depth = max(0., min(256-BED_MARGIN, front-gap) - BED_MARGIN)
+    columns = math.floor((256 - 2*BED_MARGIN + RECEIVER_GAP) / (width + RECEIVER_GAP))
+    rows = math.floor((usable_depth + RECEIVER_GAP) / (depth + RECEIVER_GAP))
+    layout_limit = None
+    reason = ""
+    if height + 2 >= limit:
+        layout_limit = "height"
+        reason = f"The {height:g} mm clone plus its 2 mm travel lift reaches the {limit:g} mm vertical clearance limit."
+    elif layer_step + 2 >= low_clearance:
+        layout_limit = "layer_step"
+        reason = "This receiver has a layer step too high for the grouped travel clearance."
+    elif not columns:
+        layout_limit = "width"
+        reason = f"The clone is {width:.1f} mm wide. The receiver area is {256-2*BED_MARGIN:g} mm wide."
+    elif not rows:
+        layout_limit = "depth"
+        reason = f"The front area has {usable_depth:.1f} mm of usable depth. Each clone needs a {width:.1f} × {depth:.1f} mm footprint."
+    slots = [] if reason else [
+        (BED_MARGIN + col*(width+RECEIVER_GAP) - box[0], BED_MARGIN + row*(depth+RECEIVER_GAP) - box[1])
+        for row in range(rows) for col in range(columns)]
+    return dict(slots=slots, clearance=gap, receiverGap=RECEIVER_GAP, rows=rows if slots else 0,
+                columns=columns if slots else 0, usableDepth=usable_depth, layoutLimit=layout_limit, layoutReason=reason)
 
 
 def analyze(display, donor, reports):
@@ -98,25 +163,10 @@ def analyze(display, donor, reports):
     events = [{**change, "layer": layer["layer"], "z": layer["z"], "volume": change["flush_mm"] * paths.AREA}
               for layer in meta["layers"] for change in layer["changes"]]
     total = sum(e["volume"] for e in events)
-    capacity = sum(segment[2] for segment in receiver) * paths.AREA
-    head = float(settings["extruder_clearance_max_radius"])
-    # Protect the full-height sides of adjacent objects and allow for nozzle width,
-    # native travel, and the difference between first-layer and overall envelopes.
-    gap = head + 8
-    width, depth = box[2] - box[0], box[3] - box[1]
+    capacity = math.fsum(segment[2] for segment in receiver) * paths.AREA
+    levels = sorted({segment[1][2] for segment in receiver})
+    highest, layer_step = levels[-1], max(b-a for a,b in zip([0]+levels, levels))
     min_back = min([meta["bounds"][1]] + [o["bbox"][1] for o in plate["bbox_objects"]])
-    offsets = []
-    x = 8.
-    max_z = max(s[1][2] for s in receiver)
-    if (8 + depth + gap <= min_back and
-            max_z + 2 < min(float(settings["extruder_clearance_height_to_lid"]), float(settings["printable_height"]))):
-        while x + width <= 248:
-            offsets.append((x - box[0], 8 - box[1]))
-            # The gantry rods span X. A finished tall clone would block the
-            # lower layers of a second receiver in the same front row.
-            if max_z + 2 >= float(settings["extruder_clearance_height_to_rod"]):
-                break
-            x += width + gap
     x0, y0, x1, y1 = meta["bounds"]
     require(0 <= x0 < x1 <= 256 and 0 <= y0 < y1 <= 256, "The display exceeds the rear print area.")
     towers = [o["bbox"] for o in plate["bbox_objects"] if o["name"] == "wipe_tower"]
@@ -127,11 +177,14 @@ def analyze(display, donor, reports):
                 "The display and prime tower need more space in the rear print area.")
     _, lines, _ = paths.blocks(files[GCODE].decode())
     if events:
-        paths.swaps(lines, events)
+        swaps = paths.swaps(lines, events)
+        min_back = min(min_back, native_front(lines, swaps[0][2]))
+    layout = receiver_layout(box, highest, min_back, settings, layer_step)
+    rear = max([y1] + [o["bbox"][3] for o in plate["bbox_objects"]])
     public = dict(events=events, channels=meta["channels"], capacity=capacity, available=total,
                   full=math.floor(total / capacity), layers=meta["layer_count"], seconds=meta["seconds"],
-                  use=meta["breakdown"]["use"], bounds=box, slots=offsets,
-                  objects=plate["bbox_objects"], clearance=gap, height=max_z,
+                  use=meta["breakdown"]["use"], bounds=box, **layout,
+                  objects=plate["bbox_objects"], height=highest, rear=rear,
                   density=list(map(float, settings["filament_density"])))
     return public
 
@@ -163,47 +216,62 @@ def extend_probe(gcode, box):
 
 
 def compile_plate(display, donor, plan, count, finish):
+    # A tray of detailed clones can add millions of moves. Stage the routed
+    # body on disk and compress it in chunks once its print time is known.
+    with tempfile.TemporaryFile() as body:
+        return write_plate(display, donor, plan, count, finish, body)
+
+
+def write_plate(display, donor, plan, count, finish, body):
     schedule = allocation(plan, count, finish)
     files = members(display)
-    original = files[GCODE].decode()
+    original = files.pop(GCODE).decode()
+    files.pop(GCODE+".md5", None)
     header, lines, footer = paths.blocks(original)
     offsets = plan["slots"][:count]
     cursor = paths.Cursor(paths.receiver_path(members(donor)[GCODE].decode()), offsets)
-    substitutions = {}
+    previous = 0
+    emitted = virtual = 0.
+    require(sum("; VFLUSH_START" in line for line in lines) == len(schedule),
+            "This plate contains flush instructions outside its scheduled changes.")
     fresh_volume = Counter()
     seconds_removed = 0.
     for (start, end, resume, macro), event, (take, fresh, remaining) in zip(
             paths.swaps(lines, plan["events"]), plan["events"], schedule, strict=True):
-        if take + fresh <= .000001:
+        routed = take + fresh
+        replacement = paths.remaining_flush(macro, remaining) if routed > .000001 else macro
+        virtual += sum(float(n) * paths.AREA for block in paths.VIRTUAL.findall(replacement)
+                       for n, _ in paths.VFEED.findall(block))
+        if routed <= .000001:
             continue
-        replacement = paths.remaining_flush(macro, remaining)
-        receiver_moves = cursor.draw(take + fresh, resume)
-        emitted_feed = sum(map(float, re.findall(r"^G1 X[^\n]* E([.\d]+) F", receiver_moves, re.M)))
-        require(abs(emitted_feed * paths.AREA - take - fresh) < .01
+        body.write("".join(lines[previous:start]).encode())
+        body.write(replacement.encode())
+        body.write("".join(lines[end:resume.line]).encode())
+        per_receiver = Counter()
+        for slot, section in cursor.sections(routed, resume):
+            body.write(section.encode())
+            if slot:
+                per_receiver[slot] += sum(float(n) * paths.AREA for n in
+                                          re.findall(r"^G1 X[^\n]* E([.\d]+) F", section, re.M))
+        require(set(per_receiver) == set(range(1, count+1))
+                and all(abs(v-routed/count) < .01 for v in per_receiver.values()),
+                "The exported transition was not shared evenly across the selected clones.")
+        deposited = sum(per_receiver.values())
+        require(abs(deposited - routed) < .01
                 and all(abs(float(m[2]) * paths.AREA - remaining) < .005 for m in paths.LENGTH.findall(replacement)),
                 "A generated tool change differs from its receiver or chute allocation.")
-        substitutions[start] = (end, replacement)
-        substitutions[resume.line] = (resume.line + 1, receiver_moves + lines[resume.line])
+        emitted += deposited
+        previous = resume.line
         fresh_volume[event["to"]] += fresh
         rate = float(re.search(r"^M620\.10 A1 F([.\d]+)", macro, re.M)[1])
         seconds_removed += take / paths.AREA / (rate / 60)
     total = sum(t + f for t, f, _ in schedule)
     require(abs(total - cursor.deposited) < .01, "Receiver deposition failed material verification.")
-    # Check the emitted virtual flush amounts independently against the routing ledger.
-    output = []
-    i = 0
-    while i < len(lines):
-        stop, text = substitutions.get(i, (i + 1, lines[i]))
-        output.append(text)
-        i = stop
-    body = "".join(output)
+    body.write("".join(lines[previous:]).encode())
     scheduled = sum(r for _, _, r in schedule)
-    virtual = sum(float(n) * paths.AREA for block in paths.VIRTUAL.findall(body) for n, _ in paths.VFEED.findall(block))
     require(abs(virtual - scheduled) < max(.03, len(schedule) * .002), "Chute volume failed verification.")
-    emitted = sum(float(n) * paths.AREA for section in re.findall(r"; LAB CLONE START\n(.*?); LAB CLONE END", body, re.S)
-                  for n in re.findall(r"^G1 X[^\n]* E([.\d]+) F", section, re.M))
     require(abs(emitted - total) < .05, "Exported extrusion differs from the planned volume.")
-    actual_count = min(count, math.ceil((total - .000001) / plan["capacity"]))
+    actual_count = count if total > 0 else 0
     bed = json.loads(files[BED])
     allbox = list(bed["bbox_all"])
     for n, (dx, dy) in enumerate(offsets[:actual_count], 1):
@@ -240,7 +308,16 @@ def compile_plate(display, donor, plan, count, finish):
         overhead = max(0, parse(m[2]) - parse(m[1]))
         return f"; model printing time: {max(1, seconds-overhead)}s; total estimated time: {seconds}s"
     header = re.sub(r"(?m)^; model printing time: ([^;\n]+); total estimated time: ([^\n]+)", duration_text, header)
-    gcode = re.sub(r"(?m)^M73 P(\d+) R(\d+)", lambda m: f"M73 P{m[1]} R{round(int(m[2])*seconds/plan['seconds'])}", header + body + footer)
+    def gcode_chunks():
+        def progress(chunk):
+            return re.sub(rb"(?m)^M73 P(\d+) R(\d+)", lambda m: b"M73 P"+m[1]+b" R"+
+                          str(round(int(m[2])*seconds/plan["seconds"])).encode(), chunk)
+        yield progress(header.encode())
+        body.seek(0)
+        while lines := body.readlines(1024 * 1024):
+            yield progress(b"".join(lines))
+        yield progress(footer.encode())
+
     # Print-only 3MF opens directly in Preview. Re-slicing would discard the routing.
     model = ET.fromstring(files[MODEL])
     for name in ("build", "resources"):
@@ -255,11 +332,10 @@ def compile_plate(display, donor, plan, count, finish):
     for key in list(files):
         if key.startswith("3D/Objects/") or key in ("3D/_rels/3dmodel.model.rels", "Metadata/cut_information.xml"):
             del files[key]
-    files.update({MODEL: xml(model), CONFIG: xml(config), INFO: xml(info), BED: json.dumps(bed).encode(), GCODE: gcode.encode()})
-    files[GCODE+".md5"] = hashlib.md5(files[GCODE]).hexdigest().upper().encode()
-    return packed(files), dict(seconds=seconds, stockGrams=stock_g, grams=stock_g+extra_g, freshGrams=extra_g,
+    files.update({MODEL: xml(model), CONFIG: xml(config), INFO: xml(info), BED: json.dumps(bed).encode()})
+    return packed(files, gcode_chunks()), dict(seconds=seconds, stockGrams=stock_g, grams=stock_g+extra_g, freshGrams=extra_g,
                                recovered=sum(t for t, _, _ in schedule), remaining=scheduled, deposited=emitted,
-                               completed=min(count, math.floor((emitted+.001)/plan["capacity"])), started=actual_count)
+                               completed=count if cursor.index == len(cursor.path) else 0, started=actual_count)
 
 
 def route(handler, step, data):
@@ -278,6 +354,21 @@ def route(handler, step, data):
             _, display, reports = slice_project_report(positioned(project, False), name)
             _, donor, _ = slice_project_report(positioned(project, True), name)
             plan = analyze(display, donor, reports)
+            # Ask Studio to re-slice a better rear placement only if it can
+            # open another complete receiver row. Keep the original valid plan
+            # if the slicer declines the candidate or actual native travel differs.
+            shift = math.floor(REAR_LIMIT - plan["rear"])
+            depth = plan["bounds"][3] - plan["bounds"][1]
+            next_row = (plan["rows"]+1)*depth + plan["rows"]*RECEIVER_GAP
+            if (plan["available"] > 0 and shift > 0 and plan["usableDepth"]+shift >= next_row
+                    and plan["layoutLimit"] in (None, "depth")):
+                try:
+                    _, placed, report = slice_project_report(positioned(project, False, shift), name)
+                    candidate = analyze(placed, donor, report)
+                except ValueError:
+                    candidate = None
+                if candidate and len(candidate["slots"]) > len(plan["slots"]):
+                    plan, display = candidate, placed
         finally:
             slice_slot.release()
         key = secrets.token_urlsafe(16)
@@ -295,7 +386,7 @@ def route(handler, step, data):
             slice_slot.release()
         ticket = secrets.token_urlsafe(16)
         with _cache_lock:
-            job["export"] = (ticket, artifact)
+            job["export"] = (ticket, artifact, result["started"])
         return handler.reply(200, {**result, "ticket": ticket})
     require(step in ("view", "download"), "Unknown clone operation.")
     with _cache_lock:
@@ -303,7 +394,7 @@ def route(handler, step, data):
     require(export and export[0] == data.get("ticket"), "Verify this selection again before exporting.")
     if step == "view":
         index = data.get("receiver")
-        require(type(index) is int and 1 <= index <= len(job["plan"]["slots"]), "Choose a receiver on this plate.")
+        require(type(index) is int and 1 <= index <= export[2], "Choose a receiver on this plate.")
         blob = receiver_view(export[1], job["plan"], index)
         return handler.reply(200, blob, "application/octet-stream")
     return handler.reply(200, export[1], "model/3mf", job["name"]+"-with-clones.gcode.3mf")
