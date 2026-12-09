@@ -32,9 +32,15 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     await page.waitForFunction(()=>document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length===1 && !document.querySelector('.camera-cube [data-face="Front"]').hidden);
     const stage=page.locator("#design-model");
     async function clickPoint(target,x,z,painter=false) {
-      const {width,height,x:left,y:top}=await target.boundingBox();
+      // A saved relief can still be rebuilding behind the painter. A canvas
+      // pick uses the committed mesh, and an open modal owns pointer events.
+      if (!painter) {
+        await page.locator("dialog.surface-mask-editor").waitFor({state:"detached"});
+        await page.waitForFunction(()=>document.querySelector("#design-status")?.textContent==="");
+      }
+      const {width,height}=await target.boundingBox();
       const scale=painter ? .83*Math.min(width/32.6,height/39.7):Math.min(.68*width/32.6,.83*height/39.7);
-      await page.mouse.click(left+width/2+x*scale,top+height/2-(z-39.7/2)*scale);
+      await target.click({position:{x:width/2+x*scale,y:height/2-(z-39.7/2)*scale}});
     }
     const selection=page.locator("#mask-selected option:checked");
     // Coordinates are measured on the original 32.6 x 39.7 mm figure. The eye
