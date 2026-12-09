@@ -1,16 +1,9 @@
 import { esc, q } from "./ui.js";
 import { purgeInspector, purgeStudio } from "./purge-studio.js";
+import { decodeSlice } from "./slice-renderer.js";
+import { cloneStudio } from "./clone-studio.js";
 import { slicePlayback } from "./slice-playback.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
-
-function decode(buffer) {
-  const n = new DataView(buffer).getUint32(0, true);
-  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, n)));
-  const colors = [];
-  for (const ch of meta.channels)
-    colors[ch.id] = [1, 3, 5].map((i) => parseInt((ch.color || "#999999").slice(i, i + 2), 16));
-  return { meta, colors, paths: new Float32Array(buffer, 4 + n) };
-}
 
 function printTime(seconds) {
   if (!Number.isFinite(seconds)) return "—";
@@ -269,7 +262,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
         signal: controller.signal,
       });
       if (!res.ok) throw Error((await res.json()).error || "The slice could not be prepared.");
-      const data = decode(await res.arrayBuffer());
+      const data = decodeSlice(await res.arrayBuffer());
       if (disposed || (active && key !== requestKey())) return;
       const height = cachedRecipe === source ? cached.meta.layers[level].z : null;
       step = null;
@@ -341,6 +334,17 @@ export function slicePanel(workspace, canvas, state, recipe) {
       if (active) status(error.message, true);
     }
   }
+  const clones = cloneStudio(workspace, printTime);
+  q(".clone-entry", panel).onclick = () => {
+    if (!cached || cacheKey !== requestKey()) return;
+    playback.pause(false);
+    const settings = profileOptions();
+    const constraint = purge.options(stockKey()).purge_plan ? "Restore the stock slice in Purge Studio to analyze clones." :
+      engine.value === "orca" || cached.meta.machine !== "P2S" || cached.meta.nozzle_mm !== .4 ||
+      cached.meta.channels.some(c => c.material !== "PLA") ? "Choose a Bambu Studio P2S profile with a 0.4 mm nozzle and PLA." :
+      !cached.meta.layers.some(l => l.changes?.some(e => e.flush_mm > 0)) ? "This slice has no color-change flush to reclaim." : "";
+    clones.open(cached, {...recipe(), ...settings}, constraint);
+  };
   button.onclick = open;
   range.onpointerdown = layer.onfocus = toolpath.onpointerdown = () => playback.pause();
   range.oninput = () => {
@@ -381,6 +385,7 @@ export function slicePanel(workspace, canvas, state, recipe) {
     selectedProfile: () => (active ? q("select", profile)?.value : undefined),
     dispose() {
       disposed = true;
+      clones.close();
       playback.dispose();
       controller?.abort();
     },
@@ -393,6 +398,7 @@ export const sliceInspector = `<div id="design-slice-panel" hidden>
   <div class="slice-message"><p role="status"></p><button class="secondary" type="button" hidden>Retry slice</button></div>
   ${purgeInspector}
   <div class="slice-result" hidden>
+    <button class="secondary clone-entry" type="button">Slice with clones <span aria-hidden="true">↗</span></button>
     <section><h3>Plate estimate</h3><dl class="slice-estimate">
       <div><dt>Print time</dt><dd id="slice-time"></dd></div>
       <div><dt>Total filament</dt><dd id="slice-weight"></dd></div>

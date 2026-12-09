@@ -261,3 +261,12 @@ export function sliceRenderer(stage, redraw) {
     },
   };
 }
+
+export function decodeSlice(buffer) {
+  const n = new DataView(buffer).getUint32(0, true);
+  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, n)));
+  const colors = [];
+  for (const ch of meta.channels)
+    colors[ch.id] = [1, 3, 5].map((i) => parseInt((ch.color || "#999999").slice(i, i + 2), 16));
+  return { meta, colors, paths: new Float32Array(buffer, 4 + n) };
+}

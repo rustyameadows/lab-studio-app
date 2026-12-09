@@ -377,6 +377,10 @@ def route(handler, parts, method):
         if method == "GET":
             with closing(store.connect()) as db:
                 return reply(200, document(db, int(parts[1])))
+    if len(parts) == 2 and parts[0] == "clones" and method == "POST":
+        from .clone_studio import route as clone_route
+
+        return clone_route(handler, parts[1], handler.body())
     if parts in (["slice"], ["slice-report"]) and method == "POST":
         from .design_slice import design_slice
 
