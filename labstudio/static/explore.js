@@ -214,7 +214,11 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
     }, 400);
   }
   function setSource(source, ancestor, settings) {
-    doc=source||editorDoc;parent=ancestor||null;
+    const reference=catalog.objects.find(o=>o.key===settings.source_form);
+    const stockSource=reference && {form:reference.key,name:reference.name,width:reference.width,height:reference.height,
+      cuts:[],sectors:1,pattern_specs:{},regions:(reference.parts||[{}]).map(()=>({filament:settings.palette?.[0]||0})),
+      ...(reference.parts?{layout:"parts",part_names:reference.parts.map(p=>p.name)}:{})};
+    doc=source||stockSource||editorDoc;parent=ancestor||null;
     find(".explore-controls h2").textContent=doc.name;
     find(".explore-constraints").innerHTML=constraints(doc,settings.pinned,settings.targets,settings.pin_base);
     find("#explore-current").hidden=!!parent || doc.form!==editorDoc.form;
