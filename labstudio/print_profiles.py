@@ -99,7 +99,7 @@ def filament_preset(row, machine, files):
     raise ValueError(f"No installed generic {family} preset for {machine}. Export without a profile to assign it in Bambu Studio.")
 
 
-def project_file(action, data, store, *, surface_tiles=None, surface_part=None, design_project=None):
+def project_file(action, data, store, *, surface_tiles=None, surface_part=None, design_project=None, bed_brush_width=None):
     from .swatches import export, filament_row, text_filament
     executable = shutil.which("bambu-studio")
     if not executable:
@@ -216,6 +216,13 @@ def project_file(action, data, store, *, surface_tiles=None, surface_part=None, 
         process["wall_loops"] = str(max(4, int(process.get("wall_loops", 0))))
     if action == "design":
         process["layer_height"] = process["initial_layer_print_height"] = str(design_project[3])
+        if bed_brush_width is not None:
+            # The stock 0.5 mm first road drops a 0.4 mm underside inlay.
+            # Keep its actual drawn width without enlarging the printed footprint.
+            first_width = str(process.get("initial_layer_line_width", "0"))
+            preset_width = (float(first_width[:-1]) * .004 if first_width.endswith("%") else float(first_width))
+            if bed_brush_width < (preset_width or .5):
+                process["initial_layer_line_width"] = str(bed_brush_width)
         if len(rows) > 1:
             process["wipe_tower_x"], process["wipe_tower_y"] = ["35"], ["145"]
     if action == "surface":

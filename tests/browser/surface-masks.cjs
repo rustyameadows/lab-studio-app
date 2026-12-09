@@ -120,7 +120,7 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
       const i=visible[Math.floor(visible.length/2)], b=c.getBoundingClientRect();
       return [b.x+(i%w)*b.width/w,b.y+Math.floor(i/w)*b.height/h];
     }).then(h=>h.jsonValue());
-    await page.locator("#tool-brush").click();
+    await page.locator('[data-tool="brush"]').click();
     await page.locator("#mask-erase").click();
     await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+3,y);await page.mouse.up();
     assert.notEqual(await page.locator(".mask-count").textContent(),faceCount);
@@ -150,13 +150,13 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
         null,{timeout:120000});
       await page.screenshot({path:path.join(dir,"fused-monster-relief.png")});
     }
-    await page.reload();await page.getByRole("button",{name:"Paint surface",exact:true}).click();
+    await page.reload();await page.getByRole("button",{name:"Edit face masks",exact:true}).click();
     await page.locator("#mask-selected").selectOption({label:"Ribbed shirt"});
     assert.equal(await page.locator("#mask-filament").inputValue(),palette[1][0]);
     assert.equal(await page.locator("#mask-surface").inputValue(),"5@1");
     // Existing native masks map exactly to finer children. A new small stroke
     // is allowed to own a subset of a source face and remains undoable.
-    await page.locator("#tool-brush").click();
+    await page.locator('[data-tool="brush"]').click();
     const count=()=>page.locator(".mask-count").innerText().then(t=>t.replaceAll(",", "").match(/\d+/g).map(Number));
     const coarse=await count();await page.locator("#mask-finer").click();
     await page.waitForFunction(()=>document.querySelector(".mask-resolution strong")?.textContent==="2");
@@ -192,6 +192,7 @@ test("paint, lasso and fill a selected part without leaving the design canvas", 
     const stage=page.locator("#design-model");
     const before=await stage.boundingBox();
     await page.locator("#tool-brush").click();
+    await page.locator("#freehand-faces").click();
     const paint=stage.locator('canvas[aria-label="Paint visible faces"]');
     const ready=()=>page.waitForFunction(()=>document.querySelector('#design-model canvas[aria-label="Paint visible faces"]')?.getAttribute("aria-busy")==="false");
     await ready();
@@ -223,7 +224,7 @@ test("paint, lasso and fill a selected part without leaving the design canvas", 
     await page.locator("#mask-part").selectOption({label:"Head"});
     await page.waitForFunction(()=>document.querySelector("#design-status").textContent==="");
     await ready();
-    await page.locator("#tool-brush").click();
+    await page.locator('[data-tool="brush"]').click();
     await page.locator("#mask-radius").fill("1");
     await page.mouse.click(...at(-4.75,31));
     assert.equal(await count(),0);
@@ -311,10 +312,10 @@ for(const painted of [false,true]) {
       if(dir)await page.screenshot({path:path.join(dir,kind+"-middle-band-design.png")});
       assert.ok(Math.min(inks.blue,inks.red)>100,kind+" exterior "+JSON.stringify(inks));
       await page.locator("#tool-brush").click();
-      await page.waitForFunction(()=>document.querySelector('.mask-stage canvas[aria-busy]')?.getAttribute("aria-busy")==="false");
+      await page.locator(".freehand-controls").waitFor();
       const whilePainting=await middleBandInks(page,stage,draft);
       assert.ok(Math.min(whilePainting.blue,whilePainting.red)>100,kind+" brush overlay "+JSON.stringify(whilePainting));
-      await page.locator("#mask-cancel").click();
+      await page.locator("#tool-select").click();
       if(process.env.VERIFY_BAND_SLICE) {
         const sliced=page.waitForResponse(r=>r.url().endsWith("/design/slice"),{timeout:150000});
         await page.locator("#design-slice").click();
@@ -358,3 +359,120 @@ test("curved paint faces shade smoothly while a sharp box edge stays crisp", asy
   assert.equal(shadeRange(4),1);
   assert.ok(shadeRange(16)>8,"interpolated lighting resolves more than eight light levels within one curved triangle");
 });
+
+test("freehand paint follows the pawn base and snaps a side stripe to print layers", {timeout:180000}, () =>
+  withStudio(async (page,url) => {
+    await page.locator("#object-library").click();
+    await page.locator('[data-object="pawn"]').click();
+    const ready=()=>page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false && document.querySelector("#design-status")?.textContent==="");
+    await ready();
+    const draft=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    await page.locator("#region-filament").selectOption({label:"Ice Blue · ELEGOO · PLA"});
+    await ready();
+    const initial=await draft();
+    const stage=page.locator("#design-model"),camera=page.locator(".design-camera select");
+    const b=await stage.boundingBox(),cx=b.x+b.width/2,cy=b.y+b.height/2;
+    const scale=Math.min(.68*b.width/initial.width,.83*b.height/Math.max(initial.height,.85*initial.width));
+    await page.locator("#tool-brush").click();
+    await page.locator("#freehand-filament").selectOption({label:"Scarlet Red"});
+    const red=Number(await page.locator("#freehand-filament").inputValue());
+    const snap=async(name)=>{
+      await camera.selectOption(name);
+      await page.waitForFunction(n=>document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length===1 &&
+        document.querySelector('.camera-cube [data-face="'+n+'"]')?.hidden===false,name);
+    };
+    async function line(points){
+      const [first,...rest]=points;
+      await page.mouse.move(...first);await page.mouse.down();
+      for(const point of rest)await page.mouse.move(...point,{steps:3});
+      await page.mouse.up();await ready();
+    }
+    const bottom=(x,y)=>[cx+x*scale,cy+y*scale];
+    await snap("Bottom");
+    await page.locator("#freehand-width").fill("0.1");
+    await page.locator("#freehand-width").press("Tab");
+    assert.equal(await page.locator("#freehand-width").inputValue(),"0.4");
+    await line([bottom(-4,5),bottom(4,5)]);
+    const first=(await draft()).surface_strokes[0];
+    assert.equal(first.width_mm,.4);assert.equal(first.filament,red);
+    assert.ok(first.points.every(p=>Math.abs(p[2])<.0001 && p[5]<-.99));
+    const drawing=[[0,-7],[1.6,-2.6],[6.1,-2.6],[2.6,.2],[4,4],[0,1.5],[-4,4],[-2.6,.2],[-6.1,-2.6],[-1.6,-2.6],[0,-7]];
+    await page.locator("#freehand-width").fill("0.9");
+    await line(drawing.map(([x,y])=>bottom(x,y)));
+    assert.equal((await draft()).surface_strokes[1].width_mm,.9);
+    assert.ok((await draft()).surface_strokes[1].points.length>=10);
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    await page.mouse.move(5,5);
+    const dir=process.env.MASK_EVIDENCE_DIR;
+    if(dir)await page.screenshot({path:path.join(dir,"pawn-bottom.png")});
+    const image=await page.screenshot({clip:{x:Math.round(cx-7*scale),y:Math.round(cy-8*scale),width:Math.round(14*scale),height:Math.round(15*scale)}});
+    const redArea=await page.evaluate(async data=>{
+      const img=new Image();img.src="data:image/png;base64,"+data;await img.decode();
+      const c=document.createElement("canvas");c.width=img.width;c.height=img.height;
+      const ctx=c.getContext("2d");ctx.drawImage(img,0,0);
+      const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+      let red=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]>1.5*pixels[i+1] && pixels[i]>1.5*pixels[i+2])red++;
+      return red/(c.width*c.height);
+    },image.toString("base64"));
+    assert.ok(redArea>.10 && redArea<.42,"unbounded or invisible paint: "+redArea);
+    await snap("Front");
+    await page.locator("#freehand-filament").selectOption({label:"Lemon Yellow"});
+    await page.locator("#freehand-height").fill("10");await page.locator("#freehand-height").press("Tab");
+    assert.match(await page.locator("#freehand-mm").textContent(),/2 mm high/);
+    await page.locator("#freehand-height").fill("1");await page.locator("#freehand-height").press("Tab");
+    const y=cy+(initial.height/2-1.1)*scale;
+    await line([[cx-4*scale,y],[cx+4*scale,y]]);
+    let strokes=(await draft()).surface_strokes;
+    assert.equal(strokes.length,3);assert.equal(strokes[2].height_layers,1);
+    assert.ok(strokes[2].points.every(p=>Math.abs(p[2]*initial.height-1.1)<.02));
+    await page.locator("#design-undo").click();await ready();assert.equal((await draft()).surface_strokes.length,2);
+    await page.locator("#design-redo").click();await ready();assert.equal((await draft()).surface_strokes.length,3);
+    await page.mouse.move(10,10);
+    if(dir)await page.screenshot({path:path.join(dir,"pawn-side.png")});
+    await page.locator("#design-save").click();
+    await page.locator('#object-save-form [name="name"]').fill("Freehand pawn");
+    await page.locator('#object-save-form button.primary').click();
+    await page.waitForFunction(()=>!!JSON.parse(sessionStorage.getItem("lab-object-design-v1")).id);
+    const saved=await (await page.request.get(url+"/api/v1/design/documents/"+(await draft()).id)).json();
+    assert.equal(saved.surface_strokes.length,3);
+    if(process.env.VERIFY_FREEHAND_SLICE) {
+      const sliced=page.waitForResponse(r=>r.url().endsWith("/design/slice"),{timeout:150000});
+      await page.locator("#design-slice").click();
+      const response=await sliced;assert.ok(response.ok(),response.ok()?"":await response.text());
+      const bytes=await response.body(),size=bytes.readUInt32LE(0),meta=JSON.parse(bytes.subarray(4,4+size));
+      const study={meta,paths:new Float32Array(Uint8Array.from(bytes.subarray(4+size)).buffer)};
+      const {layerRoads}=await import("../../labstudio/static/slice-paint-lines.js");
+      const tool=name=>meta.channels.find(c=>c.name===name)?.id;
+      const roads=level=>layerRoads(study,level).list.filter(r=>r.valid && r.line.every(v=>Math.abs(v)<13));
+      assert.ok(roads(0).some(r=>r.tool===tool("Scarlet Red") && r.line.some((v,i)=>i%2 && Math.abs(v-5)<.3)),"minimum-width first-layer line");
+      const side=meta.layers.map((l,i)=>roads(i).some(r=>r.tool===tool("Lemon Yellow"))?l.z:0).filter(Boolean);
+      assert.deepEqual(side,[1.2],"sidewall stripe belongs to one layer");
+    }
+  }));
+
+test("freehand can stay on a named part and right-drag to another view", {timeout:60000}, () =>
+  withStudio(async page=>{
+    await page.locator("#object-library").click();
+    await page.locator('[data-object="pocket-monster"]').click();
+    await page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false && !document.querySelector("#design-status").textContent);
+    const camera=page.locator(".design-camera select");
+    await camera.selectOption("Front");
+    await page.waitForFunction(()=>!document.querySelector('.camera-cube [data-face="Front"]').hidden);
+    await page.getByRole("button",{name:"Shirt",exact:true}).click();
+    await page.locator("#tool-brush").click();
+    assert.equal(await page.locator("#freehand-part option:checked").textContent(),"Shirt");
+    const box=await page.locator("#design-model").boundingBox();
+    const scale=Math.min(.68*box.width/32.6,.83*box.height/39.7);
+    const at=(x,z)=>[box.x+box.width/2+x*scale,box.y+box.height/2-(z-39.7/2)*scale];
+    const strokes=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")).surface_strokes||[]);
+    await page.mouse.click(...at(-4.75,31));assert.equal((await strokes()).length,0);
+    await page.mouse.click(...at(0,12));const [dab]=await strokes();
+    assert.equal(dab.points.length,1);assert.equal(dab.part,+await page.locator("#freehand-part").inputValue());
+    await page.waitForFunction(()=>!document.querySelector("#design-status").textContent);
+    await page.locator("#freehand-part").selectOption("-1");
+    await page.mouse.click(...at(-4.75,31));assert.equal((await strokes()).length,2);assert.equal((await strokes())[1].part,undefined);
+    await page.mouse.move(...at(0,15));await page.mouse.down({button:"right"});
+    await page.mouse.move(...at(3,15),{steps:4});await page.mouse.up({button:"right"});
+    await page.waitForFunction(()=>document.querySelector(".design-camera select").value==="");
+    assert.equal((await strokes()).length,2);
+  }));

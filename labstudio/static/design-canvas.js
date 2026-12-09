@@ -347,7 +347,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
           ),
       };
     }
-    paintListener?.(view, mesh);
+    paintListener?.(view, mesh, document);
     const cut = slice ? null : section();
     views.scene(mesh, document, colors, view, viewName, cut, Boolean(slice));
     if (slice) {
@@ -384,7 +384,8 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
   window.addEventListener("blur", endOrbit);
   function bindOrbit(target, speed, onTap) {
     target.onpointerdown = (e) => {
-      if (!mesh || pointer || draggingCut || e.button !== 0) return;
+      const brushOrbit = target === stage && stage.closest("[data-freehand]") && e.button === 2;
+      if (!mesh || pointer || draggingCut || (e.button !== 0 && !brushOrbit)) return;
       pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false,
         direction:orbitAssisted ? null : "free", face:e.target.dataset.face};
       target.setPointerCapture(e.pointerId);
@@ -435,12 +436,12 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     const hit = pickSurface(mesh, view, 1, (e.clientX-rect.left)*view.width/rect.width, (e.clientY-rect.top)*view.height/rect.height);
     if (!hit) return null;
     const region = mesh.groups[hit.role].region;
-    return {region, point:hit.point, normal:hit.normal, eye:view.eye, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
+    return {region, part:mesh.groups[hit.role].part, point:hit.point, normal:hit.normal, eye:view.eye, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
   }
-  bindOrbit(stage, 1, e => { if (!stage.closest("[data-slicing]")) onPick(hitAt(e)); });
+  bindOrbit(stage, 1, e => { if (!stage.closest("[data-slicing],[data-freehand]")) onPick(hitAt(e)); });
   stage.oncontextmenu = e => {
     e.preventDefault();
-    if (draggingCut || e.target.closest(".design-cut")) return;
+    if (stage.closest("[data-freehand]") || draggingCut || e.target.closest(".design-cut")) return;
     endOrbit();
     onContext(hitAt(e), e);
   };
@@ -505,7 +506,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     redrawOverlay() { overlay?.(view); },
     watchPaint(fn) {
       paintListener = fn;
-      if (fn && view && mesh) fn(view,mesh);
+      if (fn && view && mesh) fn(view,mesh,document);
     },
     setPaintPose(next) {
       basis=next.basis;

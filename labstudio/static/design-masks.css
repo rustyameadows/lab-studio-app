@@ -47,3 +47,12 @@
 .mask-buttons[aria-label="Paint tool"] { display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); }
 .mask-buttons[aria-label="Paint tool"] button { padding-inline:2px; }
 #design-model .mask-stage canvas[aria-busy="true"] {cursor:progress;}
+
+#design-model canvas.freehand-overlay { display:none; pointer-events:none; position:absolute; inset:0; width:100%; height:100%; }
+[data-freehand] #design-model canvas.freehand-overlay { display:block; z-index:2; }
+[data-freehand] #design-model { cursor:crosshair; }
+[data-freehand] .design-cut { visibility:hidden; }
+.freehand-controls > small { display:block; color:var(--muted,#65645f); margin-top:-5px; }
+#design-inspector .freehand-controls { display:grid; gap:10px; }
+.freehand-controls .mask-buttons button { border:1px solid #bbb; background:white; padding:7px; }
+.freehand-controls .mask-buttons button[aria-pressed=true] { background:#20211e; color:white; }

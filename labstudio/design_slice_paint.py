@@ -88,7 +88,7 @@ def material_volumes(strokes):
     }
 
 
-def apply_paint(parts, doc):
+def apply_paint(parts, doc, piece_owners=None):
     """Color already-solid material without altering the exterior or filling cavities."""
     m, _ = kernel()
     cutters = material_volumes(doc["slice_paint"])
@@ -104,10 +104,13 @@ def apply_paint(parts, doc):
                 paint.setdefault(ink, []).append(inside)
         if remaining.volume() > 1e-9:
             base.append((region, filament, remaining))
+            if piece_owners and solid in piece_owners:
+                piece_owners[remaining] = piece_owners[solid]
     paint_region = (
         len(doc["regions"])
         + len(mask_regions(doc))
         + len(doc.get("stamps", []))
+        + len(doc.get("surface_strokes", []))
     )
     for ink, volumes in paint.items():
         base.append(

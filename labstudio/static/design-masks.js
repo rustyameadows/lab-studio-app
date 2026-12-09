@@ -239,7 +239,7 @@ export function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studi
           ${studies.filter(s=>s.inks.length<=filaments.length).map(s=>option("study-"+s.slug,s.name,g.pattern)).join("")}
           ${g.pattern && !patterns.some(p=>ref(p)===g.pattern) && !studies.some(s=>"study-"+s.slug===g.pattern)?option(g.pattern,selectedPattern?.name || "Saved pattern",g.pattern):""}</select></label>
           ${selectedPattern?.palette.map((id,i)=>`<label>Ink ${i+1}<color-select><select data-mask-ink="${i}">${filaments.map(f=>option(f.id,f.name,id)).join("")}</select></color-select></label>`).join("")||""}</section><section><h3>Paint</h3><div class="mask-buttons" role="group" aria-label="Paint tool">
-        ${["select","orbit"].map(t=>`<button data-tool="${t}" aria-pressed="${tool===t}">${t==="select"?"Pick mask":"Orbit"}</button>`).join("")}</div>
+        ${["select","orbit","brush"].map(t=>`<button data-tool="${t}" aria-pressed="${tool===t}">${t==="select"?"Pick mask":t==="brush"?"Face brush":"Orbit"}</button>`).join("")}</div>
         <div class="mask-buttons" role="group" aria-label="Brush operation" ${["brush","fill","lasso"].includes(tool)?"":"hidden"}><button id="mask-add" aria-pressed="${!subtract}">Add</button><button id="mask-erase" aria-pressed="${subtract}">Subtract</button></div>
         ${tool==="brush"?`<label>Brush radius <output>${radius} px</output><input type="range" id="mask-radius" min="1" max="60" value="${radius}"></label>`:""}
         ${tool==="fill"?`<label>Edge angle <output>${angle}°</output><input type="range" id="mask-angle" min="1" max="90" value="${angle}"></label>

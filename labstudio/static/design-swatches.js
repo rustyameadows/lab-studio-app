@@ -77,6 +77,9 @@ function inUse(doc, library, profiles, patterns) {
     if (face)
       ink(face.filament, { type: "face", id, label: (id === "front" ? "Front" : "Back") + " inlay" });
   (doc.stamps || []).forEach((s, i) => ink(s.filament, { type: "stamp", id: i, label: s.name }));
+  (doc.surface_strokes || []).forEach((s,i) => {
+    if (s.filament) ink(s.filament,{type:"stroke",id:i,label:"Surface stroke "+(i+1)});
+  });
   const lines = new Map();
   for (const stroke of doc.slice_paint || [])
     lines.set(stroke.filament, { type: "line", label: "Layer paint" });

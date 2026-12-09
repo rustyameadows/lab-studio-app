@@ -446,7 +446,7 @@ def start(store, data, *, background=True, token=None, provider: exploration_pro
             source = _source_revision(db, data)
             if source:
                 data = dict(data, _source_digest=_digest(source))
-                inherited = {key: source[key] for key in ("surface_masks", "part_masks", "stamps", "slice_paint")
+                inherited = {key: source[key] for key in ("surface_masks", "part_masks", "stamps", "surface_strokes", "slice_paint")
                              if key in source and key not in data["design"]}
                 if inherited:
                     data["design"] = {**data["design"], **inherited}

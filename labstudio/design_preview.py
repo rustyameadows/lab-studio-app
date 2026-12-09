@@ -158,7 +158,11 @@ def painted_height_bands(solid, doc, profiles, patterns):
 
 
 def design_preview(solid, doc, profiles, patterns, *, exterior_only=False):
-    if doc.get("stamps") or doc.get("slice_paint"):
+    if doc.get("surface_strokes") and doc.get("part_names"):
+        owners = {}
+        parts = geometry.make_parts(solid, doc, profiles, patterns, piece_owners=owners)
+        return geometry.preview(parts, doc["height"], doc, owners)
+    if doc.get("stamps") or doc.get("slice_paint") or doc.get("surface_strokes"):
         return geometry.preview(geometry.make_parts(solid, doc, profiles, patterns), doc["height"], doc)
     if doc.get("part_masks"):
         from itertools import chain

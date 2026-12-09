@@ -17,6 +17,8 @@ from . import face_inlays, monster_forms, object_sources, patterns, surface_libr
 from .store import Conflict, Missing
 
 MAX_STL = 8 * 1024 * 1024
+# Full recipes can carry both refined face ranges and 8,192 six-number brush samples.
+MAX_RECIPE = 4 * 1024 * 1024
 NEUTRAL = {"name": "Unassigned PLA", "color": "#C4C0B8", "material": "PLA"}
 
 
@@ -365,6 +367,12 @@ def validated(store, data):
         stamps = validated_stamps(data["stamps"], filaments)
         if stamps:
             doc["stamps"] = stamps
+    if data.get("surface_strokes") is not None:
+        from .surface_strokes import validated as validated_strokes
+
+        strokes = validated_strokes(data["surface_strokes"], filaments, expected if part_mode else 0)
+        if strokes:
+            doc["surface_strokes"] = strokes
     if data.get("slice_paint") is not None:
         from .design_slice_paint import validated as validated_paint
 
@@ -375,14 +383,14 @@ def validated(store, data):
 
 
 def save(store, data, item=None):
-    features = ("monster_shape", "surface_masks", "part_masks", "stamps", "slice_paint")
+    features = ("monster_shape", "surface_masks", "part_masks", "stamps", "surface_strokes", "slice_paint")
     if item is not None and any(key not in data for key in features):
         with store.transaction() as db:
             previous = document(db, item)
         # Preserve newer features when an older editor updates this form.
         if data.get("form") == previous["form"]:
             if data.get("layout", "regions") != previous.get("layout", "regions"):
-                features = tuple(key for key in features if key not in ("part_masks", "surface_masks"))
+                features = tuple(key for key in features if key not in ("part_masks", "surface_masks", "surface_strokes"))
             inherited_masks = {k: previous[k] for k in ("part_masks", "surface_masks")
                                if k in features and k in previous and k not in data}
             if inherited_masks and isinstance(data.get("pattern_specs", {}), dict):
@@ -499,10 +507,10 @@ def route(handler, parts, method):
             201, register(store, handler.body(4 * ((MAX_STL + 2) // 3) + 2048))
         )
     if parts == ["documents"] and method == "POST":
-        return reply(201, save(store, handler.body()))
+        return reply(201, save(store, handler.body(MAX_RECIPE)))
     if len(parts) == 2 and parts[0] == "documents" and parts[1].isdigit():
         if method == "PUT":
-            return reply(200, save(store, handler.body(), int(parts[1])))
+            return reply(200, save(store, handler.body(MAX_RECIPE), int(parts[1])))
         if method == "GET":
             with closing(store.connect()) as db:
                 return reply(200, document(db, int(parts[1])))
@@ -514,14 +522,14 @@ def route(handler, parts, method):
         from .design_slice import design_slice
 
         if parts == ["slice-report"]:
-            return reply(200, design_slice(handler.server, handler.body(), report_only=True))
+            return reply(200, design_slice(handler.server, handler.body(MAX_RECIPE), report_only=True))
         return reply(
             200,
-            design_slice(handler.server, handler.body()),
+            design_slice(handler.server, handler.body(MAX_RECIPE)),
             "application/octet-stream",
         )
     if parts in (["preview"], ["export"], ["open"]) and method == "POST":
-        data = handler.body()
+        data = handler.body(MAX_RECIPE)
         if parts == ["open"] and handler.server.demo:
             return reply(
                 403, {"error": "Download the demo file to open it in a slicer."}
@@ -567,9 +575,11 @@ def build_design(database, data, preview):
         raise ValueError("Choose a printer profile to export purge settings.")
     if data.get("standard_machine") or data.get("print_profile_id"):
         from .print_profiles import project_file
+        from .surface_strokes import bed_stroke_width
 
         blob, _, name = project_file(
-            "design", {**data, "height": doc["height"]}, store, design_project=(blob, name, rows, doc["layer"])
+            "design", {**data, "height": doc["height"]}, store, design_project=(blob, name, rows, doc["layer"]),
+            bed_brush_width=bed_stroke_width(doc, volumes)
         )
     if data.get("slice_engine") == "orca":
         from . import orca_slice

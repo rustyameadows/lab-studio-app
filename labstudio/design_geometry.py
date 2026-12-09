@@ -450,16 +450,20 @@ def _design_parts(solid, doc, profiles, patterns):
     return parts
 
 
-def make_parts(solid, doc, profiles, patterns):
+def make_parts(solid, doc, profiles, patterns, *, piece_owners=None):
     parts = _design_parts(solid, doc, profiles, patterns)
     if doc.get("stamps"):
         from .design_stamps import apply_stamps
 
         parts = apply_stamps(parts, doc)
+    if doc.get("surface_strokes"):
+        from .surface_strokes import apply_strokes
+
+        parts = apply_strokes(parts, doc, piece_owners)
     if doc.get("slice_paint"):
         from .design_slice_paint import apply_paint
 
-        parts = apply_paint(parts, doc)
+        parts = apply_paint(parts, doc, piece_owners)
     return parts
 
 
@@ -477,6 +481,11 @@ def part_label(region, doc):
     stamps = doc.get("stamps", [])
     if index < len(stamps):
         return stamps[index]["name"]
+    index -= len(stamps)
+    if index < len(doc.get("surface_strokes", [])):
+        stroke = doc["surface_strokes"][index]
+        name = f"Brush stroke {index+1}"
+        return f"{doc['part_names'][stroke['part']]} · {name}" if "part" in stroke else name
     return "Slice paint"
 
 
@@ -486,7 +495,7 @@ def preview_meshes(parts):
         yield mesh.vert_properties[:, :6], [(region, filament, mesh.tri_verts)]
 
 
-def pack_preview(meshes, height, doc=None):
+def pack_preview(meshes, height, doc=None, group_owners=None):
     vertices, faces, groups = [], [], []
     nv = ni = 0
     owners = {}
@@ -494,6 +503,13 @@ def pack_preview(meshes, height, doc=None):
         owners = {i: i for i in range(len(doc["regions"]))}
         for part, start, masks in surface_masks.mask_sets(doc):
             owners.update(dict.fromkeys(range(start, start + len(masks["regions"])), part))
+    strokes = {}
+    if doc and doc.get("surface_strokes"):
+        from .surface_strokes import first_region
+        for i, stroke in enumerate(doc["surface_strokes"], first_region(doc)):
+            strokes[i] = stroke["id"]
+            if "part" in stroke:
+                owners[i] = stroke["part"]
     for points, entries in meshes:
         points = points.astype("<f4", copy=True)
         points[:, 2] -= height / 2
@@ -501,8 +517,12 @@ def pack_preview(meshes, height, doc=None):
         for region, filament, tris in entries:
             faces.append((tris + nv).astype("<u4").tobytes())
             group = dict(region=region, filament=filament, offset=ni, count=tris.size, role=len(groups))
-            if region in owners:
+            if group_owners and len(groups) in group_owners:
+                group["part"] = group_owners[len(groups)]
+            elif region in owners:
                 group["part"] = owners[region]
+            if region in strokes:
+                group["stroke"] = strokes[region]
             groups.append(group)
             ni += tris.size
         nv += len(points)
@@ -513,8 +533,9 @@ def pack_preview(meshes, height, doc=None):
     )
 
 
-def preview(parts, height, doc=None):
-    return pack_preview(preview_meshes(parts), height, doc)
+def preview(parts, height, doc=None, piece_owners=None):
+    group_owners = {i:piece_owners[p] for i,(_,_,p) in enumerate(parts) if p in piece_owners} if piece_owners else None
+    return pack_preview(preview_meshes(parts), height, doc, group_owners)
 
 
 def project(parts, doc, library):

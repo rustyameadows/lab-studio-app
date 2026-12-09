@@ -1,4 +1,5 @@
 import { designMasks } from "./mask-paint.js";
+import { freehandTool } from "./design-freehand.js";
 import { openSurfaceMasks } from "./design-masks.js";
 import {
   bandsOf,
@@ -125,7 +126,7 @@ export async function showObjectDesign(state, returnTo) {
   let alive = true,
     canvas,
     stamps,
-    painter,
+    painter, freehand,
     closeGallery,
     collections,
     closeExplore,
@@ -136,6 +137,7 @@ export async function showObjectDesign(state, returnTo) {
     controller;
   leave = () => {
     painter?.close();
+    freehand?.close();
     alive = false;
     seq++;
     clearTimeout(timer);
@@ -394,7 +396,7 @@ export async function showObjectDesign(state, returnTo) {
         doc.regions.some(r=>r.pattern);
     }
     function preview(savedMesh) {
-      const hasFaces = !!doc.stamps?.length || !!doc.slice_paint?.length || doc.layout === "parts" || !!doc.surface_masks || !!doc.part_masks || Object.keys(doc.face_inlays || {}).length > 0;
+      const hasFaces = !!doc.surface_strokes?.length || !!doc.stamps?.length || !!doc.slice_paint?.length || doc.layout === "parts" || !!doc.surface_masks || !!doc.part_masks || Object.keys(doc.face_inlays || {}).length > 0;
       const regions = doc.regions.map(r => {
         if (hasFaces || r.pattern || !isRelief(revisions.get(r.surface)?.kind)) return r;
         const {bindings, ...settings} = r.surface_settings || {};
@@ -402,7 +404,7 @@ export async function showObjectDesign(state, returnTo) {
       });
       const exteriorOnly=useExteriorPreview();
       const key = JSON.stringify([exteriorOnly, doc.form, doc.monster_shape, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
-        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays, doc.surface_masks, doc.part_masks, doc.stamps, doc.slice_paint]);
+        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays, doc.surface_masks, doc.part_masks, doc.stamps, doc.surface_strokes, doc.slice_paint]);
       if (savedMesh) {
         seq++;
         clearTimeout(timer);
@@ -428,7 +430,8 @@ export async function showObjectDesign(state, returnTo) {
       const masks = designMasks(doc).length;
       const label = doc.layout === "parts" ? "part" : masks && count === 1 ? "base region" : "region";
       const base = count + " " + label + (count === 1 ? "" : "s");
-      return masks ? base + " · " + masks + " painted surface" + (masks === 1 ? "" : "s") : base;
+      const countStrokes=doc.surface_strokes?.length||0;
+      return [base, masks && masks+" painted surface"+(masks===1?"":"s"), countStrokes && countStrokes+" stroke"+(countStrokes===1?"":"s")].filter(Boolean).join(" · ");
     }
     function refresh(rebuild = true, rebuildInspector = true, savedMesh) {
       collections?.syncButton();
@@ -483,6 +486,7 @@ export async function showObjectDesign(state, returnTo) {
     }
     function replaceDoc(next, mesh) {
       painter?.close();
+      freehand.close();workspaceTools?.indicate("select");
       slicing.close();
       stamps.close();
       undo.length = redo.length = 0;
@@ -536,14 +540,25 @@ export async function showObjectDesign(state, returnTo) {
         preview(mesh);
       },
     });
+    freehand = freehandTool({stage,pane,canvas,getDoc:()=>doc,filaments,selectedPart:()=>active,change,
+      faceMode:part=>paintMasks(undefined,"brush",doc.layout==="parts"?(part??active):null)});
+    function openBrush(stroke) {
+      if(painter && !painter.finish())return;
+      stamps.close();clearFocus();workspaceTools?.indicate("brush");freehand.open(stroke);
+    }
     function selectDetail(region) {
       if (region < doc.regions.length) return false;
       const index = region-doc.regions.length, masks = designMasks(doc);
       if (index < masks.length) paintMasks(masks[index].region.id,undefined,masks[index].part);
       else if (index-masks.length < (doc.stamps?.length||0)) stamps.open(index-masks.length);
+      else {
+        const stroke=doc.surface_strokes?.[index-masks.length-(doc.stamps?.length||0)];
+        if(stroke)openBrush(stroke);
+      }
       return true;
     }
     function paintMasks(selectedId, tool, part=doc.layout==="parts"?active:null) {
+      freehand.close();
       if(painter && painter.part===part && !selectedId) {if(tool)painter.setTool(tool);return;}
       if(painter && !painter.finish())return;
       if(part!==null)active=part;
@@ -659,7 +674,7 @@ export async function showObjectDesign(state, returnTo) {
     const colorOf = (r) => library.get((r.surface_inks && r.surface_settings?.bindings?.ground) || r.filament)?.color || "#C4C0B8";
     function inspector() {
       if (painter) return;
-      if (stamps.render()) return;
+      if (freehand?.render() || stamps.render()) return;
       if (editingFace && doc.form === "poker-chip") {
         editChipFace(pane, doc, editingFace, filaments, change, side => {
           editingFace = side;
@@ -734,7 +749,7 @@ export async function showObjectDesign(state, returnTo) {
         ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, Math.min(5, obj.height), 150, 0.01)}
         ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div>
         ${doc.form === "fused-monster" ? monsterControls(doc) : ""}
-        <button type="button" class="text-action paint-surface" id="paint-surface">Paint surface</button></section>
+        <button type="button" class="text-action paint-surface" id="paint-surface">Edit face masks</button></section>
         ${stampSummary(doc)}
         ${doc.layout === "parts" ? `<section data-inspector-section="regions"><h3>Parts</h3>${doc.part_names.length > 12
           ? `<select id="design-part" aria-label="Select part">${doc.part_names.map((name, i) => option(i, name, active)).join("")}</select>`
@@ -1004,7 +1019,7 @@ export async function showObjectDesign(state, returnTo) {
     }
     const galleryCache = new Map();
     async function saveCurrent(name=doc.name,id=doc.id) {
-      const data={...doc, name, stamps:doc.stamps??[],slice_paint:doc.slice_paint??[]};
+      const data={...doc, name, stamps:doc.stamps??[],surface_strokes:doc.surface_strokes??[],slice_paint:doc.slice_paint??[]};
       if(doc.layout==="parts")data.part_masks=doc.part_masks??{};
       const saved=await json("design/documents"+(id?"/"+id:""),id?"PUT":"POST",data);
       doc=saved;
@@ -1152,12 +1167,12 @@ export async function showObjectDesign(state, returnTo) {
       current: () => doc,
       finishPaint: () => painter?.finish() ?? true,
       resetInspector() {
-        stamps.close();
+        freehand.close();stamps.close();
         editingFace = null;
         editingSurface = false;
         inspector();
       },
-      paint: tool => paintMasks(undefined, tool),
+      paint: tool => tool==="brush" ? openBrush() : paintMasks(undefined, tool),
       stamp: () => stamps.open(),
     });
     swatchesInUse = designSwatches(workspace, library, revisions, patterns, (target, kind) => {
@@ -1167,6 +1182,7 @@ export async function showObjectDesign(state, returnTo) {
       }
       workspaceTools.select("select");
       if (target.type === "mask") return paintMasks(target.id,undefined,target.part??null);
+      if (target.type === "stroke") return openBrush(doc.surface_strokes[target.id]);
       if (target.type === "stamp") return stamps.open(target.id);
       if (target.type === "line") { q("#design-slice", workspace).click(); return; }
       if (target.type === "face") editingFace = target.id;
@@ -1177,8 +1193,9 @@ export async function showObjectDesign(state, returnTo) {
       q(field, pane)?.focus({preventScroll:false});
     });
     workspace.addEventListener("click",e=>{
-      if(!painter || !e.target.closest(".design-exit,#object-library,#saved-designs,#design-collection,#design-explore,#design-slice,.in-use-menu [data-target]"))return;
-      if(!painter.finish()){e.preventDefault();e.stopImmediatePropagation();}
+      if(!e.target.closest(".design-exit,#object-library,#saved-designs,#design-collection,#design-explore,#design-slice,.in-use-menu [data-target]"))return;
+      if(freehand.active){freehand.close();workspaceTools.indicate("select");inspector();}
+      if(painter && !painter.finish()){e.preventDefault();e.stopImmediatePropagation();}
     },true);
     refresh();
   } catch (err) {
