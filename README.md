@@ -6,6 +6,8 @@ A Linux desktop workspace for a personal creative studio. Catalog the filament y
 
 **Design** opens an orbitable object canvas. Choose a chess piece, start with a primitive, or import a closed STL. Divide it into height bands and radial sectors, assign library filaments, and wrap individual regions with a saved finish or print pattern. Save the editable recipe or export one assembled 3MF. [Object design](docs/object-design.md)
 
+The Linux [Explore workspace](docs/explore.md) generates editable variations from owned filaments, compares designs side by side and supports painted regions on fused meshes.
+
 ## Run on Linux
 
 The [Ubuntu amd64 beta](https://github.com/rustyameadows/lab-studio-app/releases/tag/v0.1.0-beta.4) installs from a .deb and checks for signed Lab Studio updates from its window menu. [Installation, upgrades and release instructions](docs/ubuntu-releases.md).

@@ -1075,6 +1075,62 @@ def get_object_library(design_id: Id | None = None) -> dict[str, Any]:
     return request(f"design/documents/{design_id}" if design_id else "design")
 
 
+@mcp.tool(annotations=READ)
+def get_design_capabilities() -> dict[str, Any]:
+    """Inspect versioned local design and exploration operations, limits and supported modes."""
+    return request("explore/capabilities")
+
+
+@mcp.tool(annotations=CREATE)
+def explore_object_design(request_id: str, mode: Literal["color","texture","shape","pattern","mixed","prompt"],
+                          design_id: Id | None = None, form: str | None = None, prompt: str = "",
+                          palette: list[Id] | None = None, count: int = 1, seed: int = 1,
+                          pinned: list[int] | None = None, targets: list[int] | None = None,
+                          pin_base: bool = False, revision: Id | None = None) -> dict[str, Any]:
+    """Stage free local proposals. Supply either a saved design and its reviewed revision, or a stock form.
+    Palette entries are owned filament IDs. Targets and pins are zero-based region indices.
+    Keep request_id stable across retries. Poll get_design_exploration; acceptance saves a separate design."""
+    if design_id and form:
+        raise ValueError("Choose a saved design or a stock reference form.")
+    data = dict(request_id=request_id, mode=mode, prompt=prompt, count=count, seed=seed,
+                pinned=pinned or [], pin_base=pin_base)
+    if design_id:
+        design = get_object_library(design_id)
+        if not revision or revision != design["revision"]:
+            raise ValueError("Read the current design and supply its reviewed revision.")
+        data["design"] = design
+    elif form:
+        data["form"] = form
+    if palette is not None:
+        data["palette"] = palette
+    if targets is not None:
+        data["targets"] = targets
+    return request("explore/sessions", "POST", data)
+
+
+def session_path(session_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", session_id):
+        raise ValueError("Use the session ID returned by Explore.")
+    return "explore/sessions/" + session_id
+
+
+@mcp.tool(annotations=READ)
+def get_design_exploration(session_id: str | None = None, after: int = 0) -> dict[str, Any]:
+    """List recent local sessions, or inspect proposals and events after a cursor."""
+    return request(session_path(session_id), after=after) if session_id else request("explore/sessions")
+
+
+@mcp.tool(annotations=EDIT)
+def review_design_exploration(session_id: str, action: Literal["accept","discard","cancel","undo"],
+                              request_id: str, revision: int, candidate_id: str | None = None) -> dict[str, Any]:
+    """Apply the user's review decision at the observed session revision. Accept saves a new native design.
+    Undo withdraws the latest saved copy only while it is untouched. Reuse request_id for retries."""
+    data = dict(request_id=request_id, expected_revision=revision)
+    if candidate_id is not None:
+        data["candidate_id"] = candidate_id
+    return request(session_path(session_id) + "/" + action, "POST", data)
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
 def connect_object_library(repository: str) -> dict[str, Any]:
     """Connect a public GitHub owner/repo and cache its default branch's STL and 3MF files."""
@@ -1111,10 +1167,15 @@ def save_object_design(name: str, form: str, regions: list[dict[str, Any]], cuts
                        design_id: Id | None = None, revision: Id | None = None,
                        pattern_specs: dict[str, Any] | None = None, band_sectors: list[int] | None = None,
                        band_repeats: list[list[int]] | None = None, face_inlays: dict[str, Any] | None = None,
-                       layout: str = "regions") -> dict[str, Any]:
+                       layout: str = "regions", surface_masks: dict[str, Any] | None = None,
+                       clear_surface_masks: bool = False) -> dict[str, Any]:
     """Create or revise a Design recipe. For a multipart form choose layout="parts" and supply regions in library parts order. Form is an object-library key. Cuts are ascending absolute Z heights in mm, snapped to layer. Sectors divide a turn counterclockwise from rotation in degrees. Use sectors for a uniform layout or band_sectors for one count per height band (bottom first). Supply one region per sector, up to 96 total, ordered by band then sector. Optional band_repeats gives an ordered list of owned filament IDs per band, empty for manual coloring. A sequence restarts at each band and leaves pattern and surface inks intact. Each accepts filament (owned ID or 0), surface (relief profile id@revision), pattern (saved pattern id@revision), or surface_inks=true for the surface’s own color bindings. Optional region.surface_settings adjusts that placement only: pitch and height in mm, angle in degrees, seed for stipple, band_width (%) for weave, color_stops ([lower%, upper%]) for relief, and bindings (ground/relief/crest or ground/warp/weft filament IDs, 0 inherits). Enable surface_inks for color assignments. A poker chip accepts face_inlays keyed by front or back, each with a filament ID (0 for unassigned), layers (default 3), and diameter_ratio (default 27.2/39). Preserve face_inlays and pattern_specs on edits. Width scales XY uniformly, height scales Z. Supply id and revision to update."""
     data = dict(name=name,form=form,layout=layout,regions=regions,cuts=cuts or [],sectors=sectors,rotation=rotation,layer=layer,waist=waist,
                 pattern_specs=pattern_specs or {},revision=revision)
+    if clear_surface_masks and surface_masks is not None:
+        raise ValueError("Choose to replace or clear surface masks.")
+    if clear_surface_masks or surface_masks is not None:
+        data["surface_masks"] = surface_masks
     if face_inlays is not None:
         data["face_inlays"] = face_inlays
     if band_sectors is not None:

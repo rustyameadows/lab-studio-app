@@ -1,0 +1,36 @@
+# Paint surface
+
+In **Design → Reference forms → Figurines**, choose **Fused monster**. In the Form inspector choose **Paint surface**. Imported single-mesh STL and 3MF objects have the same tool. The original **Pocket monster** exposes its eleven authored parts in the existing Parts inspector.
+
+1. Add a named mask and paint directly on the visible faces. Add transfers painted faces from their previous mask. Subtract returns them to the underlying design. Lasso selects the visible pixels inside a closed stroke. Brush radius is measured in screen pixels.
+2. Fill follows adjoining triangles up to the selected edge angle. Enable **Fill hidden faces** to traverse the back. Right-drag, choose **Orbit**, or use the arrow keys to rotate. Scroll to zoom. **Isolate** shows just the active mask.
+3. Grow or shrink by one row of neighboring faces. **Invert** exchanges the mask with unassigned faces. **Merge into** moves all its faces to another mask. **Split island** transfers one disconnected island to a new mask. To split an arbitrary shape, add a new mask and paint or lasso the faces to transfer. Undo restores the previous selection and its assignments.
+4. Choose a filament, physical finish or a print pattern. The painter shows the face selection and its filament color. The main Design preview builds the actual relief and material interfaces after **Apply masks**. **Save design** stores the editable document. **Slice preview** shows the extrusions from the selected local slicer.
+
+## Local grouping
+
+**Preview suggestions** shows a tentative segmentation. **Use groups** replaces the current masks inside the painter, where Undo can restore them. **Discard** preserves the current layout. Crease grouping finds connected smooth patches and returns the largest up to the requested maximum. Height grouping bins triangle centers. Both use the local CPU. **Demo reference labels**, available on Fused monster, transfers known labels from the original registered multipart figure to surviving exterior triangles. It can identify an eye on that fixture because the source identities are known. User imports receive geometric group names.
+
+On a 19,550-face fused monster with a maximum of eight groups, crease grouping covered 65.4% of faces in 20 ms and height grouping covered 100% in 3 ms. Against the eleven reference labels, mean best face intersection-over-union was 0.517 and 0.314 respectively. Each labeled part contributes equally to this score, including the small eyes and pupils. On a 26,322-face knight the same operations took 29 and 4 ms, and on a 5,568-face pencil cup they took 6 and 1 ms. These are single Linux CPU runs with no paid calls. A smooth sphere produced one crease group. Manual painting remains useful where an object has no break in its surface.
+
+## Editable source and print representation
+
+The native document stores `surface_masks.version = 1`, a SHA-256 topology signature and up to 48 named regions. Each has a stable ID, sorted disjoint inclusive face ranges, a filament, a revisioned surface and/or a pattern reference. Its form identifies the immutable mesh source. Recipe dimensions and waist supply the transform. Face IDs use canonical vertex positions, outward winding and sorted triangles before placement. Resizing preserves them. A topology mismatch stops the operation with instructions to restore the original source or repaint. Existing clients may omit the field in an update; clearing it requires an explicit null.
+
+`GET /api/v1/design/objects/{form}/mask-topology` returns packed little-endian XYZ float32 positions, uint32 triangle indices and int32 edge neighbors. All are Base64 in the JSON response. `POST /api/v1/design/objects/{form}/mask-suggestions` accepts `{"method":"creases","count":8}`. Supported methods are `creases`, `height`, and `reference` on the bundled fused figure. Suggestions share the document's topology, face IDs and ranges.
+
+The original mesh stays intact. At export the engine takes a thin inset along painted triangles and splits it from the base to form registered material volumes. The inset depth is the greater of 0.8 mm and three configured layers. Saved mask order determines ownership of subsurface material where neighboring insets meet. Unassigned material keeps its underlying bands, sectors or pattern. Apply physical relief directly to the selected masks when painting a fused design. A mask samples the physical profile at its actual millimeter pitch using triplanar projection. Relief tapers over the last 0.75 mm at its selection boundary and the bed. Very small or densely textured patches can exceed the mesh or nozzle resolution. Use the actual sliced toolpaths to check them.
+
+The Bambu Studio P2S check used a UI-painted fused monster with a ribbed yellow shirt, blue eyes, and a lasso refinement. Its three-material 0.4 mm-nozzle slice contained 198 layers. All 27,685 yellow path midpoints lay within the shirt bounds and all 3,798 blue midpoints within the two eye bounds, each expanded by 1.15 mm for surface thickness, relief and nozzle width. The source remained one mesh and the smooth-mask volume tests check overlaps, voids and total volume. The print itself has not been run.
+
+A separate engineering test cut the fused source at Z = 20 mm with a known plane. Both sealed outputs were valid, with volumes of 5,080.167 and 4,477.534 mm³. Missing, excess and intersecting material were each below 0.000001 mm³. This establishes a controlled cut only. Reconstructing hidden interfaces between anatomical parts and testing mechanical fit remain separate work.
+
+## Future segmentation providers
+
+The dummy build runs CPU geometry and the bundled reference fixture. Three possible learned providers were reviewed from their published projects. Before packaging or hosted use, record the exact code, weight revisions and transitive dependency terms.
+
+- PartField clusters learned features without predefined semantic names. The released code license reserves commercial use to NVIDIA and its affiliates. The authors document a Python/PyTorch/CUDA environment and separately distributed weights. [Code license](https://github.com/nv-tlabs/PartField/blob/main/LICENSE) · [Release and model details](https://github.com/nv-tlabs/PartField)
+- SAMPart3D combines multiview features with a per-object fitting step. The repository and the PTv3-object model card carry MIT terms. Its rendering and GPU training stages add latency to benchmark before adoption. [Project and license](https://github.com/Pointcept/SAMPart3D) · [Weight card](https://huggingface.co/yhyang-myron/SAMPart3D)
+- HoloPart targets reconstruction of hidden part geometry. The repository and its model card carry MIT terms. Generated interiors require independent checks for watertightness, overlaps, volume, assembly fit and slicing. [Project and license](https://github.com/VAST-AI-Research/HoloPart) · [Weight card](https://huggingface.co/VAST-AI/HoloPart)
+
+Run the local unit and browser checks with `python3 -m unittest tests.test_surface_masks` and `node --test tests/browser/surface-masks.cjs` in an environment with Lab's geometry dependencies and Playwright installed. Set `MASK_EVIDENCE_DIR` to an existing directory to keep the browser-tested recipe and screenshot.

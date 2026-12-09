@@ -19,7 +19,7 @@ BASICS = ("cylinder", "cube", "sphere")
 STOCK_GROUPS = {
     "Games / Chess": CHESS,
     "Games / Tabletop": ("poker-chip",),
-    "Figurines": ("pocket-monster",),
+    "Figurines": ("pocket-monster", "fused-monster"),
     "Vessels": tuple(design_starters.VESSEL_SIDES),
     "Basic forms": BASICS,
 }
@@ -46,6 +46,8 @@ def unpack(source, *, parts=False):
 @lru_cache(maxsize=len(STOCK_KEYS))
 def stock(key):
     m, _ = kernel()
+    if key == "fused-monster":
+        return stock_assembly("pocket-monster").whole()
     assembly = stock_assembly(key)
     if assembly:
         return assembly.whole()
@@ -398,7 +400,11 @@ def make_parts(solid, doc, profiles, patterns):
     if doc.get("face_inlays"):
         from .face_inlays import apply_inlays
 
-        return apply_inlays(parts, doc)
+        parts = apply_inlays(parts, doc)
+    if doc.get("surface_masks"):
+        from .mask_geometry import apply_masks
+
+        parts = apply_masks(parts, solid, doc, profiles, patterns)
     return parts
 
 
@@ -453,6 +459,8 @@ def project(parts, doc, library):
         label = {-1: "Front center", -2: "Back center"}.get(
             region, f"Region {region + 1:02}"
         )
+        if region >= len(doc["regions"]) and doc.get("surface_masks"):
+            label = doc["surface_masks"]["regions"][region-len(doc["regions"])]["name"]
         if doc.get("part_names"):
             label = doc["part_names"][region]
         name = f"{label} · {library[filament]['name']}"

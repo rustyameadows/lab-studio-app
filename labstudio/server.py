@@ -157,6 +157,12 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:1] == ["print-queue"] and method == "GET":
             from .studio_queue import route
             return route(self, parts[1:], params)
+        if parts[:1] == ["explore"]:
+            from .exploration import route
+            return route(self, parts[1:], method)
+        if parts[:1] == ["assistance"]:
+            from .assistance import route
+            return route(self, parts[1:], method, params)
         if parts[:1] == ["design"]:
             from .object_design import route
             return route(self, parts[1:], method)

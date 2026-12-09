@@ -10,7 +10,7 @@ from functools import lru_cache
 
 from . import design_geometry as geometry
 from .design_assembly import Assembly
-from . import face_inlays, object_sources, patterns, surface_library
+from . import face_inlays, object_sources, patterns, surface_library, surface_masks
 from .store import Conflict, Missing
 
 MAX_STL = 8 * 1024 * 1024
@@ -217,7 +217,17 @@ def validated(store, data):
     snapshots = data.get("pattern_specs", {})
     if not isinstance(snapshots, dict):
         raise ValueError("Invalid pattern collection.")
-    for r, repeat_color in zip(regions, [None] * expected if part_mode else repeat_colors):
+    masks = None
+    mask_regions = []
+    if data.get("surface_masks") is not None:
+        if part_mode:
+            raise ValueError("Paint surface masks on a single mesh. Use named assignments for multipart designs.")
+        masks = surface_masks.validate(data["surface_masks"], solid)
+        mask_regions = data["surface_masks"]["regions"]
+        if any(r.get("surface_inks") for r in mask_regions):
+            raise ValueError("Choose a single filament or a print pattern for a painted surface.")
+    sequence = ([None] * expected if part_mode else repeat_colors) + [None] * len(mask_regions)
+    for r, repeat_color in zip(regions + mask_regions, sequence):
         if not isinstance(r, dict):
             raise ValueError("Invalid region settings.")
         filament, surface, pattern = (
@@ -297,9 +307,15 @@ def validated(store, data):
         "sectors": counts[0],
         "rotation": rotation,
         "cuts": cuts,
-        "regions": assignments,
+        "regions": assignments[:expected],
         "pattern_specs": prints,
     }
+    if masks and masks["regions"]:
+        if any(surfaces[r["surface"]]["kind"] != "smooth" for r in doc["regions"] if r["surface"]):
+            raise ValueError("Clear underlying region relief before painting. Apply your finish directly to a mask.")
+        for mask, assignment in zip(masks["regions"], assignments[expected:]):
+            mask.update(assignment)
+        doc["surface_masks"] = masks
     if part_mode:
         doc.update(layout="parts", part_names=[name for name, _, _ in solid.parts])
     if len(set(counts)) > 1:
@@ -315,6 +331,12 @@ def validated(store, data):
 
 
 def save(store, data, item=None):
+    if item is not None and "surface_masks" not in data:
+        # Older clients omit newer fields on PUT. Deletion requires an explicit null.
+        with closing(store.connect()) as db:
+            previous = document(db, item)
+        if previous.get("surface_masks"):
+            data = dict(data, surface_masks=previous["surface_masks"])
     doc, *_ = validated(store, data)
     body = json.dumps(doc)
     with closing(store.connect()) as db, db:
@@ -365,6 +387,15 @@ def route(handler, parts, method):
             if not row:
                 raise Missing()
             return reply(200, row[0], "image/png")
+    if len(parts) == 3 and parts[0] == "objects":
+        if parts[2] == "mask-topology" and method == "GET":
+            return reply(200, surface_masks.source_response(object_model(store, parts[1])))
+        if parts[2] == "mask-suggestions" and method == "POST":
+            data = handler.body()
+            model = object_model(store, parts[1])
+            return reply(200, surface_masks.suggest(
+                surface_masks.topology(model), data.get("method", "creases"), data.get("count", 8),
+                solid=model, form=parts[1]))
     if parts == ["objects"] and method == "POST":
         return reply(
             201, register(store, handler.body(4 * ((MAX_STL + 2) // 3) + 2048))

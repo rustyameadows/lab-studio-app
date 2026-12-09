@@ -117,6 +117,7 @@ export async function showObjectDesign(state, returnTo) {
   let alive = true,
     canvas,
     closeGallery,
+    closeExplore,
     canvasMenuObserver,
     slicing,
     seq = 0,
@@ -128,6 +129,7 @@ export async function showObjectDesign(state, returnTo) {
     clearTimeout(timer);
     controller?.abort();
     closeGallery?.();
+    closeExplore?.();
     canvasMenuObserver?.disconnect();
     slicing?.dispose();
     canvas?.dispose();
@@ -175,7 +177,7 @@ export async function showObjectDesign(state, returnTo) {
     main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
-          <div class="design-navigation">${back}<button id="object-library" title="Reference forms" aria-label="Reference forms">${icon("design", 16)}<span>Reference forms</span></button><button id="saved-designs" aria-label="Saved designs" title="Saved designs">${icon("savedDesigns", 19)}</button></div>
+          <div class="design-navigation">${back}<button id="object-library" title="Reference forms" aria-label="Reference forms">${icon("design", 16)}<span>Reference forms</span></button><button id="saved-designs" aria-label="Saved designs" title="Saved designs">${icon("savedDesigns", 19)}</button><button id="design-explore" title="Explore design variations" hidden>${icon("explore", 16)}<span>Explore</span></button></div>
           <h1 id="design-title"></h1>
           <div class="design-view-tools">
             <button id="design-show-all" hidden title="Show whole model">${icon("x", 15)}<span>Show all</span></button>
@@ -236,6 +238,7 @@ export async function showObjectDesign(state, returnTo) {
       hit => {
         if (status.textContent) return;
         if (!hit) { clearFocus(); return; }
+        if (hit.region >= doc.regions.length) { paintMasks(doc.surface_masks?.regions[hit.region - doc.regions.length]?.id); return; }
         selectHit(hit);
         setFocus(focusMode || "highlight", editingFace && doc.face_inlays?.[editingFace] ? "face" : "region");
       },
@@ -256,6 +259,7 @@ export async function showObjectDesign(state, returnTo) {
       (hit, event) => {
         if (status.textContent || !hit) return;
         const keepBand = focusScope === "band" && focusMode === "isolate";
+        if (hit.region >= doc.regions.length) { paintMasks(doc.surface_masks?.regions[hit.region - doc.regions.length]?.id); return; }
         selectHit(hit);
         setFocus(focusMode || "highlight", editingFace && doc.face_inlays?.[editingFace] ? "face" :
           keepBand ? "band" : "region");
@@ -348,7 +352,7 @@ export async function showObjectDesign(state, returnTo) {
         return {...r, filament:0, surface_inks:false, surface_settings:settings};
       });
       const key = JSON.stringify([doc.form, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
-        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays]);
+        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays, doc.surface_masks]);
       if (savedMesh) {
         seq++;
         clearTimeout(timer);
@@ -446,6 +450,16 @@ export async function showObjectDesign(state, returnTo) {
     const menu = q("#design-region-menu", main);
     const restore = q("#design-show-all", main);
     const stage = q("#design-model", main);
+    async function paintMasks(selectedId) {
+      try {
+        const { openSurfaceMasks } = await import("./design-masks.js");
+        await openSurfaceMasks({doc, filaments, surfaces: finishes, patterns, studies, selectedId,
+          apply: (masks, patternSpecs) => change(() => {
+            doc.surface_masks = masks || null;
+            if (patternSpecs) doc.pattern_specs = patternSpecs;
+          })});
+      } catch (error) { notice(error.message); }
+    }
     function selectHit({region, face, z}) {
       editingFace = face;
       editingSurface = false;
@@ -610,7 +624,8 @@ export async function showObjectDesign(state, returnTo) {
           : "";
       pane.innerHTML = `<section><h3>Form ${doc.form === "poker-chip" ? '<button class="text-action" id="design-face">Center face</button>' : `<span>${esc(obj.name)}</span>`}</h3><div class="design-pair">
         ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, Math.min(5, obj.height), 150, 0.01)}
-        ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div></section>
+        ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div>
+        ${doc.layout !== "parts" ? '<button type="button" class="text-action paint-surface" id="paint-surface">Paint surface</button>' : ""}</section>
         ${doc.layout === "parts" ? `<section><h3>Parts</h3>${doc.part_names.length > 12
           ? `<select id="design-part" aria-label="Select part">${doc.part_names.map((name, i) => option(i, name, active)).join("")}</select>`
           : `<div class="region-list" aria-label="Select part">${doc.part_names.map((name, i) => {
@@ -652,6 +667,8 @@ export async function showObjectDesign(state, returnTo) {
         const box = e.currentTarget.getBoundingClientRect();
         regionMenu({x:box.left, y:box.bottom + 4});
       };
+      const paintSurface = q("#paint-surface", pane);
+      if (paintSurface) paintSurface.onclick = () => paintMasks();
       const face = q("#design-face", pane);
       if (face) face.onclick = () => {
         editingFace = "front";
@@ -876,6 +893,21 @@ export async function showObjectDesign(state, returnTo) {
     }
     const chooseObject = obj => switchTo(newObject(obj, filaments));
     q("#object-library").onclick = () => openObjectLibrary(catalog, chooseObject);
+    const exploreButton = q("#design-explore");
+    json("explore/capabilities").then(() => { exploreButton.hidden = false; }).catch(() => {});
+    exploreButton.onclick = async () => {
+      try {
+        const { openExplore } = await import("./explore.js");
+        closeExplore = openExplore({ doc: structuredClone(doc), state, catalog, readMesh, active,
+          openDesign(saved) {
+            const idx = catalog.designs.findIndex(item => item.id === saved.id);
+            if (idx < 0) catalog.designs.unshift(saved);
+            else catalog.designs[idx] = saved;
+            switchTo(saved);
+          }
+        });
+      } catch (error) { notice(error.message); }
+    };
     workspace.ondragover = e => {
       if (e.dataTransfer.types.includes("Files")) e.preventDefault();
     };

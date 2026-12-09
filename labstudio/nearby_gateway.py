@@ -243,7 +243,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 cookie=f"{SESSION_COOKIE}={token}; Max-Age={SESSION_SECONDS}; "
                 "Secure; HttpOnly; SameSite=Strict; Path=/",
             )
-        if path.startswith(("/api/v1/sharing", "/api/v1/pairing")):
+        if path.startswith(("/api/v1/sharing", "/api/v1/pairing", "/api/v1/assistance", "/api/v1/explore")):
             return self.result(404, {"error": "Unavailable."})
         self.proxy(length)
 

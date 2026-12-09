@@ -1854,3 +1854,39 @@ test("a sliced Design layer uses real path data, follows its printer profile, an
     assert.deepEqual(await model.boundingBox(),portraitBounds);
   })
 );
+
+test("Explore previews real meshes, keeps the base pinned and saves distinct editable designs", () =>
+  withDemo(async (page, url) => {
+    await page.setViewportSize({width:1440, height:930});
+    await page.goto(url + "/#design");
+    await page.click("#object-library");
+    await page.click('[data-object="pencil-cup"]');
+    await page.click("#design-explore");
+    await page.selectOption("[name=mode]", "color");
+    await page.check("[name=pinBase]");
+    await page.click("#explore-run");
+    await page.waitForFunction(() => document.querySelector("#explore-result-title")?.textContent === "20 variations"
+      && !document.querySelector("#explore-run").disabled);
+    const cards = page.locator(".explore-card");
+    await cards.nth(0).locator("[data-compare]").check();
+    await cards.nth(1).locator("[data-compare]").check();
+    await page.click('[data-view="compare"]');
+    assert.equal(await cards.count(), 2);
+    await page.waitForFunction(() => [...document.querySelectorAll(".explore-model canvas")]
+      .every(c => c.getBoundingClientRect().height > 50 && c.parentElement.querySelector("small").hidden));
+    await cards.nth(0).locator("[data-design-preview]").click();
+    await page.click("#explore-keep");
+    await page.waitForFunction(() => document.querySelector(".explore-status")?.textContent.startsWith("Saved "));
+    await cards.nth(1).locator("[data-design-preview]").click();
+    await page.click("#explore-accept");
+    await page.waitForSelector(".explore-workspace", {state:"detached"});
+    const designs = await (await page.request.get(url + "/api/v1/design")).json();
+    const saved = designs.designs.filter(d => d.name.startsWith("Pencil cup · "));
+    assert.equal(saved.length, 2);
+    const recipes = await Promise.all(saved.map(async d =>
+      (await page.request.get(url + "/api/v1/design/documents/" + d.id)).json()));
+    assert.equal(recipes[0].regions[0].filament, recipes[1].regions[0].filament);
+    assert.ok(recipes[0].regions[0].filament);
+    assert.equal(await page.inputValue("#form-height"), "92");
+  })
+);

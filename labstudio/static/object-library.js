@@ -11,7 +11,7 @@ function card(o, index) {
   const image = o.portrait
     ? "/api/v1/design/objects/" + o.key + "/portrait"
     : /^(?!repo-|import-)[a-z-]+$/.test(o.key)
-      ? "/design-" + o.key + ".png"
+      ? "/design-" + (o.key === "fused-monster" ? "pocket-monster" : o.key) + ".png"
       : "";
   return `<button data-object="${esc(o.key)}" data-index="${index}">${image ? `<img loading="lazy" src="${esc(image)}" alt="">` : ""}<b>${esc(o.name)}</b><small>${o.height} mm</small></button>`;
 }

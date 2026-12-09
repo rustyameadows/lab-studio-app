@@ -43,6 +43,40 @@ class AgentTest(unittest.TestCase):
             finally:
                 host.shutdown()
 
+    def test_review_a_local_exploration_over_stdio(self):
+        asyncio.run(self.review_exploration())
+
+    async def review_exploration(self):
+        from labstudio.demo import seed
+
+        async with self.studio() as (host, client):
+            seed(host.store)
+
+            async def call(tool, **args):
+                response = await client.call_tool(tool, args)
+                self.assertFalse(response.isError, str(response.content))
+                return response.structuredContent
+
+            self.assertEqual((await call("get_design_capabilities"))["version"], 1)
+            started = await call("explore_object_design", request_id="agent-create", form="pencil-cup",
+                                 mode="prompt", prompt="Make the cup 90 mm tall")
+            session_id = started["id"]
+            async with asyncio.timeout(20):
+                while True:
+                    snapshot = await call("get_design_exploration", session_id=session_id)
+                    if snapshot["status"] != "generating":
+                        break
+                    await asyncio.sleep(.05)
+            self.assertEqual(snapshot["status"], "ready", snapshot["error"])
+            action = dict(session_id=session_id, action="accept", request_id="agent-accept",
+                          revision=snapshot["revision"], candidate_id=str(snapshot["candidates"][0]["id"]))
+            accepted = (await call("review_design_exploration", **action))["accepted_design"]
+            replay = (await call("review_design_exploration", **action))["accepted_design"]
+            self.assertEqual(replay["id"], accepted["id"])
+            native = await call("get_object_library", design_id=accepted["id"])
+            self.assertEqual(native["height"], 90)
+            self.assertEqual(native["form"], "pencil-cup")
+
     def test_surface_recipes_and_print_results(self):
         asyncio.run(self.surface_samples())
 
