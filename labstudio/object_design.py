@@ -30,6 +30,7 @@ def initialize(db):
         "CREATE TABLE IF NOT EXISTS design_imports(key TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL, height REAL, mesh BLOB NOT NULL)"
     )
     db.execute("CREATE TABLE IF NOT EXISTS design_part_catalog(model TEXT PRIMARY KEY REFERENCES design_imports(key), parts TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS design_stamp_shapes(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
     design_collections.initialize(db)
     object_sources.initialize(db)
 
@@ -426,12 +427,41 @@ def document(db, item):
     return dict(json.loads(row["body"]), id=item, revision=row["revision"])
 
 
+def save_stamp_shape(store, data):
+    from .design_stamps import validated_contours
+
+    name = surface_library.string(data.get("name"), 64, "Stamp name")
+    source = surface_library.string(data.get("source"), 255, "Stamp source")
+    if not name:
+        raise ValueError("Name the stamp before saving it.")
+    if source != "grid" and (
+        not source.lower().endswith(".svg")
+        or "/" in source or "\\" in source or not source.isprintable()
+    ):
+        raise ValueError("Choose a grid drawing or an SVG file for the stamp.")
+    shape = dict(name=name, source=source, contours=validated_contours(data.get("contours")))
+    body = json.dumps(shape, separators=(",", ":"), allow_nan=False)
+    key = "stamp-" + hashlib.sha256(body.encode()).hexdigest()[:32]
+    with store.transaction() as db:
+        db.execute("INSERT INTO design_stamp_shapes(id,body) VALUES(?,?) ON CONFLICT(id) DO NOTHING", (key, body))
+    return dict(shape, id=key)
+
+
 def route(handler, parts, method):
     store, reply = handler.server.store, handler.reply
     if not parts and method == "GET":
         return reply(200, library(store))
     if parts[:1] == ["collections"]:
         return design_collections.route(handler, parts[1:], method)
+    if parts == ["stamp-shapes"]:
+        if method == "POST":
+            return reply(200, save_stamp_shape(store, handler.body()))
+        if method == "GET":
+            with store.transaction() as db:
+                rows = db.execute(
+                    "SELECT id,body FROM design_stamp_shapes ORDER BY json_extract(body,'$.name') COLLATE NOCASE,id"
+                )
+                return reply(200, {"items": [dict(json.loads(row["body"]), id=row["id"]) for row in rows]})
     if parts == ["monster-shape"] and method == "POST":
         data = handler.body()
         shape = data.get("shape")

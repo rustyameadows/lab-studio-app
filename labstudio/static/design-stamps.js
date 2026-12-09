@@ -1,4 +1,6 @@
-import { esc } from "./ui.js";
+import { api, esc } from "./ui.js";
+
+import { artworkPath, editStampArtwork } from "./stamp-designer.js";
 
 const shapes = { star: "Star", dot: "Dot", dome: "Sphere cap", heart: "Heart" };
 const svg = "http://www.w3.org/2000/svg";
@@ -27,13 +29,13 @@ function ring(shape) {
   return points.map(([x, y]) => [x / 32, (y - mid) / 32]);
 }
 const rings = Object.fromEntries(Object.keys(shapes).map((shape) => [shape, ring(shape)]));
-function shapeIcon(shape) {
-  const path =
-    rings[shape]
-      .map(([x, y], i) => (i ? "L" : "M") + (12 + x * 19).toFixed(2) + " " + (12 - y * 19).toFixed(2))
-      .join("") + "Z";
+function shapeLoops(shape, contours) {
+  return shape === "custom" ? contours || [] : [rings[shape]];
+}
+function shapeIcon(shape, contours) {
+  const path = artworkPath(shapeLoops(shape, contours), ([x,y]) => [12+x*19, 12-y*19]);
   const glint = shape === "dome" ? '<path class="stamp-glint" d="M6 12a6 6 0 0 1 6-6"/>' : "";
-  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/>${glint}</svg>`;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${path}"/>${glint}</svg>`;
 }
 const counts = list => list.reduce((sum,stamp) => sum + stamp.repeat, 0);
 const options = (items,selected) => items.map(([value,name]) =>
@@ -43,7 +45,7 @@ const options = (items,selected) => items.map(([value,name]) =>
 export function stampSummary(doc) {
   const stamps = doc.stamps || [], full = stamps.length >= 24 || counts(stamps) >= 64;
   const rows = stamps.map((stamp,index) => `<button class="stamp-entry" type="button" data-stamp-index="${index}">
-    ${shapeIcon(stamp.shape)}<b>${esc(stamp.name)}</b><small>${stamp.mode === "recessed" ? "Recessed" : "Raised"}${stamp.repeat>1 ? " × " + stamp.repeat : ""}</small></button>`).join("");
+    ${shapeIcon(stamp.shape, stamp.contours)}<b>${esc(stamp.name)}</b><small>${stamp.mode === "recessed" ? "Recessed" : "Raised"}${stamp.repeat>1 ? " × " + stamp.repeat : ""}</small></button>`).join("");
   return `<section class="stamp-summary"><h3>Surface stamps<button type="button" class="text-action" id="stamp-add" ${full ? 'disabled title="Design stamp limit reached"' : ""}>Add stamp</button></h3>${rows}</section>`;
 }
 
@@ -70,20 +72,10 @@ function guidePaths(d, doc, view) {
     const buildUp = Math.abs(n[2]) > 0.999 ? [-s, c, 0] : [0, 0, 1];
     const up = unit(buildUp.map((v, k) => v - dot(buildUp, n) * n[k])),
       right = cross(up, n);
-    const outline = (lift) =>
-      rings[d.shape]
-        .map(([x, y], idx) => {
-          const xx = (x * cr - y * sr) * d.size,
-            yy = (x * sr + y * cr) * d.size;
-          const p = origin.map((v, k) => v + right[k] * xx + up[k] * yy + n[k] * lift);
-          return (
-            (idx ? "L" : "M") +
-            projection(p)
-              .map((v) => v.toFixed(1))
-              .join(" ")
-          );
-        })
-        .join("") + "Z";
+    const outline = lift => artworkPath(shapeLoops(d.shape, d.contours), ([x,y]) => {
+      const xx = (x*cr-y*sr)*d.size, yy = (x*sr+y*cr)*d.size;
+      return projection(origin.map((v,k) => v + right[k]*xx + up[k]*yy + n[k]*lift));
+    });
     paths.push('<path class="stamp-footprint" d="' + outline(0) + '"/>');
     const peak = origin.map((v, k) => v + (d.mode === "raised" ? 1 : -1) * d.depth * n[k]);
     if (d.shape !== "dome")
@@ -109,7 +101,45 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     applying = false,
     hoverFrame = 0,
     pointer = null;
-  let operation = 0;
+  let operation = 0, shelf = [], shelfRequest = 0, shelfError = "";
+  function chooseArtwork(item) {
+    draft.shape = "custom";
+    draft.name = item.name;
+    draft.contours = item.contours;
+    render();
+    repaint();
+  }
+  async function loadShelf() {
+    const request = ++shelfRequest;
+    try {
+      const response = await api("design/stamp-shapes");
+      const {items} = await response.json();
+      if (request !== shelfRequest) return;
+      shelf = items;
+      shelfError = "";
+    } catch (error) {
+      if (request !== shelfRequest) return;
+      shelfError = error.message;
+    }
+    if (draft) renderShelf();
+  }
+  function renderShelf() {
+    const shelfEl = pane.querySelector(".stamp-library");
+    if (!shelfEl) return;
+    const using = draft.shape === "custom" ? JSON.stringify(draft.contours) : "";
+    shelfEl.innerHTML = shelf.map((item,i) => `<button type="button" class="stamp-entry" data-stamp-library="${i}"
+      aria-pressed="${using === JSON.stringify(item.contours)}" title="${esc(item.source === "grid" ? "Grid drawing" : item.source)}">
+      ${shapeIcon("custom", item.contours)}<b>${esc(item.name)}</b></button>`).join("");
+    if (shelfError) {
+      const error = document.createElement("p");
+      error.className = "stamp-error";
+      error.textContent = shelfError;
+      shelfEl.append(error);
+    }
+    shelfEl.querySelectorAll("[data-stamp-library]").forEach(button => {
+      button.onclick = () => chooseArtwork(shelf[Number(button.dataset.stampLibrary)]);
+    });
+  }
   const repaint = () => canvas.redrawOverlay();
   const palette = new Map(filaments.map((f) => [f.id, f.color]));
   function location(hit) {
@@ -181,6 +211,7 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     pickingState(!src);
     refresh();
     pane.scrollTop = 0;
+    loadShelf();
   }
   function pick(hit) {
     if (!draft) return false;
@@ -205,9 +236,15 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
       <button class="text-action stamp-back" type="button">← Inspector</button><h3>${originalId ? "Edit stamp" : "New stamp"}</h3>
       <form id="stamp-form">
         <fieldset class="stamp-shapes"><legend>Shape</legend>${shapeButtons}</fieldset>
+        <section class="stamp-custom"><h4>My stamps</h4>
+          <div class="stamp-library"></div>
+          <div class="stamp-library-actions">
+            <button type="button" class="secondary" id="stamp-create">Create stamp</button>
+            <button type="button" class="secondary" id="stamp-import">Import SVG</button></div>
+        </section>
         <label>Name<input id="stamp-name" maxlength="64" required value="${esc(d.name)}"></label>
         <label>Operation<select id="stamp-mode">${options([["raised","Raised"],["recessed","Recessed"]],d.mode)}</select></label>
-        <div class="design-pair">${field("size","Width · mm",.8,40)}${field("depth",d.mode === "raised" ? "Height · mm" : "Depth · mm",.1,8)}</div>
+        <div class="design-pair">${field("size",d.shape === "custom" ? "Longest side · mm" : "Width · mm",.8,40)}${field("depth",d.mode === "raised" ? "Height · mm" : "Depth · mm",.1,8)}</div>
         <div class="design-pair">${field("rotation","Rotation · °",-180,180)}${field("repeat","Around Z · copies",1,limit,1)}</div>
         ${d.mode === "raised" ? `<label>Stamp filament<color-select><select id="stamp-filament">${options(materials,d.filament)}</select></color-select></label>` : ""}
         <div class="stamp-placement"><strong>Placement</strong><p id="stamp-instruction">${placement}</p>
@@ -223,6 +260,15 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
       close();
       refresh();
     };
+    renderShelf();
+    for (const [id, mode] of [["create","draw"],["import","svg"]]) {
+      find(id).onclick = () => editStampArtwork(mode, item => {
+        if (draft !== d) return;
+        shelf = [...shelf.filter(s => s.id !== item.id), item];
+        chooseArtwork(item);
+        loadShelf();
+      });
+    }
     if (find("move"))
       find("move").onclick = () => {
         pickingState(true);
@@ -232,8 +278,9 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     pane.querySelectorAll("[data-stamp-shape]").forEach(
       (button) =>
         (button.onclick = () => {
-          if (!d.name.trim() || d.name === shapes[d.shape]) d.name = shapes[button.dataset.stampShape];
+          if (!d.name.trim() || d.shape === "custom" || d.name === shapes[d.shape]) d.name = shapes[button.dataset.stampShape];
           d.shape = button.dataset.stampShape;
+          delete d.contours;
           render();
           pane.querySelector(`[data-stamp-shape="${d.shape}"]`).focus({preventScroll:true});
           repaint();

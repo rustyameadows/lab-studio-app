@@ -709,3 +709,83 @@ test("Paint selects an existing surface stroke from the inspector or canvas and 
     await page.locator(".in-use-menu [data-target]").filter({hasText:"Surface stroke 2"}).click();
     assert.equal(await row(originals[1].id).getAttribute("aria-pressed"),"true","the swatch usage opens the same stroke");
   }));
+
+test("custom stamp grid and SVG lettering can be placed and reused", {timeout:140000}, () =>
+  withStudio(async (page) => {
+    await page.click("#object-library");
+    await page.click("[data-object='espresso-cup']");
+    await page.getByLabel("Camera view").selectOption("Front");
+    await page.click("#stamp-add");
+    await page.click("#stamp-create");
+    const form = page.locator(".stamp-designer");
+    await form.locator("input[name=name]").fill("Drawn corner");
+    const grid = form.locator("canvas"), box = await grid.boundingBox();
+    const cell = (x,y) => [box.x+(x+.5)*box.width/16, box.y+(y+.5)*box.height/16];
+    await page.mouse.move(...cell(4,3));
+    await page.mouse.down();
+    await page.mouse.move(...cell(4,10),{steps:5});
+    await page.mouse.move(...cell(9,10),{steps:5});
+    await page.mouse.up();
+    await form.getByRole("button",{name:"Use stamp"}).click();
+    await page.waitForFunction(() => document.querySelector("#stamp-name")?.value === "Drawn corner");
+    await page.click("#stamp-import");
+    await form.locator("input[type=file]").setInputFiles({
+      name:"BO.svg", mimeType:"image/svg+xml",
+      buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 100"><text x="0" y="83" font-size="94" font-family="sans-serif" font-weight="bold">BO</text></svg>'),
+    });
+    await form.getByRole("button",{name:"Use stamp"}).click();
+    await page.waitForFunction(() => document.querySelector("#stamp-name")?.value === "BO");
+    assert.equal((await page.locator('.stamp-entry[aria-pressed=true] path').getAttribute('d')).match(/M/g).length,5);
+    const stage = page.locator("#design-model"), size = await stage.boundingBox();
+    await stage.click({position:{x:size.width*.57,y:size.height*.52}});
+    await page.fill("#stamp-size","8");
+    await page.click("#stamp-apply");
+    await page.waitForFunction(()=>!document.querySelector("#stamp-form") || document.querySelector(".stamp-error")?.textContent,{},{timeout:90000});
+    const stamp = await page.evaluate(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")).stamps[0]);
+    assert.equal(stamp.shape,"custom");
+    assert.equal(stamp.contours.length,5);
+    await page.reload();
+    await page.click("#stamp-add");
+    await page.getByRole("button",{name:"Drawn corner",exact:true}).click();
+    assert.equal(await page.locator("#stamp-name").inputValue(),"Drawn corner");
+    await page.click("#stamp-create");
+    await form.getByRole("button",{name:"Cancel"}).click();
+    assert.equal(await page.locator("#stamp-name").inputValue(),"Drawn corner");
+  })
+);
+
+test("import the LAB blob logo as a reusable stamp", {timeout:120000}, () =>
+  withStudio(async (page,url) => {
+    await page.click("#object-library");
+    await page.click("[data-object='espresso-cup']");
+    await page.getByLabel("Camera view").selectOption("Front");
+    await page.click("#stamp-add");
+    await page.click("#stamp-import");
+    const form = page.locator(".stamp-designer");
+    await form.locator("input[type=file]").setInputFiles(process.env.LAB_BLOB_SVG || path.resolve(__dirname,"../../labstudio/static/lab-seal.svg"));
+    await form.locator(".stamp-art-preview svg").waitFor();
+    await form.locator("input[name=name]").fill("LAB blob");
+    await form.getByRole("button",{name:"Use stamp"}).click();
+    await page.waitForFunction(() => document.querySelector("#stamp-name")?.value === "LAB blob");
+    const shelf = await (await page.request.get(url+"/api/v1/design/stamp-shapes")).json();
+    const logo = shelf.items.find(s => s.name === "LAB blob");
+    assert.equal(logo.source,"lab-seal.svg");
+    assert.equal(logo.contours.length,1);
+    assert.ok(logo.contours[0].length>16);
+    await page.fill("#stamp-size","12");
+    const color=await page.locator("#stamp-filament option").nth(2).getAttribute("value");
+    await page.selectOption("#stamp-filament",color);
+    const stage=page.locator("#design-model"), box=await stage.boundingBox();
+    await stage.click({position:{x:box.width*.49,y:box.height*.51}});
+    await page.click("#stamp-apply");
+    await page.waitForFunction(()=>!document.querySelector("#stamp-form") || document.querySelector(".stamp-error")?.textContent,{},{timeout:90000});
+    const doc=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    assert.deepEqual(doc.stamps[0].contours,logo.contours);
+    if(process.env.STAMP_SHOTS) {
+      const artDir=process.env.STAMP_SHOTS;
+      fs.mkdirSync(artDir,{recursive:true});
+      await page.locator("[data-stamp-index='0']").click();
+      await page.screenshot({path:path.join(artDir,"LAB-blob-stamp.png")});
+    }
+  })
+);

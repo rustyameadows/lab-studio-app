@@ -14,6 +14,46 @@ SHAPES = ("star", "dot", "dome", "heart")
 MODES = ("raised", "recessed")
 MAX_STAMPS = 24
 MAX_IMPRESSIONS = 64
+MAX_CONTOURS = 256
+MAX_VERTICES = 4096
+
+
+def outline_key(contours):
+    return tuple(tuple(map(tuple, loop)) for loop in contours)
+
+
+@lru_cache(maxsize=16)
+def outline_section(contours):
+    m, _ = kernel()
+    section = m.CrossSection(contours, m.FillRule.EvenOdd)
+    if section.is_empty() or section.area() < 1e-10:
+        raise ValueError("The custom stamp needs a filled outline.")
+    if section.num_vert() > MAX_VERTICES * 2:
+        raise ValueError("Simplify the intersecting outlines in this stamp.")
+    return section
+
+
+def validated_contours(value):
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_CONTOURS:
+        raise ValueError(f"A custom stamp needs 1–{MAX_CONTOURS} closed outlines.")
+    count = 0
+    for loop in value:
+        if not isinstance(loop, list) or len(loop) < 3:
+            raise ValueError("Each stamp outline needs at least three points.")
+        count += len(loop)
+        if count > MAX_VERTICES:
+            raise ValueError(f"Use at most {MAX_VERTICES:,} outline points per stamp.")
+        for p in loop:
+            if not isinstance(p, list) or len(p) != 2 or not all(
+                type(c) in (int, float) and -0.500001 <= c <= 0.500001 for c in p
+            ):
+                raise ValueError("Stamp points must be normalized X and Y coordinates.")
+    key = outline_key(value)
+    section = outline_section(key)
+    x0, y0, x1, y1 = section.bounds()
+    if max(abs(x1 + x0), abs(y1 + y0), abs(max(x1 - x0, y1 - y0) - 1)) > 0.00001:
+        raise ValueError("Center the custom outline and fit its longest dimension to one unit.")
+    return [[list(p) for p in loop] for loop in key]
 
 
 def validated(data, filaments):
@@ -31,7 +71,7 @@ def validated(data, filaments):
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 64:
             raise ValueError("Name each stamp using up to 64 characters.")
         shape, mode = row.get("shape"), row.get("mode")
-        if shape not in SHAPES or mode not in MODES:
+        if (shape not in SHAPES and shape != "custom") or mode not in MODES:
             raise ValueError("Choose a supported stamp shape and mode.")
         anchor, normal = row.get("anchor"), row.get("normal")
         if not all(
@@ -66,6 +106,7 @@ def validated(data, filaments):
                 rotation=number(row.get("rotation", 0), -180, 180, "Stamp rotation"),
                 repeat=repeat,
                 filament=color if mode == "raised" else 0,
+                **({"contours": validated_contours(row.get("contours"))} if shape == "custom" else {}),
             )
         )
     return result
@@ -111,7 +152,29 @@ def template(shape, size):
     for _ in range(1, rings):
         faces += [np.column_stack((a, a + n, b + n)), np.column_stack((a, b + n, b))]
         a, b = a + n, b + n
-    return xy, h, np.vstack(faces), a
+    return xy, h, np.vstack(faces), np.column_stack((a, b))
+
+
+@lru_cache(maxsize=16)
+def custom_template(contours, size):
+    """Tessellate the filled outline so both faces can follow a curved print."""
+    _, np = kernel()
+    section = outline_section(contours).scale((size, size)).simplify(0.001)
+    slab = section.extrude(1)
+    if slab.is_empty():
+        raise ValueError("This outline is too fine at the chosen stamp size.")
+    # A thin prism lets Manifold triangulate holes, preserve disconnected
+    # letters, and refine shared edges without introducing T-junctions.
+    mesh = slab.refine_to_length(1.1).to_mesh64()
+    xyz = mesh.vert_properties[:, :3]
+    faces = mesh.tri_verts
+    top = faces[(xyz[faces, 2] == 1).all(axis=1)]
+    indices, compact = np.unique(top, return_inverse=True)
+    triangles = compact.reshape(-1, 3)
+    edges = triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+    _, first, counts = np.unique(np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True)
+    boundary = edges[first[counts == 1]]
+    return xyz[indices, :2], np.ones(len(indices)), triangles, boundary
 
 
 def closest_surface(solid, point, outward, length):
@@ -153,10 +216,10 @@ def material_at(parts, point, normal, length):
     return min(hits)[-1]
 
 
-def closed_stamp(bottom, top, triangles, edge):
+def closed_stamp(bottom, top, triangles, boundary):
     m, np = kernel()
     n = len(top)
-    a, b = edge, np.roll(edge, -1)
+    a, b = boundary.T
     faces = np.vstack(
         (
             triangles + n,
@@ -181,15 +244,14 @@ def impression(body, parts, stamp, doc, yaw, length):
     if center is None:
         raise ValueError("A repeat missed the surface. Move the stamp or reduce its repeat count.")
     point, normal = center[:2]
-    local_center = closest_surface(body, point, normal, length)
-    if local_center is None:
-        raise ValueError("Choose a continuous surface for this impression.")
     u, v = frame(normal, yaw, math.radians(stamp["rotation"]))
-    xy, heights, triangles, edge = template(stamp["shape"], stamp["size"])
-    # Project the full footprint, not just its center, onto the same visible
-    # surface. This seats the tips of a star on curved and tapered bodies.
-    support, thickness = [point], [local_center[2]]
-    for x, y in xy[1:]:
+    if stamp["shape"] == "custom":
+        xy, heights, triangles, edge = custom_template(outline_key(stamp["contours"]), stamp["size"])
+    else:
+        xy, heights, triangles, edge = template(stamp["shape"], stamp["size"])
+    # Project the entire footprint so tips and lettering follow the visible surface.
+    support, thickness = [], []
+    for x, y in xy:
         contact = closest_surface(body, point + u * x + v * y, normal, length)
         if contact is None or contact[3] > max(1.15, stamp["size"] * 0.40):
             raise ValueError("Part of the stamp overhangs an edge. Move it or reduce its size.")

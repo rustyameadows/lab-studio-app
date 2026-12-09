@@ -12,6 +12,14 @@ from labstudio.marking_mesh import kernel
 from labstudio.store import Store
 
 
+# Two separate glyphs. The first contains a hole with the same winding as its exterior.
+LETTERING = [
+    [[-0.5, -0.3], [0.1, -0.3], [0.1, 0.3], [-0.5, 0.3]],
+    [[-0.35, -0.15], [-0.05, -0.15], [-0.05, 0.15], [-0.35, 0.15]],
+    [[0.25, -0.2], [0.5, -0.2], [0.5, 0.2], [0.25, 0.2]],
+]
+
+
 class PrintStampTests(unittest.TestCase):
     def setUp(self):
         self.m, self.np = kernel()
@@ -77,6 +85,82 @@ class PrintStampTests(unittest.TestCase):
             design_stamps.validated([dict(raw, id=str(i), repeat=24) for i in range(3)], {1, 3})
         with self.assertRaisesRegex(ValueError, "unique ID"):
             design_stamps.validated([raw, raw], {3})
+
+    def test_custom_stamp_validation(self):
+        custom = dict(self.top, shape="custom", contours=LETTERING)
+        self.assertEqual(design_stamps.validated([custom], {3}), [custom])
+        for contours in (
+            [],
+            [LETTERING[0]] * 257,
+            [LETTERING[0] * 1025],
+            [[[-0.5, 0], [0.5, 0]]],
+            [[[0.5, 0.5], [0.5, -0.5], [0, float("nan")]]],
+            [LETTERING[0]] * 2,
+            [[[0, 0], [0.5, 0], [0.5, 0.5]]],
+        ):
+            with self.subTest(length=len(contours)), self.assertRaises(ValueError):
+                design_stamps.validated([dict(custom, contours=contours)], {3})
+
+    def test_custom_lettering_save_preview_and_printed_outline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "custom.db")
+            body, ink = [
+                store.save("filaments", dict(name=n, color=c, material="PLA"))["id"]
+                for n, c in (("White", "#FFFFFF"), ("Black", "#000000"))
+            ]
+            mark = dict(self.top, name="Lettering", shape="custom", contours=LETTERING, filament=ink)
+            doc = object_design.save(
+                store, dict(name="Nameplate", form="cube", regions=[{"filament": body}], stamps=[mark])
+            )
+            self.assertEqual(doc["stamps"][0], mark)
+            older = dict(doc, name="Renamed plate")
+            del older["stamps"]
+            doc = object_design.save(store, older, doc["id"])
+            self.assertEqual(doc["stamps"][0]["contours"], LETTERING)
+            preview, _ = object_design.build_design(store.path, doc, True)
+            n = struct.unpack_from("<I", preview)[0]
+            groups = json.loads(preview[4 : 4 + n])["groups"]
+            self.assertEqual({(g["region"], g["filament"]) for g in groups}, {(0, body), (1, ink)})
+            blob, _ = object_design.build_design(store.path, doc, False)
+            with ZipFile(io.BytesIO(blob)) as z:
+                scene = ET.fromstring(z.read("3D/3dmodel.model"))
+            part = scene.find(".//{*}object[@name='Lettering · Black']")
+            self.assertIsNotNone(part)
+            xyz = [[float(v.attrib[k]) for k in "xyz"] for v in part.findall(".//{*}vertex")]
+            indices = [
+                [int(t.attrib[k]) for k in ("v1", "v2", "v3")] for t in part.findall(".//{*}triangle")
+            ]
+            mesh = self.m.Mesh64(self.np.array(xyz), self.np.array(indices, dtype="uint64"))
+            printed = self.m.Manifold(mesh)
+            self.assertEqual(printed.status(), self.m.Error.NoError)
+            self.assertEqual(len(printed.decompose()), 2)
+            section = printed.slice(doc["height"] + 0.5)
+            self.assertEqual(len(section.to_polygons()), 3)
+            self.assertAlmostEqual(section.area(), 0.37 * mark["size"] ** 2, places=4)
+            for x, present in ((-3.5, True), (-1.5, False), (1.5, False), (2.5, True)):
+                hits = printed.ray_cast((x, 0, doc["height"] + 2), (x, 0, doc["height"] + 0.5))
+                self.assertEqual(bool(hits), present)
+
+    def test_custom_recess_and_repeated_curved_impressions(self):
+        mark = dict(self.top, shape="custom", contours=LETTERING)
+        cut = self.assertRegistered(self.stamp(self.cube, [dict(mark, mode="recessed", rotation=90)]))
+        self.assertAlmostEqual(self.cube.volume() - cut.volume(), 0.37 * 8**2, places=4)
+        self.assertAlmostEqual(cut.ray_cast((0, -1.5, 32), (0, -1.5, 27))[0].position[2], 30, places=4)
+        self.assertAlmostEqual(cut.ray_cast((0, 2.5, 32), (0, 2.5, 27))[0].position[2], 29, places=4)
+        body = self.m.Manifold.cylinder(20, 10, circular_segments=96)
+        ink = dict(mark, anchor=[0, -0.5, 0.5], normal=[0, -1, 0], repeat=2)
+        parts = self.stamp(body, [ink])
+        self.assertRegistered(parts)
+        ink_solid = next(p for i, c, p in parts if i == 1 and c == 3)
+        self.assertEqual(len(ink_solid.decompose()), 4)
+        for direction in (-1, 1):
+            for x, present in ((-3.5, True), (-1.5, False), (1.5, False), (2.5, True)):
+                a, b = (x * -direction, direction * 13, 10), (x * -direction, direction * 8, 10)
+                hits = ink_solid.ray_cast(a, b)
+                self.assertEqual(bool(hits), present)
+                if present:
+                    support = body.ray_cast(a, b)[0].position
+                    self.assertAlmostEqual(abs(hits[0].position[1] - support[1]), 1, delta=0.06)
 
     def test_saved_side_stamp_follows_resize_in_preview_and_export(self):
         with tempfile.TemporaryDirectory() as tmp:
