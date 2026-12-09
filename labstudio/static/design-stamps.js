@@ -1,4 +1,4 @@
-import { api, esc } from "./ui.js";
+import { api, esc, notice } from "./ui.js";
 
 import { artworkPath, editStampArtwork } from "./stamp-designer.js";
 
@@ -37,15 +37,24 @@ function shapeIcon(shape, contours) {
   const glint = shape === "dome" ? '<path class="stamp-glint" d="M6 12a6 6 0 0 1 6-6"/>' : "";
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${path}"/>${glint}</svg>`;
 }
-const counts = list => list.reduce((sum,stamp) => sum + stamp.repeat, 0);
+function stampLocations(stamp) {
+  return stamp.placements ?? (stamp.anchor ? [{anchor:stamp.anchor, normal:stamp.normal}] : []);
+}
+const impressions = s => stampLocations(s).length * s.repeat;
+const counts = list => list.reduce((sum,s) => sum + impressions(s), 0);
 const options = (items,selected) => items.map(([value,name]) =>
   `<option value="${esc(value)}" ${String(selected)===String(value) ? "selected" : ""}>${esc(name)}</option>`
 ).join("");
 
 export function stampSummary(doc) {
   const stamps = doc.stamps || [], full = stamps.length >= 24 || counts(stamps) >= 64;
-  const rows = stamps.map((stamp,index) => `<button class="stamp-entry" type="button" data-stamp-index="${index}">
-    ${shapeIcon(stamp.shape, stamp.contours)}<b>${esc(stamp.name)}</b><small>${stamp.mode === "recessed" ? "Recessed" : "Raised"}${stamp.repeat>1 ? " × " + stamp.repeat : ""}</small></button>`).join("");
+  const rows = stamps.map((stamp,index) => {
+    const count = stampLocations(stamp).length;
+    const detail = count>1 ? count+" placements" : (stamp.mode==="recessed" ? "Recessed" : "Raised") +
+      (stamp.repeat>1 ? " × "+stamp.repeat : "");
+    return `<button class="stamp-entry" type="button" data-stamp-index="${index}">
+    ${shapeIcon(stamp.shape, stamp.contours)}<b>${esc(stamp.name)}</b><small>${detail}</small></button>`;
+  }).join("");
   return `<section class="stamp-summary"><h3>Surface stamps<button type="button" class="text-action" id="stamp-add" ${full ? 'disabled title="Design stamp limit reached"' : ""}>Add stamp</button></h3>${rows}</section>`;
 }
 
@@ -88,16 +97,22 @@ function guidePaths(d, doc, view) {
   return paths.join("");
 }
 
-export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, apply, clearFocus, isUpdating }) {
+export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, apply, clearFocus, isUpdating, syncDock }) {
   const overlay = document.createElementNS(svg, "svg");
   overlay.classList.add("stamp-overlay");
   overlay.setAttribute("aria-hidden", "true");
+  const marks = document.createElementNS(svg,"g"), guide = document.createElementNS(svg,"g");
+  guide.classList.add("stamp-next");
+  overlay.append(marks,guide);
   stage.append(overlay);
+  const actions = document.createElement("footer");
+  actions.className = "stamp-actions";
   let draft = null,
     initialDraft,
     originalId = null,
     previewHit = null,
-    picking = false,
+    selected = -1,
+    moving = false,
     applying = false,
     dragId = null,
     hoverFrame = 0,
@@ -141,7 +156,13 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
       button.onclick = () => chooseArtwork(shelf[Number(button.dataset.stampLibrary)]);
     });
   }
+  let revision = 0, drawnRevision = -1, drawnView = null;
   const repaint = () => canvas.redrawOverlay();
+  function redrawMarks() { revision++; repaint(); }
+  function available() {
+    return 64 - counts((getDoc().stamps || []).filter(s => s.id !== originalId));
+  }
+  function canAdd() { return draft && (draft.placements.length + 1) * draft.repeat <= available(); }
   const palette = new Map(filaments.map((f) => [f.id, f.color]));
   function location(hit) {
     const doc = getDoc();
@@ -151,11 +172,19 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     };
   }
   canvas.setOverlay((view) => {
-    const following = dragId !== null || picking && previewHit;
-    const live = following ? previewHit && {...draft,...location(previewHit)} : draft;
-    overlay.style.setProperty("--stamp-color", palette.get(live?.filament) || "#fec46c");
-    overlay.innerHTML = live?.anchor && view ? guidePaths(live, getDoc(), view) : "";
-    overlay.dataset.mode = live?.mode || "";
+    if (drawnView !== view || drawnRevision !== revision) {
+      drawnView = view;
+      drawnRevision = revision;
+      const doc = getDoc();
+      marks.innerHTML = draft && view ? draft.placements.map((place,i) =>
+        `<g class="stamp-mark${i===selected ? " is-selected" : ""}">${guidePaths({...draft,...place},doc,view)}</g>`
+      ).join("") : "";
+    }
+    const showGuide = draft && view && previewHit && (moving || canAdd());
+    guide.innerHTML = showGuide ? guidePaths({...draft,...location(previewHit)},getDoc(),view) : "";
+    overlay.toggleAttribute("data-moving",Boolean(moving && showGuide));
+    overlay.style.setProperty("--stamp-color",palette.get(draft?.filament) || "#fec46c");
+    overlay.dataset.mode = draft?.mode || "";
   });
   function clearHover() {
     pointer = null;
@@ -207,10 +236,6 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     clearHover();
   });
   stage.addEventListener("pointerleave", () => { if (dragId === null) clearHover(); });
-  function pickingState(value) {
-    picking = value;
-    clearHover();
-  }
   function close() {
     operation++;
     draft = null;
@@ -219,14 +244,22 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     stage.classList.remove("stamp-editing");
     originalId = null;
     applying = false;
-    pickingState(false);
+    selected = -1;
+    moving = false;
+    revision++;
+    clearHover();
+    actions.remove();
     pane.closest(".design-panel").classList.remove("stamp-editing");
+    syncDock();
   }
   function open(index) {
+    const doc = getDoc(), stamps = doc.stamps || [], src = stamps[index];
+    if (!src && (stamps.length>=24 || counts(stamps)>=64)) {
+      notice("This design has reached its stamp limit.");
+      return;
+    }
     close();
     clearFocus();
-    const doc = getDoc(),
-      src = (doc.stamps || [])[index];
     draft = src
       ? structuredClone(src)
       : {
@@ -240,32 +273,49 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
           repeat: 1,
           filament: 0,
         };
+    draft.placements = stampLocations(draft);
+    delete draft.anchor;
+    delete draft.normal;
+    selected = draft.placements.length-1;
     originalId = src?.id || null;
     initialDraft = JSON.stringify(draft);
     pane.closest(".design-panel").classList.add("stamp-editing");
     stage.classList.add("stamp-editing");
-    pickingState(!src);
+    pane.after(actions);
+    syncDock();
     refresh();
     pane.scrollTop = 0;
     loadShelf();
   }
   function pick(hit) {
-    if (draft && hit && Math.hypot(...hit.normal) > 0.9) {
-      Object.assign(draft, location(hit));
-      pickingState(false);
-      render();
-      pane.querySelector("#stamp-apply").focus({ preventScroll: true });
+    if (!draft || !hit || Math.hypot(...hit.normal)<=0.9) return;
+    if (moving) {
+      draft.placements[selected] = location(hit);
+    } else {
+      if (!canAdd()) {
+        actions.querySelector(".stamp-error").textContent = "The design can contain up to 64 stamp impressions, including copies.";
+        return;
+      }
+      draft.placements.push(location(hit));
+      selected = draft.placements.length-1;
     }
+    moving = false;
+    clearHover();
+    render();
   }
   function render() {
     if (!draft) return false;
     const d = draft,
       list = getDoc().stamps || [];
-    const limit = Math.min(24, 64 - counts(list.filter((s) => s.id !== originalId)));
+    const n = d.placements.length;
+    const limit = Math.min(24,Math.floor(available()/Math.max(n,1)));
     const shapeButtons = Object.entries(shapes).map(([key,name]) => `<button type="button" data-stamp-shape="${key}" aria-pressed="${key===d.shape}">${shapeIcon(key)}<span>${name}</span></button>`).join("");
     const field = (key,label,min,max,step="any") => `<label>${label}<input id="stamp-${key}" type="number" min="${min}" max="${max}" step="${step}" required value="${d[key]}"></label>`;
     const materials = [[0,"Match surface"],...filaments.map(f=>[f.id,f.name])];
-    const placement = picking ? "Click or drag on the model to place the stamp. Drag the background to orbit." : `On the surface at Z ${(d.anchor[2]*getDoc().height).toFixed(2)} mm.`;
+    const position = n ? `Z ${(d.placements[selected].anchor[2]*getDoc().height).toFixed(2)} mm. ` : "";
+    let placement = position + (n ? "Click another spot to add a placement." : "Click each spot to stamp. Drag the background to orbit.");
+    if (!canAdd()) placement = "Placement limit reached for this design.";
+    if (moving) placement = "Click the new spot for this placement.";
     pane.innerHTML = `<div class="stamp-editor">
       <button class="text-action stamp-back" type="button">← Inspector</button><h3>${originalId ? "Edit stamp" : "New stamp"}</h3>
       <form id="stamp-form">
@@ -277,19 +327,24 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
             <button type="button" class="secondary" id="stamp-import">Import SVG</button></div>
         </section>
         <label>Name<input id="stamp-name" maxlength="64" required value="${esc(d.name)}"></label>
+        <div class="stamp-placement"><strong>Placements <span class="stamp-count" aria-live="polite">${n}</span></strong>
+          <p id="stamp-instruction">${placement}</p>
+          ${n ? `<select id="stamp-placement" aria-label="Selected placement">${options(d.placements.map((_,i)=>[i,"Placement "+(i+1)]),selected)}</select>
+            <div class="stamp-placement-actions">
+              <button id="stamp-move" type="button" class="secondary" aria-pressed="${moving}">${moving ? "Cancel move" : "Move"}</button>
+              <button id="stamp-delete-placement" type="button" class="secondary">Remove placement</button></div>` : ""}
+        </div>
         <label>Operation<select id="stamp-mode">${options([["raised","Raised"],["recessed","Recessed"]],d.mode)}</select></label>
         <div class="design-pair">${field("size",d.shape === "custom" ? "Longest side · mm" : "Width · mm",.8,40)}${field("depth",d.mode === "raised" ? "Height · mm" : "Depth · mm",.1,8)}</div>
         <div class="design-pair">${field("rotation","Rotation · °",-180,180)}${field("repeat","Around Z · copies",1,limit,1)}</div>
         ${d.mode === "raised" ? `<label>Stamp filament<color-select><select id="stamp-filament">${options(materials,d.filament)}</select></color-select></label>` : ""}
-        <div class="stamp-placement"><strong>Placement</strong><p id="stamp-instruction">${placement}</p>
-          ${picking ? "" : '<button id="stamp-move" type="button" class="secondary">Reposition</button>'}</div>
-        <p class="stamp-error" role="alert"></p>
-        <div class="stamp-actions"><button class="secondary" type="button" id="stamp-cancel">Cancel</button>
-          <button class="primary" id="stamp-apply" ${!d.anchor || picking ? "disabled" : ""}>${originalId ? "Apply changes" : "Add to design"}</button></div>
-        ${originalId ? '<button class="text-action stamp-remove" type="button">Remove stamp</button>' : ""}
+        ${originalId ? '<button class="text-action stamp-remove" type="button">Remove entire stamp</button>' : ""}
       </form></div>`;
+    actions.inert = applying;
+    actions.innerHTML = `<p class="stamp-error" role="alert"></p><button class="secondary" type="button" id="stamp-cancel">Cancel</button>
+      <button class="primary" type="submit" form="stamp-form" id="stamp-apply" ${!n || moving ? "disabled" : ""}>${originalId ? "Apply changes" : "Add to design"}</button>`;
     const form = pane.querySelector("form"),
-      find = (id) => pane.querySelector("#stamp-" + id);
+      find = id => pane.querySelector("#stamp-"+id) || actions.querySelector("#stamp-"+id);
     pane.querySelector(".stamp-back").onclick = find("cancel").onclick = () => {
       close();
       refresh();
@@ -303,12 +358,28 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
         loadShelf();
       });
     }
-    if (find("move"))
-      find("move").onclick = () => {
-        pickingState(true);
+    if (n) {
+      find("placement").onchange = e => {
+        selected = Number(e.target.value);
+        moving = false;
+        clearHover();
         render();
-        stage.focus({ preventScroll: true });
+        find("placement").focus({preventScroll:true});
       };
+      find("move").onclick = () => {
+        moving = !moving;
+        clearHover();
+        render();
+        if (moving) stage.focus({preventScroll:true});
+      };
+      find("delete-placement").onclick = () => {
+        d.placements.splice(selected,1);
+        selected = Math.min(selected,d.placements.length-1);
+        moving = false;
+        clearHover();
+        render();
+      };
+    }
     pane.querySelectorAll("[data-stamp-shape]").forEach(
       (button) =>
         (button.onclick = () => {
@@ -337,14 +408,14 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
       find(key).oninput = (e) => {
         if (e.target.checkValidity()) {
           d[key] = e.target.valueAsNumber;
-          repaint();
+          redrawMarks();
         }
       };
     async function commit(next) {
       if (applying) return;
       const seq = ++operation;
       applying = true;
-      form.inert = true;
+      form.inert = actions.inert = true;
       find("apply").textContent = "Updating model…";
       try {
         await apply(next, () => operation === seq && pane.isConnected);
@@ -352,22 +423,30 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
         if (operation === seq) {
           applying = false;
           render();
-          pane.querySelector(".stamp-error").textContent = error.message;
+          actions.querySelector(".stamp-error").textContent = error.message;
         }
       }
     }
     form.onsubmit = (e) => {
       e.preventDefault();
-      if (!d.anchor || picking || !form.reportValidity()) return;
+      if (!d.placements.length || moving || !form.reportValidity()) return;
       const stamp = { ...d, name: d.name.trim(), filament: d.mode === "recessed" ? 0 : d.filament };
       if (!stamp.name) {
         find("name").focus();
         return;
       }
+      if (originalId && initialDraft===JSON.stringify(d)) {
+        close(); refresh(); return;
+      }
+      if (stamp.placements.length===1) {
+        Object.assign(stamp,stamp.placements[0]);
+        delete stamp.placements;
+      }
       commit(originalId ? list.map((s) => (s.id === originalId ? stamp : s)) : [...list, stamp]);
     };
     if (originalId)
       pane.querySelector(".stamp-remove").onclick = () => commit(list.filter((s) => s.id !== originalId));
+    redrawMarks();
     return true;
   }
   stage.closest(".design-workspace").addEventListener("keydown", (e) => {
@@ -383,7 +462,7 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
       refresh();
       e.preventDefault();
     }
-    if (picking && e.target === stage && e.key === "Enter") {
+    if (!applying && !isUpdating() && e.target === stage && e.key === "Enter") {
       const rect = stage.getBoundingClientRect();
       pick(canvas.hitAt({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
       e.preventDefault();

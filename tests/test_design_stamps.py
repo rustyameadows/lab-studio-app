@@ -86,6 +86,75 @@ class PrintStampTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique ID"):
             design_stamps.validated([raw, raw], {3})
 
+    def manual_pass(self, placements, **settings):
+        mark = dict(self.top, placements=placements, **settings)
+        del mark["anchor"], mark["normal"]
+        return mark
+
+    def test_placement_group_limits_and_errors(self):
+        first = dict(anchor=[0, 0, 1], normal=[0, 0, 1])
+        group = self.manual_pass([first] * 16, repeat=4)
+        self.assertEqual(design_stamps.validated([group], {3}), [group])
+        for changes, error in (
+            (dict(repeat=5), "64 impressions"),
+            (dict(placements=[]), "Add a placement"),
+            (dict(anchor=[0, 0, 1]), "placements or a single stamp"),
+            (dict(placements=[first, dict(first, normal=[0, 0, 0])]), "placement 2"),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                design_stamps.validated([dict(group, **changes)], {3})
+        with self.assertRaisesRegex(ValueError, "64 impressions"):
+            design_stamps.validated([group, dict(self.top, id="b")], {3})
+        bad_edge = self.manual_pass([first, dict(first, anchor=[0.49, 0, 1])])
+        with self.assertRaisesRegex(ValueError, r"placement 2\).*overhangs"):
+            self.stamp(self.cube, [bad_edge])
+
+    def test_five_placements_save_and_export_as_one_stamp(self):
+        locations = [dict(anchor=[x, y, 1], normal=[0, 0, 1])
+                     for x, y in ((-.25, -.25), (.25, -.25), (.25, .25), (-.25, .25), (0, 0))]
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "pass.db")
+            body, ink = [
+                store.save("filaments", dict(name=n, color=c, material="PLA"))["id"]
+                for n, c in (("White", "#FFFFFF"), ("Red", "#FF0000"))
+            ]
+            group = self.manual_pass(locations, shape="dot", size=4, filament=ink, name="Five dots")
+            doc = object_design.save(store, dict(name="Dice", form="cube", regions=[{"filament": body}], stamps=[group]))
+            with store.transaction() as db:
+                saved = object_design.document(db, doc["id"])
+            self.assertEqual(saved["stamps"], [group])
+            preview, _ = object_design.build_design(store.path, saved, True)
+            count = struct.unpack_from("<I", preview)[0]
+            groups = json.loads(preview[4:4 + count])["groups"]
+            self.assertEqual([(g["region"], g["filament"]) for g in groups], [(0, body), (1, ink)])
+            blob, _ = object_design.build_design(store.path, saved, False)
+            with ZipFile(io.BytesIO(blob)) as z:
+                model = ET.fromstring(z.read("3D/3dmodel.model"))
+            stamps = model.findall(".//{*}object[@name='Five dots · Red']")
+            self.assertEqual(len(stamps), 1)
+            xyz = [[float(v.attrib[k]) for k in "xyz"] for v in stamps[0].findall(".//{*}vertex")]
+            indices = [[int(t.attrib[k]) for k in ("v1", "v2", "v3")] for t in stamps[0].findall(".//{*}triangle")]
+            shape = self.m.Manifold(self.m.Mesh64(self.np.array(xyz), self.np.array(indices, dtype="uint64")))
+            self.assertEqual(len(shape.decompose()), 5)
+            for placement in locations:
+                x, y, _ = placement["anchor"]
+                x, y, z = x * saved["width"], y * saved["width"], saved["height"]
+                hits = shape.ray_cast((x, y, z+2), (x, y, z))
+                self.assertAlmostEqual(hits[0].position[2], z + group["depth"], places=5)
+
+    def test_repeated_placement_groups_overlap_and_recess(self):
+        front = dict(anchor=[0, -.5, .3], normal=[0, -1, 0])
+        higher = dict(front, anchor=[0, -.5, .7])
+        group = self.manual_pass([front, higher, front], shape="dot", size=4, repeat=2)
+        raised = self.stamp(self.cube, [group])
+        assembled = self.assertRegistered(raised)
+        self.assertEqual(len(raised), 2)
+        self.assertEqual(len(raised[1][2].decompose()), 4)
+        self.assertAlmostEqual(assembled.bounding_box()[1], -16, places=5)
+        self.assertAlmostEqual(assembled.bounding_box()[4], 16, places=5)
+        recessed = self.assertRegistered(self.stamp(self.cube, [dict(group, mode="recessed")]))
+        self.assertAlmostEqual(self.cube.volume() - recessed.volume(), assembled.volume() - self.cube.volume(), places=4)
+
     def test_custom_stamp_validation(self):
         custom = dict(self.top, shape="custom", contours=LETTERING)
         self.assertEqual(design_stamps.validated([custom], {3}), [custom])

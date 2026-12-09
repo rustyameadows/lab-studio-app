@@ -551,6 +551,7 @@ export async function showObjectDesign(state, returnTo) {
     const restore = q("#design-show-all", main);
     const stage = q("#design-model", main);
     stamps = stampTool({
+      syncDock:()=>workspaceTools?.sync(),
       isUpdating:()=>Boolean(status.textContent),
       stage, pane, canvas, getDoc:() => doc, filaments, refresh:inspector, clearFocus,
       async apply(next, current) {
@@ -1204,6 +1205,7 @@ export async function showObjectDesign(state, returnTo) {
       },
       paint: tool => tool==="brush" ? openBrush() : paintMasks(undefined, tool),
       stamp: () => stamps.open(),
+      stampActive: () => stamps.active,
     });
     const swatchPatterns = new Map(patterns.map(p=>[ref(p),p]));
     for (const check of checks) swatchPatterns.set(check.key,check.spec);

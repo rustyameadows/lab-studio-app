@@ -880,3 +880,112 @@ test("background drags orbit and surface drags edit in Paint, Lasso, Fill and St
     assert.ok(z<20 && z>5,"a dragged stamp lands on the lower pawn at release, Z="+z);
   })
 );
+
+test("a stamp placement pass saves, edits and undoes several impressions as one group", {timeout:120000}, () =>
+  withStudio(async (page,url) => {
+    await page.click("#object-library");
+    await page.click("[data-object='espresso-cup']");
+    const stage = page.locator("#design-model");
+    const camera = page.getByLabel("Camera view");
+    const recipe = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    const ready = () => page.waitForFunction(() =>
+      !document.querySelector(".design-camera select")?.disabled && document.querySelector("#design-status")?.textContent==="");
+    async function snap(name) {
+      await camera.selectOption(name);
+      await page.waitForFunction(n => document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length===1 &&
+        document.querySelector('.camera-cube [data-face="'+n+'"]')?.hidden===false, name);
+    }
+    async function place(x,y) {
+      const box = await stage.boundingBox();
+      await stage.click({position:{x:x*box.width,y:y*box.height}});
+    }
+    async function apply() {
+      await page.click("#stamp-apply");
+      await page.waitForFunction(() => !document.querySelector("#stamp-form") || !!document.querySelector(".stamp-error")?.textContent,
+        undefined, {timeout:60000});
+      assert.deepEqual(await page.locator(".stamp-error").allTextContents(),[]);
+      await ready();
+    }
+    const choices = page.locator("#stamp-placement option");
+    await ready();
+    await snap("Front");
+    await page.click("#tool-stamp");
+    await page.fill("#stamp-size","4");
+    await page.fill("#stamp-name","Constellation");
+    await place(.43,.48);
+    await place(.55,.55);
+    assert.equal(await choices.count(),2);
+    assert.equal((await recipe()).stamps?.length||0,0);
+
+    const box = await stage.boundingBox();
+    await page.mouse.move(box.x+box.width*.06,box.y+box.height*.52);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width*.5,box.y+box.height*.52,{steps:6});
+    await page.mouse.up();
+    assert.equal(await camera.inputValue(),"");
+    assert.equal(await choices.count(),2);
+    await snap("Rear");
+    await place(.44,.48);
+    await place(.56,.54);
+    assert.equal(await choices.count(),4);
+    if(process.env.STAMP_SHOTS) {
+      await page.locator("#stamp-placement").scrollIntoViewIfNeeded();
+      await page.screenshot({path:path.join(process.env.STAMP_SHOTS,"stamp-placement-pass.png")});
+    }
+    await apply();
+
+    const [original] = (await recipe()).stamps;
+    assert.equal((await recipe()).stamps.length,1);
+    assert.equal(original.placements.length,4);
+    assert.equal(original.name,"Constellation");
+    assert.ok(original.placements[0].normal[1]<-.5 && original.placements[2].normal[1]>.5);
+    await page.click("#design-undo");
+    await ready();
+    assert.equal((await recipe()).stamps?.length||0,0);
+    await page.click("#design-redo");
+    await ready();
+    assert.deepEqual((await recipe()).stamps,[original]);
+
+    await page.click('[data-stamp-index="0"]');
+    await snap("Front");
+    await page.selectOption("#stamp-placement","1");
+    await page.click("#stamp-move");
+    await place(.48,.36);
+    await page.selectOption("#stamp-placement","2");
+    await page.click("#stamp-delete-placement");
+    await page.click('[data-stamp-shape="heart"]');
+    await page.fill("#stamp-depth","0.45");
+    assert.equal(await choices.count(),3);
+    assert.deepEqual((await recipe()).stamps,[original],"editing the draft must leave the committed group intact");
+    await apply();
+    const [edited] = (await recipe()).stamps;
+    assert.equal(edited.id,original.id);
+    assert.equal(edited.shape,"heart");
+    assert.equal(edited.depth,.45);
+    assert.equal(edited.placements.length,3);
+    assert.deepEqual(edited.placements[0],original.placements[0]);
+    assert.notDeepEqual(edited.placements[1].anchor,original.placements[1].anchor);
+    assert.deepEqual(edited.placements[2],original.placements[3]);
+    await page.click("#design-undo");
+    await ready();
+    assert.deepEqual((await recipe()).stamps,[original],"one undo restores the moved, removed and restyled placements");
+    await page.click("#design-redo");
+    await ready();
+    assert.deepEqual((await recipe()).stamps,[edited]);
+
+    if(!process.env.MASK_STUDIO_URL) {
+      await page.click("#design-save");
+      await page.locator('#object-save-form [name="name"]').fill("Placement pass cup");
+      await page.locator("#object-save-form .primary").click();
+      await page.waitForFunction(() => !!JSON.parse(sessionStorage.getItem("lab-object-design-v1")).id);
+      const response = await page.request.get(url+"/api/v1/design/documents/"+(await recipe()).id);
+      assert.ok(response.ok());
+      assert.deepEqual((await response.json()).stamps,[edited]);
+    }
+    await page.reload();
+    await ready();
+    await page.click('[data-stamp-index="0"]');
+    assert.equal(await choices.count(),3);
+    assert.equal(await page.locator("#stamp-name").inputValue(),"Constellation");
+  })
+);

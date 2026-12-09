@@ -41,9 +41,10 @@ export function bindDesignTools(workspace, actions) {
     bands.querySelector("span").textContent = label;
     bands.setAttribute("aria-label", label);
     bands.title = label;
-    for (const tool of ["select", "bands", "scale", "brush", "lasso", "fill"])
-      get("tool-" + tool).setAttribute("aria-pressed", String(mode === tool));
-    workspace.dataset.designTool = mode;
+    const active = actions.stampActive() ? "stamp" : mode;
+    for (const tool of ["select", "bands", "scale", "brush", "lasso", "fill", "stamp"])
+      get("tool-" + tool).setAttribute("aria-pressed", String(active === tool));
+    workspace.dataset.designTool = active;
   }
   function select(tool) {
     // Let the slice painter handle a pending stroke before switching workspaces.
@@ -68,7 +69,7 @@ export function bindDesignTools(workspace, actions) {
   for (const name of ["brush", "lasso", "fill"])
     get("tool-" + name).onclick = () => select(name);
   get("tool-stamp").onclick = () => {
-    if (select("select")) actions.stamp();
+    if (!actions.stampActive() && select("select")) actions.stamp();
   };
   return { select, sync, indicate(tool) { mode = tool; sync(); } };
 }

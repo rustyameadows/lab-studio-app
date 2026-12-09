@@ -56,6 +56,25 @@ def validated_contours(value):
     return [[list(p) for p in loop] for loop in key]
 
 
+def validated_placement(row):
+    if not isinstance(row, dict):
+        raise ValueError("Place the stamp on the surface again.")
+    anchor, normal = row.get("anchor"), row.get("normal")
+    if not all(
+        isinstance(v, list) and len(v) == 3 and all(type(a) in (int, float) and -2 <= a <= 2 for a in v)
+        for v in (anchor, normal)
+    ):
+        raise ValueError("Place the stamp on the surface again.")
+    if not -0.5 <= anchor[2] <= 2:
+        raise ValueError("Choose an anchor within the form.")
+    length = math.hypot(*normal)
+    if not 0.9 <= length <= 1.1:
+        raise ValueError("The stamp needs an outward unit surface normal.")
+    # Keep full precision for normalized coordinates on a large or scaled form.
+    direction = list(normal) if abs(length - 1) < 1e-12 else [a / length for a in normal]
+    return dict(anchor=list(anchor), normal=direction)
+
+
 def validated(data, filaments):
     if data is None:
         return []
@@ -73,34 +92,35 @@ def validated(data, filaments):
         shape, mode = row.get("shape"), row.get("mode")
         if (shape not in SHAPES and shape != "custom") or mode not in MODES:
             raise ValueError("Choose a supported stamp shape and mode.")
-        anchor, normal = row.get("anchor"), row.get("normal")
-        if not all(
-            isinstance(v, list) and len(v) == 3 and all(type(a) in (int, float) and -2 <= a <= 2 for a in v)
-            for v in (anchor, normal)
-        ):
-            raise ValueError("Place the stamp on the surface again.")
-        if max(abs(anchor[0]), abs(anchor[1])) > 2 or not -0.5 <= anchor[2] <= 2:
-            raise ValueError("Choose an anchor within the form.")
-        length = math.hypot(*normal)
-        if not 0.9 <= length <= 1.1:
-            raise ValueError("The stamp needs an outward unit surface normal.")
         color = row.get("filament", 0)
         if type(color) is not int or (color and color not in filaments):
             raise ValueError("Choose an owned stamp filament or inherit its surface color.")
         repeat = integer(row.get("repeat", 1), 1, 24, "Stamp repeat count")
-        total += repeat
+        grouped = "placements" in row
+        placements = row["placements"] if grouped else [row]
+        if not isinstance(placements, list) or not placements:
+            raise ValueError("Add a placement before saving the stamp.")
+        if grouped and ("anchor" in row or "normal" in row):
+            raise ValueError("Use placements or a single stamp anchor.")
+        total += repeat * len(placements)
         if total > MAX_IMPRESSIONS:
             raise ValueError(f"Use up to {MAX_IMPRESSIONS} impressions, including repeats, per design.")
         ids.add(key)
-        # Keep full precision for normalized coordinates on a large or scaled form.
+        locations = []
+        for i, placement in enumerate(placements, 1):
+            try:
+                locations.append(validated_placement(placement))
+            except ValueError as exc:
+                if grouped:
+                    raise ValueError(f"{name} (placement {i}): {exc}") from exc
+                raise
         result.append(
             dict(
                 id=key,
                 name=name.strip(),
                 shape=shape,
                 mode=mode,
-                anchor=list(anchor),
-                normal=list(normal) if abs(length - 1) < 1e-12 else [a / length for a in normal],
+                **({"placements": locations} if grouped else locations[0]),
                 size=number(row.get("size"), 0.8, 40, "Stamp size"),
                 depth=number(row.get("depth"), 0.1, 8, "Stamp relief or recess depth"),
                 rotation=number(row.get("rotation", 0), -180, 180, "Stamp rotation"),
@@ -234,12 +254,12 @@ def closed_stamp(bottom, top, triangles, boundary):
     return solid
 
 
-def impression(body, parts, stamp, doc, yaw, length):
+def impression(body, parts, stamp, placement, doc, yaw, length):
     _, np = kernel()
     co, si = math.cos(yaw), math.sin(yaw)
     turn = np.array([[co, -si, 0], [si, co, 0], [0, 0, 1]])
-    anchor = turn @ (np.asarray(stamp["anchor"]) * [doc["width"], doc["width"], doc["height"]])
-    direction = turn @ np.asarray(stamp["normal"])
+    anchor = turn @ (np.asarray(placement["anchor"]) * [doc["width"], doc["width"], doc["height"]])
+    direction = turn @ np.asarray(placement["normal"])
     center = closest_surface(body, anchor, direction, length)
     if center is None:
         raise ValueError("A repeat missed the surface. Move the stamp or reduce its repeat count.")
@@ -284,14 +304,20 @@ def apply_stamps(parts, doc):
         box = body.bounding_box()
         length = math.dist(box[:3], box[3:]) * 2
         sets = defaultdict(list)
-        for copy in range(stamp["repeat"]):
-            try:
-                piece, color = impression(
-                    body, parts, stamp, doc, copy * math.tau / stamp["repeat"], length
-                )
-            except ValueError as exc:
-                raise ValueError(f"{stamp['name']} (impression {copy + 1}): {exc}") from exc
-            sets[color].append(piece)
+        # Each placement projects onto the same pre-pass exterior. Overlapping
+        # placements therefore form one relief, independent of click order.
+        for placement_index, placement in enumerate(stamp.get("placements", [stamp]), 1):
+            for copy in range(stamp["repeat"]):
+                try:
+                    piece, color = impression(
+                        body, parts, stamp, placement, doc, copy * math.tau / stamp["repeat"], length
+                    )
+                except ValueError as exc:
+                    where = f"impression {copy + 1}"
+                    if "placements" in stamp:
+                        where = f"placement {placement_index}" + (f", {where}" if stamp["repeat"] > 1 else "")
+                    raise ValueError(f"{stamp['name']} ({where}): {exc}") from exc
+                sets[color].append(piece)
         groups = [(color, m.Manifold.batch_boolean(pieces, m.OpType.Add)) for color, pieces in sets.items()]
         cutter = m.Manifold.batch_boolean([p for _, p in groups], m.OpType.Add)
         next_parts = [(region, ink, piece - cutter) for region, ink, piece in parts]
