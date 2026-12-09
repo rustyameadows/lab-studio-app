@@ -31,6 +31,7 @@ export function mergeCollectionChange(local, before, after) {
 
 export function designCollections({
   button,
+  page,
   catalog,
   filaments,
   surfaces,
@@ -41,11 +42,11 @@ export function designCollections({
   save,
   choose,
   reconcile,
-  updateInspector,
+  updateInspector = () => {},
 }) {
-  let collections = [],
-    selected = Number(sessionStorage.getItem("lab-design-collection")) || 0;
-  let dialog,
+  let collections = page?.collections || [],
+    selected = page?.collection.id || Number(sessionStorage.getItem("lab-design-collection")) || 0;
+  let root = page?.root,
     disposeCards,
     life = 0,
     busy = false,
@@ -54,7 +55,8 @@ export function designCollections({
   const library = new Map(filaments.map((f) => [f.id, f]));
   const revision = (s) => s.id + "@" + s.revision;
   const current = () => collections.find((c) => c.id === selected);
-  const membership = () => collections.filter((c) => c.members.includes(getDoc().id));
+  const membership = () => collections.filter((c) => c.members.includes(getDoc()?.id));
+  const isOpen = () => page ? !!root?.isConnected : root?.open;
   function linkFor(target, index) {
     const doc = getDoc();
     for (const group of membership()) {
@@ -85,6 +87,7 @@ export function designCollections({
     }
   }
   function syncButton() {
+    if (!button) return;
     const active = membership().find((c) => c.id === selected) || membership()[0];
     const label = button.querySelector("[data-collection-name],span") || button;
     label.textContent = active?.name || "Collections";
@@ -97,14 +100,19 @@ export function designCollections({
     syncButton();
   }
   function close() {
-    dialog?.close();
+    if (page) {
+      life++;
+      stopCards();
+      root?.replaceChildren();
+      root = null;
+    } else root?.close();
   }
   async function load() {
     const response = await read("design/collections");
     collections = response.collections;
     syncButton();
   }
-  const loaded = load()
+  const loaded = page ? null : load()
     .then(() => {
       if (button.isConnected) updateInspector();
     })
@@ -114,7 +122,7 @@ export function designCollections({
     disposeCards = null;
   }
   function error(message) {
-    const e = dialog?.querySelector(".collection-error");
+    const e = root?.querySelector(".collection-error");
     if (e) e.textContent = message;
     else notice(message);
   }
@@ -122,11 +130,12 @@ export function designCollections({
     return async (event) => {
       event?.preventDefault?.();
       if (busy) return;
+      const sequence = life;
       busy = true;
       try {
         await fn(event);
       } catch (e) {
-        error(e.message);
+        if (sequence === life) error(e.message);
       } finally {
         busy = false;
       }
@@ -150,7 +159,7 @@ export function designCollections({
   }
   async function write(c, changes, affected = []) {
     const doc = getDoc(),
-      touches = doc.id && affected.includes(doc.id);
+      touches = doc?.id && affected.includes(doc.id);
     const before = touches ? await read(designPath(doc.id)) : null;
     if (
       before &&
@@ -164,14 +173,15 @@ export function designCollections({
     record(fresh);
     if (before) {
       const after = await read(designPath(doc.id));
-      if (before.revision !== after.revision || getDoc().revision !== after.revision)
+      const live = getDoc();
+      if (live?.id === after.id && (before.revision !== after.revision || live.revision !== after.revision))
         reconcile(before, after);
     }
     const list = await read("design");
     Object.assign(catalog, list);
     syncButton();
     updateInspector();
-    if (dialog?.open) render();
+    render();
     return fresh;
   }
   function valueField(v) {
@@ -196,22 +206,24 @@ export function designCollections({
       ${valueField(v)}<div><button class="secondary" type="button" data-cancel-form>Cancel</button><button class="primary">${form.existing ? "Save variable" : "Create variable"}</button></div></form>`;
   }
   function render() {
-    if (!dialog?.open) return;
+    if (!isOpen()) return;
     stopCards();
     const col = current(),
       doc = getDoc();
     const members =
       col?.members.map((id) => catalog.designs.find((d) => d.id === id)).filter(Boolean) || [];
     const available = catalog.designs.filter((d) => !col?.members.includes(d.id));
-    const isMember = col?.members.includes(doc.id);
+    const isMember = col?.members.includes(doc?.id);
     const picker = `<label>Collection<select id="collection-select">${collections.map((c) => opt(c.id, c.name, selected)).join("")}</select></label>`;
     const create = `<form class="collection-form" id="collection-create"><label>Collection name<input name="name" maxlength="80" placeholder="New collection" required></label><div>${collections.length ? '<button class="secondary" type="button" data-cancel-form>Cancel</button>' : ""}<button class="primary">Create collection</button></div></form>`;
-    dialog.innerHTML = `<header><button type="button" class="text-action" data-back>← Back to design</button><h2>Collections</h2></header>
-      <div class="collection-body"><div class="collection-toolbar">${collections.length ? `${picker}<button type="button" class="secondary" id="collection-new">New collection</button>` : ""}</div>
-      ${form?.kind === "collection" || !collections.length ? create : ""}
+    const header = page ? "" : '<header><button type="button" class="text-action" data-back>← Back to design</button><h2>Collections</h2></header>';
+    const toolbar = page ? "" : `<div class="collection-toolbar">${collections.length ? `${picker}<button type="button" class="secondary" id="collection-new">New collection</button>` : ""}</div>
+      ${form?.kind === "collection" || !collections.length ? create : ""}`;
+    root.innerHTML = `${header}<div class="collection-body">${toolbar}
       <p class="collection-error" role="alert"></p>${
         col
           ? `<div class="collection-columns"><section class="collection-designs"><h3>Designs <small>${members.length}</small></h3>
+        ${page && !members.length ? `<p class="collection-empty">${available.length ? "Add a saved design to this collection." : 'Start from a <a href="#objects/forms"><u>reference form</u></a>, then save your design to add it here.'}</p>` : ""}
         <div class="collection-members">${members
           .map(
             (
@@ -221,17 +233,17 @@ export function designCollections({
         <button class="collection-remove" type="button" data-remove="${d.id}" title="Remove from collection" aria-label="Remove ${esc(d.name)} from collection">×</button></article>`,
           )
           .join("")}</div>
-        <div class="collection-add-actions">${!isMember ? `<button class="secondary" type="button" id="collection-add-current">${doc.id ? "Add current design" : "Save and add current design"}</button>` : ""}
+        <div class="collection-add-actions">${!page && !isMember ? `<button class="secondary" type="button" id="collection-add-current">${doc.id ? "Add current design" : "Save and add current design"}</button>` : ""}
         ${available.length ? '<button class="secondary" type="button" id="collection-add-saved">Add saved design</button>' : ""}</div>
-        ${adding && available.length ? `<form class="collection-form" id="collection-add-form"><label>Saved design<select name="design">${available.map((d) => opt(d.id, d.name, 0)).join("")}</select></label><div><button type="button" class="secondary" data-cancel-form>Cancel</button><button class="primary">Add design</button></div></form>` : ""}
+        ${adding && available.length ? `<form class="collection-form" id="collection-add-form"><label>Saved design<select name="design" aria-label="Saved design">${available.map((d) => opt(d.id, d.name, 0)).join("")}</select></label><div><button type="button" class="secondary" data-cancel-form>Cancel</button><button class="primary">Add design</button></div></form>` : ""}
         </section><section class="collection-variables"><h3>Variables<button class="text-action" id="collection-new-variable">Add variable</button></h3>
         ${!col.variables.length && form?.kind !== "variable" ? '<p class="collection-empty">Share a cut height, filament or surface across these designs.</p>' : ""}
         ${col.variables.map((v, i) => `<button type="button" class="collection-variable" data-variable="${i}"><b>${esc(v.name)}</b><small>${types[v.type]}</small><span>${swatch(v)}${esc(variableValue(v))}</span></button>`).join("")}
         ${variableForm()}</section></div>`
           : ""
       }</div>`;
-    const $ = (s) => dialog.querySelector(s);
-    $("[data-back]").onclick = close;
+    const $ = (s) => root.querySelector(s);
+    if (!page) $("[data-back]").onclick = close;
     if ($("#collection-new"))
       $("#collection-new").onclick = () => {
         form = { kind: "collection" };
@@ -247,7 +259,7 @@ export function designCollections({
         updateInspector();
         render();
       };
-    dialog.querySelectorAll("[data-cancel-form]").forEach(
+    root.querySelectorAll("[data-cancel-form]").forEach(
       (b) =>
         (b.onclick = () => {
           form = null;
@@ -288,7 +300,7 @@ export function designCollections({
         adding = false;
         await write(col, { members: [...col.members, id] });
       });
-    dialog.querySelectorAll("[data-remove]").forEach(
+    root.querySelectorAll("[data-remove]").forEach(
       (b) =>
         (b.onclick = later(() => {
           const id = +b.dataset.remove;
@@ -307,7 +319,7 @@ export function designCollections({
       render();
       $("#collection-variable-form input").focus();
     };
-    dialog.querySelectorAll("[data-variable]").forEach(
+    root.querySelectorAll("[data-variable]").forEach(
       (b) =>
         (b.onclick = () => {
           form = {
@@ -350,7 +362,7 @@ export function designCollections({
     if (members.length)
       disposeCards = mountDesignPreviews({
         grid: $(".collection-members"),
-        viewport: $(".collection-body"),
+        viewport: page ? null : $(".collection-body"),
         designs: members,
         filaments: library,
         cache,
@@ -362,15 +374,19 @@ export function designCollections({
           }),
         cacheKey: (d) => d.id + "@" + d.revision,
         chooseDesign: later(async (item) => {
+          const sequence = life;
           const next = await read(designPath(item.id));
-          close();
-          choose(next);
+          if (sequence !== life || !isOpen()) return;
+          if (page) select(col.id);
+          else close();
+          await choose(next);
         }),
       });
   }
   async function open() {
-    if (dialog?.open) return;
-    dialog = document.createElement("dialog");
+    if (page || isOpen()) return;
+    const dialog = document.createElement("dialog");
+    root = dialog;
     dialog.className = "design-collections";
     dialog.setAttribute("aria-label", "Design collections");
     dialog.innerHTML = '<p role="status">Opening collections…</p>';
@@ -380,10 +396,11 @@ export function designCollections({
     dialog.addEventListener(
       "close",
       () => {
+        dialog.remove();
+        if (root !== dialog) return;
         life++;
         stopCards();
-        dialog.remove();
-        dialog = null;
+        root = null;
         form = null;
         adding = false;
         syncButton();
@@ -455,6 +472,9 @@ export function designCollections({
     }
     pane.append(panel);
   }
-  button.onclick = open;
+  if (page) {
+    root.classList.add("collection-page");
+    render();
+  } else button.onclick = open;
   return { close, bindInspector, syncButton, linkFor, incompatibleLink };
 }

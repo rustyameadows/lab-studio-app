@@ -1984,3 +1984,91 @@ test("Design stamps follow the visible curved face, repeat, edit, undo, save and
     assert.deepEqual(cleared.stamps||[],[]);assert.deepEqual(errors,[]);
   })
 );
+
+test("Object library opens collections, saved designs and reference forms from the Studio navigation", {timeout:90000}, () =>
+  withDemo(async (page,url) => {
+    await page.setViewportSize({width:1360,height:900});
+    await page.goto(url+"/#library");
+    const nav = page.getByRole("navigation",{name:"Studio workspace"});
+    const libraryLink = nav.getByRole("link",{name:"Object library",exact:true});
+    await libraryLink.click();
+    await page.waitForURL("**/#objects");
+    const main = page.locator("#main");
+    const openCard = name => main.getByText(name,{exact:true}).click();
+    const draft = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    async function opened(title) {
+      await page.waitForFunction(name => document.querySelector("#design-title")?.textContent === name, title);
+      return draft();
+    }
+    async function editorBack(expected) {
+      await page.locator(".design-exit").click();
+      await page.waitForURL(expected);
+      assert.ok(await libraryLink.getAttribute("aria-current"));
+    }
+
+    await openCard("Chess studies");
+    await main.getByText("Collection pawn",{exact:true}).waitFor();
+    await main.getByText("Collection rook",{exact:true}).waitFor();
+    const collectionURL = page.url();
+    assert.notEqual(new URL(collectionURL).hash,"#objects");
+    await page.reload();
+    await openCard("Collection pawn");
+    const member = await opened("Collection pawn");
+    assert.ok(member.id);
+    assert.equal(member.form,"pawn");
+    await editorBack(collectionURL);
+    await main.getByText("Collection rook",{exact:true}).waitFor();
+
+    await libraryLink.click();
+    await main.locator('a[href="#objects/designs"]').click();
+    await page.waitForURL("**/#objects/designs");
+    await openCard("Fluted pawn");
+    const saved = await opened("Fluted pawn");
+    assert.ok(saved.id);
+    assert.notEqual(saved.id,member.id);
+    await editorBack("**/#objects/designs");
+
+    await main.locator('a[href="#objects/forms"]').click();
+    await page.waitForURL("**/#objects/forms");
+    await main.locator('[data-object="espresso-cup"]').click();
+    const fresh = await opened("Espresso cup");
+    assert.equal(fresh.form,"espresso-cup");
+    assert.ok(!fresh.id, "opening a reference form starts a fresh design");
+    await editorBack("**/#objects/forms");
+    await main.locator('[data-object="espresso-cup"]').waitFor();
+  })
+);
+
+test("home collection edits preserve a member's working draft and support a new collection", () =>
+  withDemo(async (page, url) => {
+    await page.goto(url + "/#objects");
+    await page.getByRole("link", {name:"Chess studies"}).click();
+    await page.getByRole("button", {name:"Open Collection pawn"}).click();
+    await page.locator("#form-height").fill("55");
+    await page.locator("#form-height").press("Enter");
+    await page.locator(".design-exit").click();
+    await page.locator(".collection-variable").filter({hasText:"Base height"}).click();
+    const form = page.locator("#collection-variable-form");
+    await form.locator("[name=value]").fill("10");
+    await form.getByRole("button", {name:"Save variable"}).click();
+    await form.waitFor({state:"detached"});
+
+    await page.getByRole("button", {name:"Open Collection rook"}).click();
+    await page.getByRole("button", {name:"Keep editing"}).click();
+    assert.equal(await page.locator("#design-title").textContent(), "Collection pawn");
+    assert.equal(await page.locator("#form-height").inputValue(), "55");
+    assert.equal(await page.locator("#band-to").inputValue(), "10");
+    await page.locator(".design-exit").click();
+    await page.getByRole("link", {name:"All collections", exact:false}).click();
+    await page.getByRole("button", {name:"New collection"}).click();
+    await page.getByLabel("Collection name").fill("Tabletop set");
+    await page.getByRole("button", {name:"Create collection"}).click();
+    await page.getByRole("heading", {name:"Tabletop set"}).waitFor();
+    await page.getByRole("button", {name:"Add saved design"}).click();
+    await page.getByLabel("Saved design", {exact:true}).selectOption({label:"Fluted pawn"});
+    await page.getByRole("button", {name:"Add design", exact:true}).click();
+    await page.getByRole("button", {name:"Open Fluted pawn"}).waitFor();
+    await page.reload();
+    await page.getByRole("button", {name:"Open Fluted pawn"}).waitFor();
+  })
+);

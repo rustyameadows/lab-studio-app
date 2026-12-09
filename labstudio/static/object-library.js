@@ -7,16 +7,43 @@ const sourceName = (source) =>
 const read = async (path, method, data) =>
   (await api(path, method, data)).json();
 
-function card(o, index) {
-  const image = o.portrait
+export function objectPortrait(o) {
+  return o.portrait
     ? "/api/v1/design/objects/" + o.key + "/portrait"
     : /^(?!repo-|import-)[a-z-]+$/.test(o.key)
       ? "/design-" + (o.key === "fused-monster" ? "pocket-monster" : o.key) + ".png"
       : "";
+}
+
+function card(o, index) {
+  const image = objectPortrait(o);
   return `<button data-object="${esc(o.key)}" data-index="${index}">${image ? `<img loading="lazy" src="${esc(image)}" alt="">` : ""}<b>${esc(o.name)}</b><small>${o.height} mm</small></button>`;
 }
 
 export function openObjectLibrary(catalog, chooseObject) {
+  const dialog = q("#dialog");
+  const dispose = referenceForms(q("#dialog-content"), catalog, chooseObject, dialog);
+  dialog.addEventListener("close", dispose, { once: true });
+  return dispose;
+}
+
+export function mountReferenceForms(root, catalog, chooseObject) {
+  return referenceForms(root, catalog, chooseObject);
+}
+
+function referenceForms(root, catalog, chooseObject, dialog) {
+  let active = true;
+  let firstElement;
+  function show(title, content) {
+    if (dialog) modal(title, content);
+    else {
+      root.innerHTML = (title === "Reference forms" ? "" : `<h2>${esc(title)}</h2>`) + content;
+      firstElement = root.firstElementChild;
+      root.querySelector("[autofocus]")?.focus();
+    }
+  }
+  const find = (selector) => root.querySelector(selector);
+  const isCurrent = (element) => active && root.contains(element) && root.isConnected && (!dialog || dialog.open);
   let selected = sessionStorage.getItem(selectionKey) || "";
   function browse() {
     const source = catalog.sources.find((s) => s.repo === selected);
@@ -30,7 +57,10 @@ export function openObjectLibrary(catalog, chooseObject) {
       if (!groups.has(o.group)) groups.set(o.group, []);
       groups.get(o.group).push(card(o, index));
     });
-    modal(
+    const sourceActions = source
+      ? `<button class="text-action" id="object-disconnect">Disconnect</button><p role="status" class="object-source-status" hidden></p><button class="secondary" id="object-refresh">${source.revision ? "Refresh" : "Load library"}</button>`
+      : '<label class="file-btn">Import STL or 3MF<input id="object-import" type="file" accept=".stl,.3mf" hidden></label>';
+    show(
       "Reference forms",
       `<div class="dialog-body object-browser">
       <div class="object-library-bar"><select aria-label="Object library source" id="object-source"><option value="">This studio</option>${catalog.sources
@@ -39,57 +69,56 @@ export function openObjectLibrary(catalog, chooseObject) {
             `<option value="${esc(s.repo)}" ${s.repo === selected ? "selected" : ""}>${esc(sourceName(s))}</option>`,
         )
         .join("")}</select>
-        <button class="secondary" id="object-connect">Connect library</button></div>
+        <button class="secondary" id="object-connect">Connect library</button>${dialog ? "" : sourceActions}</div>
       ${[...groups].map(([group, cards]) => `<h3>${esc(group)}</h3><div class="object-grid">${cards.join("")}</div>`).join("")}
       ${source && !objects.length ? `<p>${source.revision ? "This repository currently has no model files." : "Load the starter objects from GitHub."}</p>` : ""}
       </div>
-      <div class="dialog-foot object-library-foot">${
-        source
-          ? `<button class="text-action" id="object-disconnect">Disconnect</button><p role="status" class="object-source-status" hidden></p><button class="secondary" id="object-refresh">${source.revision ? "Refresh" : "Load library"}</button>`
-          : '<label class="file-btn">Import STL or 3MF<input id="object-import" type="file" accept=".stl,.3mf" hidden></label>'
-      }</div>`,
+      ${dialog ? `<div class="dialog-foot object-library-foot">${sourceActions}</div>` : ""}`,
     );
-    q("#object-source").onchange = (e) => {
+    find("#object-source").onchange = (e) => {
       selected = e.target.value;
       browse();
     };
-    q("#object-connect").onclick = connect;
-    q(".object-browser").onclick = (e) => {
+    find("#object-connect").onclick = connect;
+    find(".object-browser").onclick = (e) => {
       const button = e.target.closest("[data-object]");
       if (button) chooseObject(objects[Number(button.dataset.index)]);
     };
     if (source) {
-      q("#object-refresh").onclick = () =>
+      find("#object-refresh").onclick = () =>
         update(
           "design/sources/" + source.id + "/refresh",
           "POST",
           undefined,
           selected,
         );
-      q("#object-disconnect").onclick = () => {
-        modal(
+      find("#object-disconnect").onclick = () => {
+        show(
           "Disconnect library?",
           `<div class="dialog-body"><p>Remove ${esc(sourceName(source))} from this studio? Your saved designs keep their models.</p>
           <p role="status" class="object-source-status" hidden></p></div><div class="dialog-foot">
           <button class="secondary" id="object-cancel">Cancel</button><button class="primary" id="object-remove">Disconnect</button></div>`,
         );
-        q("#object-cancel").onclick = browse;
-        q("#object-remove").onclick = () =>
+        find("#object-cancel").onclick = browse;
+        find("#object-remove").onclick = () =>
           update("design/sources/" + source.id, "DELETE", undefined, "");
       };
     } else {
-      q("#object-import").onchange = e => importObjectFile(e.target.files[0], catalog, chooseObject);
-      const body = q(".object-browser");
+      const body = find(".object-browser");
+      const importFile = file => importObjectFile(file, catalog, object => {
+        if (isCurrent(body)) chooseObject(object);
+      });
+      find("#object-import").onchange = e => importFile(e.target.files[0]);
       body.ondragover = e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); };
       body.ondrop = e => {
         e.preventDefault();
-        importObjectFile(e.dataTransfer.files[0], catalog, chooseObject);
+        importFile(e.dataTransfer.files[0]);
       };
     }
   }
 
   function connect() {
-    modal(
+    show(
       "Connect object library",
       `<form id="connect-object-form"><div class="dialog-body">
       <label class="field"><span>Public GitHub repository</span><input name="repository" required autofocus placeholder="owner/repository" spellcheck="false" autocapitalize="none"></label>
@@ -97,8 +126,8 @@ export function openObjectLibrary(catalog, chooseObject) {
       <p role="status" class="object-source-status" hidden></p></div><div class="dialog-foot">
       <button type="button" class="secondary" id="object-cancel">Back</button><button class="primary">Connect</button></div></form>`,
     );
-    q("#object-cancel").onclick = browse;
-    q("#connect-object-form").onsubmit = (e) => {
+    find("#object-cancel").onclick = browse;
+    find("#connect-object-form").onsubmit = (e) => {
       e.preventDefault();
       update("design/sources", "POST", {
         repository: e.currentTarget.elements.repository.value,
@@ -107,9 +136,9 @@ export function openObjectLibrary(catalog, chooseObject) {
   }
 
   async function update(path, method, body, target) {
-    const status = q(".object-source-status");
+    const status = find(".object-source-status");
     const controls = [
-      ...q("#dialog").querySelectorAll("button:not(#close), select, input"),
+      ...root.querySelectorAll("button:not(#close), select, input"),
     ];
     controls.forEach((el) => {
       el.disabled = true;
@@ -120,12 +149,13 @@ export function openObjectLibrary(catalog, chooseObject) {
     try {
       const result = await read(path, method, body);
       Object.assign(catalog, await read("design"));
-      if (!status.isConnected || !q("#dialog").open) return;
+      if (!isCurrent(status)) return;
       selected =
         target ?? catalog.sources.find((s) => s.id === result.id)?.repo;
       browse();
       if (result.changed === false) notice("Library is up to date.");
     } catch (err) {
+      if (!isCurrent(status)) return;
       status.textContent = err.message;
       controls.forEach((el) => {
         el.disabled = false;
@@ -133,6 +163,10 @@ export function openObjectLibrary(catalog, chooseObject) {
     }
   }
   browse();
+  return () => {
+    active = false;
+    if (!dialog && root.firstElementChild === firstElement) root.replaceChildren();
+  };
 }
 
 export async function importObjectFile(file, catalog, choose) {

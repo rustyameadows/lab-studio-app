@@ -22,6 +22,8 @@ import { fromCheck, scoreForColor } from "./pattern-designer.js";
 import { bindStudy } from "./pattern-gallery.js";
 import { slicePanel, sliceInspector, sliceRails, sliceTransport } from "./design-slice.js";
 import { decodeDesignMesh } from "./design-mesh.js";
+import { readMesh } from "./design-previews.js";
+import { readDraft, draftIsDirty, storeDraft } from "./design-session.js";
 import { openSavedDesigns } from "./saved-designs.js";
 import { importObjectFile, openObjectLibrary } from "./object-library.js";
 import { designCollections, mergeCollectionChange } from "./design-collections.js";
@@ -32,8 +34,6 @@ import { monsterControls, bindMonsterControls } from "./monster-controls.js";
 import { designDock, brandLockup, bindDesignTools } from "./design-workspace.js";
 import { replaceSwatch, editSwatchPattern } from "./design-swatch-edits.js";
 import { designSwatches } from "./design-swatches.js";
-
-const key = "lab-object-design-v1";
 
 let leave;
 export function leaveObjectDesign() {
@@ -121,7 +121,7 @@ function newObject(obj, filaments, demo = false) {
   }
   return design;
 }
-export async function showObjectDesign(state, returnTo) {
+export async function showObjectDesign(state, returnTo, selection) {
   const main = q("#main");
   const back = `<a class="design-exit" href="${esc(returnTo)}">${icon("arrow", 16)}Back</a>`;
   let alive = true,
@@ -181,14 +181,13 @@ export async function showObjectDesign(state, returnTo) {
     const revisions = new Map(profiles.map(p => [ref(p), p]));
     const loadingRevisions = new Set();
     let editingSurface = false, editingFace, paintUse, lastEditGroup, workspaceTools;
-    let doc;
-    try {
-      doc = JSON.parse(sessionStorage.getItem(key));
-    } catch {}
+    let doc = readDraft();
+    let dirty = !!doc && draftIsDirty() && !!findObject(doc.form);
+    const requested = selection?.design || (selection?.object && newObject(selection.object, filaments));
+    if (requested && !dirty) doc = requested;
     if (!doc || !findObject(doc.form))
       doc = newObject(catalog.objects[0], filaments, true);
-    let active = 0,
-      dirty = sessionStorage.getItem(key + "-dirty") === "true";
+    let active = 0;
     const saved = doc.id && catalog.designs.find(entry => entry.id === doc.id);
     if (!dirty && saved && saved.revision !== doc.revision) {
       doc = await json("design/documents/" + saved.id);
@@ -248,16 +247,6 @@ export async function showObjectDesign(state, returnTo) {
       </aside></div>`;
     const pane = q("#design-inspector"),
       status = q("#design-status");
-    async function readMesh(recipe, signal) {
-      const res = await fetch("/api/v1/design/preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(recipe),
-        signal,
-      });
-      if (!res.ok) throw Error((await res.json()).error);
-      return res.arrayBuffer();
-    }
     canvas = designCanvas(
       q("#design-model"),
       q(".design-camera", main),
@@ -359,12 +348,6 @@ export async function showObjectDesign(state, returnTo) {
       if (settings.matches(":popover-open")) positionCanvasMenu();
     });
     canvasMenuObserver.observe(workspace);
-    function persist() {
-      try {
-        sessionStorage.setItem(key, JSON.stringify(doc));
-        sessionStorage.setItem(key + "-dirty", String(dirty));
-      } catch {}
-    }
     let queuedMesh, meshReady = false;
     // A slider can change faster than an exact multicolor solid can be split.
     // Keep one rebuild running and collapse intervening values to the latest.
@@ -466,7 +449,7 @@ export async function showObjectDesign(state, returnTo) {
       swatchesInUse?.update(doc);
       workspaceTools?.sync();
       if (rebuildInspector) inspector();
-      persist();
+      storeDraft(doc, dirty);
       if (rebuild) preview(savedMesh);
       else canvas.tint(doc, library);
     }
@@ -1275,7 +1258,8 @@ export async function showObjectDesign(state, returnTo) {
       if(freehand.active){freehand.close();workspaceTools.indicate("select");inspector();}
       if(painter && !painter.finish()){e.preventDefault();e.stopImmediatePropagation();}
     },true);
-    refresh();
+    refresh(true, true, requested === doc ? selection?.mesh : undefined);
+    if (requested && dirty && (!requested.id || requested.id !== doc.id)) switchTo(requested, selection.mesh);
   } catch (err) {
     if (alive) message(`<p class="error" role="alert">${esc(err.message)}</p>`);
   }

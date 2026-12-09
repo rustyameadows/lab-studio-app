@@ -30,6 +30,7 @@ import {
   stopGallery,
 } from "./gallery.js";
 import { showObjectDesign, leaveObjectDesign } from "./object-design.js";
+import { showObjectHub } from "./object-hub.js";
 import { showParts } from "./parts.js";
 import { showPalettes } from "./palettes.js";
 
@@ -38,6 +39,7 @@ import { showCatalog } from "./catalog-index.js";
 
 const views = {
   library: "Filament library",
+  objects: "Object library",
   surfaces: "Surface library",
   parts: "Parts library",
   design: "Design",
@@ -66,6 +68,7 @@ let view,
   ready = false,
   refreshNumber = 0;
 let libraryReturn, lastStudioRoute;
+let leaveObjectHub, librarySelection;
 const openEditor = (kind, row, dismiss) =>
   editRecord(kind, row, state, async () => {
     if (view === "library" && row?.id)
@@ -102,7 +105,7 @@ q("#navigation").innerHTML = Object.entries(views)
       '" data-view="' +
       key +
       '">' +
-      icon(key) +
+      icon(key === "objects" ? "savedDesigns" : key) +
       "<span>" +
       label +
       "</span></a>",
@@ -164,6 +167,8 @@ async function start() {
   }
 }
 function render() {
+  leaveObjectHub?.();
+  leaveObjectHub = null;
   leaveObjectDesign();
   leaveDesigner();
   closeLoadMenu();
@@ -184,6 +189,8 @@ function render() {
   const catalogPage = view === "library/catalog";
   const queuePage = /^queue(?:\/([1-9]\d*))?$/.exec(view);
   if (queuePage) view = "queue";
+  const objectPage = /^objects(?:\/(designs|forms)|\/collections\/([1-9]\d*))?$/.exec(view);
+  if (objectPage) view = "objects";
   const printerLink = /^devices\/([1-9]\d*)$/.exec(view);
   if (printerLink) {
     view = "devices";
@@ -195,7 +202,7 @@ function render() {
   q("#dialog").close();
   document.title =
     (spoolPage ? "Spool maker" : patternPage ? "Pattern designer" : surfacePage ? views.surfaces : catalogPage ? "Filament catalog" : views[view]) + " · Lab Studio";
-  document.querySelectorAll("nav a").forEach((a) => {
+  document.querySelectorAll("#navigation a").forEach((a) => {
     if (a.dataset.view === (surfacePage || patternPage ? "surfaces" : catalogPage || spoolPage ? "library" : view))
       a.setAttribute("aria-current", catalogPage || spoolPage || surfacePage?.[1] ? "location" : "page");
     else a.removeAttribute("aria-current");
@@ -213,7 +220,14 @@ function render() {
     const returnTo = history.state?.designReturn || lastStudioRoute || "#library";
     if (!history.state?.designReturn)
       history.replaceState({ ...history.state, designReturn: returnTo }, "");
-    showObjectDesign(state, returnTo);
+    showObjectDesign(state, returnTo, librarySelection);
+    librarySelection = null;
+  }
+  else if (objectPage) {
+    leaveObjectHub = showObjectHub(state, objectPage[1] || "collections", Number(objectPage[2]), selection => {
+      librarySelection = selection;
+      location.hash = "design";
+    });
   }
   else if (queuePage) showPrintQueue(state.devices, Number(queuePage[1]) || null);
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);

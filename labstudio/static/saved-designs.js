@@ -9,35 +9,52 @@ async function read(path, signal) {
 
 export function openSavedDesigns(catalog, filaments, readMesh, cache, chooseDesign) {
   modal("Saved designs", '<div class="dialog-body saved-designs"><p role="status">Loading designs…</p></div>');
-  const grid = q(".saved-designs"), dialog = q("#dialog");
+  const dialog = q("#dialog");
   const life = new AbortController();
-  const { signal } = life;
-  let dispose, opening = 0;
+  const grid = dialog.querySelector(".saved-designs");
+  let dispose;
+  read("design", life.signal).then(fresh => {
+    if (life.signal.aborted || !grid.isConnected || !dialog.open) return;
+    Object.assign(catalog, fresh);
+    dispose = renderDesigns(grid, dialog, catalog.designs, filaments, readMesh, cache, chooseDesign);
+  }).catch(error => { if (!life.signal.aborted) grid.textContent = error.message; });
+  function close() { life.abort(); dispose?.(); }
+  dialog.addEventListener("close", close, { once: true, signal: life.signal });
+  return close;
+}
+
+export function mountSavedDesigns(root, catalog, filaments, readMesh, cache, chooseDesign) {
+  const grid = document.createElement("div");
+  grid.className = "saved-designs";
+  root.replaceChildren(grid);
+  return renderDesigns(grid, null, catalog.designs, filaments, readMesh, cache, chooseDesign);
+}
+
+function renderDesigns(grid, viewport, designs, filaments, readMesh, cache, chooseDesign) {
+  if (!designs.length) {
+    grid.innerHTML = "<p>Use Save design in the editor to add your first design.</p>";
+    return () => {};
+  }
+  grid.innerHTML = designs.map(d => `<button type="button" class="saved-design-card"
+    data-design-preview data-document="${esc(d.id)}" aria-label="${esc(d.name)}">
+    <span class="saved-design-stage"><canvas aria-hidden="true"></canvas><small>Loading preview…</small></span>
+    <b>${esc(d.name)}</b></button>`).join("");
+  const life = new AbortController();
+  let opening = 0;
   const loadDesign = (d, signal) => read("design/documents/" + d.id, signal);
   const cacheKey = d => d.id + "@" + d.revision;
-  read("design", signal).then(fresh => {
-    if (signal.aborted) return;
-    Object.assign(catalog, fresh);
-    if (!fresh.designs.length) {
-      grid.textContent = "Use Save design in the editor to add your first design.";
-      return;
+  const dispose = mountDesignPreviews({ grid, viewport, designs, filaments, readMesh, loadDesign, cacheKey, cache,
+    async chooseDesign(design, preview) {
+      const token = ++opening;
+      try {
+        const doc = await loadDesign(design, life.signal);
+        if (!life.signal.aborted && grid.isConnected && token === opening) {
+          chooseDesign(doc, (preview?.doc.revision === doc.revision ? preview : cache.get(cacheKey(doc)))?.mesh);
+        }
+      } catch (error) {
+        if (!life.signal.aborted && token === opening) notice(error.message);
+      }
     }
-    grid.innerHTML = fresh.designs.map(d => `<button type="button" class="saved-design-card"
-      data-design-preview data-document="${d.id}" aria-label="${esc(d.name)}">
-      <span class="saved-design-stage"><canvas aria-hidden="true"></canvas><small>Loading preview…</small></span>
-      <b>${esc(d.name)}</b></button>`).join("");
-    dispose = mountDesignPreviews({grid, viewport:dialog, designs:fresh.designs, filaments,
-      readMesh, loadDesign, cacheKey, cache, async chooseDesign(design, preview) {
-        const token = ++opening;
-        try {
-          const doc = await loadDesign(design, signal);
-          if (!signal.aborted && token === opening) {
-            chooseDesign(doc, (preview?.doc.revision === doc.revision ? preview : cache.get(cacheKey(doc)))?.mesh);
-          }
-        } catch (e) { if (!signal.aborted && token === opening) notice(e.message); }
-      }});
-  }).catch(e => { if (!signal.aborted) grid.textContent = e.message; });
-  function close() { life.abort(); dispose?.(); }
-  dialog.addEventListener("close", close, {once:true, signal});
-  return close;
+  });
+  return () => { life.abort(); dispose(); };
 }

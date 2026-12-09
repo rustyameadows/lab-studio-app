@@ -4,6 +4,17 @@ import { decodeDesignMesh, designColors } from "./design-mesh.js";
 import { surfaceRenderer } from "./surface-renderer.js";
 import { q } from "./ui.js";
 
+export async function readMesh(recipe, signal) {
+  const res = await fetch("/api/v1/design/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(recipe),
+    signal,
+  });
+  if (!res.ok) throw Error((await res.json()).error);
+  return res.arrayBuffer();
+}
+
 // Geometry is reusable across visits to the gallery, including after a camera turn.
 // Key by saved revision and cap retained bytes so large studies don't crowd the editor.
 function remember(cache, key, preview) {
