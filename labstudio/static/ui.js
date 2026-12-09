@@ -1,5 +1,14 @@
 import { credentials, refreshSession } from "./assistance-client.js";
 const paths = {
+  select: '<path d="m5 3 14 9-7 1-3 7z"/>',
+  bands: '<path d="M5 5h14v14H5zM5 10h14M5 14h14"/>',
+  brush: '<path d="M10 14 19 4a1.5 1.5 0 0 1 2 2L12 16M11 14c-3-2-5 0-5 2s-1 3-3 3c4 2 9 1 9-2z"/>',
+  lasso: '<path d="M7 16c-4-1-5-4-4-7 2-5 13-7 17-2 4 6-5 12-12 9-3-2-1-5 2-4 3 1 2 5-1 8"/>',
+  fill: '<path d="m4 11 8-8 8 8-8 8zM5 12h14M9 3l5 5M20 15s-2 3-2 4a2 2 0 0 0 4 0c0-1-2-4-2-4z"/>',
+  scale: '<path d="M8 3H3v5m0-5 6 6m7 12h5v-5m0 5-6-6M15 4h5v5M4 15v5h5"/>',
+  stamp: '<path d="M5 14h14l1 5H4zM8 14c2-2 2-4 1-6a3.3 3.3 0 1 1 6 0c-1 2-1 4 1 6M5 22h14"/>',
+  measure: '<path d="m3 15 12-12 6 6L9 21zM12 6l3 3m-6 0 2 2m-5 1 3 3"/>',
+  collection: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   account: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
   explore: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
   design: '<path d="m12 2 8.5 5v10L12 22l-8.5-5V7zM3.5 7l8.5 5 8.5-5M12 12v10"/>',

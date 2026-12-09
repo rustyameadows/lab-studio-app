@@ -9,6 +9,7 @@ from contextlib import closing
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
+from . import design_collections
 from . import design_geometry as geometry
 from .design_assembly import Assembly
 from . import face_inlays, monster_forms, object_sources, patterns, surface_library, surface_masks
@@ -26,6 +27,7 @@ def initialize(db):
         "CREATE TABLE IF NOT EXISTS design_imports(key TEXT PRIMARY KEY, name TEXT NOT NULL, width REAL, height REAL, mesh BLOB NOT NULL)"
     )
     db.execute("CREATE TABLE IF NOT EXISTS design_part_catalog(model TEXT PRIMARY KEY REFERENCES design_imports(key), parts TEXT NOT NULL)")
+    design_collections.initialize(db)
     object_sources.initialize(db)
 
 
@@ -351,16 +353,16 @@ def validated(store, data):
 
 
 def save(store, data, item=None):
-    # Preserve newer features when a client with an older schema updates this form.
     features = ("monster_shape", "surface_masks", "stamps", "slice_paint")
     if item is not None and any(key not in data for key in features):
-        with closing(store.connect()) as db:
+        with store.transaction() as db:
             previous = document(db, item)
+        # Preserve newer features when an older editor updates this form.
         if data.get("form") == previous["form"]:
             data = {**{key: previous[key] for key in features if key in previous}, **data}
     doc, *_ = validated(store, data)
     body = json.dumps(doc)
-    with closing(store.connect()) as db, db:
+    with store.transaction(begin="BEGIN IMMEDIATE") as db:
         if item is None:
             item = db.execute(
                 "INSERT INTO object_designs(revision,body) VALUES(1,?)", (body,)
@@ -372,6 +374,8 @@ def save(store, data, item=None):
             raise Conflict(
                 "This design changed. Reopen its saved version before editing."
             )
+        else:
+            design_collections.resolved_member(db, dict(doc, id=item), check=True)
         return document(db, item)
 
 
@@ -386,6 +390,8 @@ def route(handler, parts, method):
     store, reply = handler.server.store, handler.reply
     if not parts and method == "GET":
         return reply(200, library(store))
+    if parts[:1] == ["collections"]:
+        return design_collections.route(handler, parts[1:], method)
     if parts == ["monster-shape"] and method == "POST":
         data = handler.body()
         shape = data.get("shape")
@@ -496,6 +502,9 @@ def build_design(database, data, preview):
     from .design_preview import design_preview
 
     store = worker_store(database)
+    if data.get("id") is not None:
+        with store.transaction(begin="BEGIN") as db:
+            data = design_collections.resolved_member(db, data)
     doc, solid, profiles, prints, filaments = validated(store, data)
     if preview:
         return design_preview(solid, doc, profiles, prints), None

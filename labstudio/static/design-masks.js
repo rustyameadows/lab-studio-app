@@ -13,7 +13,7 @@ function newMask(name,filament) {
   return {id:crypto.randomUUID(),name,filament,surface:"",pattern:"",ranges:[]};
 }
 
-export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studies=[],apply,selectedId,camera}) {
+export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studies=[],apply,selectedId,camera,initialTool}) {
   const dialog=document.createElement("dialog");
   dialog.className="surface-mask-editor";
   dialog.setAttribute("aria-labelledby","mask-title");
@@ -49,7 +49,7 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
     const authored=topology.reference_regions?.length ? topology.reference_regions.map(g=>({...newMask(g.name,base),...g})) : null;
     let groups=clone(doc.surface_masks?.regions || authored || [newMask("Mask 1",defaultInk)]),
       specs=clone(doc.pattern_specs||{}),owners=faceOwners(groups,regionCount),
-      active=Math.max(0,groups.findIndex(g=>g.id===selectedId)),tool=groups.some(g=>g.ranges.length)?"select":"brush",subtract=false,
+      active=Math.max(0,groups.findIndex(g=>g.id===selectedId)),tool=initialTool || (groups.some(g=>g.ranges.length)?"select":"brush"),subtract=false,
       radius=12,angle=28,backfaces=false,isolate=false,previewLabels=false,pending=null,sequence=0;
     const history=[],future=[];
     let start=null, proposal=null, previewOwners=null, busy=false, nGroups=8;

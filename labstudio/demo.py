@@ -102,6 +102,30 @@ def seed_object_designs(store):
         pattern_specs={"study-herringbone":study}))
 
 
+def seed_chess_collection(store):
+    """Two disposable studies sharing a printable base, an owned spool and a finish."""
+    from . import design_collections, object_design
+
+    with store.transaction() as db:
+        if db.execute("SELECT 1 FROM design_collections WHERE name='Chess studies'").fetchone():
+            return
+    colors = {r["name"]: r["id"] for r in store.list("filaments")}
+    if not {"Ice Blue", "Jade White"} <= colors.keys():
+        return
+    members = []
+    for form in ("pawn", "rook"):
+        doc = object_design.save(store, dict(name=f"Collection {form}", form=form, cuts=[8.4],
+            regions=[{"filament": colors["Ice Blue"], "surface": "5@1"}, {"filament": colors["Jade White"]}]))
+        members.append(doc["id"])
+    design_collections.save(store, dict(name="Chess studies", members=members, variables=[
+        dict(key="base-height", name="Base height", type="length", value=8.4),
+        dict(key="base-filament", name="Base filament", type="filament", value=colors["Ice Blue"]),
+        dict(key="base-finish", name="Base finish", type="surface", value="5@1"),
+    ], bindings=[dict(design_id=member, variable=key, target=target, index=0)
+        for member in members for key, target in [
+            ("base-height", "cut"), ("base-filament", "region_filament"), ("base-finish", "region_surface")]]))
+
+
 def seed(store):
     sample = Path(__file__).resolve().parents[1] / "examples/switchback/Switchback.stl"
     store.register_custom_swatch({"name": sample.stem, "stl_base64": base64.b64encode(sample.read_bytes()).decode(),
@@ -163,6 +187,7 @@ def seed(store):
     seed_surfaces(store)
     seed_pattern(store)
     seed_object_designs(store)
+    seed_chess_collection(store)
 
 
 def serve_demo(port):

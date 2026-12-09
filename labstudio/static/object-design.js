@@ -21,9 +21,13 @@ import { slicePanel, sliceInspector, sliceRails, sliceTransport } from "./design
 import { decodeDesignMesh } from "./design-mesh.js";
 import { openSavedDesigns } from "./saved-designs.js";
 import { importObjectFile, openObjectLibrary } from "./object-library.js";
+import { designCollections, mergeCollectionChange } from "./design-collections.js";
 import { designCanvas } from "./design-canvas.js";
 import { stampTool, stampSummary } from "./design-stamps.js";
 import { monsterControls, bindMonsterControls } from "./monster-controls.js";
+
+import { designDock, brandLockup, bindDesignTools } from "./design-workspace.js";
+import { designSwatches } from "./design-swatches.js";
 
 const key = "lab-object-design-v1";
 
@@ -120,6 +124,7 @@ export async function showObjectDesign(state, returnTo) {
     canvas,
     stamps,
     closeGallery,
+    collections,
     closeExplore,
     canvasMenuObserver,
     slicing,
@@ -131,6 +136,7 @@ export async function showObjectDesign(state, returnTo) {
     seq++;
     clearTimeout(timer);
     controller?.abort();
+    collections?.close();
     closeGallery?.();
     closeExplore?.();
     canvasMenuObserver?.disconnect();
@@ -166,7 +172,7 @@ export async function showObjectDesign(state, returnTo) {
     const finishes = profiles.filter((p) => p.kind !== "layered_check");
     const revisions = new Map(profiles.map(p => [ref(p), p]));
     const loadingRevisions = new Set();
-    let editingSurface = false, editingFace, lastEditGroup;
+    let editingSurface = false, editingFace, lastEditGroup, workspaceTools, swatchesInUse;
     let doc;
     try {
       doc = JSON.parse(sessionStorage.getItem(key));
@@ -175,13 +181,18 @@ export async function showObjectDesign(state, returnTo) {
       doc = newObject(catalog.objects[0], filaments, true);
     let active = 0,
       dirty = sessionStorage.getItem(key + "-dirty") === "true";
+    const saved = doc.id && catalog.designs.find(entry => entry.id === doc.id);
+    if (!dirty && saved && saved.revision !== doc.revision) {
+      doc = await json("design/documents/" + saved.id);
+      if (!alive) return;
+    }
     let repeatPreview, focusMode = null, focusScope = "region";
     const undo = [],
       redo = [];
     main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
-          <div class="design-navigation">${back}<button id="object-library" title="Reference forms" aria-label="Reference forms">${icon("design", 16)}<span>Reference forms</span></button><button id="saved-designs" aria-label="Saved designs" title="Saved designs">${icon("savedDesigns", 19)}</button><button id="design-explore" title="Explore design variations" hidden>${icon("explore", 16)}<span>Explore</span></button></div>
+          <div class="design-navigation">${brandLockup}</div>
           <h1 id="design-title"></h1>
           <div class="design-view-tools">
             <button id="design-show-all" hidden title="Show whole model">${icon("x", 15)}<span>Show all</span></button>
@@ -202,6 +213,7 @@ export async function showObjectDesign(state, returnTo) {
             </div>
           </div>
         </header>
+        <div class="design-back-row">${back}</div>
         <div id="design-model" tabindex="0" role="group" aria-label="3D object. Drag or use arrow keys to rotate. Click to highlight a region. Right-click for region actions."><output id="design-status" role="status"></output></div>
         <div id="design-region-menu" popover role="group" aria-label="Region actions"></div>
         ${sliceRails}
@@ -210,6 +222,8 @@ export async function showObjectDesign(state, returnTo) {
           ${sliceTransport}
           <div class="design-camera" role="group" aria-label="Camera controls"></div>
         </footer>
+        <div class="design-in-use" aria-label="Swatches in this design" role="group"></div>
+        ${designDock}
       </section>
       <aside class="design-panel" aria-label="Object properties">
         <header class="design-panel-head"><h2>Inspector</h2>
@@ -273,13 +287,24 @@ export async function showObjectDesign(state, returnTo) {
       },
       readMesh,
       (hit, event) => {
-        if (status.textContent || !hit || stamps?.active) return;
+        if (status.textContent || stamps?.active || workspace.hasAttribute("data-slicing")) return;
+        const origin = {x:event.clientX, y:event.clientY};
+        if (!hit || hit.region >= doc.regions.length) {
+          openRegionMenu(menu, origin, {heading:hit ? "Surface detail" : "Canvas", pin:canvas.pinView,
+            detail:hit ? () => selectDetail(hit.region) : null});
+          return;
+        }
         const keepBand = focusScope === "band" && focusMode === "isolate";
         if (selectDetail(hit.region)) return;
         selectHit(hit);
         setFocus(focusMode || "highlight", editingFace && doc.face_inlays?.[editingFace] ? "face" :
           keepBand ? "band" : "region");
-        regionMenu({x:event.clientX, y:event.clientY}, hit.z);
+        regionMenu(origin, hit.z);
+      },
+      index => {
+        const linked = collections?.linkFor("cut", index);
+        if (linked) notice("This boundary follows “" + linked.name + "”. Edit it in Collections.");
+        return !linked;
       },
     );
     const workspace = q(".design-workspace", main);
@@ -395,6 +420,7 @@ export async function showObjectDesign(state, returnTo) {
       return masks ? base + " · " + masks + " painted surface" + (masks === 1 ? "" : "s") : base;
     }
     function refresh(rebuild = true, rebuildInspector = true, savedMesh) {
+      collections?.syncButton();
       const title = q("#design-title");
       title.textContent = title.title = doc.name;
       q("#design-measures").textContent =
@@ -403,6 +429,8 @@ export async function showObjectDesign(state, returnTo) {
       q("#design-redo").disabled = !redo.length;
       active = Math.max(0, Math.min(active, doc.regions.length - 1));
       syncFocus();
+      swatchesInUse?.update(doc);
+      workspaceTools?.sync();
       if (rebuildInspector) inspector();
       persist();
       if (rebuild) preview(savedMesh);
@@ -410,8 +438,17 @@ export async function showObjectDesign(state, returnTo) {
     }
     function change(fn, geometry = true, rebuildInspector = true, group) {
       const before = JSON.stringify(doc);
+      const previousActive = active;
       fn();
       applySequences(doc);
+      const linked = collections?.incompatibleLink(doc);
+      if (linked) {
+        doc = JSON.parse(before);
+        active = previousActive;
+        inspector();
+        notice("This change would override “" + linked + "”. Edit or unlink the collection variable first.");
+        return;
+      }
       if (before === JSON.stringify(doc)) return;
       if (!group || lastEditGroup !== group) undo.push(before);
       lastEditGroup = group;
@@ -494,10 +531,10 @@ export async function showObjectDesign(state, returnTo) {
       else if (index-masks.length < (doc.stamps?.length||0)) stamps.open(index-masks.length);
       return true;
     }
-    async function paintMasks(selectedId) {
+    async function paintMasks(selectedId, initialTool) {
       try {
         const { openSurfaceMasks } = await import("./design-masks.js");
-        await openSurfaceMasks({doc, filaments, surfaces: finishes, patterns, studies, selectedId, camera:canvas.cameraPose(),
+        await openSurfaceMasks({doc, filaments, surfaces: finishes, patterns, studies, selectedId, initialTool, camera:canvas.cameraPose(),
           apply: (masks, patternSpecs) => change(() => {
             doc.surface_masks = masks || null;
             if (patternSpecs) doc.pattern_specs = patternSpecs;
@@ -568,7 +605,7 @@ export async function showObjectDesign(state, returnTo) {
         ({label:"Change " + label.toLowerCase() + " filament…", selector:"#design-ink-" + role, surface:true}));
       openRegionMenu(menu, anchor, {
         heading:part || (face ? faceName : bandName + (band.count > 1 ? " · " + sectorName : "")),
-        scopes, mode:focusMode, scope:focusScope, inks,
+        scopes, mode:focusMode, scope:focusScope, inks, pin:canvas.pinView,
         split:part ? null : {z:height, allowed:!!spans, reason:doc.cuts.length >= 47 || doc.regions.length + band.count > 96 ?
           "The model limit is 48 bands and 96 regions." : "Choose a point at least one print layer inside the band."},
         focus:(mode, scope) => { setFocus(mode, scope); stage.focus({preventScroll:true}); },
@@ -667,25 +704,25 @@ export async function showObjectDesign(state, returnTo) {
               r.pattern,
             )
           : "";
-      pane.innerHTML = `<section><h3>Form ${doc.form === "poker-chip" ? '<button class="text-action" id="design-face">Center face</button>' : `<span>${esc(obj.name)}</span>`}</h3><div class="design-pair">
+      pane.innerHTML = `<section data-inspector-section="form"><h3>Form ${doc.form === "poker-chip" ? '<button class="text-action" id="design-face">Center face</button>' : `<span>${esc(obj.name)}</span>`}</h3><div class="design-pair">
         ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, Math.min(5, obj.height), 150, 0.01)}
         ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div>
         ${doc.form === "fused-monster" ? monsterControls(doc) : ""}
         ${doc.layout !== "parts" ? '<button type="button" class="text-action paint-surface" id="paint-surface">Paint surface</button>' : ""}</section>
         ${stampSummary(doc)}
-        ${doc.layout === "parts" ? `<section><h3>Parts</h3>${doc.part_names.length > 12
+        ${doc.layout === "parts" ? `<section data-inspector-section="regions"><h3>Parts</h3>${doc.part_names.length > 12
           ? `<select id="design-part" aria-label="Select part">${doc.part_names.map((name, i) => option(i, name, active)).join("")}</select>`
           : `<div class="region-list" aria-label="Select part">${doc.part_names.map((name, i) => {
               const region = doc.regions[i];
               const fill = library.get(doc.pattern_specs[region.pattern]?.palette?.[0])?.color || colorOf(region);
               return `<button class="region-chip" data-region="${i}" aria-pressed="${active === i}" style="--chip:${esc(fill)}"><i></i>${esc(name)}</button>`;
-            }).join("")}</div>`}</section>` : `<section><h3>Regions<button id="design-repeat" class="text-action">Repeat colors</button></h3><div class="design-pair">
+            }).join("")}</div>`}</section>` : `<section data-inspector-section="regions"><h3>Regions<button id="design-repeat" class="text-action">Repeat colors</button></h3><div class="design-pair">
         ${num("form-bands", "Height bands", bands.length, 1, 48)}
         <label>${bands.length > 1 ? "Sectors · all bands" : "Radial sectors"}<input id="form-sectors" type="number" min="1" max="48" step="1" placeholder="Mixed" value="${doc.band_sectors ? "" : doc.sectors}"></label></div>
         ${bands.some((b) => b.count > 1) ? num("form-angle", "Sector rotation · °", doc.rotation, -180, 180, 1) : ""}
         ${bands.length > 1 ? `<div class="design-band-fields design-pair"><label>Height band<select id="design-band">${bands.map((b) => option(b.index, `Band ${b.index + 1} of ${bands.length}`, band)).join("")}</select></label>${num("band-sectors", "Sectors in band", current.count, 1, 48)}</div>` : ""}
         ${current.count > 1 ? `<div class="region-list" aria-label="Select sector">${swatches}</div>` : ""}</section>`}
-        <section><h3>${doc.part_names ? esc(doc.part_names[active]) : current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span class="region-heading-tools">${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}<button id="region-actions" type="button" class="text-action" aria-label="Region actions" title="Region actions">•••</button></span></h3>
+        <section data-inspector-section="assignment"><h3>${doc.part_names ? esc(doc.part_names[active]) : current.count > 1 ? "Sector " + String(sector + 1).padStart(2, "0") : "Band " + (band + 1)}<span class="region-heading-tools">${current.count > 1 && bands.length > 1 ? "Band " + (band + 1) : ""}<button id="region-actions" type="button" class="text-action" aria-label="Region actions" title="Region actions">•••</button></span></h3>
         ${doc.cuts.length ? `<div class="design-pair design-boundaries">${band > 0 ? num("band-from", "From · mm", doc.cuts[band - 1], doc.layer, doc.height - doc.layer, doc.layer) : "<label>From · mm<output>0</output></label>"}${band < doc.cuts.length ? num("band-to", "To · mm", doc.cuts[band], doc.layer, doc.height - doc.layer, doc.layer) : `<label>To · mm<output>${doc.height}</output></label>`}</div>` : ""}
         <label>Filament<color-select><select id="region-filament" ${r.pattern ? "disabled" : ""}>${option(0, "Unassigned", r.filament)}${filaments.map((f) => option(f.id, [f.name, f.brand, f.material].filter(Boolean).join(" · "), r.filament)).join("")}</select></color-select></label>
         <label>Surface<select id="region-surface">${option("", "Smooth", r.surface)}${finishes.map((p) => option(ref(p), p.name, r.surface)).join("")}${r.surface && !finishes.some(p => ref(p) === r.surface) ? option(r.surface, surf ? surf.name + " · rev " + surf.revision : "Saved finish", r.surface) : ""}</select></label>
@@ -744,7 +781,7 @@ export async function showObjectDesign(state, returnTo) {
       input("form-waist", (v) => change(() => (doc.waist = v)));
       input("form-width", (v) => change(() => (doc.width = v)));
       input("form-height", (v) => {
-        const cuts = doc.cuts.map((z) => snap((z * v) / doc.height, doc.layer));
+        const cuts = doc.cuts.map((z, i) => collections?.linkFor("cut", i)?.value ?? snap((z * v) / doc.height, doc.layer));
         if (!inlaysFit(doc, v, doc.layer)) {
           notice("Reduce the center inlay depth before shortening the chip.");
           inspector();
@@ -786,7 +823,12 @@ export async function showObjectDesign(state, returnTo) {
       input("band-from", (v) => setCut(band - 1, v));
       input("band-to", (v) => setCut(band, v));
       input("design-layer", (v) => {
-        const cuts = doc.cuts.map((z) => snap(z, v));
+        const cuts = doc.cuts.map(z => snap(z, v));
+        if (cuts.some((cut, i) => collections?.linkFor("cut", i) && Math.abs(cut - doc.cuts[i]) > .00001)) {
+          notice("Choose a layer height that fits the linked band boundaries.");
+          inspector();
+          return;
+        }
         if (!inlaysFit(doc, doc.height, v)) {
           notice("Reduce the center inlay depth before increasing layer height.");
           inspector();
@@ -905,6 +947,7 @@ export async function showObjectDesign(state, returnTo) {
         inspector();
         q("#design-part", pane).focus();
       };
+      collections?.bindInspector(pane,active,band);
     }
     function validCuts(cuts, h, layer) {
       const values = [0, ...cuts, h];
@@ -934,6 +977,34 @@ export async function showObjectDesign(state, returnTo) {
       );
     }
     const galleryCache = new Map();
+    async function saveCurrent(name=doc.name,id=doc.id) {
+      const data={...doc, name, stamps:doc.stamps??[],slice_paint:doc.slice_paint??[]};
+      const saved=await json("design/documents"+(id?"/"+id:""),id?"PUT":"POST",data);
+      doc=saved;
+      const index=catalog.designs.findIndex(d=>d.id===doc.id);
+      if(index<0)catalog.designs.unshift(doc);else catalog.designs[index]=doc;
+      undo.length=redo.length=0;dirty=false;
+      refresh(false);
+      return doc;
+    }
+    function openCollectionMember(next) {
+      if (doc.id === next.id && (dirty || doc.revision === next.revision)) return;
+      if (!dirty) { replaceDoc(next); return; }
+      modal("Open another design?",`<div class="dialog-body"><p>Save the edits to ${esc(doc.name)} before opening ${esc(next.name)}.</p></div><div class="dialog-foot"><button id="collection-stay" class="secondary">Keep editing</button><button id="collection-save-open" class="primary">Save and open</button></div>`);
+      q("#collection-stay").onclick=()=>q("#dialog").close();
+      q("#collection-save-open").onclick=async e=>{const button=e.currentTarget;button.disabled=true;try{await saveCurrent();replaceDoc(next);}catch(err){button.disabled=false;notice(err.message);}};
+    }
+    collections=designCollections({button:q("#design-collection",main),catalog,filaments,surfaces:finishes,readMesh,cache:galleryCache,
+      getDoc:()=>doc,isDirty:()=>dirty,save:()=>saveCurrent(),choose:openCollectionMember,updateInspector:inspector,
+      reconcile(before,after){
+        if(doc.id!==after.id)return;
+        if(dirty) {
+          doc=mergeCollectionChange(doc,before,after);
+          for(const stack of [undo,redo]) for(let i=0;i<stack.length;i++) stack[i]=JSON.stringify(mergeCollectionChange(JSON.parse(stack[i]),before,after));
+        } else doc=after;
+        refresh();
+      },
+    });
     function switchTo(next, mesh) {
       closeGallery?.();
       if (dirty) {
@@ -992,22 +1063,10 @@ export async function showObjectDesign(state, returnTo) {
       q("[data-close]").onclick = () => q("#dialog").close();
       q("#object-save-form").onsubmit = async (e) => {
         e.preventDefault();
-        const data = { ...doc, stamps: doc.stamps ?? [], slice_paint: doc.slice_paint ?? [], name: e.target.elements.name.value.trim() },
-          id = e.submitter?.value === "copy" ? 0 : doc.id;
-        e.submitter.disabled = true;
+        const name=e.target.elements.name.value.trim(), id=e.submitter?.value==="copy" ? 0 : doc.id;
+        e.submitter.disabled=true;
         try {
-          doc = await json(
-            "design/documents" + (id ? "/" + id : ""),
-            id ? "PUT" : "POST",
-            data,
-          );
-          const documents = catalog.designs;
-          const ix = documents.findIndex((d) => d.id === doc.id);
-          if (ix < 0) documents.unshift(doc);
-          else documents[ix] = doc;
-          undo.length = redo.length = 0;
-          dirty = false;
-          refresh(false);
+          await saveCurrent(name,id);
           q("#dialog").close();
           notice("Design saved.");
         } catch (err) {
@@ -1062,6 +1121,33 @@ export async function showObjectDesign(state, returnTo) {
       download.onclick = () => exportFile(false);
       open.onclick = () => exportFile(true);
     };
+    workspaceTools = bindDesignTools(workspace, {
+      current: () => doc,
+      resetInspector() {
+        stamps.close();
+        editingFace = null;
+        editingSurface = false;
+        inspector();
+      },
+      paint: tool => paintMasks(undefined, tool),
+      stamp: () => stamps.open(),
+    });
+    swatchesInUse = designSwatches(workspace, library, revisions, patterns, (target, kind) => {
+      if (workspace.hasAttribute("data-slicing")) {
+        q("#design-slice", workspace).click();
+        if (workspace.hasAttribute("data-slicing")) return;
+      }
+      workspaceTools.select("select");
+      if (target.type === "mask") return paintMasks(target.id);
+      if (target.type === "stamp") return stamps.open(target.id);
+      if (target.type === "line") { q("#design-slice", workspace).click(); return; }
+      if (target.type === "face") editingFace = target.id;
+      else active = target.id;
+      inspector();
+      setFocus("highlight", editingFace ? "face" : "region");
+      const field = editingFace ? "#face-filament" : kind === "surface" ? "#region-surface" : kind === "pattern" ? "#region-pattern" : "#region-filament";
+      q(field, pane)?.focus({preventScroll:false});
+    });
     refresh();
   } catch (err) {
     if (alive) message(`<p class="error" role="alert">${esc(err.message)}</p>`);

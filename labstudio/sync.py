@@ -32,6 +32,7 @@ def initialize_sync(db):
             END""")
         for table, column, collection, change in (
             ("object_designs", "id", "design-documents", action),
+            ("design_collections", "id", "design-collections", action),
             ("pattern_designs", "id", "pattern-designs", action),
             ("object_sources", "id", "object-libraries", action),
             ("design_imports", "key", "design-objects", action),
@@ -86,6 +87,8 @@ def snapshot(store, kinds):
         collections = {kind: store.list(kind, connection=db) for kind in kinds}
         collections["custom-swatches"] = store.custom_swatches(connection=db)
         collections["surface-profiles"] = profiles(store, connection=db)
+        from .design_collections import all_collections
+        collections["design-collections"] = all_collections(db)
         for collection, table in (("design-documents", "object_designs"), ("pattern-designs", "pattern_designs")):
             collections[collection] = [
                 dict(json.loads(row["body"]), id=row["id"], revision=row["revision"])

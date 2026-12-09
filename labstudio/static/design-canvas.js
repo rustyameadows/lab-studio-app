@@ -1,5 +1,6 @@
 import { decodeDesignMesh, designColors, filamentColor } from "./design-mesh.js";
 import { cameraBasis, cameraControl } from "./design-camera.js";
+import { designViews } from "./design-views.js";
 import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
 import { sliceRenderer } from "./slice-renderer.js";
@@ -11,7 +12,7 @@ const stockElevation = new Map([
   ["poker-chip", 0.56], ["vase", 0.32], ["espresso-cup", 0.42], ["pencil-cup", 0.42],
 ]);
 
-export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh, onContext) {
+export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh, onContext, canMoveCut) {
   let mesh,
     document,
     colors, baseColors, focusRange, focusMode,
@@ -34,6 +35,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     basis[b] = second.map((v, i) => c*v + s*first[i]);
   }
   let roads, slice, overlay;
+  const views = designViews(stage);
   let engine = surfaceRenderer(stage, fallback, false, true);
   const reference = window.document.createElement("div");
   reference.className = "design-cut-reference";
@@ -213,6 +215,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       if (e.button !== 0 || !view || draggingCut || pointer) return;
       e.stopPropagation();
       e.preventDefault();
+      if (canMoveCut && !canMoveCut(index)) return;
       button.setPointerCapture(e.pointerId);
       const bands = bandsOf(document);
       const lower = bands[index],
@@ -275,6 +278,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
+      if (canMoveCut && !canMoveCut(index)) return;
       commit(
         limit(cuts[index] + (e.key === "ArrowUp" ? 1 : -1) * document.layer),
       );
@@ -343,11 +347,13 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
           ),
       };
     }
+    const cut = slice ? null : section();
+    views.scene(mesh, document, colors, view, viewName, cut, Boolean(slice));
     if (slice) {
       roads.draw(view, slice.level, slice.end, slice.single, document.height);
       return;
     }
-    engine.draw(mesh, 1, view, colors, section());
+    engine.draw(mesh, 1, view, colors, cut);
     guidePositions();
     overlay?.(view);
   }
@@ -493,6 +499,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     },
     tint,
     hitAt,
+    pinView: views.pin,
     setOverlay(fn) { overlay=fn; },
     redrawOverlay() { overlay?.(view); },
     cameraPose: () => basis && ({basis:structuredClone(basis),zoom}),
@@ -519,6 +526,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     setOrbitAssisted(value) { orbitAssisted = value; },
     showRegions(value) { showRegions = value; draw(); },
     dispose() {
+      views.dispose();
       roads?.dispose();
       stopTracking();
       window.removeEventListener("keydown", escape);

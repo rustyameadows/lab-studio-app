@@ -1,5 +1,5 @@
 // Use the same actions from the model and the keyboard-accessible Inspector.
-export function openRegionMenu(menu, anchor, {heading, scopes, mode, scope, inks, split, focus, choose, divide}) {
+export function openRegionMenu(menu, anchor, {heading, scopes = [], mode, scope, inks = [], split, focus, choose, divide, pin, detail}) {
   menu.replaceChildren();
   const title = document.createElement("strong");
   title.textContent = heading;
@@ -33,6 +33,8 @@ export function openRegionMenu(menu, anchor, {heading, scopes, mode, scope, inks
     add.disabled = !split.allowed;
     if (add.disabled) add.title = split.reason;
   }
+  if (detail) action(actions, "Edit detail…", detail);
+  if (pin) action(actions, "Pin view", pin);
   menu.append(actions);
   menu.showPopover();
   const margin = 8;
