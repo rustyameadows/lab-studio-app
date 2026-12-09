@@ -115,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
                     if asset.name == "index.html":
                         content = content.replace(b"__STUDIO_BUILD__", ui_build().encode())
                     if self.server.demo and asset.name == "index.html":
-                        content = content.replace(b"<!--studio-mode-->", b" Demo")
+                        content = content.replace(b"<!--studio-mode-->", b'<small class="studio-mode">Demo</small>')
                     return self.reply(200, content, mimetypes.guess_type(asset.name)[0])
         if path == "/api/v1/scan-label" and method == "POST":
             from .barcodes import scan_label

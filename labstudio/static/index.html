@@ -21,16 +21,19 @@
   <body>
     <div class="shell">
       <aside class="rail">
-        <a class="brand" href="#library" aria-label="Lab Studio home"
-          >Lab Studio<!--studio-mode--></a
-        >
+        <a class="brand" href="#library" aria-label="Lab Studio home">
+          <span class="studio-lockup" role="img" aria-label="LAB Studio">
+            <span class="studio-lockup-mark" aria-hidden="true"><img src="/lab-seal.svg" alt=""><img src="/lab-word.svg" alt=""></span>
+            <span aria-hidden="true">Studio</span>
+          </span>
+        </a>
         <nav aria-label="Studio workspace" id="navigation"></nav>
         <div class="rail-foot">
           <button id="connections" class="plain">
             <span data-icon="link"></span>Connections
           </button>
           <div class="host">
-            <i id="light"></i><span id="host-text">Connecting</span>
+            <i id="light"></i><span id="host-text">Connecting</span><!--studio-mode-->
           </div>
         </div>
       </aside>

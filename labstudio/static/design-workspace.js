@@ -1,9 +1,5 @@
 import { icon } from "./ui.js";
 
-export const brandLockup = `<div class="design-brand" aria-label="LAB Studio" role="img">
-  <span class="design-brand-mark" aria-hidden="true"><img src="/lab-seal.svg" alt=""><img src="/lab-word.svg" alt=""></span>
-  <span aria-hidden="true">Studio</span></div>`;
-
 function tool(id, glyph, label, visible = true, extra = "") {
   return `<button type="button" id="${id}" aria-label="${label}" title="${label}" ${extra}>${icon(glyph, 19)}${visible ? `<span>${label}</span>` : ""}</button>`;
 }

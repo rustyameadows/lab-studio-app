@@ -31,7 +31,7 @@ import { designCanvas } from "./design-canvas.js";
 import { stampTool, stampSummary } from "./design-stamps.js";
 import { monsterControls, bindMonsterControls } from "./monster-controls.js";
 
-import { designDock, brandLockup, bindDesignTools } from "./design-workspace.js";
+import { designDock, bindDesignTools } from "./design-workspace.js";
 import { replaceSwatch, editSwatchPattern } from "./design-swatch-edits.js";
 import { designSwatches } from "./design-swatches.js";
 
@@ -199,7 +199,7 @@ export async function showObjectDesign(state, returnTo, selection) {
     main.innerHTML = `<div class="design-workspace" role="region" aria-label="Design editor">
       <section class="design-stage" aria-label="Object viewport">
         <header class="design-stage-head">
-          <div class="design-navigation">${brandLockup}</div>
+          <div class="design-navigation"></div>
           <h1 id="design-title"></h1>
           <div class="design-view-tools">
             <button id="design-show-all" hidden title="Show whole model">${icon("x", 15)}<span>Show all</span></button>
@@ -245,6 +245,7 @@ export async function showObjectDesign(state, returnTo, selection) {
           <button id="design-export" class="primary">Export 3MF</button></footer>
         </div>
       </aside></div>`;
+    q(".design-navigation", main).append(q(".brand .studio-lockup").cloneNode(true));
     const pane = q("#design-inspector"),
       status = q("#design-status");
     canvas = designCanvas(

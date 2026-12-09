@@ -1,10 +1,3 @@
-@font-face {
-  font-family: "LAB Inter";
-  src: url("/inter-latin.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-}
 .design-stage {
   grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
 }
@@ -13,35 +6,7 @@
   min-height: 58px;
   padding-top: 10px;
 }
-.design-brand,
-.design-brand-mark {
-  display: inline-flex;
-  align-items: center;
-}
-.design-brand {
-  gap: 9px;
-  width: max-content;
-  color: var(--canvas-ink);
-}
-.design-brand-mark {
-  gap: 4px;
-}
-.design-brand-mark img {
-  display: block;
-  width: 48px;
-}
-.design-brand-mark img:first-child {
-  width: 27px;
-}
-.design-brand > :last-child {
-  border-left: 1px solid color-mix(in srgb, var(--canvas-ink) 44%, transparent);
-  padding-left: 9px;
-  font:
-    520 16px/1 "LAB Inter",
-    sans-serif;
-  letter-spacing: -0.065em;
-}
-[data-dark] .design-brand img {
+[data-dark] .studio-lockup img {
   filter: invert(1);
 }
 .design-stage-head #design-title {
@@ -338,19 +303,19 @@
   .design-stage-head #design-title {
     font-size: 13px;
   }
-  .design-brand {
+  .studio-lockup {
     gap: 5px;
   }
-  .design-brand-mark {
+  .studio-lockup-mark {
     gap: 3px;
   }
-  .design-brand-mark img {
+  .studio-lockup-mark img {
     width: 32px;
   }
-  .design-brand-mark img:first-child {
+  .studio-lockup-mark img:first-child {
     width: 19px;
   }
-  .design-brand > :last-child {
+  .studio-lockup > :last-child {
     padding-left: 5px;
     font-size: 13px;
   }

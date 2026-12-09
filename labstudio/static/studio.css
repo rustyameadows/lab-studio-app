@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "LAB Inter";
+  src: url("/inter-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
 :root {
   color-scheme: light;
   --ink: #000;
@@ -116,11 +123,38 @@ a svg {
   padding: 33px 17px 18px;
 }
 .brand {
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: -0.08em;
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 32px;
   padding: 0 9px;
-  line-height: 1.1;
+}
+.studio-lockup,
+.studio-lockup-mark {
+  display: inline-flex;
+  align-items: center;
+}
+.studio-lockup {
+  gap: 9px;
+  width: max-content;
+}
+.studio-lockup-mark {
+  gap: 4px;
+}
+.studio-lockup-mark img {
+  display: block;
+  width: 48px;
+}
+.studio-lockup-mark img:first-child {
+  width: 27px;
+}
+.studio-lockup > :last-child {
+  border-left: 1px solid color-mix(in srgb, currentColor 44%, transparent);
+  padding-left: 9px;
+  font:
+    520 16px/1 "LAB Inter",
+    sans-serif;
+  letter-spacing: -0.065em;
 }
 .rail nav {
   display: grid;
@@ -159,6 +193,10 @@ a svg {
   gap: 8px;
   border-top: 1px solid;
   padding: 14px 9px 0;
+  font-size: 12px;
+}
+.studio-mode {
+  margin-left: auto;
   font-size: 12px;
 }
 .host i {
@@ -997,7 +1035,7 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
     padding-inline: 9px;
   }
   .brand {
-    font-size: 25px;
+    padding-inline: 4px;
   }
   .rail nav a {
     font-size: 13px;
@@ -1022,7 +1060,6 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
   }
   .brand {
     padding: 0;
-    font-size: 23px;
   }
   .rail nav {
     grid-column: 1/-1;
