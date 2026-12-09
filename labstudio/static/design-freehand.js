@@ -66,12 +66,12 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
   layer.setAttribute("aria-hidden","true");
   stage.append(layer);
   const ctx=layer.getContext("2d"), workspace=stage.closest(".design-workspace");
-  const colors=new Map(filaments.map(f=>[f.id,f.color]));
+  const library=new Map(filaments.map(f=>[f.id,f]));
   let active = false, width = nozzle, levels = 1;
-  let ink = null, erase = false, part = null;
+  let ink = null, operation = "paint", part = null, selectedId = null;
   let view, visibleDoc, gesture = null, cursor = null;
   let frame = 0, pending = [];
-  const brush=()=>({filament:erase ? 0 : ink,width_mm:width,height_layers:levels,...(part===null?{}:{part})});
+  const brush=()=>({filament:operation==="erase" ? 0 : ink,width_mm:width,height_layers:levels,...(part===null?{}:{part})});
   // Each pair of brush footprints sweeps one convex patch. Cache that path as the
   // pointer moves so the browser only builds the newest portion of a long stroke.
   const pathCache=new WeakMap();
@@ -94,7 +94,7 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     for(let i=1;i<points.length;i++)path.lineTo(...points[i]);
     path.closePath();
   }
-  function renderInk(points,stroke) {
+  function inkPath(points,stroke) {
     let cached=pathCache.get(points);
     if(!cached || cached.pose!==view){
       cached={pose:view,path:new Path2D(),count:0,last:null};pathCache.set(points,cached);
@@ -105,8 +105,11 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
       cached.last=ring;
     }
     cached.count=points.length;
-    ctx.fillStyle=colors.get(stroke.filament)||"#aaa";
-    ctx.fill(cached.path);
+    return cached.path;
+  }
+  function renderInk(points,stroke) {
+    ctx.fillStyle=library.get(stroke.filament)?.color || "#aaa";
+    ctx.fill(inkPath(points,stroke));
   }
   function draw() {
     frame=0;
@@ -116,8 +119,9 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     if(layer.width!==w || layer.height!==h){layer.width=w;layer.height=h;}
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,view.width,view.height);
     for(const {stroke,pose} of pending) if(pose===view)renderInk(stroke.points,stroke);
-    if(gesture) for(const segment of gesture.paths)renderInk(segment,gesture.brush);
-    if(cursor) {
+    if(gesture && (!gesture.candidate || gesture.moved))
+      for(const segment of gesture.paths)renderInk(segment,gesture.brush);
+    if(cursor && operation!=="select") {
       const ring=new Path2D();
       polygon(ring,footprint(cursor,brush(),getDoc(),view));
       ctx.lineWidth=3;ctx.strokeStyle="white";ctx.stroke(ring);
@@ -125,25 +129,75 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     }
   }
   function redraw(){if(!frame)frame=requestAnimationFrame(draw);}
+  function selectOperation(next, id = null) {
+    operation=next;
+    selectedId=id;
+    cancel();
+    panel();
+  }
+
   function panel() {
     if(!active)return false;
-    const doc=getDoc(), count=doc.surface_strokes?.length||0;
+    const doc=getDoc(), strokes=doc.surface_strokes || [];
+    const selected=strokes.find(s=>s.id===selectedId);
+    if(!selected)selectedId=null;
+    if(!strokes.length && operation==="select")operation="paint";
+    canvas.selectStroke(selectedId);
+    workspace.dataset.freehand=operation;
+    const listScroll=pane.querySelector(".freehand-list")?.scrollTop || 0;
+    const activeElement=pane.contains(document.activeElement) ? document.activeElement : null;
+    const focusId=activeElement?.id, focusRow=activeElement?.dataset.strokeId;
+    const options=current=>filaments.map(f=>option(f.id,f.name,current)).join("");
+    const rows=strokes.map((s,i)=>{
+      const filament=library.get(s.filament);
+      const name=s.filament ? filament?.name || "Missing filament" : "Eraser";
+      const subtitle=[name, s.part!=null && doc.part_names?.[s.part]].filter(Boolean).join(" · ");
+      return `<button type="button" data-stroke-id="${esc(s.id)}" aria-pressed="${s.id===selectedId}">
+        <i aria-hidden="true" class="stroke-chip${s.filament?"":" erased"}" style="background-color:${esc(filament?.color || "#eee")}"></i>
+        <span><strong>Stroke ${i+1}</strong><small>${esc(subtitle)}</small></span><small>${esc(s.width_mm)} mm</small></button>`;
+    }).reverse().join("");
+    const picking=operation==="select", erasing=operation==="erase";
     pane.innerHTML=`<section class="freehand-controls"><h3>Freehand paint</h3>
-      <div class="mask-buttons" role="group" aria-label="Stroke operation"><button id="freehand-ink" aria-pressed="${!erase}">Paint</button><button id="freehand-erase" aria-pressed="${erase}">Erase</button></div>
-      <label>Filament<color-select><select id="freehand-filament" ${erase?"disabled":""}>${filaments.map(f=>option(f.id,f.name,ink)).join("")}</select></color-select></label>
+      <div class="mask-buttons" role="group" aria-label="Stroke operation">
+        <button id="freehand-ink" aria-pressed="${operation==="paint"}">Paint</button>
+        <button id="freehand-erase" aria-pressed="${erasing}">Erase</button>
+        <button id="freehand-select" aria-pressed="${picking}" ${strokes.length?"":"disabled"}>Select</button></div>
+      ${picking ? (selected ? `<label>Stroke ${strokes.indexOf(selected)+1} filament<color-select><select id="freehand-stroke-filament">
+        ${option(0,"Eraser",selected.filament)}${options(selected.filament)}</select></color-select></label>` : "") : `
+      <label>Filament<color-select><select id="freehand-filament" ${erasing?"disabled":""}>${options(ink)}</select></color-select></label>
       ${doc.layout==="parts"?`<label>Paint on<select id="freehand-part">${option(-1,"All visible parts",part??-1)}${doc.part_names.map((n,i)=>option(i,n,part)).join("")}</select></label>`:""}
       <label>Stroke width · mm<input id="freehand-width" type="number" min="${nozzle}" max="40" step="0.01" value="${width}"></label>
       <small>${nozzle} mm nozzle minimum</small>
       <label>Side height · layers<input id="freehand-height" type="number" min="1" max="100" step="1" value="${levels}"></label>
-      <small id="freehand-mm"></small></section>
-      <section><h3>Surface strokes <small>${count}</small></h3><p>Drag to paint. Right-drag to orbit.</p>
+      <small id="freehand-mm">${+(levels*doc.layer).toFixed(3)} mm high · ${doc.layer} mm per layer</small>`}</section>
+      <section class="freehand-strokes"><h3>Surface strokes <small>${strokes.length}</small></h3>
+      ${rows?`<div class="freehand-list" role="group" aria-label="Surface strokes">${rows}</div>`:""}
+      <p>${picking ? "Click a stroke on the model or in the list to edit it." :
+        erasing ? "Drag to erase. Right-drag to orbit." : "Drag to paint. Click a painted stroke to edit it."}</p>
       <button class="secondary" id="freehand-faces">Edit face masks</button></section>`;
     const get = id => pane.querySelector("#" + id);
-    const heightHint = ()=>get("freehand-mm").textContent=`${+(levels*doc.layer).toFixed(3)} mm high · ${doc.layer} mm per layer`;
-    heightHint();
-    get("freehand-filament").onchange=e=>{ink=+e.target.value;erase=false;redraw();};
-    get("freehand-ink").onclick=()=>{erase=false;panel();redraw();};
-    get("freehand-erase").onclick=()=>{erase=true;panel();redraw();};
+    get("freehand-ink").onclick=()=>selectOperation("paint");
+    get("freehand-erase").onclick=()=>selectOperation("erase");
+    get("freehand-select").onclick=()=>selectOperation("select",selectedId);
+    const list=pane.querySelector(".freehand-list");
+    if(list) {
+      list.scrollTop=listScroll;
+      list.onclick=e=>{
+        const row=e.target.closest("[data-stroke-id]");
+        if(row)selectOperation("select",row.dataset.strokeId);
+      };
+    }
+    if(focusId)get(focusId)?.focus({preventScroll:true});
+    if(focusRow)pane.querySelector(`[data-stroke-id="${CSS.escape(focusRow)}"]`)?.focus({preventScroll:true});
+    get("freehand-faces").onclick=()=>faceMode(selected?.part ?? part);
+    if(picking) {
+      if(selected)get("freehand-stroke-filament").onchange=e=>{
+        const filament=Number(e.target.value);
+        change(()=>{doc.surface_strokes=strokes.map(s=>s===selected ? {...s,filament} : s);});
+      };
+      return true;
+    }
+    get("freehand-filament").onchange=e=>{ink=+e.target.value;redraw();};
     get("freehand-width").onchange=e=>{
       const value=e.target.valueAsNumber;
       if(Number.isFinite(value))width=Math.min(40,Math.max(nozzle,value));
@@ -152,10 +206,11 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     get("freehand-height").onchange=e=>{
       const value=e.target.valueAsNumber;
       if(Number.isFinite(value))levels=Math.min(100,Math.max(1,Math.round(value)));
-      e.target.value=levels;heightHint();redraw();
+      e.target.value=levels;
+      get("freehand-mm").textContent=`${+(levels*doc.layer).toFixed(3)} mm high · ${doc.layer} mm per layer`;
+      redraw();
     };
     if(get("freehand-part"))get("freehand-part").onchange=e=>{part=+e.target.value<0?null:+e.target.value;};
-    get("freehand-faces").onclick=()=>faceMode(part);
     return true;
   }
   function pick(x,y) {
@@ -165,6 +220,10 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
   }
   function track(e) {
     const x=e.clientX,y=e.clientY;
+    if(gesture) {
+      if(Math.hypot(x-gesture.origin[0],y-gesture.origin[1])>4)gesture.moved=true;
+      if(operation==="select" || gesture.path && gesture.candidate && !gesture.moved)return;
+    } else if(operation==="select")return;
     if(!gesture) {cursor=pick(x,y);redraw();return;}
     const [sx,sy]=gesture.at, length=Math.hypot(x-sx,y-sy);
     const steps=Math.max(1,Math.ceil(length/Math.max(2,Math.min(6,width*view.scale*.5))));
@@ -186,6 +245,23 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     }
     gesture.at=[x,y];redraw();
   }
+  function strokeAt(e) {
+    const hit=canvas.hitAt(e);
+    if(!hit || operation!=="select" && part!==null && hit.part!==part)return null;
+    // Match the topmost pending mark while its printable mesh is still building.
+    const rect=stage.getBoundingClientRect();
+    for(let i=pending.length-1;i>=0;i--) {
+      const {stroke,pose}=pending[i];
+      if(pose!==view)continue;
+      const path=inkPath(stroke.points,stroke);
+      ctx.save();
+      ctx.resetTransform();
+      const inside=ctx.isPointInPath(path,(e.clientX-rect.left)*view.width/rect.width,(e.clientY-rect.top)*view.height/rect.height);
+      ctx.restore();
+      if(inside)return stroke.filament ? stroke.id : null;
+    }
+    return hit.strokeId || null;
+  }
   function stop(e){e.preventDefault();e.stopImmediatePropagation();}
   stage.addEventListener("pointerdown",e=>{
     if(!active || gesture || e.button!==0 || e.altKey || !view)return;
@@ -195,8 +271,10 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     if(["form","width","height","waist","layout"].some(key=>visibleDoc?.[key]!==current[key])){
       notice("The model is updating. Try the stroke when it appears.");return;
     }
-    if(!ink && !erase){notice("Add a filament to paint.");return;}
-    gesture={id:e.pointerId,paths:[],path:null,at:[e.clientX,e.clientY],brush:brush()};
+    if(!ink && operation==="paint"){notice("Add a filament to paint.");return;}
+    const origin=[e.clientX,e.clientY];
+    const candidate=operation==="erase" ? null : strokeAt(e);
+    gesture={id:e.pointerId,paths:[],path:null,origin,at:origin,moved:false,candidate,brush:brush()};
     stage.setPointerCapture(e.pointerId);track(e);
   },true);
   stage.addEventListener("pointermove",e=>{
@@ -209,6 +287,15 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     if(gesture?.id!==e.pointerId)return;
     stop(e);track(e);
     const doc=getDoc(), strokes=doc.surface_strokes||[];
+    if(operation==="select" || gesture.candidate && !gesture.moved) {
+      const id=gesture.candidate;
+      const tapped=!gesture.moved;
+      if(tapped) {
+        selectOperation("select",strokes.some(s=>s.id===id) ? id : null);
+        pane.querySelector('[data-stroke-id][aria-pressed="true"]')?.scrollIntoView({block:"nearest"});
+      } else cancel();
+      return;
+    }
     const additions=gesture.paths.map(points=>({...gesture.brush,id:crypto.randomUUID(),
       points:simplify(points,doc,Math.min(.06,Math.min(width,doc.layer)*.2))}));
     cancel();
@@ -237,24 +324,25 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
           if(view!==next)cursor=null;
           view = next;
           visibleDoc = recipe;
-          const rendered = new Set((recipe.surface_strokes||[]).map(s=>s.id));
-          const current=new Set((getDoc().surface_strokes||[]).map(s=>s.id));
-          pending=pending.filter(p=>current.has(p.stroke.id)&&!rendered.has(p.stroke.id));redraw();
+          if(pending.length) {
+            const rendered = new Set((recipe.surface_strokes||[]).map(s=>s.id));
+            const current = new Map((getDoc().surface_strokes||[]).map(s=>[s.id,s]));
+            pending = pending.filter(p=>current.has(p.stroke.id) && !rendered.has(p.stroke.id));
+            for(const p of pending)p.stroke=current.get(p.stroke.id);
+          }
+          redraw();
         });
       }
-      if (stroke) {
-        ink = stroke.filament || ink;
-        width = stroke.width_mm;
-        levels = stroke.height_layers;
-        part = stroke.part ?? null;
-        erase = !stroke.filament;
-      }
+      if (stroke) { operation="select"; selectedId=stroke.id; }
+      else if(operation==="select") { operation="paint"; selectedId=null; }
       panel();
     },
     render:panel,
     close(){
       if(!active)return;
       active = false;
+      selectedId=null;
+      canvas.selectStroke(null);
       cancel();
       pending = [];
       canvas.watchPaint(null);

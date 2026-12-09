@@ -599,3 +599,113 @@ test("swatch rail replaces a filament across bands and edits shared or individua
     await page.locator("#design-undo").click();
     assert.ok((await draft()).regions.every(r => r.surface === ""));
   }));
+
+test("Paint selects an existing surface stroke from the inspector or canvas and recolors only that stroke", {timeout:90000}, () =>
+  withStudio(async (page,url) => {
+    await page.setViewportSize({width:1196,height:1090});
+    await page.locator("#object-library").click();
+    await page.locator('[data-object="pawn"]').click();
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector(".design-camera select")?.disabled === false &&
+      document.querySelector("#design-status")?.textContent === "");
+    const draft = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+    await ready();
+    await page.locator("#region-filament").selectOption({label:"Ice Blue · ELEGOO · PLA"});
+    await ready();
+    await page.locator("#tool-brush").click();
+    const camera = page.locator(".design-camera select");
+    await camera.selectOption("Bottom");
+    await page.waitForFunction(() => document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length === 1 &&
+      document.querySelector('.camera-cube [data-face="Bottom"]')?.hidden === false);
+    const brush = page.locator("#freehand-filament");
+    await brush.selectOption({label:"Scarlet Red"});
+    const red = Number(await brush.inputValue());
+    await page.locator("#freehand-width").fill("1");
+    await page.locator("#freehand-width").press("Tab");
+    const {width,height} = await draft(), box = await page.locator("#design-model").boundingBox();
+    const scale = Math.min(.68*box.width/width,.83*box.height/Math.max(height,.85*width));
+    const at = (x,y) => [box.x+box.width/2+x*scale,box.y+box.height/2+y*scale];
+    async function draw(points) {
+      await page.mouse.move(...at(...points[0]));
+      await page.mouse.down();
+      for (const p of points.slice(1)) await page.mouse.move(...at(...p),{steps:4});
+      await page.mouse.up();
+      await ready();
+    }
+    await draw([[-6,-2],[-3,-5],[0,-2],[3,-5],[6,-2]]);
+    await draw([[-6,2],[-3,4],[0,4],[3,4],[6,2]]);
+    const originals = (await draft()).surface_strokes;
+    assert.equal(originals.length,2);
+    assert.ok(originals.every(s=>s.filament===red && s.points.every(p=>p[2]<.0001 && p[5]<-.99)));
+    const row = id => page.locator('[data-stroke-id="'+id+'"]');
+    const editor = page.locator("#freehand-stroke-filament");
+    await row(originals[1].id).click();
+    assert.equal(await row(originals[1].id).getAttribute("aria-pressed"),"true");
+    assert.equal(await editor.inputValue(),String(red));
+    async function strokePixels(x,y) {
+      const [sx,sy]=at(x,y);
+      return page.screenshot({clip:{x:Math.round(sx)-1,y:Math.round(sy)-1,width:3,height:3}});
+    }
+    const beforeSelected=await strokePixels(0,4), beforeOther=await strokePixels(0,-2);
+    const rebuilds=[];
+    page.on("request",request=>{
+      if(request.url().endsWith("/design/preview"))rebuilds.push(request.url());
+    });
+    await editor.click();
+    const orangeOption = page.locator(".color-options").getByRole("option",{name:"Pumpkin Orange",exact:true});
+    await orangeOption.click();
+    const orange = Number(await editor.inputValue());
+    assert.ok(orange>0 && orange!==red);
+    await ready();
+    const recolored = [originals[0],{...originals[1],filament:orange}];
+    assert.deepEqual((await draft()).surface_strokes,recolored);
+    assert.notDeepEqual(await strokePixels(0,4),beforeSelected,"the selected mark changes color on the canvas");
+    assert.deepEqual(await strokePixels(0,-2),beforeOther,"the neighboring mark keeps its color");
+    await page.locator("#design-undo").click();
+    await ready();
+    assert.deepEqual((await draft()).surface_strokes,originals);
+    assert.deepEqual(await strokePixels(0,4),beforeSelected,"undo restores the rendered filament");
+    await page.locator("#design-redo").click();
+    await ready();
+    assert.deepEqual((await draft()).surface_strokes,recolored);
+    assert.deepEqual(rebuilds,[],"recoloring existing stroke geometry does not reslice the model");
+    assert.equal(await camera.inputValue(),"Bottom");
+    await page.locator("#freehand-ink").click();
+    await page.mouse.click(...at(0,-2));
+    assert.equal(await row(originals[0].id).getAttribute("aria-pressed"),"true");
+    assert.equal(await editor.inputValue(),String(red));
+    assert.deepEqual((await draft()).surface_strokes,recolored,"picking adds no paint");
+    if (process.env.STROKE_EVIDENCE_DIR) {
+      fs.mkdirSync(process.env.STROKE_EVIDENCE_DIR,{recursive:true});
+      await page.mouse.move(10,10);
+      await page.screenshot({path:path.join(process.env.STROKE_EVIDENCE_DIR,"surface-stroke-selection.png")});
+    }
+    await page.locator("#freehand-ink").click();
+    await draw([[0,-2],[0,1]]);
+    const final = (await draft()).surface_strokes;
+    assert.equal(final.length,3,"dragging from an existing mark can paint over it");
+    assert.deepEqual(final.slice(0,2),recolored);
+    assert.equal(final[2].filament,red);
+    if (!process.env.MASK_STUDIO_URL) {
+      await page.locator("#design-save").click();
+      await page.locator('#object-save-form [name="name"]').fill("Recolored surface strokes");
+      await page.locator('#object-save-form button.primary').click();
+      await page.waitForFunction(()=>!!JSON.parse(sessionStorage.getItem("lab-object-design-v1")).id);
+      const saved = await (await page.request.get(url+"/api/v1/design/documents/"+(await draft()).id)).json();
+      assert.deepEqual(saved.surface_strokes.map(s=>[s.id,s.filament]),final.map(s=>[s.id,s.filament]));
+    }
+    await page.reload();
+    await ready();
+    await page.locator("#tool-brush").click();
+    await row(originals[1].id).click();
+    assert.equal(await editor.inputValue(),String(orange));
+    await page.locator("#tool-select").click();
+    await camera.selectOption("Bottom");
+    await page.waitForFunction(()=>document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length===1 &&
+      document.querySelector('.camera-cube [data-face="Bottom"]')?.hidden===false);
+    await page.mouse.click(...at(0,4));
+    assert.equal(await editor.inputValue(),String(orange),"Select opens the same stroke editor");
+    await page.locator('.design-in-use [data-kind="filament"][data-key="'+orange+'"]').click();
+    await page.locator(".in-use-menu [data-target]").filter({hasText:"Surface stroke 2"}).click();
+    assert.equal(await row(originals[1].id).getAttribute("aria-pressed"),"true","the swatch usage opens the same stroke");
+  }));

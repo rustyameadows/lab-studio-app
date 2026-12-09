@@ -17,7 +17,9 @@ export function filamentColor(library, id) {
 }
 
 export function designColors(mesh, doc, library) {
+  const strokes = new Map((doc.surface_strokes || []).map(s => [s.id,s.filament]));
   return mesh.groups.map((g) => {
+    if (g.strokeId && strokes.get(g.strokeId)) return filamentColor(library,strokes.get(g.strokeId));
     const r = doc.regions[g.region];
     if (g.region < 0) {
       const face = g.region === -1 ? "front" : "back";

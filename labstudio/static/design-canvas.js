@@ -3,6 +3,7 @@ import { cameraBasis, cameraControl } from "./design-camera.js";
 import { designViews } from "./design-views.js";
 import { chipFaceAt } from "./design-face.js";
 import { bandsOf } from "./design-bands.js";
+import { designMasks } from "./mask-paint.js";
 import { sliceRenderer } from "./slice-renderer.js";
 import { surfaceRenderer } from "./surface-renderer.js";
 import { pickSurface, regionVisible } from "./surface-pick.js";
@@ -15,7 +16,7 @@ const stockElevation = new Map([
 export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh, onContext, canMoveCut) {
   let mesh,
     document,
-    colors, baseColors, focusRange, focusMode,
+    colors, baseColors, focusRange, focusMode, selectedStrokeId,
     view,
     frame = 0,
     pointer;
@@ -435,8 +436,8 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     const rect = stage.getBoundingClientRect();
     const hit = pickSurface(mesh, view, 1, (e.clientX-rect.left)*view.width/rect.width, (e.clientY-rect.top)*view.height/rect.height);
     if (!hit) return null;
-    const region = mesh.groups[hit.role].region;
-    return {region, part:mesh.groups[hit.role].part, point:hit.point, normal:hit.normal, eye:view.eye, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
+    const {region,part,strokeId} = mesh.groups[hit.role];
+    return {region, part, strokeId, point:hit.point, normal:hit.normal, eye:view.eye, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
   }
   bindOrbit(stage, 1, e => { if (!stage.closest("[data-slicing],[data-freehand]")) onPick(hitAt(e)); });
   stage.oncontextmenu = e => {
@@ -466,9 +467,12 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
   observer.observe(stage);
   function focusColors() {
     if (!baseColors) return;
-    colors = focusMode === "highlight" ? baseColors.map((rgb, i) =>
-      regionVisible(mesh.groups[i].region, focusRange) ? rgb : [...rgb.map(c => .30 + c * .34), .48]
-    ) : baseColors;
+    const strokeVisible = selectedStrokeId && mesh.groups.some(g => g.strokeId === selectedStrokeId);
+    colors = strokeVisible || focusMode === "highlight" ? baseColors.map((rgb, i) => {
+      const group = mesh.groups[i];
+      const highlighted = strokeVisible ? group.strokeId === selectedStrokeId : regionVisible(group.region, focusRange);
+      return highlighted ? rgb : [...rgb.map(c => .30 + c * .34), .48];
+    }) : baseColors;
     draw();
   }
   function tint(doc, filaments) {
@@ -490,6 +494,10 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
   return {
     update(model, doc, filaments) {
       mesh = model;
+      if (doc.surface_strokes?.length) {
+        const start = doc.regions.length + designMasks(doc).length + (doc.stamps?.length || 0);
+        for (const group of mesh.groups) group.strokeId = doc.surface_strokes[group.region-start]?.id;
+      }
       renderedCuts = doc.cuts.slice();
       committed = { mesh, cuts: renderedCuts };
       // Keep the visible topology stable while the inspector requests its successor.
@@ -501,6 +509,11 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     },
     tint,
     hitAt,
+    selectStroke(id) {
+      if (selectedStrokeId === id) return;
+      selectedStrokeId = id;
+      focusColors();
+    },
     pinView: views.pin,
     setOverlay(fn) { overlay=fn; },
     redrawOverlay() { overlay?.(view); },

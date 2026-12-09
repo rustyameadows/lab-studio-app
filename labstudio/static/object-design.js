@@ -405,8 +405,12 @@ export async function showObjectDesign(state, returnTo) {
         return {...r, filament:0, surface_inks:false, surface_settings:settings};
       });
       const exteriorOnly=useExteriorPreview();
+      // Painted ink has its own mesh group. Only erasing or overlapping slice paint
+      // changes those volumes when switching a stroke's filament.
+      const strokes = doc.slice_paint?.length ? doc.surface_strokes :
+        doc.surface_strokes?.map(s=>({...s,filament:!!s.filament}));
       const key = JSON.stringify([exteriorOnly, doc.form, doc.monster_shape, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
-        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays, doc.surface_masks, doc.part_masks, doc.stamps, doc.surface_strokes, doc.slice_paint]);
+        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays, doc.surface_masks, doc.part_masks, doc.stamps, strokes, doc.slice_paint]);
       if (savedMesh) {
         seq++;
         clearTimeout(timer);
@@ -698,8 +702,7 @@ export async function showObjectDesign(state, returnTo) {
       if (painter) return;
       if (freehand?.render() || stamps.render()) return;
       if (paintUse) {
-        const strokes = paintUse.type === "line" ? doc.slice_paint : doc.surface_strokes;
-        const stroke = strokes?.[paintUse.id];
+        const stroke = doc.slice_paint?.[paintUse.id];
         if (stroke) {
           pane.innerHTML = `<section><button type="button" class="text-action" id="paint-use-back">← Inspector</button>
             <h3>${esc(paintUse.label)}</h3><label>Filament<color-select><select id="paint-use-filament">
@@ -1244,7 +1247,12 @@ export async function showObjectDesign(state, returnTo) {
           q("#stamp-filament",pane)?.focus();
           return;
         }
-        if (target.type==="stroke" || target.type==="line") {
+        if (target.type==="stroke") {
+          openBrush(doc.surface_strokes[target.id]);
+          q("#freehand-stroke-filament",pane)?.focus();
+          return;
+        }
+        if (target.type==="line") {
           paintUse=target;
           clearFocus();inspector();
           q("#paint-use-filament",pane)?.focus();
