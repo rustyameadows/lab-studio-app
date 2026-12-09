@@ -29,6 +29,7 @@ for build in 1 2; do
     git commit -qm "Test build $build"
     python3 packaging/ubuntu/build.py --output "$scratch/packages"
     deb="$scratch/packages/lab-studio_0.0.0~beta.$build"_amd64.deb
+    test "$(dpkg-deb -f "$deb" Installed-Size)" -gt 0
     python3 packaging/ubuntu/index.py "$deb" --repo "$scratch/feed" --signer "$signer"
     if [[ $build == 1 ]]; then
         # Dependencies are provided by the test runner. Use the real package manager

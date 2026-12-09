@@ -1,6 +1,7 @@
 Package: lab-studio
 Version: @VERSION@
 Architecture: amd64
+Installed-Size: @INSTALLED_SIZE@
 Section: graphics
 Priority: optional
 Maintainer: Lab Studio <1144445+rustyameadows@users.noreply.github.com>

@@ -72,7 +72,7 @@ def build(ref, output, cache):
         source_path = "/etc/apt/sources.list.d/lab-studio.sources"
         write(root / source_path[1:], sources)
         write(root / "DEBIAN/conffiles", source_path + "\n")
-        write(root / "DEBIAN/control", (package / "control").read_text().replace("@VERSION@", deb_version))
+        control = (package / "control").read_text().replace("@VERSION@", deb_version)
         write(app / "release.json", json.dumps(dict(version=version, channel=channel, revision=revision)) + "\n")
         desktop_id = "io.github.rustyameadows.LabStudio"
         write(root / f"usr/share/applications/{desktop_id}.desktop", (package / "lab-studio.desktop").read_text())
@@ -82,6 +82,10 @@ def build(ref, output, cache):
         write(root / "usr/bin/lab-studio", '#!/bin/sh\nset -eu\ncd /usr/lib/lab-studio\nexec /usr/bin/python3 -Es -m labstudio "$@"\n', 0o755)
         vendor_wheels(package / "wheels.lock", app, cache)
         shutil.rmtree(app / "packaging")
+        # Ubuntu's local-package installer uses this KiB count for its disk-space check.
+        installed_size = sum((path.stat().st_size + 1023) // 1024 if path.is_file() else 1
+                             for area in (root / "etc", root / "usr") for path in (area, *area.rglob("*")))
+        write(root / "DEBIAN/control", control.replace("@INSTALLED_SIZE@", str(installed_size)))
         for path in root.rglob("*"):
             path.chmod(0o755 if path.is_dir() or path == root / "usr/bin/lab-studio" else 0o644)
         root.chmod(0o755)
