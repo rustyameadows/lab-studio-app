@@ -56,3 +56,12 @@ dialog.surface-mask-editor {
   .surface-mask-editor > footer, .surface-mask-editor > header { padding: 9px 12px; }
 }
 .mask-content [hidden] { display: none; }
+.mask-resolution { display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px;font-size:12px; }
+.mask-resolution small { grid-column:1/-1;color:#535650;line-height:1.4; }
+.mask-resolution strong { margin-left:.3em;font-variant-numeric:tabular-nums; }
+.mask-hover { position:absolute;right:12px;bottom:12px;padding:4px 7px;background:#262724;color:white;font-size:12px;pointer-events:none; }
+.mask-layers {display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.mask-content details p {color:#555;margin:7px 0;line-height:1.45;}
+.mask-buttons[aria-label="Paint tool"] { display:grid;grid-template-columns:repeat(5,minmax(0,1fr)); }
+.mask-buttons[aria-label="Paint tool"] button { padding-inline:2px; }
+.mask-stage canvas[aria-busy="true"] {cursor:progress;}

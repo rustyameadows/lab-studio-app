@@ -1,9 +1,11 @@
 import io
+import base64
 import json
 import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -116,3 +118,92 @@ class SurfaceMaskTests(unittest.TestCase):
                 surface_masks.validate(result,model)
         with self.assertRaisesRegex(ValueError, "only available"):
             surface_masks.suggest(topo,"reference",solid=model,form=form)
+
+    def test_refinement_keeps_authored_labels_and_original_face_coordinates(self):
+        _, np = kernel()
+        solid = geometry.stock("fused-monster")
+        coarse, fine = surface_masks.topology(solid), surface_masks.topology(solid, 1)
+        self.assertEqual(fine.base_digest, coarse.digest)
+        self.assertEqual(len(fine.faces), 4 * len(coarse.faces))
+        self.assertTrue(np.array_equal(fine.points[fine.faces[::4, 0]], coarse.points[coarse.faces[:, 0]]))
+        reference = surface_masks.suggest(coarse, "reference", solid=solid, form="fused-monster")
+        response = surface_masks.source_response(solid, 1, form="fused-monster")
+        self.assertEqual(response["version"], 2)
+        self.assertEqual(response["max_detail"], 2)
+        self.assertLess(response["face_edge_p95_mm"], 1.1)
+        for previous, current in zip(reference["regions"], response["reference_regions"], strict=True):
+            self.assertEqual([previous["name"], previous["id"]], [current["name"], current["id"]])
+            self.assertEqual(current["ranges"], [[a*4,b*4+3] for a,b in previous["ranges"]])
+        with self.assertRaisesRegex(ValueError, "finest"):
+            surface_masks.topology(solid, 3)
+        with self.assertRaisesRegex(ValueError, "detail"):
+            surface_masks.validate(dict(version=2, detail=True, topology=fine.digest, regions=[]), solid)
+
+    def test_subface_paint_preview_and_print_share_the_same_patch(self):
+        m, np = kernel()
+        solid = geometry.stock("cube")
+        base = surface_masks.topology(solid)
+        top = int(np.argmax(base.points[base.faces, 2].mean(axis=1)))
+        # Only the central quarter of ONE top triangle is painted.
+        painted = top * 4 + 3
+        fine = surface_masks.topology(solid, 1)
+        mask = dict(id="inset", name="Inset", ranges=[[painted,painted]], filament=self.eyes)
+        data = dict(name="Painted cube", form="cube", regions=[dict(filament=self.shirt)],
+                    surface_masks=dict(version=2,detail=1,topology=fine.digest,regions=[mask]))
+        saved = object_design.save(self.store, data)
+        doc, subject, profiles, patterns, library = object_design.validated(self.store, saved)
+        with patch.object(geometry, "make_parts", side_effect=AssertionError("display requested interior CSG")):
+            preview = design_preview(subject,doc,profiles,patterns)
+        n = struct.unpack_from("<I", preview)[0]
+        header = json.loads(preview[4:4+n])
+        self.assertEqual(sum(g["count"] for g in header["groups"]) // 3, len(base.faces) + 3)
+        group = next(g for g in header["groups"] if g["filament"] == self.eyes)
+        self.assertEqual(group["count"], 3)
+        points = np.frombuffer(preview, offset=4+n, count=header["vertices"]*6, dtype="<f4").reshape(-1,6)
+        indices = np.frombuffer(preview, offset=4+n+points.nbytes+4*group["offset"], count=3, dtype="<u4")
+        expected = fine.points[fine.faces[painted]].copy()
+        expected[:, 2] -= doc["height"]/2
+        np.testing.assert_allclose(points[indices,:3],expected)
+        parts = geometry.make_parts(subject,doc,profiles,patterns)
+        self.assertEqual({p[1] for p in parts}, {self.eyes,self.shirt})
+        color = next(p for _,ink,p in parts if ink == self.eyes)
+        self.assertEqual(color.status(),m.Error.NoError)
+        # Slice just beneath the exterior. The colored channel covers one quarter
+        # of just one of the original two square-face triangles.
+        self.assertAlmostEqual(color.slice(doc["height"]-.01).area(),doc["width"]**2/8,delta=.5)
+        self.assertAlmostEqual(sum(p.volume() for _,_,p in parts),subject.volume(),places=3)
+        _, rows = geometry.project(parts, doc, library)
+        self.assertEqual(len(rows), 2)
+
+    def test_only_incomplete_parent_faces_require_fine_extrusion_geometry(self):
+        from labstudio.mask_geometry import paint_faces_by_detail
+        groups = dict(paint_faces_by_detail([[0,317]], 2, 20))
+        self.assertEqual(groups[0].tolist(), list(range(19)))
+        self.assertEqual(groups[1].tolist(), [76,77,78])
+        self.assertEqual(groups[2].tolist(), [316,317])
+
+    def test_placed_brush_interpolates_after_waist_and_preserves_sharp_edges(self):
+        _, np = kernel()
+        from labstudio.mask_geometry import placed_points, shading_normals, subdivided_corners
+        from types import SimpleNamespace
+
+        # Match the exact request the painter uses, including string URL parameters.
+        handler = SimpleNamespace(server=SimpleNamespace(store=self.store),
+            path="/mask-topology?detail=1&width=42&height=70&waist=73",
+            reply=lambda status, data: data)
+        response = object_design.route(handler, ["objects","pawn","mask-topology"], "GET")
+        self.assertTrue(response["placed"])
+        placed = np.frombuffer(base64.b64decode(response["points"]),dtype="<f4").reshape(-1,3)
+        solid = geometry.stock("pawn")
+        topo = surface_masks.topology(solid)
+        raw = placed_points(topo, dict(form="pawn",width=42,height=70,waist=73))
+        fine = surface_masks.topology(solid,1)
+        np.testing.assert_allclose(placed[fine.faces],subdivided_corners(raw[topo.faces],1),atol=.00001)
+        normals = np.frombuffer(base64.b64decode(response["corner_normals"]),dtype="i1")
+        self.assertEqual(normals.size, fine.faces.size*3)
+        cube = geometry.stock("cube")
+        topo = surface_masks.topology(cube)
+        normals = shading_normals(cube,topo,topo.points)
+        exact = surface_masks.normal_vectors(topo.points,topo.faces)
+        for corner in range(3):
+            np.testing.assert_allclose(normals[:,corner], exact)

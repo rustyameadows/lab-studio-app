@@ -7,10 +7,11 @@ import json
 import re
 from contextlib import closing
 from functools import lru_cache
+from urllib.parse import parse_qs, urlsplit
 
 from . import design_geometry as geometry
 from .design_assembly import Assembly
-from . import face_inlays, object_sources, patterns, surface_library, surface_masks
+from . import face_inlays, monster_forms, object_sources, patterns, surface_library, surface_masks
 from .store import Conflict, Missing
 
 MAX_STL = 8 * 1024 * 1024
@@ -149,7 +150,12 @@ def validated(store, data):
     if layout not in ("parts", "regions"):
         raise ValueError("Choose a parts or regions layout.")
     part_mode = layout == "parts"
-    solid = object_model(store, form, parts=part_mode)
+    shape = data.get("monster_shape")
+    if shape is not None and (form != "fused-monster" or part_mode):
+        raise ValueError("Monster shapes belong to the fused monster form.")
+    if shape is not None:
+        monster_forms.settings(shape)
+    solid = monster_forms.solid(shape) if shape is not None else object_model(store, form, parts=part_mode)
     if part_mode and not isinstance(solid, Assembly):
         raise ValueError("This form has no separate parts.")
     default_width, default_height = geometry.size(solid)
@@ -310,6 +316,8 @@ def validated(store, data):
         "regions": assignments[:expected],
         "pattern_specs": prints,
     }
+    if shape is not None:
+        doc["monster_shape"] = shape
     if masks and masks["regions"]:
         if any(surfaces[r["surface"]]["kind"] != "smooth" for r in doc["regions"] if r["surface"]):
             raise ValueError("Clear underlying region relief before painting. Apply your finish directly to a mask.")
@@ -331,11 +339,13 @@ def validated(store, data):
 
 
 def save(store, data, item=None):
-    if item is not None and "surface_masks" not in data:
+    if item is not None and ("surface_masks" not in data or "monster_shape" not in data):
         # Older clients omit newer fields on PUT. Deletion requires an explicit null.
         with closing(store.connect()) as db:
             previous = document(db, item)
-        if previous.get("surface_masks"):
+        if "monster_shape" not in data and previous.get("monster_shape") and data.get("form") == previous["form"]:
+            data = dict(data, monster_shape=previous["monster_shape"])
+        if "surface_masks" not in data and previous.get("surface_masks"):
             data = dict(data, surface_masks=previous["surface_masks"])
     doc, *_ = validated(store, data)
     body = json.dumps(doc)
@@ -365,6 +375,11 @@ def route(handler, parts, method):
     store, reply = handler.server.store, handler.reply
     if not parts and method == "GET":
         return reply(200, library(store))
+    if parts == ["monster-shape"] and method == "POST":
+        data = handler.body()
+        shape = data.get("shape")
+        masks = monster_forms.editable_features(shape, data.get("study"))
+        return reply(200, dict(masks, dimensions=geometry.size(monster_forms.solid(shape))))
     if parts == ["sources"] and method == "POST":
         return reply(
             201, object_sources.refresh(store, slug=handler.body().get("repository"))
@@ -388,14 +403,33 @@ def route(handler, parts, method):
                 raise Missing()
             return reply(200, row[0], "image/png")
     if len(parts) == 3 and parts[0] == "objects":
-        if parts[2] == "mask-topology" and method == "GET":
-            return reply(200, surface_masks.source_response(object_model(store, parts[1])))
-        if parts[2] == "mask-suggestions" and method == "POST":
-            data = handler.body()
-            model = object_model(store, parts[1])
+        if (parts[2], method) in (("mask-topology", "GET"), ("mask-suggestions", "POST")):
+            if method == "GET":
+                query = parse_qs(urlsplit(handler.path).query)
+                shape = query.get("shape", [""])[0]
+                detail = int(query.get("detail", [0])[0])
+            else:
+                data = handler.body()
+                shape, detail = data.get("shape"), data.get("detail", 0)
+            if shape:
+                if parts[1] != "fused-monster" or not isinstance(shape, str):
+                    raise ValueError("Choose an existing monster shape.")
+                model = monster_forms.solid(shape)
+            else:
+                model = object_model(store, parts[1])
+            if method == "GET":
+                placement = None
+                if "width" in query or "height" in query:
+                    width, height = geometry.size(model)
+                    placement = dict(form=parts[1],
+                        width=surface_library.number(float(query.get("width", [width])[0]), 5, 150, "Width"),
+                        height=surface_library.number(float(query.get("height", [height])[0]), min(5,height), 150, "Height"),
+                        waist=surface_library.number(float(query.get("waist", [100])[0]), 65, 140, "Waist"))
+                return reply(200, surface_masks.source_response(model, detail, form=parts[1], shape=shape,
+                                                               placement=placement))
             return reply(200, surface_masks.suggest(
-                surface_masks.topology(model), data.get("method", "creases"), data.get("count", 8),
-                solid=model, form=parts[1]))
+                surface_masks.topology(model, detail), data.get("method", "creases"), data.get("count", 8),
+                solid=model, form=parts[1], shape=shape))
     if parts == ["objects"] and method == "POST":
         return reply(
             201, register(store, handler.body(4 * ((MAX_STL + 2) // 3) + 2048))

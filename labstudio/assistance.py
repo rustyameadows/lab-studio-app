@@ -5,6 +5,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
+from . import assistance_devices as devices
 from .store import Conflict, Missing
 
 
@@ -38,6 +39,11 @@ def initialize(db):
            id TEXT PRIMARY KEY, body TEXT NOT NULL, created TEXT NOT NULL)""",
     ):
         db.execute(statement)
+    devices.initialize(db)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(assistance_jobs)")}
+    for name, kind in (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("device_id", "TEXT")):
+        if name not in cols:
+            db.execute(f"ALTER TABLE assistance_jobs ADD COLUMN {name} {kind}")
 
 
 def now():
@@ -68,7 +74,7 @@ def account(db):
 def active(db):
     owner = account(db)
     if not owner or not owner["device_authorized"]:
-        raise ValueError("Enable the local test account in Test credits first.")
+        raise ValueError("Enable the local test account in Account & usage first.")
     return owner["id"]
 
 
@@ -103,10 +109,18 @@ def grant(db, request_id, outcome="success"):
     return status(db)
 
 
+RECEIPT = """SELECT j.rowid AS cursor,j.request_id,j.tier,j.count,j.estimated_credits,j.actual_credits,j.budget,
+       j.status,j.model,j.policy,j.created,j.input_tokens,j.output_tokens,j.device_id,
+       e.session AS session_id FROM assistance_jobs j LEFT JOIN exploration_receipts e USING(request_id)"""
+
+
+def token_units(value):
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    return (len(data) + 3) // 4
+
+
 def job(db, ref):
-    row = db.execute("""SELECT request_id,tier,count,estimated_credits,actual_credits,budget,
-                         status,model,policy,created FROM assistance_jobs WHERE request_id=?""",
-                     (key(ref),)).fetchone()
+    row = db.execute(RECEIPT + " WHERE j.request_id=?", (key(ref),)).fetchone()
     if row is None:
         raise Missing()
     return dict(row)
@@ -133,7 +147,7 @@ def reserve(db, request_id, tier, count, budget):
     if pending >= MAX_PENDING:
         raise ValueError("Four simulations already hold credits. Finish or cancel one first.")
     db.execute("""INSERT INTO assistance_jobs(request_id,account_id,tier,count,budget,estimated_credits,
-                  actual_credits,model,policy,status,created) VALUES(?,?,?,?,?,?,0,?,?,'reserved',?)""",
+                  actual_credits,model,policy,status,created,input_tokens,output_tokens) VALUES(?,?,?,?,?,?,0,?,?,'reserved',?,0,0)""",
                (ref, owner, tier, count, budget, maximum, terms["model"], POLICY, now()))
     entry(db, owner, "hold", ref, -maximum, maximum)
     return job(db, ref)
@@ -185,6 +199,8 @@ def revoke(db):
     cancel_metered_sessions(db, pending)
     for ref in pending:
         cancel(db, ref)
+    db.execute("DELETE FROM assistance_invitations")
+    db.execute("UPDATE assistance_devices SET access_hash=NULL,refresh_hash=NULL,revoked=1,expires=0,refresh_expires=0")
     db.execute("UPDATE assistance_account SET device_authorized=0")
     return status(db)
 
@@ -192,12 +208,13 @@ def revoke(db):
 def status(db, full_history=False):
     owner = account(db)
     available, held = balances(db, owner["id"]) if owner else (0, 0)
-    receipts = [dict(r) for r in db.execute("""SELECT request_id,tier,count,estimated_credits,actual_credits,budget,status,model,policy,created
-        FROM assistance_jobs ORDER BY rowid DESC LIMIT ?""", (-1 if full_history else 40,))]
+    receipts = [dict(r) for r in db.execute(RECEIPT + " ORDER BY j.rowid DESC LIMIT ?", (-1 if full_history else 40,))]
+    spent = db.execute("""SELECT COALESCE(-SUM(available_delta),0) FROM assistance_ledger
+                          WHERE event IN ('debit','refund')""").fetchone()[0]
     ledger = [dict(r) for r in db.execute("""SELECT event,reference,available_delta,held_delta,created
                                              FROM assistance_ledger ORDER BY seq DESC LIMIT ?""", (-1 if full_history else 80,))]
     return {"mode": MODE, "account": owner, "available_credits": available,
-            "held_credits": held, "pack_credits": PACK_CREDITS, "receipts": receipts, "ledger": ledger}
+            "held_credits": held, "spent_credits": spent, "pack_credits": PACK_CREDITS, "receipts": receipts, "ledger": ledger}
 
 
 def record_feedback(db, data):
@@ -255,44 +272,115 @@ def feedback(db, export=False):
     return rows
 
 
+def provision(db, data):
+    name = devices.label(data.get("name", "Linux Studio"))
+    credential = data.get("recovery_key", "")
+    if not isinstance(credential, str) or not 32 <= len(credential) <= 128:
+        raise ValueError("A local recovery key of at least 32 characters is required.")
+    recovery = devices.digest(credential)
+    previous = db.execute("SELECT recovery_hash FROM assistance_account WHERE slot=1").fetchone()
+    if previous and previous[0] is not None and previous[0] != recovery:
+        raise devices.Unauthorized("Use a connection code from an authorized session or the account recovery key.")
+    sign_in(db)
+    owner = active(db)
+    db.execute("UPDATE assistance_account SET recovery_hash=? WHERE slot=1", (recovery,))
+    return devices.issue(db, owner, name)
+
+
+def disconnect(db, owner, sid):
+    from .exploration import cancel_metered_sessions
+
+    row = db.execute("SELECT id FROM assistance_devices WHERE account_id=? AND id=?", (owner, sid)).fetchone()
+    if not row:
+        raise Missing()
+    pending = [r[0] for r in db.execute("SELECT request_id FROM assistance_jobs WHERE device_id=? AND status='reserved'", (sid,))]
+    cancel_metered_sessions(db, pending)
+    for ref in pending:
+        cancel(db, ref)
+    db.execute("""UPDATE assistance_devices SET revoked=1,access_hash=NULL,refresh_hash=NULL,
+               expires=0,refresh_expires=0 WHERE id=?""", (sid,))
+    db.execute("DELETE FROM assistance_invitations WHERE device_id=?", (sid,))
+
+
+def client_status(db, token):
+    row = db.execute("SELECT recovery_hash FROM assistance_account WHERE slot=1").fetchone()
+    if not token:
+        return {"mode":MODE, "connected":False, "account_exists":bool(row),
+                "needs_provision":row is None or row[0] is None}
+    session = devices.identify(db, token)
+    result = status(db)
+    result["receipt_count"] = db.execute("SELECT COUNT(*) FROM assistance_jobs WHERE account_id=?", (session["account_id"],)).fetchone()[0]
+    result.update(connected=True, current_session=session["id"], account_exists=True, needs_provision=False,
+                  sessions=[dict(r) for r in db.execute("""SELECT id,name,revoked,expires
+                   FROM assistance_devices WHERE account_id=? ORDER BY rowid""", (session["account_id"],))])
+    return result
+
+
 def route(handler, parts, method, params):
-    """Host-only simulation; no transport for payment, inference, feedback or telemetry."""
+    """Host-only local simulation. No external payment, inference or telemetry transport."""
     if handler.headers.get("X-Lab-Studio-ID") is not None:
         return handler.reply(403, {"error": "Manage test assistance on the local Linux Studio."})
-    store = handler.server.store
-    with store.transaction(begin="BEGIN" if method == "GET" else "BEGIN IMMEDIATE") as db:
-        code = 200
-        if method == "GET" and parts == ["status"]:
-            result = status(db)
-        elif method == "GET" and parts in (["feedback"], ["export"]):
-            result = {"mode": MODE, "outcomes": feedback(db, export=parts == ["export"])}
-            if parts == ["export"]:
-                result["billing"] = status(db, full_history=True)
-        elif method == "DELETE" and parts == ["account"]:
-            # ON DELETE CASCADE erases local billing history. Designs and print reports live separately.
-            revoke(db)
-            db.execute("DELETE FROM assistance_account")
-            result = status(db)
-        elif method == "DELETE" and len(parts) == 2 and parts[0] == "feedback":
-            if db.execute("DELETE FROM assistance_feedback WHERE id=?", (key(parts[1]),)).rowcount != 1:
-                raise Missing()
-            code, result = 204, None
-        elif method == "POST":
-            data = handler.body(limit=1_250_000 if parts == ["feedback"] else 4096)
-            if parts == ["account"]:
-                result = sign_in(db)
-            elif parts == ["revoke"]:
-                result = revoke(db)
-            elif parts == ["grant"]:
-                result = grant(db, data.get("request_id"), data.get("outcome", "success"))
-            elif parts == ["estimate"]:
-                result = quote(data.get("tier", "economy"), data.get("count", 1))
-            elif parts == ["refund"]:
-                result = refund(db, data.get("request_id"))
-            elif parts == ["feedback"]:
-                result = record_feedback(db, data)
-            else:
-                raise Missing()
-        else:
+    try:
+        with handler.server.store.transaction(begin="BEGIN" if method == "GET" else "BEGIN IMMEDIATE") as db:
+            code, result = handle(db, handler, parts, method, params)
+    except devices.Unauthorized as exc:
+        return handler.reply(401, {"code":"session_required", "error":str(exc)})
+    return handler.reply(code, b"" if code == 204 else result)
+
+
+def handle(db, handler, parts, method, params):
+    token = devices.access_token(handler.headers)
+    data = handler.body(limit=1_250_000 if parts == ["feedback"] else 4096) if method == "POST" else {}
+    if not isinstance(data, dict):
+        raise ValueError("Supply a JSON object.")
+    if method == "GET" and parts == ["status"]:
+        return 200, client_status(db, token)
+    if method == "GET" and parts == ["feedback"]:
+        return 200, {"mode": MODE, "outcomes": feedback(db)}
+    if method == "POST":
+        if parts == ["account"]:
+            return 201, provision(db, data)
+        if parts == ["sessions","join"]:
+            return 201, devices.redeem(db, data.get("code"), data.get("name"))
+        if parts == ["sessions","refresh"]:
+            return 200, devices.refresh(db, data.get("refresh_token"))
+        if parts == ["estimate"]:
+            return 200, quote(data.get("tier", "economy"), data.get("count", 1))
+        if parts == ["feedback"]:
+            return 200, record_feedback(db, data)
+    if method == "DELETE" and len(parts) == 2 and parts[0] == "feedback":
+        if db.execute("DELETE FROM assistance_feedback WHERE id=?", (key(parts[1]),)).rowcount != 1:
             raise Missing()
-    return handler.reply(code, result)
+        return 204, None
+    if method == "GET" and parts == ["export"] and not account(db):
+        return 200, {"mode":MODE, "outcomes":feedback(db, export=True), "billing":status(db, full_history=True)}
+    device = devices.identify(db, token)
+    if method == "GET" and parts == ["receipts"]:
+        try:
+            before = int(params["before"][0])
+            if not 1 <= before <= 2**63-1:
+                raise ValueError
+        except (TypeError, ValueError, KeyError, IndexError) as exc:
+            raise ValueError("Supply the cursor of the oldest visible receipt.") from exc
+        rows = db.execute(RECEIPT + " WHERE j.account_id=? AND j.rowid<? ORDER BY j.rowid DESC LIMIT 41",
+                          (device["account_id"], before)).fetchall()
+        return 200, {"receipts":[dict(row) for row in rows[:40]], "more":len(rows)>40}
+    if method == "GET" and parts == ["export"]:
+        return 200, {"mode":MODE, "outcomes":feedback(db, export=True), "billing":status(db, full_history=True)}
+    if method == "DELETE" and parts == ["account"]:
+        revoke(db)
+        db.execute("DELETE FROM assistance_account")
+        return 200, status(db)
+    if method == "POST" and parts == ["sessions","invite"]:
+        return 200, devices.invite(db, device["id"])
+    if method == "DELETE" and len(parts) == 2 and parts[0] == "sessions":
+        disconnect(db, device["account_id"], key(parts[1]))
+        return 204, None
+    if method == "POST" and parts == ["grant"]:
+        return 200, grant(db, data.get("request_id"), data.get("outcome", "success"))
+    if method == "POST" and parts == ["refund"]:
+        return 200, refund(db, data.get("request_id"))
+    if method == "POST" and parts == ["revoke"]:
+        disconnect(db, device["account_id"], device["id"])
+        return 204, None
+    raise Missing()

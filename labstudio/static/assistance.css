@@ -1,0 +1,25 @@
+.account-page { max-width: 53rem; }
+.account-page section { padding-block: 1.4rem; border-bottom: 1px solid #d5d5d3; }
+.account-page section:last-child { border: 0; }
+.account-page h2 { font-size: 1.25rem; margin: 0 0 .85rem; }
+.account-page p { margin: .5rem 0 .9rem; }
+.account-light { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; border: 1px solid currentColor; margin-right: .35rem; }
+.account-light.connected { background: #296542; border-color: #296542; }
+.account-totals, .usage-breakdown { display: grid; grid-template-columns: repeat(auto-fit,minmax(8rem,1fr)); gap: .85rem; margin: 1rem 0; }
+.account-page dt, .account-page small { display: block; font-size: .8rem; color: #555; }
+.account-page dd { margin: .28rem 0 0; font-variant-numeric: tabular-nums; }
+.account-totals dd { font-size: clamp(1.6rem,4vw,2.6rem); font-weight: 600; }
+.account-actions { display:flex; align-items:center; flex-wrap:wrap; gap: 1rem; margin-top: .75rem; }
+.account-connect { display:grid; gap: .75rem; max-width: 24rem; }
+.account-connect button { justify-self: start; }
+.account-page details { margin-top: .75rem; }
+.account-page summary { cursor: pointer; font-weight: 600; }
+.account-connect details .field { margin-block: .7rem; }
+.account-receipts, .account-sessions { list-style: none; margin: 0; padding: 0; }
+.usage-receipt { border-top: 1px solid #ddd; padding: 1rem 0; }
+.usage-heading, .account-sessions li { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+.usage-heading span { text-transform: capitalize; font-size:.85rem; }
+.usage-breakdown dd { font-weight: 600; }
+.account-sessions li { padding: .55rem 0; border-bottom: 1px solid #eee; }
+.account-code { display:block; letter-spacing:.12em; font-size:1.25rem; }
+.account-page code { overflow-wrap:anywhere; }

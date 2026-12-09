@@ -156,7 +156,10 @@ class LocalAssistanceTest(unittest.TestCase):
                         if operation == "revoke":
                             self.run_tx(ai.revoke)
                         else:
-                            ai.route(LocalHandler(), ["account"], "DELETE", {})
+                            h = LocalHandler()
+                            session = self.run_tx(ai.provision, {"recovery_key":"r"*40})
+                            h.headers = {"Authorization":"Bearer "+session["access_token"]}
+                            self.assertEqual(ai.route(h, ["account"], "DELETE", {})[0], 200)
                         interrupted = exploration.get(self.store, sid)
                         self.assertEqual(interrupted["status"], "cancelled")
                         self.assertEqual(interrupted["events"][-1]["reason"], "assistance_revoked")
@@ -182,7 +185,9 @@ class LocalAssistanceTest(unittest.TestCase):
         h.headers = {"X-Lab-Studio-ID":"test"}
         self.assertEqual(ai.route(h, ["account"], "POST", {})[0], 403)
         h.headers = {}
-        ai.route(h, ["account"], "POST", {})
+        h.data = {"name":"Studio", "recovery_key":"x"*40}
+        _, session = ai.route(h, ["account"], "POST", {})
+        h.headers = {"Authorization":"Bearer "+session["access_token"]}
         h.data = {"request_id":"pack"}
         ai.route(h, ["grant"], "POST", {})
         self.run_tx(ai.reserve, "x", "economy", 1, 2)
@@ -194,3 +199,101 @@ class LocalAssistanceTest(unittest.TestCase):
         self.assertEqual(ai.route(h, ["export"], "GET", {})[1]["outcomes"][0]["design"], "Cup")
         self.assertEqual(ai.route(h, ["feedback","p"], "DELETE", {})[0], 204)
         self.assertEqual(ai.route(h, ["feedback"], "GET", {})[1]["outcomes"], [])
+
+    def test_distinct_sessions_resume_one_result_and_one_debit(self):
+        first = self.run_tx(ai.provision, {"name":"Desktop", "recovery_key":"s"*40})
+        token = first["access_token"]
+        self.run_tx(ai.grant, "test-pack")
+        code = self.run_tx(ai.devices.invite, first["id"])["code"]
+        second = self.run_tx(ai.devices.redeem, code, "Second viewer")
+        with self.assertRaises(ai.devices.Unauthorized):
+            self.run_tx(ai.devices.redeem, code, "Replay")
+        request = {"request_id":"shared-one", "form":"pencil-cup", "mode":"prompt",
+                   "prompt":"Make a 90 mm pencil cup", "assistance":{"tier":"economy","budget":8}}
+        with self.assertRaises(ai.devices.Unauthorized):
+            exploration.start(self.store, request, background=False, token="")
+        result = exploration.start(self.store, request, background=False, token=token)
+        self.assertEqual(result["status"], "ready")
+        rotated = self.run_tx(ai.devices.refresh, second["refresh_token"])
+        for fn, arg in ((ai.devices.refresh, second["refresh_token"]), (ai.devices.identify, second["access_token"])):
+            with self.assertRaises(ai.devices.Unauthorized):
+                self.run_tx(fn, arg)
+        retry = exploration.start(self.store, request, background=False, token=rotated["access_token"])
+        self.assertEqual((retry["id"], retry["candidates"]), (result["id"], result["candidates"]))
+        self.assertEqual(exploration.get(self.store, result["id"], token=rotated["access_token"])["id"], result["id"])
+        self.assertEqual(len(exploration.recent(self.store, token="")["sessions"]), 0)
+        with self.assertRaises(ai.devices.Unauthorized):
+            exploration.get(self.store, result["id"], token="")
+        state = self.run_tx(ai.client_status, rotated["access_token"])
+        self.assertEqual((state["available_credits"],state["spent_credits"],state["held_credits"]), (99,1,0))
+        receipt, = state["receipts"]
+        self.assertEqual((receipt["session_id"],receipt["device_id"],receipt["budget"],receipt["estimated_credits"]),
+                         (result["id"],first["id"],8,2))
+        self.assertGreater(receipt["input_tokens"], 0)
+        self.assertGreater(receipt["output_tokens"], 0)
+        self.assertEqual(sum(1 for r in state["ledger"] if r["event"]=="debit"), 1)
+        self.run_tx(ai.disconnect, state["account"]["id"], first["id"])
+        with self.assertRaises(ai.devices.Unauthorized):
+            exploration.start(self.store, request, token=token, background=False)
+        self.assertEqual(exploration.get(self.store, result["id"], token=rotated["access_token"])["status"], "ready")
+        self.assertNotIn("receipts", self.run_tx(ai.client_status, ""))
+
+    def test_device_revoke_releases_only_its_reservation(self):
+        first = self.run_tx(ai.provision, {"name":"Desktop", "recovery_key":"u"*40})
+        owner = self.run_tx(ai.status)["account"]["id"]
+        second = self.run_tx(ai.devices.issue, owner, "Tester")
+        self.run_tx(ai.grant, "device-pack")
+        base = {"form":"cube", "mode":"color", "count":2, "assistance":{"tier":"economy","budget":5}}
+        with patch.object(exploration, "_schedule"):
+            left = exploration.start(self.store, dict(base, request_id="a"), token=first["access_token"])
+            right = exploration.start(self.store, dict(base, request_id="b"), token=second["access_token"])
+            self.run_tx(ai.disconnect, owner, first["id"])
+            self.assertEqual(exploration.get(self.store, left["id"],token=second["access_token"])["status"], "cancelled")
+            self.assertEqual(exploration.get(self.store, right["id"],token=second["access_token"])["status"], "generating")
+            self.assertEqual(self.run_tx(ai.status)["held_credits"], 2)
+
+    def test_existing_beta_receipts_migrate_without_fabricating_tokens(self):
+        self.enable()
+        self.run_tx(ai.reserve, "early-release", "studio", 3, 9)
+        self.run_tx(ai.settle, "early-release")
+        with self.store.transaction() as db:
+            for field in ("input_tokens", "output_tokens", "device_id"):
+                db.execute("ALTER TABLE assistance_jobs DROP COLUMN " + field)
+            db.execute("ALTER TABLE assistance_account DROP COLUMN recovery_hash")
+        reopened = Store(self.store.path)
+        with reopened.transaction() as db:
+            state = ai.status(db)
+            self.assertEqual(state["spent_credits"], 3)
+            self.assertIsNone(state["receipts"][0]["input_tokens"])
+            self.assertIsNone(state["receipts"][0]["output_tokens"])
+            self.assertTrue(ai.client_status(db,"")["needs_provision"])
+            device = ai.provision(db, {"name":"Upgrade", "recovery_key":"u"*40})
+            self.assertEqual(ai.client_status(db,device["access_token"])["available_credits"],97)
+            with self.assertRaises(ai.devices.Unauthorized):
+                ai.provision(db, {"name":"Uninvited", "recovery_key":"z"*40})
+
+
+    def test_expiry_invitation_and_paged_history(self):
+        with patch.object(ai.devices.time, "time", return_value=1000):
+            client = self.run_tx(ai.provision, {"recovery_key":"j"*40})
+            code = self.run_tx(ai.devices.invite, client["id"])["code"]
+        with patch.object(ai.devices.time, "time", return_value=7000):
+            with self.assertRaises(ai.devices.Unauthorized):
+                self.run_tx(ai.devices.redeem, code, "Late")
+            with self.assertRaises(ai.devices.Unauthorized):
+                self.run_tx(ai.devices.identify, client["access_token"])
+            current = self.run_tx(ai.devices.refresh, client["refresh_token"])
+            self.run_tx(ai.grant, "large-pack")
+            with self.store.transaction() as db:
+                for i in range(42):
+                    ref = f"run-{i}"
+                    ai.reserve(db, ref, "economy", 1, 2)
+                    ai.settle(db, ref)
+                latest = ai.client_status(db, current["access_token"])
+                self.assertEqual((latest["receipt_count"],len(latest["receipts"])), (42,40))
+                from types import SimpleNamespace
+                handler = SimpleNamespace(headers={"Authorization":"Bearer "+current["access_token"]})
+                _, page = ai.handle(db, handler, ["receipts"], "GET",
+                                    {"before":[str(latest["receipts"][-1]["cursor"])]})
+                self.assertEqual([r["request_id"] for r in page["receipts"]], ["run-1","run-0"])
+                self.assertFalse(page["more"])

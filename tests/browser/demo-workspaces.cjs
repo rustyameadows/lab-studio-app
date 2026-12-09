@@ -1891,3 +1891,31 @@ test("Explore previews real meshes, keeps the base pinned and saves distinct edi
     assert.equal(await page.inputValue("#form-height"), "92");
   })
 );
+
+
+test("Explore reopens a host shortlist and refines its native variation as a separate session", () =>
+  withDemo(async (page,url) => {
+    await page.setViewportSize({width:1280,height:860});
+    await page.goto(url+"/#design");await page.click("#object-library");await page.click('[data-object="pencil-cup"]');await page.click("#design-explore");
+    await page.selectOption("[name=mode]","color");await page.fill("[name=count]","3");await page.click("#explore-run");
+    await page.waitForFunction(()=>document.querySelector("#explore-result-title")?.textContent==="3 variations" && !document.querySelector("#explore-run").disabled);
+    const parent=await page.locator("[name=history]").inputValue();
+    const mark=page.waitForResponse(r=>r.url().endsWith("/shortlist"));await page.check('[data-compare="2"]');await mark;
+    const fresh=await page.context().browser().newPage({viewport:{width:1280,height:860}});
+    await fresh.goto(url+"/#design");await fresh.click("#design-explore");await fresh.locator(`[name=history] option[value="${parent}"]`).waitFor({state:"attached"});
+    await fresh.selectOption("[name=history]",parent);await fresh.waitForFunction(()=>document.querySelector('[data-compare="2"]')?.checked);
+    await fresh.click('[data-view="compare"]');assert.equal(await fresh.locator(".explore-card").count(),1);
+    const candidate=await fresh.locator(".explore-card b").innerText();await fresh.click(".explore-model");await fresh.click("#explore-refine");
+    assert.equal(await fresh.locator(".explore-controls h2").innerText(),candidate);assert.equal(await fresh.locator('[name=tier]').inputValue(),"");
+    assert.equal(await fresh.locator(".explore-card").count(),1);
+    await fresh.selectOption("[name=mode]","prompt");await fresh.fill("[name=prompt]","make the cup 79 mm tall");await fresh.click("#explore-run");
+    await fresh.waitForFunction(()=>document.querySelector("#explore-result-title")?.textContent==="1 variation" && !document.querySelector("#explore-run").disabled);
+    const child=await fresh.locator("[name=history]").inputValue();assert.notEqual(child,parent);
+    const result=await (await fresh.request.get(url+"/api/v1/explore/sessions/"+child)).json();
+    assert.equal(result.parent_candidate.session_id,parent);assert.equal(result.parent_candidate.candidate_id,"2");
+    assert.equal(result.candidates[0].design.height,79);assert.equal(result.accepted_design,null);
+    await fresh.click("#explore-parent");await fresh.waitForFunction(()=>document.querySelector('[data-compare="2"]')?.checked);
+    assert.equal(await fresh.locator(".explore-detail h3").innerText(),candidate);
+    await fresh.close();
+  })
+);

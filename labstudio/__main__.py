@@ -11,6 +11,19 @@ from .store import default_database
 from .version import BUILD
 
 
+def desktop_context(webkit, glib, app_id):
+    from pathlib import Path
+
+    # The WebView is a local device session. Keep its credential across genuine app
+    # restarts, with separate origins and directories for development and tester ports.
+    data = Path(glib.get_user_data_dir()) / app_id / "webview"
+    cache = Path(glib.get_user_cache_dir()) / app_id / "webview"
+    for directory in (data, cache):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    manager = webkit.WebsiteDataManager(base_data_directory=str(data), base_cache_directory=str(cache))
+    return webkit.WebContext.new_with_website_data_manager(manager)
+
+
 def desktop(url):
     from .panel import APP_ID, ICONS, StudioPanel
 
@@ -44,7 +57,7 @@ def desktop(url):
     if BUILD["channel"] in ("beta", "stable"):
         from .ubuntu_updates import install_menu
         install_menu(window, Gtk, Gio)
-    context = WebKit2.WebContext.new_ephemeral()
+    context = desktop_context(WebKit2, GLib, app_id)
     view = WebKit2.WebView.new_with_context(context)
     view.get_settings().set_enable_media_stream(True)
 

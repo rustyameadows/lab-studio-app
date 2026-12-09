@@ -298,6 +298,7 @@ def preview_plate(blob, machine, reports=None, *, report_only=False):
         "machine": machine,
         "nozzle_mm": nozzle,
         "seconds": plate["estimate_seconds"],
+        "slicer_warning": report.get("warning_message") if isinstance(report.get("warning_message"), str) else None,
         "breakdown": material_breakdown(
             lengths,
             channels,

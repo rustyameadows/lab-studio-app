@@ -256,8 +256,8 @@ class Store:
             initialize_design(db)
             from .exploration import initialize as initialize_exploration
             from .assistance import initialize as initialize_assistance
-            initialize_exploration(db)
             initialize_assistance(db)
+            initialize_exploration(db)
             db.execute("""CREATE TABLE IF NOT EXISTS records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, version INTEGER NOT NULL,
                 updated TEXT NOT NULL, body TEXT NOT NULL, photo BLOB)""")

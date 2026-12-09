@@ -46,6 +46,35 @@ class ExplorationTest(unittest.TestCase):
         with self.store.transaction() as db:
             return object_design.document(db, item)
 
+    def test_shortlist_reopens_and_remix_branches_from_immutable_native_proposal(self):
+        parent=self.run_study(mode="color",count=4,pin_base=True)
+        first=parent["candidates"][0]
+        pick=dict(candidate_id=first["id"],selected=True,request_id="mark-first")
+        exploration.set_shortlisted(self.store,parent["id"],pick)
+        exploration.set_shortlisted(self.store,parent["id"],pick)
+        reopened=exploration.get(Store(self.path),parent["id"])
+        self.assertEqual(reopened["shortlist"],[first["id"]])
+        self.assertEqual(reopened["revision"],parent["revision"])
+        source=dict(session_id=parent["id"],candidate_id=first["id"])
+        spec=dict(request_id="fork",parent_candidate=source,mode="prompt",prompt="make the cup 79 mm tall",palette=self.spools)
+        child=exploration.start(self.store,spec,background=False)
+        self.assertEqual(child["source_design"],first["design"])
+        self.assertEqual(child["parent_candidate"],dict(source,name=first["name"]))
+        self.assertEqual(child["candidates"][0]["design"]["height"],79)
+        self.assertEqual(child["candidates"][0]["design"]["regions"],first["design"]["regions"])
+        self.assertEqual(child["shortlist"],[])
+        self.assertEqual(exploration.start(self.store,spec,background=False)["id"],child["id"])
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM object_designs").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM assistance_jobs").fetchone()[0],0)
+        with self.assertRaises(ValueError):
+            exploration.start(self.store,dict(spec,request_id="bad-parent",design=first["design"]),background=False)
+        with self.assertRaises(exploration.UsageLimit):
+            exploration.start(self.store,dict(spec,request_id="budget",assistance=dict(tier="studio",budget=1)),background=False)
+        self.assertEqual(exploration.get(self.store,parent["id"])["candidates"],parent["candidates"])
+        exploration.set_shortlisted(self.store,parent["id"],dict(pick,selected=False,request_id="unmark-first"))
+        self.assertEqual(exploration.get(Store(self.path),parent["id"])["shortlist"],[])
+
     def test_cup_twenty_native_candidates_reopen_slice_inputs_and_export(self):
         source = object_design.save(
             self.store, dict(name="Morning cup", form="pencil-cup", regions=[dict(filament=self.spools[2])])
@@ -116,6 +145,8 @@ class ExplorationTest(unittest.TestCase):
             "Make the shirt magenta",
             "Print immediately",
             "Add an elephant trunk",
+            "Make a 90 mm tall pencil cup with an internal screw thread",
+            "Create a 90 mm cup and add a handle",
         ):
             with self.subTest(prompt=prompt):
                 rejected = self.run_study(mode="prompt", prompt=prompt)
@@ -375,12 +406,13 @@ class ExplorationTest(unittest.TestCase):
         )
         handler = SimpleNamespace(
             server=SimpleNamespace(store=self.store),
+            headers={},
             path="/api/v1/explore/sessions",
             body=lambda: request,
             reply=lambda status, result: (status, result),
         )
         status, result = exploration.route(handler, ["sessions"], "POST")
-        self.assertEqual((status, result["code"]), (400, "usage_limit"))
+        self.assertEqual((status, result["code"]), (401, "session_required"))
         with self.store.transaction() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM exploration_sessions").fetchone()[0], 0)
         source = object_design.save(self.store, dict(name="Source", form="pawn", regions=[{}]))

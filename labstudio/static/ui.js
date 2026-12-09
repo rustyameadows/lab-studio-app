@@ -1,4 +1,6 @@
+import { credentials, refreshSession } from "./assistance-client.js";
 const paths = {
+  account: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
   explore: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
   design: '<path d="m12 2 8.5 5v10L12 22l-8.5-5V7zM3.5 7l8.5 5 8.5-5M12 12v10"/>',
   surfaces: '<path d="m3 9 9-5 9 5-9 5zM3 14l9 5 9-5M7 7l9 5m-5-7 9 5"/>',
@@ -57,7 +59,17 @@ export async function api(path, method = "GET", body) {
     opts.headers = { "Content-Type": "application/json" };
     opts.body = JSON.stringify(body);
   }
-  const res = await fetch("/api/v1/" + path, opts);
+  const scoped = /^(assistance|explore)\//.test(path);
+  const bearer = scoped && credentials()?.access_token;
+  if (bearer) opts.headers = {...opts.headers, Authorization:"Bearer " + bearer};
+  let res = await fetch("/api/v1/" + path, opts);
+  if (bearer && res.status === 401) {
+    const updated = await refreshSession(bearer);
+    if (updated) opts.headers.Authorization = "Bearer " + updated.access_token;
+    else delete opts.headers.Authorization;
+    if (updated || (method === "GET" && path === "assistance/status"))
+      res = await fetch("/api/v1/" + path, opts);
+  }
   if (!res.ok) {
     let msg = "Request failed (" + res.status + ").";
     try {

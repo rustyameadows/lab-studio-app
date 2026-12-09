@@ -1034,6 +1034,10 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 .slice-changes b { font-weight:550; }
 .slice-timing { margin-top:18px; font-size:13px; }
 .slice-timing summary { font-weight:600; }
+.slice-explanation { font-size:13px; }
+.slice-explanation summary { cursor:pointer; font-weight:600; }
+.slice-explanation ul { margin:8px 0 0; padding-inline-start:18px; }
+.slice-explanation li { margin:6px 0; line-height:1.4; }
 .slice-timing figure { margin:12px 0; text-align:center; }
 .slice-timing figcaption { font-size:11px; color:#5b5b58; }
 .slice-donut {
@@ -1075,3 +1079,8 @@ body:has(#dialog[open] .design-repeat) .design-panel {
 .purge-size { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 .purge-size input { min-width:0; }
 .purge-draft { font-size:12px; margin:10px 0; }
+
+.monster-sculpt { margin-top: 12px; }
+.monster-sculpt summary { cursor: pointer; font-weight: 600; }
+.monster-sculpt .design-pair { margin: 10px 0; }
+.monster-sculpt small { display: block; margin: 8px 0; color: #595959; }

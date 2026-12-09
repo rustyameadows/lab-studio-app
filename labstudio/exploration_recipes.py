@@ -387,6 +387,27 @@ def parse_prompt(ctx):
         raise ValueError(
             "The local interpreter supports mm dimensions, owned colors, named parts, surfaces and print patterns."
         )
+    # A valid dimension or stock-form name must not silently satisfy a request
+    # containing a second, unsupported modeling operation (e.g. a screw thread).
+    vocabulary = set("""
+        a an the this that my its i want please me it in on of to at as for from by with without
+        and or then but except while only all both make build create generate set change give
+        apply add use using keep preserve preserving keeping pin leave alone unchanged changing
+        touching existing original selected solid shape base filament filaments color colors
+        colour colours material materials texture textured surface finish pattern print
+        mm wide width diameter tall height high fine ribbed ribbing knurl stipple bumps stripes
+        striped striping stripe basket weave pencil holder cup monster figurine face eyes eye
+    """.split())
+    vocabulary.update(COLOR_WORDS)
+    phrases = [*design_geometry.STOCK_KEYS, *labels(doc)]
+    phrases.extend(p["name"] for p in ctx["profiles"])
+    phrases.extend(p["name"] for p in pattern_collection.STUDIES)
+    phrases.extend(ctx["owned"][n]["name"] for n in palette)
+    for phrase in phrases:
+        vocabulary.update(re.findall(r"[a-z]+", phrase.casefold()))
+    unknown = list(dict.fromkeys(w for w in re.findall(r"[a-z]+", text) if w not in vocabulary))
+    if unknown:
+        raise ValueError("The local interpreter cannot apply this part of the request: " + " ".join(unknown) + ".")
     return doc
 
 

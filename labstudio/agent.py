@@ -1086,12 +1086,15 @@ def explore_object_design(request_id: str, mode: Literal["color","texture","shap
                           design_id: Id | None = None, form: str | None = None, prompt: str = "",
                           palette: list[Id] | None = None, count: int = 1, seed: int = 1,
                           pinned: list[int] | None = None, targets: list[int] | None = None,
-                          pin_base: bool = False, revision: Id | None = None) -> dict[str, Any]:
-    """Stage free local proposals. Supply either a saved design and its reviewed revision, or a stock form.
+                          pin_base: bool = False, revision: Id | None = None,
+                          parent_session_id: str | None = None, parent_candidate_id: str | None = None) -> dict[str, Any]:
+    """Stage free local proposals. Refine a proposal by supplying its parent session and candidate IDs. Supply either a saved design and its reviewed revision, or a stock form.
     Palette entries are owned filament IDs. Targets and pins are zero-based region indices.
     Keep request_id stable across retries. Poll get_design_exploration; acceptance saves a separate design."""
-    if design_id and form:
-        raise ValueError("Choose a saved design or a stock reference form.")
+    if bool(parent_session_id) != bool(parent_candidate_id):
+        raise ValueError("Supply both the parent session and candidate IDs to refine a proposal.")
+    if sum(bool(source) for source in (design_id, form, parent_session_id)) > 1:
+        raise ValueError("Choose one saved design, reference form or parent candidate.")
     data = dict(request_id=request_id, mode=mode, prompt=prompt, count=count, seed=seed,
                 pinned=pinned or [], pin_base=pin_base)
     if design_id:
@@ -1099,6 +1102,8 @@ def explore_object_design(request_id: str, mode: Literal["color","texture","shap
         if not revision or revision != design["revision"]:
             raise ValueError("Read the current design and supply its reviewed revision.")
         data["design"] = design
+    elif parent_session_id:
+        data["parent_candidate"] = {"session_id":parent_session_id,"candidate_id":parent_candidate_id}
     elif form:
         data["form"] = form
     if palette is not None:
@@ -1121,10 +1126,14 @@ def get_design_exploration(session_id: str | None = None, after: int = 0) -> dic
 
 
 @mcp.tool(annotations=EDIT)
-def review_design_exploration(session_id: str, action: Literal["accept","discard","cancel","undo"],
-                              request_id: str, revision: int, candidate_id: str | None = None) -> dict[str, Any]:
+def review_design_exploration(session_id: str, action: Literal["accept","discard","cancel","undo","shortlist"],
+                              request_id: str, revision: int, candidate_id: str | None = None, selected: bool | None = None) -> dict[str, Any]:
     """Apply the user's review decision at the observed session revision. Accept saves a new native design.
     Undo withdraws the latest saved copy only while it is untouched. Reuse request_id for retries."""
+    if action == "shortlist":
+        if candidate_id is None or selected is None:
+            raise ValueError("Choose a candidate and whether to shortlist it.")
+        return request(session_path(session_id)+"/shortlist", "POST", dict(request_id=request_id,candidate_id=candidate_id,selected=selected))
     data = dict(request_id=request_id, expected_revision=revision)
     if candidate_id is not None:
         data["candidate_id"] = candidate_id

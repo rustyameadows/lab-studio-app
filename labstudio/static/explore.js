@@ -12,10 +12,21 @@ const checkedValues = elem => [...elem.querySelectorAll("input:checked")].map(in
 const countText = n => n + (n === 1 ? " variation" : " variations");
 
 function regionLabels(doc) {
-  if (doc.layout === "parts") return doc.part_names;
-  return (doc.band_sectors || Array(doc.cuts.length + 1).fill(doc.sectors || 1))
+  if (doc.layout === "parts") return doc.part_names || doc.regions.map((_,i)=>`Part ${i+1}`);
+  return (doc.band_sectors || Array((doc.cuts?.length||0) + 1).fill(doc.sectors || 1))
     .flatMap((count, band) => Array.from({length:count}, (_, sector) =>
       count === 1 ? `Band ${band + 1}` : `Band ${band + 1} · Sector ${sector + 1}`));
+}
+
+function constraints(doc, pinned, targets=[], pinBase=false) {
+  const labels=[...regionLabels(doc),...(doc.surface_masks?.regions||[]).map(r=>r.name)];
+  const multipart=doc.layout==="parts";
+  return `<legend>Keep fixed</legend>
+    ${multipart ? "" : `<label><input type="checkbox" name="pinBase" ${pinBase?"checked":""}>Base band</label>`}
+    <details><summary>${multipart?"Parts":"Individual regions"}</summary><div class="explore-pins">${labels.map((name,i)=>
+      checkbox(i,esc(name),pinned?pinned.includes(i):multipart && /eye|pupil/i.test(name))).join("")}</div></details>
+    <details><summary>Edit specific regions</summary><button type="button" id="explore-current" class="text-action">Use editor selection</button>
+      <div class="explore-targets">${labels.map((name,i)=>checkbox(i,esc(name),targets?.includes(i))).join("")}</div></details>`;
 }
 
 export function openExplore({doc, state, catalog, active, readMesh, openDesign}) {
@@ -45,13 +56,13 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
     }
   }
   const palettes = state.palettes || [];
-  const labels = [...regionLabels(doc), ...(doc.surface_masks?.regions || []).map(r => r.name)];
-  const multipart = doc.layout === "parts";
+  const editorDoc=doc;
+  let parent=null;
   const stock = catalog.objects.filter(o => !o.key.startsWith("import-") && !o.key.startsWith("source-"));
   modal.innerHTML = `<header class="explore-head"><button type="button" class="explore-back">← Design</button>
-    <h1 id="explore-title">Explore</h1><button type="button" id="explore-account">Test credits</button></header>
+    <h1 id="explore-title">Explore</h1><button type="button" id="explore-account">Account &amp; usage</button></header>
     <div class="explore-layout"><form class="explore-controls">
-      <h2>${esc(doc.name)}</h2>
+      <h2>${esc(doc.name)}</h2><button type="button" class="text-action" id="explore-parent" hidden>← Parent exploration</button>
       <label>Explore by<select name="mode">${options(modes)}</select></label>
       <div class="explore-prompt" hidden><label>Starting point<select name="form"><option value="">Current design</option>${options(stock.map(o => [o.key,o.name]))}</select></label>
         <label>Describe the change<textarea name="prompt" rows="3" maxlength="1000" placeholder="Make the cup 90 mm tall"></textarea></label></div>
@@ -60,11 +71,7 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
         ${options(palettes.map(p => ["palette-"+p.id,p.name]))}</select></label><div class="explore-spools">${spools.map(f =>
         checkbox(f.id, `${colorDot(f.color)}<span>${esc(f.name)}<small>${esc(f.material)}${loads.has(f.id) ? " · " + esc(loads.get(f.id)) : ""}</small></span>`, selected.includes(f))
       ).join("") || "<p>Add a spool in Filament library to explore colors.</p>"}</div></fieldset>
-      <fieldset class="explore-constraints"><legend>Keep fixed</legend>
-        ${multipart ? "" : '<label><input type="checkbox" name="pinBase">Base band</label>'}
-        <details><summary>${multipart ? "Parts" : "Individual regions"}</summary><div class="explore-pins">${labels.map((name,i) =>
-          checkbox(i, esc(name), multipart && /eye|pupil/i.test(name))).join("")}</div></details>
-        <details><summary>Edit specific regions</summary><button type="button" id="explore-current" class="text-action">Use editor selection</button><div class="explore-targets">${labels.map((name,i) => checkbox(i,esc(name),false)).join("")}</div></details></fieldset>
+      <fieldset class="explore-constraints">${constraints(doc)}</fieldset>
       <div class="explore-pair"><label>Variations<input name="count" type="number" min="1" max="20" value="20" required></label>
         <label>Slot limit<input type="number" min="1" max="8" name="slots" value="${startingSlots}" required></label><label>Seed<input name="seed" type="number" min="0" max="2147483647" value="1" required></label></div>
       <details class="explore-assist"><summary>Assistance</summary>
@@ -84,6 +91,7 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
   const feedback = find(".explore-status"), grid = find(".explore-grid"), detail = find(".explore-detail");
   const resumeKey = "lab-explore:" + (doc.id ? doc.id + "@" + doc.revision : "draft:" + doc.form);
   let session, chosen, compare = false, timer, stopCards, closing = false, pending = false, pendingId, quoteNumber = 0;
+  const shortlistWrites=new Map();
   let generation = 0, lastCards = "", mutation = null, pendingRequest = null;
   const shortlist = new Set(), cache = new Map();
   function alert(message) { feedback.textContent = message || ""; }
@@ -128,7 +136,7 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
     markSelected();
     const changes = chosen.changes || [];
     detail.innerHTML = `<div><h3>${esc(chosen.name)}</h3><p>${chosen.design.width} × ${chosen.design.height} mm · ${chosen.design.regions.length} ${chosen.design.layout === "parts" ? "parts" : "regions"}</p></div>
-      <div class="explore-save"><button class="secondary" id="explore-keep" ${["ready","accepted"].includes(session?.status) ? "" : "disabled"}>Save variation</button><button class="primary" id="explore-accept" ${["ready","accepted"].includes(session?.status) ? "" : "disabled"}>Save & open in editor</button></div>
+      <div class="explore-save"><button class="secondary" id="explore-refine" ${["ready","accepted"].includes(session?.status)?"":"disabled"}>Refine variation</button><button class="secondary" id="explore-keep" ${["ready","accepted"].includes(session?.status) ? "" : "disabled"}>Save variation</button><button class="primary" id="explore-accept" ${["ready","accepted"].includes(session?.status) ? "" : "disabled"}>Save & open in editor</button></div>
       <details ${focus ? "open" : ""}><summary>${changes.length} changes</summary><dl>${changes.map(c =>
         `<div><dt>${esc(c.field)}</dt><dd>${esc(c.before)} → ${esc(c.after)}</dd></div>`).join("")}</dl></details>`;
     const save = async open => {
@@ -142,6 +150,15 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
         else if (saved) alert("Saved " + saved.name + ".");
       } catch (e) { alert(e.message); }
     };
+    find("#explore-refine").onclick=()=>{
+      if(pending || !chosen || !session)return;
+      const candidate=chosen, previous=session;
+      ++generation;clearTimeout(timer);session=null;resetSelection();
+      setSource(candidate.design,{session_id:previous.id,candidate_id:String(candidate.id),name:candidate.name},previous);
+      elements.seed.value=(previous.seed+1)%2147483648;
+      elements.history.value="";pendingRequest=null;showSession();
+      elements.mode.focus();
+    };
     find("#explore-accept").onclick = () => save(true);
     find("#explore-keep").onclick = () => save(false);
     if (focus) detail.scrollIntoView({block:"nearest"});
@@ -154,6 +171,7 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
     find("#explore-cancel").hidden = !running;
     const filter = find("#explore-filters");
     filter.hidden = !session;
+    find("#explore-parent").hidden=!parent;
     find('[data-view="compare"] span').textContent = shortlist.size;
     for (const button of filter.querySelectorAll("button")) button.setAttribute("aria-pressed", String((button.dataset.view === "compare") === compare));
     find("#explore-result-title").textContent = session ? countText(count) : "Starting design";
@@ -195,15 +213,40 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
       } catch (e) { if (!closing && generation === run) alert(e.message + " · Choose the session to reconnect."); }
     }, 400);
   }
-  async function resume(id) {
-    const run = ++generation;
-    clearTimeout(timer);
-    const next = await json("explore/sessions/" + encodeURIComponent(id));
-    if (closing || run !== generation) return;
-    session = next;
-    resetSelection();
-    try { for (const id of JSON.parse(sessionStorage.getItem("lab-shortlist:"+next.id) || "[]")) shortlist.add(String(id)); } catch {}
-    rememberSession(next.id); showSession(); poll(run);
+  function setSource(source, ancestor, settings) {
+    doc=source||editorDoc;parent=ancestor||null;
+    find(".explore-controls h2").textContent=doc.name;
+    find(".explore-constraints").innerHTML=constraints(doc,settings.pinned,settings.targets,settings.pin_base);
+    find("#explore-current").hidden=!!parent || doc.form!==editorDoc.form;
+    elements.form.value=parent?"":settings.source_form||"";
+    elements.form.options[0].textContent=parent?"Selected variation":"Current design";
+    elements.form.disabled=!!parent;
+    elements.mode.value=settings.mode;
+    elements.prompt.value=settings.prompt||"";elements.count.value=settings.count;
+    elements.seed.value=settings.seed;elements.slots.value=settings.max_slots||4;
+    const palette=settings.palette||[];
+    if(palette.length)for(const input of find(".explore-spools").querySelectorAll("input"))input.checked=palette.includes(+input.value);
+    elements.preset.value="";
+    // A previous run's receipt is never an approval to spend a second time.
+    elements.tier.value="";viewControls();lastCards="";cache.delete("source/source");
+  }
+  async function resume(id,pickId) {
+    const run=++generation;clearTimeout(timer);
+    await Promise.all([...shortlistWrites.entries()].filter(([k])=>k.startsWith(id+"/")).map(([,p])=>p));
+    const next=await json("explore/sessions/"+encodeURIComponent(id));
+    if(closing||run!==generation)return;
+    session=next;resetSelection();setSource(next.source_design,next.parent_candidate,next);
+    for(const cid of next.shortlist||[])shortlist.add(String(cid));
+    const oldKey="lab-shortlist:"+id;
+    try {
+      const old=JSON.parse(sessionStorage.getItem(oldKey)||"[]");
+      if(!shortlist.size)for(const cid of old){
+        if(next.candidates.some(c=>String(c.id)===String(cid)))setShortlisted(String(cid),true);
+      }
+      sessionStorage.removeItem(oldKey);
+    }catch{}
+    chosen=next.candidates.find(c=>String(c.id)===String(pickId))||null;
+    elements.history.value=id;rememberSession(id);showSession();poll(run);
   }
   async function act(action, data = {}) {
     if (pending || closing) return;
@@ -214,7 +257,7 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
     try {
       const result = await json(`explore/sessions/${encodeURIComponent(id)}/${action}`, "POST",
         {...data,request_id:mutation.key, ...(action === "cancel" ? {} : {expected_revision:session.revision})});
-      if (!closing && session.id === id) {
+      if (!closing && session?.id === id) {
         mutation = null; session = result; ++generation; clearTimeout(timer);
         if (action === "discard" || action === "cancel") resetSelection();
         showSession(); poll(generation); await history();
@@ -246,11 +289,11 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
   form.onsubmit = async event => {
     event.preventDefault();
     if (pending || session?.status === "generating") return;
-    const prompt = elements.mode.value === "prompt", formKey = prompt && elements.form.value;
+    const prompt = elements.mode.value === "prompt", formKey = !parent && prompt && elements.form.value;
     const targets = checkedValues(find(".explore-targets"));
     const data = {mode:elements.mode.value, max_slots:Number(elements.slots.value), palette:checkedValues(find(".explore-spools")),
       count:prompt ? 1 : Number(elements.count.value), seed:Number(elements.seed.value),
-      ...(formKey ? {form:formKey} : {design:doc,pinned:checkedValues(find(".explore-pins")),pin_base:Boolean(elements.pinBase?.checked),...(targets.length ? {targets} : {})}),
+      ...(formKey ? {form:formKey} : {...(parent?{parent_candidate:{session_id:parent.session_id,candidate_id:parent.candidate_id}}:{design:doc}),pinned:checkedValues(find(".explore-pins")),pin_base:Boolean(elements.pinBase?.checked),...(targets.length ? {targets} : {})}),
       ...(prompt ? {prompt:elements.prompt.value.trim()} : {}),
       ...(elements.tier.value ? {assistance:{tier:elements.tier.value,budget:Number(elements.budget.value)}} : {})};
     const identity = JSON.stringify(data);
@@ -265,15 +308,33 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
     } catch (e) { if (!closing && run === generation) alert(e.message); }
     finally { pending = false; if (!closing) find("#explore-run").disabled = session?.status === "generating"; }
   };
-  grid.onchange = e => {
-    if (!e.target.hasAttribute("data-compare")) return;
-    const id = e.target.dataset.compare;
-    if (e.target.checked) shortlist.add(id); else shortlist.delete(id);
-    try { sessionStorage.setItem("lab-shortlist:"+session.id, JSON.stringify([...shortlist])); } catch {}
-    showSession();
+  function setShortlisted(cid,selected) {
+    const sid=session.id, key=sid+"/"+cid, previous=shortlist.has(cid);
+    if(selected)shortlist.add(cid);else shortlist.delete(cid);
+    // Serialize repeated clicks on the same candidate while other cards stay interactive.
+    const write=(shortlistWrites.get(key)||Promise.resolve()).then(()=>json(
+      `explore/sessions/${encodeURIComponent(sid)}/shortlist`,"POST",{request_id:token(),candidate_id:cid,selected}));
+    const settled=write.catch(async err=>{
+      if(closing || session?.id!==sid || shortlistWrites.get(key)!==settled)return;
+      try {
+        const saved=await json("explore/sessions/"+sid);
+        if(closing || session?.id!==sid || shortlistWrites.get(key)!==settled)return;
+        if(saved.shortlist.includes(cid))shortlist.add(cid);else shortlist.delete(cid);
+      }catch{
+        if(closing || session?.id!==sid || shortlistWrites.get(key)!==settled)return;
+        if(previous)shortlist.add(cid);else shortlist.delete(cid);
+      }
+      lastCards="";showSession();alert(err.message);
+    }).finally(()=>{if(shortlistWrites.get(key)===settled)shortlistWrites.delete(key);});
+    shortlistWrites.set(key,settled);showSession();
+  }
+  grid.onchange=e=>{
+    if(e.target.hasAttribute("data-compare"))setShortlisted(e.target.dataset.compare,e.target.checked);
   };
-  find("#explore-current").onclick = () => {
-    for (const input of find(".explore-targets").querySelectorAll("input")) input.checked = Number(input.value) === active;
+  find("#explore-parent").onclick=()=>{if(parent)resume(parent.session_id,parent.candidate_id).catch(e=>alert(e.message));};
+  find(".explore-constraints").onclick=e=>{
+    if(e.target.id!=="explore-current")return;
+    for(const input of find(".explore-targets").querySelectorAll("input"))input.checked=Number(input.value)===active;
   };
   find("#explore-filters").onclick = e => {
     const button = e.target.closest("[data-view]");
@@ -281,7 +342,7 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
   };
   find("#explore-cancel").onclick = () => act("cancel").catch(e => alert(e.message));
   find("#explore-account").onclick = async () => {
-    try { const {openAssistance} = await import("./assistance.js"); await openAssistance(); }
+    try { const {openAssistance} = await import("./assistance.js"); await openAssistance(id => resume(id).catch(e => alert(e.message))); }
     catch (e) { alert(e.message); }
   };
   function close() {
@@ -295,6 +356,12 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
   viewControls(); showSession();
   history().then(() => {
     if (closing || generation || pending) return;
+    const requested = window.history.state?.resumeExploration;
+    if (requested) {
+      const {resumeExploration, ...other} = window.history.state;
+      window.history.replaceState(other, "");
+      return resume(requested);
+    }
     const last = sessionStorage.getItem(resumeKey);
     if (last && [...elements.history.options].some(o => o.value === last)) return resume(last);
   }).catch(e => { if (!closing) alert(e.message); });

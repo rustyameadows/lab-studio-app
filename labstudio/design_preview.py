@@ -67,7 +67,54 @@ def display_relief(volume, doc, profile, band, sector):
     return points, (ground, relief, crest)
 
 
+def paint_preview(solid, doc):
+    """Paint the exact exterior faces directly; buried color interfaces are export geometry."""
+    from .mask_geometry import placed_points, shading_normals, subdivided_corners
+    from .surface_masks import topology
+
+    _, np = kernel()
+    masks = doc["surface_masks"]
+    detail = masks.get("detail", 0)
+    base = topology(solid)
+    positions = placed_points(base, doc)
+    positions[:, 2] -= doc["height"] / 2
+    normals = shading_normals(solid, base, positions)
+    corners = np.concatenate((positions[base.faces], normals), axis=2)
+    count = 4 ** detail
+    owner = np.zeros(len(base.faces) * count, dtype=np.uint8)
+    for index, mask in enumerate(masks["regions"], 1):
+        for lo, hi in mask["ranges"]:
+            owner[lo:hi + 1] = index
+    owners = owner.reshape(-1, count)
+    whole = (owners == owners[:, :1]).all(axis=1)
+    vertices, tags = corners[whole], owners[whole, 0]
+    if not whole.all():
+        # Only split faces crossed by a paint edge. Even fine masks over an
+        # entire named part can therefore render with the original mesh size.
+        mixed = subdivided_corners(corners[~whole], detail)
+        vertices = np.concatenate((vertices, mixed))
+        tags = np.concatenate((tags, owners[~whole].reshape(-1)))
+    faces = np.arange(len(vertices) * 3, dtype="<u4").reshape(-1, 3)
+    groups, indices = [], []
+    offset = 0
+    for region, settings in enumerate([doc["regions"][0], *masks["regions"]]):
+        tri = faces[tags == region]
+        if len(tri):
+            groups.append(dict(region=region, filament=settings["filament"], offset=offset,
+                               count=tri.size, role=len(groups)))
+            indices.append(tri.tobytes())
+            offset += tri.size
+    header = json.dumps(dict(vertices=len(vertices) * 3, groups=groups)).encode()
+    header += b" " * (-len(header) % 4)
+    return b"".join([struct.pack("<I", len(header)), header, vertices.astype("<f4").tobytes(), *indices])
+
+
 def design_preview(solid, doc, profiles, patterns):
+    masks = doc.get("surface_masks")
+    if masks and len(doc["regions"]) == 1 and not doc.get("face_inlays"):
+        if all(not r["pattern"] and profiles.get(r["surface"], {}).get("kind", "smooth") == "smooth"
+               for r in [*doc["regions"], *masks["regions"]]):
+            return paint_preview(solid, doc)
     # Chip inlays intersect arbitrary region finishes. Use their exact cut faces.
     if doc.get("face_inlays") or doc.get("part_names") or doc.get("surface_masks"):
         return geometry.preview(

@@ -46,6 +46,7 @@ const views = {
   queue: "Print queue",
   devices: "Devices",
   preferences: "Print preferences",
+  account: "Account & usage",
 };
 const state = {
   filaments: [],
@@ -218,6 +219,14 @@ function render() {
   else if (view === "bench") showBench(state, () => openEditor("filaments"), refresh);
   else if (spoolPage) showSpoolMaker(state);
   else if (catalogPage) showCatalog((draft) => openEditor("filaments", draft));
+  else if (view === "account") {
+    const main = q("#main");
+    main.innerHTML = header("Account & usage") + '<div id="studio-account" aria-busy="true"></div>';
+    const panel = q("#studio-account",main);
+    import("./assistance.js").then(module => module.showAccount(panel)).catch(error => {
+      if (panel.isConnected) panel.textContent = error.message;
+    });
+  }
   else if (view === "parts") showParts(state, openEditor, openLatest);
   else if (view === "palettes")
     showPalettes(
@@ -583,7 +592,7 @@ function applyRefresh() {
   if (
     needsRefreshRender &&
     !pointerDown &&
-    !q("#dialog").open &&
+    !document.querySelector("dialog[open]") &&
     view !== "library/catalog" &&
     document.activeElement?.tagName !== "INPUT"
   )
@@ -609,11 +618,11 @@ for (const event of ["pointerup", "pointercancel"]) {
 window.addEventListener("blur", () => {
   pointerDown = false;
 });
-q("#dialog").addEventListener("close", applyRefresh);
+document.addEventListener("close", applyRefresh, true);
 window.addEventListener("focus", () => {
   if (
     ready &&
-    !q("#dialog").open &&
+    !document.querySelector("dialog[open]") &&
     view !== "library/catalog"
   ) {
     refresh()
@@ -628,14 +637,14 @@ start();
 
 // Desktop windows can live in the panel across several host releases.
 async function checkBuild() {
-  if (document.hidden || q("#dialog").open || pointerDown ||
+  if (document.hidden || document.querySelector("dialog[open]") || pointerDown ||
       document.activeElement?.matches("input,select,textarea,[contenteditable=true]")) return;
   try {
     const {build} = await (await api("ui-build")).json();
-    if (build !== q('meta[name="studio-build"]').content && !q("#dialog").open &&
+    if (build !== q('meta[name="studio-build"]').content && !document.querySelector("dialog[open]") &&
         !pointerDown && !document.activeElement?.matches("input,select,textarea,[contenteditable=true]")) location.reload();
   } catch { /* A restarting host will be ready on the next check. */ }
 }
 window.addEventListener("focus", checkBuild);
-q("#dialog").addEventListener("close", checkBuild);
+document.addEventListener("close", checkBuild, true);
 setInterval(checkBuild, 60000);

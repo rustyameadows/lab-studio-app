@@ -25,6 +25,11 @@ dialog.clone-studio { position:fixed; inset:0; margin:0; width:100%; height:100%
 .cl-layout h3 { font-size:clamp(18px,1.55vw,25px); line-height:1.2; font-weight:620; letter-spacing:-.035em; margin:0 0 16px; }
 .cl-layout h3 small { font-weight:450; color:#636d65; }
 .cl-reading { min-width:0; }
+.cl-reading > [data-compare] { margin-top:16px; }
+.cl-strategies { margin-top:22px; padding-top:16px; border-top:1px solid var(--cl-line); }
+.cl-strategies details { padding:8px 0; border-top:1px solid var(--cl-line); }
+.cl-strategies summary { cursor:pointer; font-size:14px; font-weight:600; }
+.cl-strategies small { display:block; margin-top:10px; color:#4e5b52; }
 .cl-reading p,.cl-status { line-height:1.5; font-size:14px; color:#4e5b52; }
 .cl-reading p { margin:10px 0 17px; max-width:51ch; }
 .cl-hero { display:block; line-height:1; font-size:clamp(56px,6.5vw,100px); letter-spacing:-.07em; font-weight:550; }

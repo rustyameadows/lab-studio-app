@@ -1,5 +1,6 @@
 import { api, esc, q } from "./ui.js";
 import { sliceRenderer, decodeSlice } from "./slice-renderer.js";
+import { preferredPlans } from "./slice-insights.js";
 
 const steps = ["Analysis", "Receivers", "Transitions", "Material balance", "Print plate"];
 const titles = ["How much can you reclaim?", "Place the receivers", "Follow the color changes", "Balance the material", "Verify the print plate"];
@@ -79,6 +80,33 @@ function ledger(plan, count, finish) {
   });
 }
 
+function comparisonView(session, time) {
+  const p = session.plan;
+  if (!p?.comparison_options?.length) return "";
+  const done = session.compared || [], button = session.comparing ? "Stop comparison" :
+    done.length < p.comparison_options.length ? (done.length ? "Continue comparison" : "Compare strategies") : "";
+  const retry = !button && done.some(r => r.error);
+  const action = button || retry ? `<button type="button" class="secondary" data-compare>${button || "Retry unavailable strategies"}</button>` : "";
+  if (!done.length) return action + (session.comparing ? '<p role="status">Checking receiver toolpaths…</p>' : "");
+  const passed = done.filter(r => !r.error);
+  const {fastest, leastFlush} = preferredPlans(p, passed);
+  const signedTime = delta => delta ? (delta < 0 ? "−" : "+") + time(Math.abs(delta)) : "0 min";
+  const reports = done.map((r,i) => {
+    const label = r.count + (r.count===1 ? " receiver" : " receivers") + (r.finish ? " · fresh top-up" : " · transitions only");
+    if (r.error) return `<details><summary>${label} · unavailable</summary><p>${esc(r.error)}</p></details>`;
+    return `<details><summary>${label}</summary>
+      <p>${r.completed} complete · ${r.started-r.completed} partial. ${grams(r.grams)} total (+${grams(r.netGrams)}), ${time(r.seconds)} (${signedTime(r.deltaSeconds)}), ${r.changes} tool change${r.changes===1?"":"s"}.</p>
+      <p>${volume(r.recovered)} routed to receivers · ${volume(r.remaining)} programmed chute flush · ${grams(r.freshGrams)} fresh top-up.</p>
+      <button type="button" class="text-button" data-use-comparison="${i}">Review this plan →</button></details>`;
+  }).join("");
+  const stock = passed.find(r => Number.isFinite(r.stockGrams))?.stockGrams;
+  return `<section class="cl-strategies"><h3>Strategy comparison</h3>
+    <p><b>Display quality</b> · Stock keeps the original color-change sequence and prime tower. ${Number.isFinite(stock)?grams(stock)+" · ":""}${time(p.seconds)}.</p>
+    ${passed.length && fastest ? `<p><b>Shortest estimate</b> · ${esc(fastest.label)} at ${time(fastest.seconds)}.</p>` : ""}
+    ${passed.length && leastFlush ? `<p><b>Least chute flush</b> · ${esc(leastFlush.label)} leaves ${volume(leastFlush.remaining)} programmed for the chute.</p>` : ""}
+    ${reports}${action}<small>Local toolpath estimates. Receiver colors can mix. Initial loading and physical color quality require a printer check.</small></section>`;
+}
+
 export function cloneStudio(workspace, printTime) {
   const entry = q(".clone-entry", workspace);
   let session, dialog, previewDispose;
@@ -87,6 +115,7 @@ export function cloneStudio(workspace, printTime) {
   }
   function close() {
     if (!dialog) return;
+    if (session) { session.compareRun = (session.compareRun || 0) + 1; session.comparing = false; }
     const el = dialog;
     dialog = null;
     previewDispose?.(); previewDispose = null;
@@ -99,9 +128,25 @@ export function cloneStudio(workspace, printTime) {
     repaint();
     try {
       s.plan = await (await call("analyze", s.recipe)).json();
+      s.compared = [];
       s.count = s.plan.slots.length ? 1 : 0;
     } catch (e) { s.error = e.message; }
     finally { s.pending = ""; if (session === s) repaint(); }
+  }
+  async function compare(s) {
+    const run = (s.compareRun || 0) + 1;
+    s.compareRun = run;
+    if (s.comparing) { s.comparing=false; repaint(); return; }
+    if (s.compared.length === s.plan.comparison_options.length) s.compared = [];
+    s.comparing = true; repaint();
+    for (let i=s.compared.length; i<s.plan.comparison_options.length; i++) {
+      let result;
+      try { result = await (await call("compare", {id:s.plan.id,option:i})).json(); }
+      catch (error) { result = {...s.plan.comparison_options[i],error:error.message}; }
+      if (s.compareRun !== run) return;
+      s.compared.push(result); repaint();
+    }
+    s.comparing = false; repaint();
   }
   async function verify(s) {
     s.step = s.visited = 4;
@@ -159,6 +204,7 @@ export function cloneStudio(workspace, printTime) {
     else render();
   }
   function go(step) {
+    if (session.comparing) { session.compareRun++; session.comparing=false; }
     session.step = step;
     session.visited = Math.max(step, session.visited);
     session.error = "";
@@ -190,7 +236,7 @@ export function cloneStudio(workspace, printTime) {
         <section class="cl-reading"><h3>Clones from transition material</h3><strong class="cl-hero">${p ? p.full : "—"} <small>whole ${p?.full === 1 ? "clone" : "clones"}</small></strong>
         <p>${p ? (fraction < 1 ? "The available flush fills " + pct(fraction) + " of one receiver." : pct(fraction-p.full) + " of another receiver can be printed from the remaining material.") : "Re-slicing the display in its plate position and measuring a matching receiver."}</p>
         <dl class="cl-metrics">${metric("Color-change flush",measured(p?.available ?? use.purge?.volume,use.purge?.grams))}${metric("One matching receiver",volume(p?.capacity))}${metric("Prime tower",grams(use.tower?.grams))}${metric("Fit on this plate",p ? p.slots.length + (p.slots.length===1?" clone":" clones") : "—")}</dl>
-        <div class="cl-chips">${channels}</div></section>`;
+        <div class="cl-chips">${channels}</div>${comparisonView(s,printTime)}</section>`;
     } else if (step === 1) {
       content = `${bedMap(p,s.count)}<section class="cl-reading"><h3>Matching copies of ${esc(name)}</h3>
         <p>Each color change is shared equally. Every receiver gets its share before the display resumes, and they rise one layer at a time.</p>
@@ -263,6 +309,12 @@ export function cloneStudio(workspace, printTime) {
       <footer class="cl-foot"><button class="secondary cl-back" ${s.pending&&step?"disabled":""}>${step?"Back":"Exit"}</button><div class="cl-status" role="status">${s.pending?'<i class="cl-spinner"></i>':""}${esc(message)}${s.error?` <button data-retry>Try again</button>`:""}</div>
       <button class="primary cl-next" ${s.pending || !ok || (step===4&&!result)?"disabled":""}>${labels[step]} ${step===4?"↓":"→"}</button></footer></div>`;
     q(".cl-exit",dialog).onclick = close;
+    const compareButton = q("[data-compare]",dialog);
+    if (compareButton) compareButton.onclick = () => compare(s);
+    dialog.querySelectorAll("[data-use-comparison]").forEach(el => el.onclick = () => {
+      const choice = s.compared[Number(el.dataset.useComparison)];
+      s.count=choice.count; s.finish=choice.finish; change(s); go(1);
+    });
     q(".cl-back",dialog).onclick = () => step ? go(step-1) : close();
     q(".cl-next",dialog).onclick = () => step===4 ? download(s) : step===3 ? verify(s) : go(step+1);
     dialog.querySelectorAll("[data-step]").forEach(b => b.onclick = () => +b.dataset.step===4 && !s.result ? verify(s) : go(+b.dataset.step));

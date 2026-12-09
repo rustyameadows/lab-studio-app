@@ -35,6 +35,9 @@ def initialize(db):
         session TEXT NOT NULL REFERENCES exploration_sessions(id), ordinal INTEGER NOT NULL,
         proposal TEXT NOT NULL, accepted_document INTEGER, accepted_hash TEXT,
         PRIMARY KEY(session,ordinal))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS exploration_shortlist(
+        session TEXT NOT NULL, ordinal INTEGER NOT NULL, PRIMARY KEY(session,ordinal),
+        FOREIGN KEY(session,ordinal) REFERENCES exploration_candidates(session,ordinal))""")
     db.execute("""CREATE TABLE IF NOT EXISTS exploration_receipts(
         request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, session TEXT NOT NULL
         REFERENCES exploration_sessions(id))""")
@@ -75,13 +78,14 @@ def capabilities():
             "POST",
             "explore/sessions/{id}/" + op,
         )
-        for op in ("accept", "undo", "discard", "cancel")
+        for op in ("accept", "undo", "discard", "cancel", "shortlist")
     )
     inputs = {
         "exploration.start": {
             "request_id": "string, required",
             "design": "native draft with id/revision if saved",
             "form": "library form key when creating",
+            "parent_candidate": "use a stored proposal as the source: {session_id,candidate_id}; replaces design/form",
             "mode": list(MODES),
             "count": "integer 1–20",
             "seed": "integer 0–2147483647",
@@ -106,6 +110,7 @@ def capabilities():
             "request_id": "string, required",
             "expected_revision": "optional session revision",
         }
+    inputs["exploration.shortlist"] = {"request_id":"stable string", "candidate_id":"candidate in this session", "selected":"boolean"}
     inputs["exploration.accept"]["candidate_id"] = "string, candidate in reviewed session"
     return dict(
         version=VERSION,
@@ -292,6 +297,11 @@ def _data(db, sid, after=0):
         error=row["error"],
         error_code=row["error_code"],
         candidates=options,
+        shortlist=[str(r[0]) for r in db.execute("SELECT ordinal FROM exploration_shortlist WHERE session=? ORDER BY ordinal", (sid,))],
+        parent_candidate=spec.get("parent_candidate"),
+        source_design=spec.get("design"),
+        source_form=spec.get("form"),
+        max_slots=spec.get("max_slots",4),
         accepted_designs=accepted,
         accepted_design=accepted[-1] if accepted else None,
         mode=spec.get("mode", "mixed"),
@@ -308,19 +318,38 @@ def _data(db, sid, after=0):
     )
 
 
-def recent(store):
+def _authorize_session(db, spec, token):
+    if token is None or spec.get("assistance") is None:
+        return
+    from .assistance_devices import Unauthorized, identify
+
+    device = identify(db, token)
+    row = db.execute("SELECT account_id FROM assistance_jobs WHERE request_id=?", (spec["request_id"],)).fetchone()
+    if row is None or row[0] != device["account_id"]:
+        raise Unauthorized("This exploration belongs to a previous local account.")
+
+
+def recent(store, token=None):
     _repair_on_read(store)
     with store.transaction(begin="BEGIN") as db:
+        owner = None
+        if token:
+            from .assistance_devices import identify
+            owner = identify(db, token)["account_id"]
         rows = db.execute("""SELECT id,status,revision,created,
                       COALESCE(json_extract(request,'$.design.name'),json_extract(request,'$.form'),'Reference form') AS name,
                       json_extract(request,'$.mode') AS mode
-                      FROM exploration_sessions ORDER BY created DESC LIMIT 50""")
+                      FROM exploration_sessions WHERE ? OR json_extract(request,'$.assistance') IS NULL
+                      OR EXISTS(SELECT 1 FROM assistance_jobs j WHERE j.account_id=?
+                        AND j.request_id=json_extract(exploration_sessions.request,'$.request_id'))
+                      ORDER BY created DESC LIMIT 50""", (token is None, owner))
         return {"sessions": [dict(r) for r in rows]}
 
 
-def get(store, sid, after=0):
+def get(store, sid, after=0, *, token=None):
     _repair_on_read(store)
     with store.transaction(begin="BEGIN") as db:
+        _authorize_session(db, json.loads(_row(db,sid)["request"]), token)
         result = _data(db, sid, after)
     if result["status"] == "generating":
         _schedule(store, sid)
@@ -344,7 +373,31 @@ def _schedule(store, sid):
     future.add_done_callback(finished)
 
 
-def start(store, data, *, background=True, provider: exploration_provider.IntentProvider | None = None):
+def _candidate(db, sid, candidate_id):
+    if type(candidate_id) not in (str, int) or not re.fullmatch(r"[1-9]\d?", str(candidate_id)):
+        raise ValueError("Choose a candidate ID from this session.")
+    row = db.execute("SELECT * FROM exploration_candidates WHERE session=? AND ordinal=?", (sid,int(candidate_id))).fetchone()
+    if row is None:
+        raise Missing()
+    return row
+
+
+def _remix_source(db, data, token):
+    parent = data["parent_candidate"]
+    if ("design" in data or "form" in data or not isinstance(parent, dict)
+            or set(parent) != {"session_id", "candidate_id"} or not isinstance(parent["session_id"], str)):
+        raise ValueError("Choose one parent candidate as the starting design.")
+    row = _row(db,parent["session_id"])
+    _authorize_session(db,json.loads(row["request"]),token)
+    if row["status"] not in ("ready", "accepted"):
+        raise Conflict("Choose a variation from a completed, active exploration.")
+    item = _candidate(db,row["id"],parent["candidate_id"])
+    proposal = json.loads(item["proposal"])
+    return dict(data, design=proposal["design"], parent_candidate={
+        "session_id":row["id"], "candidate_id":str(item["ordinal"]), "name":proposal["name"]})
+
+
+def start(store, data, *, background=True, token=None, provider: exploration_provider.IntentProvider | None = None):
     if provider is not None and background:
         raise ValueError("Injected providers run in synchronous local tests.")
     if not isinstance(data, dict):
@@ -365,6 +418,7 @@ def start(store, data, *, background=True, provider: exploration_provider.Intent
         "pin_base",
         "design",
         "form",
+        "parent_candidate",
         "prompt",
         "assistance",
     }
@@ -379,8 +433,16 @@ def start(store, data, *, background=True, provider: exploration_provider.Intent
     fingerprint = _digest(["start", data])
     with store.transaction(begin="BEGIN IMMEDIATE") as db:
         _expire(db)
+        device = None
+        if token is not None and data.get("assistance") is not None:
+            from .assistance_devices import identify
+            device = identify(db, token)
         sid = _prior(db, key, fingerprint)
-        if not sid:
+        if sid:
+            _authorize_session(db, data, token)
+        else:
+            if "parent_candidate" in data:
+                data = _remix_source(db, data, token)
             source = _source_revision(db, data)
             if source:
                 data = dict(data, _source_digest=_digest(source))
@@ -402,6 +464,8 @@ def start(store, data, *, background=True, provider: exploration_provider.Intent
             )
             _receipt(db, key, fingerprint, sid)
             usage = _usage(db, data, "reserve")
+            if device:
+                db.execute("UPDATE assistance_jobs SET device_id=? WHERE request_id=?", (device["id"], key))
             _event(db, sid, "started", provider="local-stub", **({"usage": usage} if usage else {}))
             _event(
                 db,
@@ -413,13 +477,13 @@ def start(store, data, *, background=True, provider: exploration_provider.Intent
                 source_revision=data.get("design", {}).get("revision"),
             )
     if background:
-        return get(store, sid)
+        return get(store, sid, token=token)
     _run(store, sid, provider=provider)
-    return get(store, sid)
+    return get(store, sid, token=token)
 
 
 def _provider_plan(store, sid, spec, provider):
-    from .assistance import job
+    from .assistance import job, token_units
 
     context = native_context(store, spec)
     with store.transaction(begin="BEGIN IMMEDIATE") as db:
@@ -440,6 +504,8 @@ def _provider_plan(store, sid, spec, provider):
             if time.time() - existing["started"] > JOB_TIMEOUT_SECONDS:
                 raise TimeoutError("The local planning request was interrupted. Start a new exploration.")
             return None
+        db.execute("UPDATE assistance_jobs SET input_tokens=? WHERE request_id=?",
+                   (token_units(request), spec["request_id"]))
         db.execute(
             "INSERT INTO exploration_plans VALUES(?,?,?,?,NULL)",
             (sid, time.time(), receipt["model"], exploration_provider.POLICY),
@@ -451,6 +517,8 @@ def _provider_plan(store, sid, spec, provider):
     with store.transaction(begin="BEGIN IMMEDIATE") as db:
         if _row(db, sid)["status"] != "generating":
             return None
+        db.execute("UPDATE assistance_jobs SET output_tokens=? WHERE request_id=?",
+                   (token_units(result), spec["request_id"]))
         db.execute("UPDATE exploration_plans SET plan=? WHERE session=?", (encoded(result), sid))
         _event(
             db,
@@ -538,13 +606,7 @@ def cancel_metered_sessions(db, request_ids):
 
 
 def _accept(db, store, sid, spec, candidate_id):
-    if not isinstance(candidate_id, (str, int)) or not re.fullmatch(r"[1-9]\d?", str(candidate_id)):
-        raise ValueError("Choose a candidate ID from this session.")
-    r = db.execute(
-        "SELECT * FROM exploration_candidates WHERE session=? AND ordinal=?", (sid, int(candidate_id))
-    ).fetchone()
-    if not r:
-        raise Missing()
+    r = _candidate(db, sid, candidate_id)
     if r["accepted_document"] is not None:
         return
     _source_revision(db, spec)
@@ -588,13 +650,34 @@ def _undo(db, sid):
     _event(db, sid, "undone", candidate_id=str(r["ordinal"]), document_id=r["accepted_document"])
 
 
-def act(store, sid, action, data):
+def set_shortlisted(store, sid, data, *, token=None):
+    if not isinstance(data,dict) or type(data.get("selected")) is not bool:
+        raise ValueError("Choose whether to keep this candidate in the shortlist.")
+    key = _key(data.get("request_id"))
+    fingerprint = _digest([sid, "shortlist", data])
+    with store.transaction(begin="BEGIN IMMEDIATE") as db:
+        row = _row(db, sid)
+        _authorize_session(db, json.loads(row["request"]), token)
+        ordinal = _candidate(db, sid, data.get("candidate_id"))["ordinal"]
+        if not _prior(db, key, fingerprint):
+            if data["selected"]:
+                db.execute("INSERT OR IGNORE INTO exploration_shortlist VALUES(?,?)", (sid,ordinal))
+            else:
+                db.execute("DELETE FROM exploration_shortlist WHERE session=? AND ordinal=?", (sid,ordinal))
+            _receipt(db, key, fingerprint, sid)
+        # Shortlisting is an independent preference and never invalidates a reviewed proposal.
+        selected = bool(db.execute("SELECT 1 FROM exploration_shortlist WHERE session=? AND ordinal=?", (sid,ordinal)).fetchone())
+        return {"session_id":sid, "candidate_id":str(ordinal), "selected":selected}
+
+
+def act(store, sid, action, data, *, token=None):
     if not isinstance(data, dict) or action not in ("cancel", "discard", "accept", "undo"):
         raise ValueError("Choose an available exploration action.")
     key = _key(data.get("request_id"))
     fingerprint = _digest([sid, action, data])
     with store.transaction(begin="BEGIN IMMEDIATE") as db:
         row = _row(db, sid)
+        _authorize_session(db, json.loads(row["request"]), token)
         if _prior(db, key, fingerprint):
             return _data(db, sid)
         if "expected_revision" in data and data["expected_revision"] != row["revision"]:
@@ -618,6 +701,8 @@ def act(store, sid, action, data):
 
 
 def route(handler, parts, method):
+    from .assistance_devices import Unauthorized, access_token
+    token = access_token(handler.headers)
     store = handler.server.store
     try:
         if len(parts) == 2 and parts[0] == "provenance" and parts[1].isdigit() and method == "GET":
@@ -640,25 +725,30 @@ def route(handler, parts, method):
                     "mode": spec.get("mode", "mixed"),
                     "source_id": spec.get("design", {}).get("id"),
                     "source_revision": spec.get("design", {}).get("revision"),
+                    "parent_candidate": spec.get("parent_candidate"),
                 },
             )
         if parts == ["capabilities"] and method == "GET":
             return handler.reply(200, capabilities())
         if parts == ["sessions"]:
             if method == "GET":
-                return handler.reply(200, recent(store))
+                return handler.reply(200, recent(store, token))
             if method == "POST":
-                return handler.reply(202, start(store, handler.body()))
+                return handler.reply(202, start(store, handler.body(), token=token))
         if len(parts) in (2, 3) and parts[0] == "sessions" and re.fullmatch(r"[a-f0-9]{32}", parts[1]):
             sid = parts[1]
             if len(parts) == 2 and method == "GET":
                 cursor = int(parse_qs(urlsplit(handler.path).query).get("after", ["0"])[0])
                 if cursor < 0:
                     raise ValueError("The event cursor must be nonnegative.")
-                return handler.reply(200, get(store, sid, cursor))
+                return handler.reply(200, get(store, sid, cursor, token=token))
             if len(parts) == 3 and method == "POST":
-                return handler.reply(200, act(store, sid, parts[2], handler.body()))
+                if parts[2] == "shortlist":
+                    return handler.reply(200, set_shortlisted(store, sid, handler.body(), token=token))
+                return handler.reply(200, act(store, sid, parts[2], handler.body(), token=token))
         raise Missing()
+    except Unauthorized as exc:
+        return handler.reply(401, dict(code="session_required", error=str(exc)))
     except Missing:
         return handler.reply(404, dict(code="not_found", error="The studio item was not found."))
     except Conflict as exc:

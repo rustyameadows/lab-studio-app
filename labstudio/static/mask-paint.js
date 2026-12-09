@@ -1,6 +1,8 @@
 // Face identity and edit operations are independent of the current camera and display color.
 export function decodeArray(text, Type) {
-  const bytes = Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  if (Uint8Array.fromBase64) return new Type(Uint8Array.fromBase64(text).buffer);
+  const raw=atob(text), bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
   return new Type(bytes.buffer);
 }
 

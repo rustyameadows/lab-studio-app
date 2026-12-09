@@ -2,6 +2,7 @@ import { esc, q } from "./ui.js";
 import { purgeInspector, purgeStudio } from "./purge-studio.js";
 import { decodeSlice } from "./slice-renderer.js";
 import { cloneStudio } from "./clone-studio.js";
+import { explainSlice } from "./slice-insights.js";
 import { slicePlayback } from "./slice-playback.js";
 import { swatchProfile, profileRequest } from "./print-profiles.js";
 
@@ -209,6 +210,8 @@ export function slicePanel(workspace, canvas, state, recipe) {
     swaps.hidden = !Number.isFinite(changes);
     q("b", swaps).textContent = changes;
     renderFeatureTimes(q(".slice-timing", panel), feature_seconds);
+    q(".slice-explanation ul", panel).innerHTML = explainSlice(cached.meta, printTime)
+      .map(line => "<li>" + esc(line) + "</li>").join("");
     const usage = q(".slice-usage", panel);
     usage.hidden = !total;
     usage.innerHTML = total
@@ -406,6 +409,7 @@ export const sliceInspector = `<div id="design-slice-panel" hidden>
     <table class="slice-material" title="Model and support weight comes from Bambu Studio. Purge and tower estimates use marked extrusions and the profile’s filament diameter and density." hidden><caption class="sr-only">Estimated material use. Purge and prime tower are estimated from marked extrusions.</caption>
       <thead><tr><th>Material use</th><th>mm³</th><th>Weight</th></tr></thead><tbody></tbody></table>
     <p class="slice-changes" hidden>Filament changes <b></b></p></section>
+    <details class="slice-explanation"><summary>Explain this slice</summary><ul></ul></details>
     <section><h3>Filaments</h3><div class="slice-usage" aria-hidden="true"></div><ul class="slice-filaments"></ul></section>
     <details class="slice-timing" hidden><summary>Time by feature</summary>
       <figure><div class="slice-donut"><div><strong></strong><small></small></div></div><figcaption></figcaption></figure><dl></dl></details>

@@ -205,6 +205,40 @@ def allocation(plan, count, finish):
     return entries
 
 
+def comparison_options(plan):
+    """At most two policies use the same native display and donor slices."""
+    if not plan["slots"] or plan["available"] <= 0 or plan["capacity"] <= 0:
+        return []
+    count = min(len(plan["slots"]), math.ceil(plan["available"] / plan["capacity"]))
+    options = [dict(count=1, finish=False)]
+    if count > 1:
+        options.append(dict(count=count, finish=False))
+    elif plan["available"] + .001 < plan["capacity"]:
+        options.append(dict(count=1, finish=True))
+    return options
+
+
+def compare_option(job, index):
+    plan = job["plan"]
+    choices = comparison_options(plan)
+    require(type(index) is int and 0 <= index < len(choices), "Choose a strategy measured for this plate.")
+    cached = job.setdefault("comparisons", {})
+    if index in cached:
+        return cached[index]
+    require(slice_slot.acquire(blocking=False), "Another slice is running. Try again when it finishes.")
+    try:
+        choice = choices[index]
+        # The same compiler checks clearance, deposition and packaging as the
+        # download path. Discard its job bytes; choosing a plan is a separate action.
+        _, metrics = compile_plate(job["display"], job["donor"], plan, **choice)
+        cached[index] = dict(**choice, **metrics, changes=len(plan["events"]),
+                             netGrams=metrics["grams"] - metrics["stockGrams"],
+                             deltaSeconds=metrics["seconds"] - plan["seconds"])
+        return cached[index]
+    finally:
+        slice_slot.release()
+
+
 def extend_probe(gcode, box):
     def enlarged(m):
         x, y, w, h = map(float, m.groups()[1:])
@@ -376,8 +410,10 @@ def route(handler, step, data):
             jobs[key] = dict(plan=plan, display=display, donor=donor, name=name[:-4])
             while len(jobs) > 2:
                 jobs.popitem(last=False)
-        return handler.reply(200, {**plan, "id": key})
+        return handler.reply(200, {**plan, "id": key, "comparison_options": comparison_options(plan)})
     require(job is not None, "This slice has expired. Run the analysis again.")
+    if step == "compare":
+        return handler.reply(200, compare_option(job, data.get("option")))
     if step == "verify":
         require(slice_slot.acquire(blocking=False), "Another slice is running. Try again when it finishes.")
         try:

@@ -1,7 +1,8 @@
 import unittest
+from unittest.mock import patch
 
 from labstudio import clone_paths as paths
-from labstudio.clone_studio import allocation, extend_probe, native_front, receiver_layout
+from labstudio.clone_studio import allocation, compare_option, comparison_options, extend_probe, native_front, receiver_layout
 
 
 class CloneLedgerTests(unittest.TestCase):
@@ -11,6 +12,30 @@ class CloneLedgerTests(unittest.TestCase):
 
     def test_partial_clone_uses_no_fresh_material(self):
         self.assertEqual(allocation(self.plan(40, 20), 1, False), [(40, 0, 0), (20, 0, 0)])
+
+    def test_bounded_comparison_uses_real_capacity_and_distinct_policies(self):
+        one, two = dict(count=1, finish=False), dict(count=2, finish=False)
+        self.assertEqual(comparison_options(self.plan(0)), [])
+        self.assertEqual(comparison_options(self.plan(75)), [one, dict(count=1,finish=True)])
+        self.assertEqual(comparison_options(self.plan(100)), [one])
+        self.assertEqual(comparison_options(self.plan(150)), [one, two])
+        self.assertEqual(comparison_options(self.plan(5000)), [one, two])
+        self.assertEqual(comparison_options(dict(self.plan(500),slots=[])), [])
+
+    def test_comparisons_validate_before_cache_and_preserve_existing_verified_export(self):
+        job = dict(plan=dict(self.plan(30), seconds=500), display=b"x", donor=b"y", export=("ticket",b"a",1))
+        with patch("labstudio.clone_studio.compile_plate", side_effect=ValueError("Unrecognized move")):
+            with self.assertRaisesRegex(ValueError,"Unrecognized move"):
+                compare_option(job,0)
+        self.assertEqual(job["comparisons"],{})
+        with patch("labstudio.clone_studio.compile_plate",return_value=(b"z",dict(seconds=512,grams=7,stockGrams=7))) as verify:
+            self.assertEqual(compare_option(job,0)["deltaSeconds"],12)
+            self.assertEqual(compare_option(job,0)["netGrams"],0)
+            self.assertEqual(compare_option(job,0)["changes"],1)
+            self.assertEqual(verify.call_count,1)
+        self.assertEqual(job["export"],("ticket",b"a",1))
+        with self.assertRaises(ValueError):
+            compare_option(job,12)
 
     def test_top_up_is_only_on_last_positive_change(self):
         self.assertEqual(allocation(self.plan(40, 20, 0), 1, True),
