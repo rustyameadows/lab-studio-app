@@ -1259,7 +1259,7 @@ test("the rook keeps independent sector counts and editable repeats when a band 
       await ready();
     }
     await ready();
-    await page.click("#object-library");
+    await page.getByRole("button", {name:"Saved designs",exact:true}).click();
     await page.getByRole("button", {name:"Eighteen-sector rook",exact:true}).click();
     await page.waitForFunction(() => document.querySelector("#design-title").textContent === "Eighteen-sector rook");
     await ready();
@@ -1318,7 +1318,7 @@ test("surface adjustments stay on the selected design region and survive a libra
     })).json();
     assert.equal(revision.revision, 2);
     await page.setViewportSize({width:1280,height:900});
-    await page.goto(url + "/#design"); await page.click("#object-library");
+    await page.goto(url + "/#design"); await page.getByRole("button", {name:"Saved designs",exact:true}).click();
     await page.getByRole("button",{name:"Two finishes",exact:true}).click();
     const ready = () => page.waitForFunction(() => document.querySelector("#design-status")?.textContent === "");
     const region = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")).regions);
@@ -1647,8 +1647,9 @@ test("region actions isolate the picked volume and split its band on the clicked
       document.querySelector("#design-status").textContent === "");
     await ready();
     const before = await recipe();
-    const z = 0.4 * before.height;
-    const cut = +(Math.round(z / before.layer) * before.layer).toFixed(4);
+    // Aim at a layer center so rounding the pointer to a screen pixel cannot
+    // move the hit across the halfway point into an adjacent print layer.
+    const cut = +(Math.round(0.4 * before.height / before.layer) * before.layer).toFixed(4);
     const band = before.cuts.findIndex(end => end > cut);
     assert.ok(band > 0);
     await page.getByRole("combobox", {name:"Camera view"}).selectOption("Front");
@@ -1658,7 +1659,7 @@ test("region actions isolate the picked volume and split its band on the clicked
     const model = page.locator("#design-model");
     const box = await model.boundingBox();
     const scale = Math.min(box.width * .68 / before.width, box.height * .83 / Math.max(before.height, before.width * .85));
-    const position = {x:box.width / 2, y:box.height / 2 - (z - before.height / 2) * scale};
+    const position = {x:box.width / 2, y:box.height / 2 - (cut - before.height / 2) * scale};
     const menu = page.locator("#design-region-menu");
     let builds = 0;
     page.on("request", req => { if (req.url().endsWith("/design/preview")) builds++; });
