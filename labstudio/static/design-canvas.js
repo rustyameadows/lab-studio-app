@@ -378,15 +378,17 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     }
     viewName = "";
   }
+  const surfaceTool = () => stage.closest("[data-freehand], [data-painting]") || stage.classList.contains("stamp-editing");
   function endOrbit() {
     pointer = null;
+    stage.classList.remove("camera-dragging");
     delete cameraRoot.dataset.orbitAxis;
   }
   window.addEventListener("blur", endOrbit);
   function bindOrbit(target, speed, onTap) {
     target.onpointerdown = (e) => {
-      const brushOrbit = target === stage && stage.closest("[data-freehand]") && e.button === 2;
-      if (!mesh || pointer || draggingCut || (e.button !== 0 && !brushOrbit)) return;
+      const rightOrbit = target === stage && e.button === 2 && surfaceTool();
+      if (!e.isPrimary || !mesh || pointer || draggingCut || (e.button !== 0 && !rightOrbit)) return;
       pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false,
         direction:orbitAssisted ? null : "free", face:e.target.dataset.face};
       target.setPointerCapture(e.pointerId);
@@ -397,6 +399,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       const distance = Math.hypot(dx, dy);
       if (!pointer.moved && distance <= 4) return;
       pointer.moved = true;
+      if (target === stage) stage.classList.add("camera-dragging");
       if (!pointer.direction) {
         // Keep the press origin until there is enough travel to distinguish
         // intent from hand jitter. Latch once, including a deliberate diagonal.
@@ -427,7 +430,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       if (!moved) onTap(e, face);
     };
     target.onlostpointercapture = target.onpointercancel = (e) => {
-      if (pointer?.id === e.pointerId) endOrbit();
+      if (e.target === target && pointer?.id === e.pointerId) endOrbit();
     };
   }
   bindOrbit(camera.orbit, 2, (_e, face) => camera.snap(face));
@@ -439,10 +442,10 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     const {region,part,strokeId} = mesh.groups[hit.role];
     return {region, part, strokeId, point:hit.point, normal:hit.normal, eye:view.eye, face:chipFaceAt(document, region, hit.point), z:hit.point[2] + document.height / 2};
   }
-  bindOrbit(stage, 1, e => { if (!stage.closest("[data-slicing],[data-freehand]")) onPick(hitAt(e)); });
+  bindOrbit(stage, 1, e => { if (!surfaceTool() && !stage.closest("[data-slicing]")) onPick(hitAt(e)); });
   stage.oncontextmenu = e => {
     e.preventDefault();
-    if (stage.closest("[data-freehand]") || draggingCut || e.target.closest(".design-cut")) return;
+    if (surfaceTool() || draggingCut || e.target.closest(".design-cut")) return;
     endOrbit();
     onContext(hitAt(e), e);
   };
@@ -521,13 +524,6 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
       paintListener = fn;
       if (fn && view && mesh) fn(view,mesh,document);
     },
-    setPaintPose(next) {
-      basis=next.basis;
-      zoom=next.zoom;
-      viewName="";
-      draw();
-    },
-    cameraPose: () => basis && ({basis:structuredClone(basis),zoom}),
     reset,
     showSlice(study, level, end, single) {
       slice={level,end,single};

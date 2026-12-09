@@ -223,8 +223,9 @@ export function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studi
       workspace.toggleAttribute("data-mask-isolate",isolate);
       const g=groups[active], groupOptions=groups.map((g,i)=>option(i,g.name,active)).join("");
       let count=0;for(const n of owners)if(n===active)count++;
-      $(".mask-stage-note").textContent=tool==="select"?"Click a surface to select · Right-drag to orbit":tool==="orbit"?"Drag to rotate · Scroll to zoom":tool==="split"?"Click a disconnected island in this mask":
-        tool==="lasso"?"Draw around visible faces · Right-drag to orbit":"Right-drag to orbit · Scroll to zoom";
+      const gestureHint={select:"Click a surface to select",split:"Click a disconnected island",lasso:"Start on the model and draw around faces",
+        fill:"Click a surface to fill",brush:"Drag on the model to paint"};
+      $(".mask-stage-note").textContent=tool==="orbit" ? "Drag to orbit · Scroll to zoom" : gestureHint[tool]+" · Drag the background to orbit";
       const selectedPattern=g && (specs[g.pattern]||patterns.find(p=>ref(p)===g.pattern));
       $("aside").innerHTML=`<section><div class="mask-row"><h3>Surface masks</h3>
         <button id="mask-undo" title="Undo mask edit" aria-label="Undo mask edit" ${history.length?"":"disabled"}>${icon("undo",16)}</button>

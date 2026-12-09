@@ -8,7 +8,7 @@
 .mask-message:empty {display:none;}
 .mask-stage {position:absolute;inset:0;z-index:2;overflow:hidden;}
 [data-mask-isolate] #design-model > canvas {visibility:hidden;}
-#design-model .mask-stage canvas:last-of-type {pointer-events:auto;cursor:crosshair;touch-action:none;}
+#design-model .mask-stage canvas:last-of-type {pointer-events:auto;cursor:grab;touch-action:none;}
 .mask-stage-note, .mask-hover {position:absolute;z-index:2;bottom:8px;pointer-events:none;font-size:12px;}
 .mask-stage-note {left:var(--design-edge);color:var(--canvas-ink);background:var(--canvas-color);padding:3px 5px;}
 .mask-stage-note:empty {display:none;}
@@ -50,13 +50,14 @@
 
 #design-model canvas.freehand-overlay { display:none; pointer-events:none; position:absolute; inset:0; width:100%; height:100%; }
 [data-freehand] #design-model canvas.freehand-overlay { display:block; z-index:2; }
-[data-freehand] #design-model { cursor:crosshair; }
+[data-freehand] #design-model.over-surface,
+#design-model .mask-stage canvas.over-surface { cursor:crosshair; }
 [data-freehand] .design-cut { visibility:hidden; }
 .freehand-controls > small { display:block; color:var(--muted,#65645f); margin-top:-5px; }
 #design-inspector .freehand-controls { display:grid; gap:10px; }
 .freehand-controls .mask-buttons button { border:1px solid #bbb; background:white; padding:7px; }
 .freehand-controls .mask-buttons button[aria-pressed=true] { background:#20211e; color:white; }
-[data-freehand="select"] #design-model { cursor:default; }
+[data-freehand="select"] #design-model.over-surface { cursor:pointer; }
 .freehand-controls .mask-buttons button:disabled { opacity:.45; }
 .freehand-list { display:grid; max-height:min(36dvh,340px); overflow-y:auto; overscroll-behavior:contain; }
 .freehand-list button {
@@ -71,3 +72,5 @@
 .stroke-chip { flex:none; width:17px; height:17px; border:1px solid #0003; border-radius:50%; }
 .stroke-chip.erased { background-image:linear-gradient(135deg,transparent 45%,#777 46% 54%,transparent 55%); }
 .freehand-strokes p { margin:8px 0; color:var(--muted,#65645f); font-size:12px; line-height:1.4; }
+.design-stage #design-model.camera-dragging,
+#design-model.camera-dragging .mask-stage canvas:last-of-type { cursor:grabbing; }

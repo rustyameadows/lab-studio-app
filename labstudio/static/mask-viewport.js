@@ -1,4 +1,3 @@
-import { cameraBasis } from "./design-camera.js";
 import { rasterize, shadingNormals } from "./mask-raster.js";
 import { connected, visibleLasso } from "./mask-paint.js";
 
@@ -7,23 +6,19 @@ export function maskViewport(canvas, layer, points, faces, options) {
   layer.setAttribute("aria-busy","true");
   const ctx=canvas.getContext("2d"), gesture=layer.getContext("2d");
   const camera=options.camera;
-  const pose=camera.cameraPose();
-  const opening=pose?.basis || cameraBasis(-.18,.16);
-  let basis=opening, zoom=pose?.zoom || 1, raster, serial=0, pending, busy=false, worker, fallbackNormals;
-  function rotate(across,up) {
-    for (const [a,b,angle] of [["right","eye",across],["up","eye",up]]) {
-      const c=Math.cos(angle),s=Math.sin(angle), old=basis[a],other=basis[b];
-      basis={...basis,[a]:old.map((x,i)=>c*x-s*other[i]),[b]:other.map((x,i)=>c*x+s*old[i])};
-    }
-  }
+  let raster, serial=0, pending, busy=false, worker, fallbackNormals;
   let projection, sourceMesh, blockers=null, blockersChanged=false;
-  let pointer=null, renderFrame=0, first=true, disposed=false, visible=new Set();
+  let waiting=[], pointer=null, renderFrame=0, first=true, disposed=false, visible=new Set();
   let previewFaces=null, hoverOwner=-1, pixels;
   function show(result) {
     busy=false;
     if (disposed) return;
     if (result.sequence===serial) {
       raster=result; visible=new Set(raster.ids); visible.delete(-1);
+      const completed=waiting;
+      waiting=[];
+      for(const stroke of completed) resume(stroke,true);
+      if(pointer?.samples)resume(pointer,false);
       redraw();
     }
     schedule();
@@ -54,7 +49,7 @@ export function maskViewport(canvas, layer, points, faces, options) {
     if(canvas.width!==w || canvas.height!==h){canvas.width=layer.width=w;canvas.height=layer.height=h;}
     previewFaces=null;hoverOwner=-1;options.hover(-1);
     const {owners,active,isolate}=options.state();
-    pending={width:canvas.width,height:canvas.height,basis,
+    pending={width:canvas.width,height:canvas.height,basis:{right:projection.right,up:projection.up,eye:projection.eye},
       scale:projection.scale*canvas.width/width,
       isolate:isolate ? Uint8Array.from(owners, v=>+(v===active)):null};
     serial++;schedule();
@@ -124,62 +119,96 @@ export function maskViewport(canvas, layer, points, faces, options) {
     gesture.clearRect(0,0,layer.width,layer.height);
     const {tool,radius,owners}=options.state();
     const center=p?centerAt(p):-1;
+    layer.classList.toggle("over-surface",tool!=="orbit" && (center>=0 || !!pointer));
     const owner=tool==="select" && center>=0 ? owners[center] : -1;
-    const next=tool==="brush" && center>=0 && !pointer?.orbit ? footprint(p,center) : null;
+    const next=tool==="brush" && center>=0 ? footprint(p,center) : null;
     if(owner!==hoverOwner)options.hover(owner);
     if(hoverOwner!==owner || next || previewFaces) {hoverOwner=owner;previewFaces=next;redraw();}
-    if(!p)return;
+    if(!p || (center<0 && !pointer))return;
     gesture.lineWidth=1.5*layer.width/layer.clientWidth;gesture.strokeStyle="#111";gesture.setLineDash([4,3]);gesture.beginPath();
     if(tool==="brush") gesture.arc(...p,radius*layer.width/layer.clientWidth,0,2*Math.PI);
-    else if(tool==="lasso" && pointer?.path.length) {
+    else if(pointer?.tool==="lasso" && pointer.path.length) {
       gesture.moveTo(...pointer.path[0]);for(const pt of pointer.path.slice(1)) gesture.lineTo(...pt);
       gesture.closePath();
     }
     gesture.stroke();
   }
+  function begin(stroke) {
+    if(stroke.editing)options.begin();
+    if(stroke.tool!=="lasso")paintAt(stroke.last);
+  }
+  function move(stroke,p) {
+    const dx=p[0]-stroke.last[0],dy=p[1]-stroke.last[1];
+    if(stroke.tool==="lasso") {
+      if(Math.hypot(dx,dy)>1)stroke.path.push(p);
+    } else if(stroke.tool==="brush") {
+      const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(2,options.state().radius*.7)));
+      for(let i=1;i<=steps;i++)paintAt([stroke.last[0]+dx*i/steps,stroke.last[1]+dy*i/steps]);
+    }
+    stroke.last=p;
+  }
+  function finish(stroke) {
+    if(stroke.tool==="lasso" && stroke.path.length>2 && raster?.sequence===serial)
+      options.apply(visibleLasso(stroke.path,raster),-1,visible);
+    if(stroke.editing)options.end();
+  }
+  // A camera snap can finish drawing before the worker supplies its face IDs.
+  // Keep the samples in that pose and apply them once the exact faces are known.
+  function resume(stroke,released) {
+    const state=options.state();
+    if(stroke.sequence!==serial || stroke.tool!==state.tool || stroke.active!==state.active || centerAt(stroke.last)<0) {
+      if(pointer===stroke)pointer=null;
+      return;
+    }
+    begin(stroke);
+    for(const p of stroke.samples)move(stroke,p);
+    stroke.samples=null;
+    if(released)finish(stroke);
+  }
   layer.onpointerdown=e=>{
-    if(pointer || (e.button!==0 && e.button!==2))return;
-    const p=point(e), tool=options.state().tool, orbit=tool==="orbit" || e.button===2 || e.altKey;
-    if(!orbit && (!raster || raster.sequence!==serial)) return;
+    const {tool,active,isolate}=options.state();
+    if(!e.isPrimary || pointer || e.button!==0 || e.altKey || tool==="orbit")return;
+    const p=point(e), ready=raster?.sequence===serial;
+    if(ready && centerAt(p)<0) {
+      if(blockers && !isolate && camera.hitAt(e))e.stopPropagation();
+      return;
+    }
+    if(!ready && !camera.hitAt(e))return;
+    e.stopPropagation();
     layer.setPointerCapture(e.pointerId);
-    pointer={id:e.pointerId,orbit,last:p,path:[p],editing:!orbit && tool!=="select"};
-    if(pointer.editing)options.begin();
-    if(!orbit && tool!=="lasso")paintAt(p);
-    guide(p);e.preventDefault();
+    pointer={id:e.pointerId,tool,active,last:p,path:[p],editing:tool!=="select",
+      samples:ready ? null : [],sequence:serial};
+    if(ready)begin(pointer);
+    guide(p);
+    e.preventDefault();
   };
   layer.onpointermove=e=>{
-    const p=point(e); if(pointer?.id===e.pointerId) {
-      if(pointer.orbit) {
-        const factor=layer.clientWidth/layer.width;
-        rotate(-(p[0]-pointer.last[0])*.009*factor,(p[1]-pointer.last[1])*.009*factor);
-        camera.setPaintPose({basis,zoom});
-      } else if(options.state().tool==="lasso") {
-        if(Math.hypot(p[0]-pointer.last[0],p[1]-pointer.last[1])>1) pointer.path.push(p);
-      } else if(options.state().tool==="brush") {
-        const dx=p[0]-pointer.last[0],dy=p[1]-pointer.last[1];
-        const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(2,options.state().radius*.7)));
-        for(let i=1;i<=steps;i++) paintAt([pointer.last[0]+dx*i/steps,pointer.last[1]+dy*i/steps]);
-      }
-      pointer.last=p;
+    const p=point(e);
+    if(pointer?.id===e.pointerId) {
+      e.stopPropagation();
+      if(pointer.samples)pointer.samples.push(p);
+      else move(pointer,p);
     }
-    guide(p);
+    if(!e.buttons || pointer?.id===e.pointerId)guide(p);
+    else guide(null);
   };
   layer.onpointerup=e=>{
     if(pointer?.id!==e.pointerId)return;
-    if(!pointer.orbit && options.state().tool==="lasso" && pointer.path.length>2)
-      options.apply(visibleLasso(pointer.path,raster),-1,visible);
-    if(pointer.editing)options.end();pointer=null;guide(null);
+    e.stopPropagation();
+    const stroke=pointer;
+    pointer=null;
+    if(stroke.samples)waiting.push(stroke);
+    else finish(stroke);
+    guide(null);
   };
   layer.onlostpointercapture=layer.onpointercancel=e=>{
-    if(pointer?.id!==e.pointerId) return;
-    if(pointer.editing)options.end();pointer=null;guide(null);
+    if(pointer?.id!==e.pointerId)return;
+    e.stopPropagation();
+    if(!pointer.samples && pointer.editing)options.end();
+    pointer=null;guide(null);
   };
   layer.onpointerleave=()=>{if(!pointer)guide(null);};
   layer.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();};
-  // Drawing owns the pointer. Wheel and keyboard events still reach the main camera.
-  const pointerEvents=["pointerdown","pointermove","pointerup","pointercancel","lostpointercapture"];
-  const stop=e=>e.stopPropagation();
-  for(const type of pointerEvents)layer.addEventListener(type,stop);
   camera.watchPaint((view, mesh)=>{
     if(view===projection && sourceMesh===mesh)return;
     if(mesh!==sourceMesh) {
@@ -188,13 +217,11 @@ export function maskViewport(canvas, layer, points, faces, options) {
       blockersChanged=true;
     }
     projection=view;
-    basis={right:view.right,up:view.up,eye:view.eye};
-    zoom=view.zoom;
     requestView();
   });
   return {redraw,requestView,visibleFaces:()=>raster?.sequence===serial?visible:null,
     dispose(){
       disposed=true;camera.watchPaint(null);worker?.terminate();cancelAnimationFrame(renderFrame);
-      for(const type of pointerEvents)layer.removeEventListener(type,stop);
+      layer.onpointerdown=layer.onpointermove=layer.onpointerup=layer.onpointercancel=layer.onlostpointercapture=null;
     }};
 }

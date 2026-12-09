@@ -88,7 +88,7 @@ function guidePaths(d, doc, view) {
   return paths.join("");
 }
 
-export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, apply, clearFocus }) {
+export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, apply, clearFocus, isUpdating }) {
   const overlay = document.createElementNS(svg, "svg");
   overlay.classList.add("stamp-overlay");
   overlay.setAttribute("aria-hidden", "true");
@@ -99,6 +99,7 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     previewHit = null,
     picking = false,
     applying = false,
+    dragId = null,
     hoverFrame = 0,
     pointer = null;
   let operation = 0, shelf = [], shelfRequest = 0, shelfError = "";
@@ -150,38 +151,72 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     };
   }
   canvas.setOverlay((view) => {
-    const live = draft && picking && previewHit ? { ...draft, ...location(previewHit) } : draft;
+    const following = dragId !== null || picking && previewHit;
+    const live = following ? previewHit && {...draft,...location(previewHit)} : draft;
     overlay.style.setProperty("--stamp-color", palette.get(live?.filament) || "#fec46c");
     overlay.innerHTML = live?.anchor && view ? guidePaths(live, getDoc(), view) : "";
     overlay.dataset.mode = live?.mode || "";
   });
   function clearHover() {
     pointer = null;
+    stage.classList.remove("over-stamp-surface");
     previewHit = null;
     cancelAnimationFrame(hoverFrame);
     hoverFrame = 0;
     repaint();
   }
-  stage.addEventListener("pointermove", (e) => {
-    if (!picking || !draft || e.buttons || e.pointerType === "touch") return;
-    pointer = { clientX: e.clientX, clientY: e.clientY };
-    if (!hoverFrame)
-      hoverFrame = requestAnimationFrame(() => {
-        hoverFrame = 0;
-        if (pointer && picking) previewHit = canvas.hitAt(pointer);
-        repaint();
-      });
+  function stop(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+  stage.addEventListener("pointerdown", e => {
+    if (!draft || !e.isPrimary || dragId !== null) return;
+    clearHover();
+    if (e.button !== 0 || e.altKey) return;
+    const hit = canvas.hitAt(e);
+    if (!hit) return;
+    stop(e);
+    if (applying || isUpdating()) return;
+    dragId = e.pointerId;
+    stage.setPointerCapture(dragId);
+    previewHit = hit;
+    stage.classList.add("over-stamp-surface");
+    repaint();
+  },true);
+  stage.addEventListener("pointermove", e => {
+    if (!draft || !e.isPrimary) return;
+    if (dragId !== null) {
+      if (dragId !== e.pointerId) return;
+      stop(e);
+    } else if (e.buttons || e.pointerType === "touch") return;
+    pointer = {clientX:e.clientX,clientY:e.clientY};
+    if (!hoverFrame) hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      if (pointer) previewHit = canvas.hitAt(pointer);
+      stage.classList.toggle("over-stamp-surface",!!previewHit);
+      repaint();
+    });
+  },true);
+  stage.addEventListener("pointerup", e => {
+    if (dragId !== e.pointerId) return;
+    stop(e);
+    dragId = null;
+    clearHover();
+    if (!applying && !isUpdating()) pick(canvas.hitAt(e));
+  },true);
+  for (const event of ["pointercancel","lostpointercapture"]) stage.addEventListener(event,e => {
+    if (dragId !== e.pointerId) return;
+    dragId = null;
+    clearHover();
   });
-  stage.addEventListener("pointerleave", clearHover);
-  stage.addEventListener("pointerdown", clearHover);
+  stage.addEventListener("pointerleave", () => { if (dragId === null) clearHover(); });
   function pickingState(value) {
     picking = value;
-    stage.classList.toggle("stamp-placing", value);
     clearHover();
   }
   function close() {
     operation++;
     draft = null;
+    if (dragId !== null && stage.hasPointerCapture(dragId)) stage.releasePointerCapture(dragId);
+    dragId = null;
+    stage.classList.remove("stamp-editing");
     originalId = null;
     applying = false;
     pickingState(false);
@@ -208,20 +243,19 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     originalId = src?.id || null;
     initialDraft = JSON.stringify(draft);
     pane.closest(".design-panel").classList.add("stamp-editing");
+    stage.classList.add("stamp-editing");
     pickingState(!src);
     refresh();
     pane.scrollTop = 0;
     loadShelf();
   }
   function pick(hit) {
-    if (!draft) return false;
-    if (picking && hit && Math.hypot(...hit.normal) > 0.9) {
+    if (draft && hit && Math.hypot(...hit.normal) > 0.9) {
       Object.assign(draft, location(hit));
       pickingState(false);
       render();
       pane.querySelector("#stamp-apply").focus({ preventScroll: true });
     }
-    return true;
   }
   function render() {
     if (!draft) return false;
@@ -231,7 +265,7 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     const shapeButtons = Object.entries(shapes).map(([key,name]) => `<button type="button" data-stamp-shape="${key}" aria-pressed="${key===d.shape}">${shapeIcon(key)}<span>${name}</span></button>`).join("");
     const field = (key,label,min,max,step="any") => `<label>${label}<input id="stamp-${key}" type="number" min="${min}" max="${max}" step="${step}" required value="${d[key]}"></label>`;
     const materials = [[0,"Match surface"],...filaments.map(f=>[f.id,f.name])];
-    const placement = picking ? "Click the model to place the stamp. Drag to orbit." : `On the surface at Z ${(d.anchor[2]*getDoc().height).toFixed(2)} mm.`;
+    const placement = picking ? "Click or drag on the model to place the stamp. Drag the background to orbit." : `On the surface at Z ${(d.anchor[2]*getDoc().height).toFixed(2)} mm.`;
     pane.innerHTML = `<div class="stamp-editor">
       <button class="text-action stamp-back" type="button">← Inspector</button><h3>${originalId ? "Edit stamp" : "New stamp"}</h3>
       <form id="stamp-form">
@@ -358,7 +392,6 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
   return {
     open,
     close,
-    pick,
     render,
     get modified() { return !!draft && JSON.stringify(draft)!==initialDraft; },
     get active() {

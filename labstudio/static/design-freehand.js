@@ -173,7 +173,7 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
       <section class="freehand-strokes"><h3>Surface strokes <small>${strokes.length}</small></h3>
       ${rows?`<div class="freehand-list" role="group" aria-label="Surface strokes">${rows}</div>`:""}
       <p>${picking ? "Click a stroke on the model or in the list to edit it." :
-        erasing ? "Drag to erase. Right-drag to orbit." : "Drag to paint. Click a painted stroke to edit it."}</p>
+        erasing ? "Drag on the model to erase." : "Drag on the model to paint. Click a stroke to edit it."} Drag the background to orbit.</p>
       <button class="secondary" id="freehand-faces">Edit face masks</button></section>`;
     const get = id => pane.querySelector("#" + id);
     get("freehand-ink").onclick=()=>selectOperation("paint");
@@ -223,8 +223,17 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     if(gesture) {
       if(Math.hypot(x-gesture.origin[0],y-gesture.origin[1])>4)gesture.moved=true;
       if(operation==="select" || gesture.path && gesture.candidate && !gesture.moved)return;
-    } else if(operation==="select")return;
-    if(!gesture) {cursor=pick(x,y);redraw();return;}
+    }
+    if(!gesture) {
+      if(operation==="select") {
+        stage.classList.toggle("over-surface",!!canvas.hitAt(e));
+      } else {
+        cursor=pick(x,y);
+        stage.classList.toggle("over-surface",!!cursor);
+        redraw();
+      }
+      return;
+    }
     const [sx,sy]=gesture.at, length=Math.hypot(x-sx,y-sy);
     const steps=Math.max(1,Math.ceil(length/Math.max(2,Math.min(6,width*view.scale*.5))));
     const doc=getDoc();
@@ -245,8 +254,7 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     }
     gesture.at=[x,y];redraw();
   }
-  function strokeAt(e) {
-    const hit=canvas.hitAt(e);
+  function strokeAt(e,hit) {
     if(!hit || operation!=="select" && part!==null && hit.part!==part)return null;
     // Match the topmost pending mark while its printable mesh is still building.
     const rect=stage.getBoundingClientRect();
@@ -264,8 +272,11 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
   }
   function stop(e){e.preventDefault();e.stopImmediatePropagation();}
   stage.addEventListener("pointerdown",e=>{
-    if(!active || gesture || e.button!==0 || e.altKey || !view)return;
+    if(!active || !e.isPrimary || gesture || e.button!==0 || e.altKey || !view)return;
+    const hit=canvas.hitAt(e);
+    if(!hit)return; // Empty canvas belongs to the stage camera for this entire drag.
     stop(e);
+    if(operation!=="select" && part!==null && hit.part!==part)return;
     if(pane.contains(document.activeElement))document.activeElement.blur();
     const current=getDoc();
     if(["form","width","height","waist","layout"].some(key=>visibleDoc?.[key]!==current[key])){
@@ -273,7 +284,7 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
     }
     if(!ink && operation==="paint"){notice("Add a filament to paint.");return;}
     const origin=[e.clientX,e.clientY];
-    const candidate=operation==="erase" ? null : strokeAt(e);
+    const candidate=operation==="erase" ? null : strokeAt(e,hit);
     gesture={id:e.pointerId,paths:[],path:null,origin,at:origin,moved:false,candidate,brush:brush()};
     stage.setPointerCapture(e.pointerId);track(e);
   },true);
@@ -310,7 +321,7 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
   for(const event of ["lostpointercapture","pointercancel"])stage.addEventListener(event,e=>{
     if(gesture?.id===e.pointerId)cancel();
   });
-  stage.addEventListener("pointerleave",()=>{if(!gesture){cursor=null;redraw();}});
+  stage.addEventListener("pointerleave",()=>{if(!gesture){cursor=null;stage.classList.remove("over-surface");redraw();}});
   return {
     get active(){return active;},
     open(stroke) {
@@ -347,6 +358,7 @@ export function freehandTool({stage,pane,canvas,getDoc,filaments,selectedPart,ch
       pending = [];
       canvas.watchPaint(null);
       workspace.removeAttribute("data-freehand");
+      stage.classList.remove("over-surface");
       cancelAnimationFrame(frame);
       frame = 0;
       layer.width = layer.height = 1;

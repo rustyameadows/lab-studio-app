@@ -97,11 +97,11 @@
 .design-workspace:not([data-slicing]) .stamp-editing .design-panel-actions {
   display: none;
 }
-#design-model.stamp-placing {
+#design-model.over-stamp-surface {
   cursor: crosshair;
 }
-#design-model.stamp-placing .design-guides,
-#design-model.stamp-placing .design-cut-reference {
+#design-model.stamp-editing .design-guides,
+#design-model.stamp-editing .design-cut-reference {
   visibility: hidden;
 }
 .stamp-overlay {

@@ -263,7 +263,6 @@ export async function showObjectDesign(state, returnTo) {
       q(".design-camera", main),
       async hit => {
         if (status.textContent) return;
-        if (stamps?.pick(hit)) return;
         if (!hit) { clearFocus(); return; }
         if (selectDetail(hit.region)) return;
         // Untreated masks can share the base material and have no separate display volume.
@@ -552,6 +551,7 @@ export async function showObjectDesign(state, returnTo) {
     const restore = q("#design-show-all", main);
     const stage = q("#design-model", main);
     stamps = stampTool({
+      isUpdating:()=>Boolean(status.textContent),
       stage, pane, canvas, getDoc:() => doc, filaments, refresh:inspector, clearFocus,
       async apply(next, current) {
         const recipe = { ...doc, stamps:next };

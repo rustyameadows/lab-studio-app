@@ -127,7 +127,7 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     await page.locator("#mask-undo").click();assert.equal(await page.locator(".mask-count").textContent(),faceCount);
     await page.locator("#tool-lasso").click();
     await page.waitForFunction(()=>document.querySelector(".mask-stage canvas:last-of-type")?.getAttribute("aria-busy")==="false");
-    await page.mouse.move(x,y-5);await page.mouse.down();await page.mouse.move(x+9,y+3);await page.mouse.move(x-5,y+6);await page.mouse.up();
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y-5);await page.mouse.move(x+9,y+3);await page.mouse.move(x-5,y+6);await page.mouse.up();
     assert.notEqual(await page.locator(".mask-count").textContent(),faceCount);
     await page.locator("#mask-isolate").click();
     await select.selectOption({label:"Ribbed shirt"});
@@ -787,5 +787,96 @@ test("import the LAB blob logo as a reusable stamp", {timeout:120000}, () =>
       await page.locator("[data-stamp-index='0']").click();
       await page.screenshot({path:path.join(artDir,"LAB-blob-stamp.png")});
     }
+  })
+);
+
+test("background drags orbit and surface drags edit in Paint, Lasso, Fill and Stamp", {timeout:120000}, () =>
+  withStudio(async page => {
+    await page.click("#object-library");
+    await page.click("[data-object='pawn']");
+    const camera = page.locator(".design-camera select");
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector(".design-camera select")?.disabled === false &&
+      document.querySelector("#design-status")?.textContent === "");
+    await ready();
+    const box = await page.locator("#design-model").boundingBox();
+    const point = (x,y) => [box.x+x*box.width, box.y+y*box.height];
+    const middle = point(.5,.5), background = point(.10,.52);
+    async function drag(points, button="left") {
+      await page.mouse.move(...points[0]);
+      await page.mouse.down({button});
+      for (const xy of points.slice(1)) await page.mouse.move(...xy,{steps:5});
+      await page.mouse.up({button});
+    }
+    async function snap(name) {
+      await camera.selectOption(name);
+      await page.waitForFunction(n => document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length === 1 &&
+        document.querySelector('.camera-cube [data-face="'+n+'"]')?.hidden === false, name);
+      await page.waitForFunction(() => !document.querySelector('.mask-stage canvas[aria-busy="true"]'));
+    }
+    async function orbit(points, button) {
+      const orientation = () => page.locator(".camera-cube [data-face]:visible").evaluateAll(faces =>
+        faces.map(face => [face.dataset.face, face.style.transform]));
+      const before = await orientation();
+      await drag(points,button);
+      await page.waitForFunction(() => document.querySelector(".design-camera select").value === "");
+      assert.notDeepEqual(await orientation(),before);
+    }
+    const strokeCount = () => page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem("lab-object-design-v1")).surface_strokes?.length || 0);
+    await page.click("#tool-brush");
+    await snap("Bottom");
+    await orbit([background,middle]);
+    assert.equal(await strokeCount(),0,"orbit crossing onto the base must not paint");
+    await snap("Bottom");
+    await drag([middle,background]);
+    await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("lab-object-design-v1")).surface_strokes?.length === 1);
+    assert.equal(await camera.inputValue(),"Bottom","a brush stroke leaving the base keeps the camera steady");
+    await ready();
+    await page.click("#design-undo");
+    await ready();
+    assert.equal(await strokeCount(),0);
+
+    // Face masks have their own hit raster over the same canvas and camera.
+    await page.click("#freehand-faces");
+    await page.waitForSelector('.mask-stage canvas[aria-busy="false"]');
+    const faceCount = async () => Number((await page.locator(".mask-count").innerText()).replaceAll(",","").match(/\d+/)[0]);
+    for (const tool of ["brush","lasso","fill"]) {
+      if (tool === "brush") await page.locator('[data-tool="brush"]').click();
+      else await page.click("#tool-"+tool);
+      await snap("Bottom");
+      assert.equal(await faceCount(),0);
+      await orbit([background,middle,point(.52,.56)]);
+      assert.equal(await faceCount(),0,tool+" must not edit when starting outside the model");
+      await snap("Bottom");
+      await drag([middle,point(.55,.5),point(.55,.56),background]);
+      await page.waitForFunction(() => parseInt(document.querySelector(".mask-count")?.textContent.replaceAll(",",""),10)>0);
+      assert.equal(await camera.inputValue(),"Bottom");
+      await page.click("#mask-undo");
+    }
+    await page.click("#mask-cancel");
+    await page.click("#tool-stamp");
+    await snap("Front");
+    await page.mouse.click(...background);
+    assert.equal(await page.locator("#stamp-apply").isDisabled(),true);
+    assert.equal(await camera.inputValue(),"Front");
+    await orbit([background,middle]);
+    assert.equal(await page.locator("#stamp-apply").isDisabled(),true);
+    await snap("Front");
+    await drag([middle,background]);
+    assert.equal(await page.locator("#stamp-apply").isDisabled(),true,"dropping in empty space cancels placement");
+    assert.equal(await camera.inputValue(),"Front");
+    await orbit([middle,point(.57,.54)],"right");
+    assert.equal(await page.locator("#stamp-apply").isDisabled(),true);
+    await snap("Front");
+    await page.keyboard.down("Alt");
+    try { await orbit([middle,point(.57,.54)]); } finally { await page.keyboard.up("Alt"); }
+    assert.equal(await page.locator("#stamp-apply").isDisabled(),true);
+    await snap("Front");
+    await drag([middle,point(.5,.66)]);
+    assert.equal(await camera.inputValue(),"Front");
+    assert.equal(await page.locator("#stamp-apply").isEnabled(),true);
+    const z = Number((await page.locator("#stamp-instruction").innerText()).match(/Z ([\d.]+)/)[1]);
+    assert.ok(z<20 && z>5,"a dragged stamp lands on the lower pawn at release, Z="+z);
   })
 );
