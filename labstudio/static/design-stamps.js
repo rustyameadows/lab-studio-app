@@ -102,6 +102,7 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
   overlay.setAttribute("aria-hidden", "true");
   stage.append(overlay);
   let draft = null,
+    initialDraft,
     originalId = null,
     previewHit = null,
     picking = false,
@@ -175,6 +176,7 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
           filament: 0,
         };
     originalId = src?.id || null;
+    initialDraft = JSON.stringify(draft);
     pane.closest(".design-panel").classList.add("stamp-editing");
     pickingState(!src);
     refresh();
@@ -311,6 +313,7 @@ export function stampTool({ stage, pane, canvas, getDoc, filaments, refresh, app
     close,
     pick,
     render,
+    get modified() { return !!draft && JSON.stringify(draft)!==initialDraft; },
     get active() {
       return !!draft;
     },

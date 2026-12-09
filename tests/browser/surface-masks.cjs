@@ -476,3 +476,126 @@ test("freehand can stay on a named part and right-drag to another view", {timeou
     await page.waitForFunction(()=>document.querySelector(".design-camera select").value==="");
     assert.equal((await strokes()).length,2);
   }));
+
+test("swatch rail replaces a filament across bands and edits shared or individual pattern placements", {timeout:120000}, () =>
+  withStudio(async (page, url) => {
+    await page.setViewportSize({width:1196, height:1090});
+    const all = await (await page.request.get(url + "/api/v1/filaments")).json();
+    const pla = all.filter(f => f.material?.startsWith("PLA"));
+    const pink = pla.find(f => /pink/i.test(f.name));
+    const blue = pla.find(f => /blue/i.test(f.name));
+    assert.ok(pink && blue, "fixture needs distinct pink and blue filaments");
+    const accents = pla.filter(f => f.id !== pink.id && f.id !== blue.id).slice(0,4);
+    assert.equal(accents.length,4);
+    const key = "study-herringbone";
+    const region = (ink, pattern = "") => ({filament:ink.id, surface:"", pattern});
+    const design = {
+      name:"Swatch rail study", form:"pawn", height:24, width:18, waist:100, layer:0.2,
+      cuts:[8,16], sectors:1, band_sectors:[1,1,5], rotation:0,
+      regions:[region(pink,key), region(pink,key), region(pink), region(blue),
+        region(accents[1]), region(accents[2]), region(accents[3])],
+      pattern_specs:{[key]:{name:"Herringbone", shape:"cylinder", layer:0.2, phase:0,
+        rows:[[0,0,1,1],[0,1,1,0],[1,1,0,0],[0,1,1,0]],
+        palette:[pink.id,accents[0].id], repeats:1, stretch:1}},
+    };
+    const storageKey = "lab-object-design-v1";
+    // Seed only this Playwright tab. Never add a fixture to the running studio's library.
+    await page.waitForSelector("#design-title");
+    await page.evaluate(([k,doc]) => {
+      sessionStorage.setItem(k,JSON.stringify(doc));
+      sessionStorage.setItem(k + "-dirty","true");
+    },[storageKey,design]);
+    await page.reload();
+    const ready = () => page.waitForFunction(() =>
+      document.querySelector("#design-title")?.textContent === "Swatch rail study" &&
+      document.querySelector(".design-camera select")?.disabled === false &&
+      document.querySelector("#design-status")?.textContent === "");
+    await ready();
+    const draft = () => page.evaluate(k => JSON.parse(sessionStorage.getItem(k)),storageKey);
+    const rail = page.locator(".design-in-use");
+    const chip = (kind, id) => rail.locator('[data-kind="' + kind + '"][data-key="' + id + '"]');
+    const colors = rail.locator('[data-kind="filament"]');
+    assert.equal(await colors.count(),6);
+    assert.equal(await colors.evaluateAll(nodes => nodes.every(node => {
+      const r = node.getBoundingClientRect();
+      return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight &&
+        document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest("button") === node;
+    })),true,"all six colors are visible and reachable");
+    const menu = page.locator(".in-use-menu:popover-open");
+    async function pick(select, filament) {
+      await select.click();
+      const row = menu.locator("#filament-color-options").getByRole("option",{name:filament.name,exact:true});
+      assert.equal(await row.locator("i").evaluate(el => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)"),true);
+      await row.click();
+      assert.equal(await select.inputValue(),String(filament.id));
+    }
+    const evidence = process.env.SWATCH_EVIDENCE_DIR;
+    async function screenshot(filename) {
+      if (!evidence) return;
+      fs.mkdirSync(evidence,{recursive:true});
+      await page.screenshot({path:path.join(evidence,filename)});
+    }
+    await chip("filament",pink.id).click();
+    assert.deepEqual(await menu.locator("[data-target] span").allTextContents(),
+      ["Band 1","Band 2","Band 3 · Sector 1"]);
+    await screenshot("filament-swatch-assignments.png");
+    await pick(menu.locator("#in-use-replacement"),blue);
+    const apply = menu.getByRole("button",{name:"Apply to design"});
+    const close = menu.getByRole("button",{name:"Close swatch editor"});
+    await apply.click();
+    await close.click();
+    async function assertReplacement(ink) {
+      const doc = await draft();
+      assert.deepEqual(doc.pattern_specs[key].palette,[ink.id,accents[0].id]);
+      assert.deepEqual(doc.regions.slice(0,2).map(r => r.pattern),[key,key]);
+      assert.equal(doc.regions[2].filament,ink.id);
+    }
+    await assertReplacement(blue);
+    assert.equal(await chip("filament",pink.id).count(),0);
+    await page.locator("#design-undo").click();
+    await assertReplacement(pink);
+    await page.locator("#design-redo").click();
+    await assertReplacement(blue);
+
+    await chip("pattern",key).click();
+    await pick(menu.locator('[data-pattern-ink="1"]'),accents[1]);
+    await menu.locator('[name="repeats"]').fill("3");
+    await menu.locator('[name="stretch"]').fill("2");
+    await apply.click();
+    await close.click();
+    const shared = await draft();
+    assert.deepEqual(shared.pattern_specs[key].palette,[blue.id,accents[1].id]);
+    assert.equal(shared.pattern_specs[key].repeats,3);
+    assert.equal(shared.pattern_specs[key].stretch,2);
+    await page.locator("#design-undo").click();
+    const reverted = await draft();
+    assert.deepEqual(reverted.pattern_specs[key].palette,[blue.id,accents[0].id]);
+    assert.equal(reverted.pattern_specs[key].repeats,1);
+    assert.equal(reverted.pattern_specs[key].stretch,1);
+    await page.locator("#design-redo").click();
+    await ready();
+    await chip("pattern",key).click();
+    await screenshot("pattern-swatch-editor.png");
+    await menu.locator("[data-target]").filter({hasText:"Band 1"}).click();
+    assert.equal(await page.locator("#design-band").inputValue(),"0");
+    await page.locator('[data-ink="1"]').selectOption(String(accents[2].id));
+    await ready();
+    const local = await draft();
+    const firstBand = local.regions[0].pattern;
+    assert.notEqual(firstBand,key);
+    assert.equal(local.regions[1].pattern,key);
+    assert.deepEqual(local.pattern_specs[firstBand].palette,[blue.id,accents[2].id]);
+    assert.deepEqual(local.pattern_specs[key],shared.pattern_specs[key]);
+    await page.locator("#design-undo").click();
+    assert.deepEqual((await draft()).regions.slice(0,2).map(r => r.pattern),[key,key]);
+
+    await chip("surface","").click();
+    assert.equal(await menu.locator("[data-target]").count(),design.regions.length);
+    const finish = menu.locator("#in-use-replacement");
+    const selectedFinish = await finish.selectOption({label:"Smooth Show Face"});
+    await apply.click();
+    await close.click();
+    assert.ok((await draft()).regions.every(r => r.surface === selectedFinish[0]));
+    await page.locator("#design-undo").click();
+    assert.ok((await draft()).regions.every(r => r.surface === ""));
+  }));

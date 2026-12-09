@@ -195,7 +195,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 58%;
+  max-height: max(96px, calc(100% - 194px));
+  overscroll-behavior: contain;
   overflow: auto;
   scrollbar-width: thin;
   color: var(--canvas-ink);
@@ -223,7 +224,7 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.in-use-group button:is(:focus-visible, :hover) {
+.in-use-group button:is(:focus-visible, :hover, [aria-expanded="true"]) {
   background: #e5e5e0;
   outline-offset: -2px;
 }
@@ -259,50 +260,52 @@
   position: fixed;
   inset: auto;
   margin: 0;
-  padding: 8px;
-  width: min(215px, 80vw);
-  max-height: min(290px, 65vh);
-  overflow: auto;
+  padding: 0;
+  width: min(288px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   font-size: 13px;
-  background: white;
-  color: #171716;
+  background: var(--paper, white);
+  color: var(--ink, #171716);
   border: 1px solid #c5c5be;
-  border-radius: 7px;
-  box-shadow: 0 4px 16px #0002;
-}
-.in-use-menu header,
-.in-use-menu > button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
+  border-radius: 9px;
+  box-shadow: 0 5px 18px #0002;
 }
 .in-use-menu header {
-  justify-content: space-between;
-  margin: 0 0 6px;
-  padding: 0 3px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
 }
-.in-use-menu header button {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
+.in-use-menu header .in-use-chip { width: 34px; height: 34px; border-radius: 8px; }
+.in-use-menu header div { flex: 1; min-width: 0; }
+.in-use-menu header small, .in-use-menu .in-use-targets small { font-size: 11px; color: #63635d; }
+.in-use-menu h3 { margin: 2px 0 0; font-size: 16px; line-height: 1.15; overflow-wrap: anywhere; }
+.in-use-menu [data-close] { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 4px; }
+.in-use-editor, .in-use-pattern-fields { display: grid; gap: 10px; }
+.in-use-editor { padding: 12px; border-block: 1px solid #d9d9d3; }
+.in-use-editor label { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
+.in-use-editor select, .in-use-editor input {
+  width: 100%; min-width: 0; height: 32px; padding: 4px 6px;
+  border: 1px solid #aaa; color: var(--ink); background: white; font: inherit;
 }
-.in-use-menu > small {
-  color: #66665f;
-  padding: 0 5px;
-}
-.in-use-menu > button {
-  width: 100%;
-  text-align: left;
-  min-height: 30px;
-  border-radius: 4px;
-}
-.in-use-menu > button > svg {
-  margin-left: auto;
-}
-.in-use-menu button:hover {
-  background: #efefec;
-}
+.in-use-editor color-select[data-painted] select { padding-left: 30px; }
+.in-use-editor .primary { min-height: 32px; }
+.in-use-editor .primary:disabled { opacity: .46; }
+.in-use-editor [hidden] { display: none; }
+.in-use-editor [role=alert] { margin: 0; color: #963223; }
+.in-use-inks { display: grid; gap: 6px; }
+.in-use-inks label { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 10px; }
+.in-use-scale { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.in-use-assignments { padding: 10px 6px 6px; }
+.in-use-assignments h4 { display: flex; justify-content: space-between; margin: 0; padding: 0 6px 5px; font-size: 12px; }
+.in-use-assignments h4 span { font-weight: normal; color: #63635d; }
+.in-use-targets { max-height: min(180px, 22dvh); overflow-y: auto; }
+.in-use-targets button { display: flex; gap: 7px; align-items: center; min-height: 31px; width: 100%; padding: 4px 6px; border-radius: 4px; text-align: left; }
+.in-use-targets button span { flex: 1; overflow-wrap: anywhere; }
+.in-use-targets button svg { flex: none; }
+.in-use-targets button:hover, .in-use-menu [data-close]:hover { background: #efefec; }
 @container design-stage (max-width:980px) {
   .dock-edit button,
   .dock-group button {
@@ -362,7 +365,7 @@
   .design-in-use {
     right: 6px;
     gap: 4px;
-    max-height: 45%;
+    max-height: max(72px, calc(100% - 148px));
   }
   .in-use-group button {
     width: 23px;

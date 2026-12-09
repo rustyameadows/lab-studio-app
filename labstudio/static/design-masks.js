@@ -1,7 +1,7 @@
 import { api, esc, icon, notice } from "./ui.js";
 import { bindStudy } from "./pattern-gallery.js";
 import { scoreForColor } from "./pattern-designer.js";
-import { connected, faceOwners, modifyBoundary, normalsFor, packRanges } from "./mask-paint.js";
+import { connected, designMasks, faceOwners, modifyBoundary, normalsFor, packRanges } from "./mask-paint.js";
 import { readMaskSource } from "./mask-source.js";
 import { maskViewport } from "./mask-viewport.js";
 
@@ -29,7 +29,7 @@ function occludingMesh(mesh, part) {
 }
 
 export function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studies=[],apply,selectedId,camera,initialTool,
-    stage,pane,part=null,changePart,onClose,onTool}) {
+    stage,pane,part=null,changePart,onClose,onTool,focusField}) {
   const workspace=stage.closest(".design-workspace");
   const stored=part===null?doc.surface_masks:doc.part_masks?.[part];
   const controls=document.createElement("section");
@@ -307,7 +307,11 @@ export function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studi
       controls.querySelectorAll("[data-mask-ink]").forEach(el=>el.onchange=()=>mutate(()=>{
         const region=groups[active], spec=clone(specs[region.pattern]||patterns.find(p=>ref(p)===region.pattern)), index=+el.dataset.maskInk, id=+el.value;
         const other=spec.palette.indexOf(id);if(other>=0)spec.palette[other]=spec.palette[index];spec.palette[index]=id;
-        const key="study-mask-"+region.id;region.pattern=key;specs[key]=spec;
+        const shared=doc.regions.some(r=>r.pattern===region.pattern) ||
+          groups.some(r=>r!==region && r.pattern===region.pattern) ||
+          designMasks(doc).some(m=>m.part!==part && m.region.pattern===region.pattern);
+        if(shared || !region.pattern.startsWith("study-mask-")) region.pattern="study-mask-"+crypto.randomUUID();
+        specs[region.pattern]=spec;
       }));
       on("#mask-method","onchange",e=>{pending=e.target.value;proposal=null;sequence++;render();viewport.requestView();});
       on("#mask-group-count","onchange",e=>{nGroups=Math.max(2,Math.min(16,Math.round(+e.target.value||8)));e.target.value=nGroups;});
@@ -349,6 +353,7 @@ export function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studi
     };
     $("#mask-apply").onclick=commit;
     render();
+    if(focusField)controls.querySelector(focusField)?.focus();
   } catch(err) {
     if(!closed){$(".mask-stage-note").textContent="";$(".mask-message").textContent=err.message;notice(err.message);}
   }

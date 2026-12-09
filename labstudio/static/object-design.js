@@ -30,6 +30,7 @@ import { stampTool, stampSummary } from "./design-stamps.js";
 import { monsterControls, bindMonsterControls } from "./monster-controls.js";
 
 import { designDock, brandLockup, bindDesignTools } from "./design-workspace.js";
+import { replaceSwatch, editSwatchPattern } from "./design-swatch-edits.js";
 import { designSwatches } from "./design-swatches.js";
 
 const key = "lab-object-design-v1";
@@ -128,7 +129,7 @@ export async function showObjectDesign(state, returnTo) {
     stamps,
     painter, freehand,
     closeGallery,
-    collections,
+    collections, swatchesInUse,
     closeExplore,
     canvasMenuObserver,
     slicing,
@@ -146,6 +147,7 @@ export async function showObjectDesign(state, returnTo) {
     closeGallery?.();
     closeExplore?.();
     canvasMenuObserver?.disconnect();
+    swatchesInUse?.dispose();
     slicing?.dispose();
     stamps?.close();
     canvas?.dispose();
@@ -178,7 +180,7 @@ export async function showObjectDesign(state, returnTo) {
     const finishes = profiles.filter((p) => p.kind !== "layered_check");
     const revisions = new Map(profiles.map(p => [ref(p), p]));
     const loadingRevisions = new Set();
-    let editingSurface = false, editingFace, lastEditGroup, workspaceTools, swatchesInUse;
+    let editingSurface = false, editingFace, paintUse, lastEditGroup, workspaceTools;
     let doc;
     try {
       doc = JSON.parse(sessionStorage.getItem(key));
@@ -433,6 +435,20 @@ export async function showObjectDesign(state, returnTo) {
       const countStrokes=doc.surface_strokes?.length||0;
       return [base, masks && masks+" painted surface"+(masks===1?"":"s"), countStrokes && countStrokes+" stroke"+(countStrokes===1?"":"s")].filter(Boolean).join(" · ");
     }
+    function loadUsedSurfaceRevisions() {
+      const refs = new Set([...doc.regions, ...designMasks(doc).map(m=>m.region)].map(r=>r.surface).filter(Boolean));
+      for (const key of refs) {
+        if (revisions.has(key) || loadingRevisions.has(key)) continue;
+        loadingRevisions.add(key);
+        const [id,revision] = key.split("@");
+        json("surfaces/profiles/"+id+"?revision="+revision).then(profile=>{
+          revisions.set(key,profile);
+          if (!alive) return;
+          swatchesInUse?.update(doc);
+          if (doc.regions[active]?.surface===key) inspector();
+        }).catch(e=>{if(alive)notice(e.message);}).finally(()=>loadingRevisions.delete(key));
+      }
+    }
     function refresh(rebuild = true, rebuildInspector = true, savedMesh) {
       collections?.syncButton();
       const title = q("#design-title");
@@ -443,6 +459,7 @@ export async function showObjectDesign(state, returnTo) {
       q("#design-redo").disabled = !redo.length;
       active = Math.max(0, Math.min(active, doc.regions.length - 1));
       syncFocus();
+      loadUsedSurfaceRevisions();
       swatchesInUse?.update(doc);
       workspaceTools?.sync();
       if (rebuildInspector) inspector();
@@ -473,6 +490,7 @@ export async function showObjectDesign(state, returnTo) {
     }
     function historyStep(from, to) {
       if (!from.length) return;
+      paintUse = null;
       stamps.close();
       lastEditGroup = null;
       to.push(JSON.stringify(doc));
@@ -485,6 +503,7 @@ export async function showObjectDesign(state, returnTo) {
       refresh();
     }
     function replaceDoc(next, mesh) {
+      paintUse = null;
       painter?.close();
       freehand.close();workspaceTools?.indicate("select");
       slicing.close();
@@ -543,6 +562,7 @@ export async function showObjectDesign(state, returnTo) {
     freehand = freehandTool({stage,pane,canvas,getDoc:()=>doc,filaments,selectedPart:()=>active,change,
       faceMode:part=>paintMasks(undefined,"brush",doc.layout==="parts"?(part??active):null)});
     function openBrush(stroke) {
+      paintUse = null;
       if(painter && !painter.finish())return;
       stamps.close();clearFocus();workspaceTools?.indicate("brush");freehand.open(stroke);
     }
@@ -557,14 +577,15 @@ export async function showObjectDesign(state, returnTo) {
       }
       return true;
     }
-    function paintMasks(selectedId, tool, part=doc.layout==="parts"?active:null) {
+    function paintMasks(selectedId, tool, part=doc.layout==="parts"?active:null, focusField) {
+      paintUse = null;
       freehand.close();
       if(painter && painter.part===part && !selectedId) {if(tool)painter.setTool(tool);return;}
       if(painter && !painter.finish())return;
       if(part!==null)active=part;
       stamps.close();clearFocus();
       painter=openSurfaceMasks({doc,filaments,surfaces:finishes,patterns,studies,selectedId,
-        initialTool:tool,camera:canvas,stage,pane,part,
+        initialTool:tool,camera:canvas,stage,pane,part,focusField,
         changePart:(next,t)=>paintMasks(undefined,t,next),
         onTool:t=>workspaceTools?.indicate(["brush","fill","lasso"].includes(t)?t:"paint"),
         onClose(){painter=null;workspaceTools?.indicate("select");inspector();},
@@ -580,6 +601,7 @@ export async function showObjectDesign(state, returnTo) {
       });
     }
     function selectHit({region, face, z}) {
+      paintUse = null;
       editingFace = face;
       editingSurface = false;
       active = region >= 0 ? region : (bandsOf(doc).find(b => z <= b.to) || bandsOf(doc).at(-1)).start;
@@ -675,6 +697,19 @@ export async function showObjectDesign(state, returnTo) {
     function inspector() {
       if (painter) return;
       if (freehand?.render() || stamps.render()) return;
+      if (paintUse) {
+        const strokes = paintUse.type === "line" ? doc.slice_paint : doc.surface_strokes;
+        const stroke = strokes?.[paintUse.id];
+        if (stroke) {
+          pane.innerHTML = `<section><button type="button" class="text-action" id="paint-use-back">← Inspector</button>
+            <h3>${esc(paintUse.label)}</h3><label>Filament<color-select><select id="paint-use-filament">
+            ${filaments.map(f=>option(f.id,f.name,stroke.filament)).join("")}</select></color-select></label></section>`;
+          q("#paint-use-filament",pane).onchange = e => change(()=>{stroke.filament=Number(e.target.value);});
+          q("#paint-use-back",pane).onclick = () => { paintUse=null; inspector(); };
+          return;
+        }
+        paintUse=null;
+      }
       if (editingFace && doc.form === "poker-chip") {
         editChipFace(pane, doc, editingFace, filaments, change, side => {
           editingFace = side;
@@ -691,15 +726,6 @@ export async function showObjectDesign(state, returnTo) {
       const r = doc.regions[active],
         obj = findObject(doc.form);
       const surf = revisions.get(r.surface);
-      if (r.surface && !surf && !loadingRevisions.has(r.surface)) {
-        const requested = r.surface;
-        const [id, revision] = requested.split("@");
-        loadingRevisions.add(requested);
-        json("surfaces/profiles/" + id + "?revision=" + revision).then(profile => {
-          revisions.set(requested, profile);
-          if (alive && doc.regions[active]?.surface === requested) inspector();
-        }).catch(e => { if (alive) notice(e.message); }).finally(() => loadingRevisions.delete(requested));
-      }
       const editable = surf && surf.kind !== "smooth";
       if (editingSurface && editable) {
         const focused = pane.contains(document.activeElement) ? document.activeElement.id : "";
@@ -948,15 +974,15 @@ export async function showObjectDesign(state, returnTo) {
               id = +el.value;
             change(() => {
               if (
-                doc.regions.some(
-                  (other, i) => i !== active && other.pattern === r.pattern,
+                [...doc.regions, ...designMasks(doc).map(m=>m.region)].some(
+                  other => other !== r && other.pattern === r.pattern,
                 )
               ) {
                 const local = "study-local-" + crypto.randomUUID();
                 doc.pattern_specs[local] = structuredClone(selectedPattern);
                 r.pattern = local;
               }
-              const p = doc.pattern_specs[r.pattern],
+              const p = doc.pattern_specs[r.pattern] ??= structuredClone(selectedPattern),
                 prev = p.palette[index],
                 other = p.palette.indexOf(id);
               if (other >= 0) p.palette[other] = prev;
@@ -1167,6 +1193,7 @@ export async function showObjectDesign(state, returnTo) {
       current: () => doc,
       finishPaint: () => painter?.finish() ?? true,
       resetInspector() {
+        paintUse=null;
         freehand.close();stamps.close();
         editingFace = null;
         editingSurface = false;
@@ -1175,25 +1202,66 @@ export async function showObjectDesign(state, returnTo) {
       paint: tool => tool==="brush" ? openBrush() : paintMasks(undefined, tool),
       stamp: () => stamps.open(),
     });
-    swatchesInUse = designSwatches(workspace, library, revisions, patterns, (target, kind) => {
-      if (workspace.hasAttribute("data-slicing")) {
-        q("#design-slice", workspace).click();
-        if (workspace.hasAttribute("data-slicing")) return;
+    const swatchPatterns = new Map(patterns.map(p=>[ref(p),p]));
+    for (const check of checks) swatchPatterns.set(check.key,check.spec);
+    for (const study of studies) {
+      if (study.inks.length > filaments.length) continue;
+      const spec=bindStudy(study,filaments,scoreForColor);
+      if (spec.palette.includes(null)) spec.palette=nearest(filaments,study.inks.map(i=>i.color));
+      swatchPatterns.set("study-"+study.slug,spec);
+    }
+    const swatchCatalog = {library,profiles:revisions,patterns:swatchPatterns};
+    swatchesInUse = designSwatches(workspace, swatchCatalog, {
+      apply(kind,from,to,edits) {
+        if (painter && !painter.finish()) return false;
+        if (stamps.modified) throw Error("Apply or cancel your stamp edit first.");
+        if (workspace.hasAttribute("data-slicing")) {
+          q("#design-slice",workspace).click();
+          if (workspace.hasAttribute("data-slicing")) return false;
+        }
+        const next=structuredClone(doc);
+        const changed = edits ? editSwatchPattern(next,swatchCatalog,from,edits)
+          : replaceSwatch(next,swatchCatalog,kind,from,to);
+        if (!changed) return false;
+        applySequences(next);
+        const linked=collections?.incompatibleLink(next);
+        if (linked) throw Error("This assignment follows “"+linked+"”. Edit or unlink it in Collections.");
+        if (stamps.active) stamps.close();
+        change(()=>{doc=next;});
+        return true;
+      },
+      choose(target,kind) {
+        if (stamps.modified) { notice("Apply or cancel your stamp edit first."); return; }
+        if (!workspaceTools.select("select")) return;
+        const inkKey = target.inkIndex;
+        if (target.type==="mask") {
+          const field = kind==="filament" && inkKey!==undefined ? '[data-mask-ink="'+inkKey+'"]' : "#mask-"+kind;
+          paintMasks(target.id,undefined,target.part??null,field);
+          return;
+        }
+        if (target.type==="stamp") {
+          stamps.open(target.id);
+          q("#stamp-filament",pane)?.focus();
+          return;
+        }
+        if (target.type==="stroke" || target.type==="line") {
+          paintUse=target;
+          clearFocus();inspector();
+          q("#paint-use-filament",pane)?.focus();
+          return;
+        }
+        if (target.type==="face") editingFace=target.id;
+        else active=target.id;
+        editingSurface=!!target.role;
+        inspector();
+        setFocus("highlight",editingFace?"face":"region");
+        const field = editingFace ? "#face-filament" : target.role ? "#design-ink-"+target.role :
+          inkKey!==undefined ? '[data-ink="'+inkKey+'"]' : "#region-"+kind;
+        q(field,pane)?.focus();
       }
-      workspaceTools.select("select");
-      if (target.type === "mask") return paintMasks(target.id,undefined,target.part??null);
-      if (target.type === "stroke") return openBrush(doc.surface_strokes[target.id]);
-      if (target.type === "stamp") return stamps.open(target.id);
-      if (target.type === "line") { q("#design-slice", workspace).click(); return; }
-      if (target.type === "face") editingFace = target.id;
-      else active = target.id;
-      inspector();
-      setFocus("highlight", editingFace ? "face" : "region");
-      const field = editingFace ? "#face-filament" : kind === "surface" ? "#region-surface" : kind === "pattern" ? "#region-pattern" : "#region-filament";
-      q(field, pane)?.focus({preventScroll:false});
     });
     workspace.addEventListener("click",e=>{
-      if(!e.target.closest(".design-exit,#object-library,#saved-designs,#design-collection,#design-explore,#design-slice,.in-use-menu [data-target]"))return;
+      if(!e.target.closest(".design-exit,#object-library,#saved-designs,#design-collection,#design-explore,#design-slice"))return;
       if(freehand.active){freehand.close();workspaceTools.indicate("select");inspector();}
       if(painter && !painter.finish()){e.preventDefault();e.stopImmediatePropagation();}
     },true);

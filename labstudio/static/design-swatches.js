@@ -1,191 +1,209 @@
-import { designMasks } from "./mask-paint.js";
 import { esc, icon } from "./ui.js";
-import { bandsOf, containingBand } from "./design-bands.js";
+import { swatchesInDesign } from "./design-swatch-edits.js";
 
-const labels = { filament: "Filaments", surface: "Surfaces", pattern: "Patterns" };
-const safeColor = (hex) => (/^#[\da-f]{6}$/i.test(hex) ? hex : "#bcbab6");
+const plural = { filament: "Filaments", surface: "Surfaces", pattern: "Patterns" };
+const singular = { filament: "Filament", surface: "Surface", pattern: "Print pattern" };
+const safeColor = hex => /^#[\da-f]{6}$/i.test(hex) ? hex : "#bcbab6";
+const selectorOption = (key, label, selected) =>
+  `<option value="${esc(key)}" ${String(key) === String(selected) ? "selected" : ""}>${esc(label)}</option>`;
 
-function motif(rows, palette) {
+function motif(rows, colors) {
   if (!rows?.length || !rows[0]?.length) return "";
   const canvas = document.createElement("canvas");
-  const width = (canvas.width = rows[0].length),
-    height = (canvas.height = rows.length);
+  canvas.width = rows[0].length;
+  canvas.height = rows.length;
   const ctx = canvas.getContext("2d");
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      ctx.fillStyle = palette[rows[y][x]] || "#aaa";
-      ctx.fillRect(x, height - 1 - y, 1, 1);
-    }
+  rows.forEach((row,y) => row.forEach((ink,x) => {
+    ctx.fillStyle = colors[ink];
+    ctx.fillRect(x, canvas.height-1-y, 1, 1);
+  }));
   return `background-image:url(${canvas.toDataURL()});background-size:85% 85%`;
-}
-
-function inUse(doc, library, profiles, patterns) {
-  const groups = { filament: new Map(), surface: new Map(), pattern: new Map() };
-  const bands = bandsOf(doc);
-  function add(kind, key, item, target) {
-    const store = groups[kind];
-    if (!store.has(key)) store.set(key, { ...item, targets: [] });
-    const targets = store.get(key).targets;
-    if (!targets.includes(target)) targets.push(target);
-  }
-  function ink(id, target) {
-    const f = library.get(id);
-    if (f)
-      add(
-        "filament",
-        id,
-        { name: f.name, info: f.material, style: "background-color:" + safeColor(f.color) },
-        target,
-      );
-  }
-  function assignment(r, target) {
-    const profile = profiles.get(r.surface);
-    add(
-      "surface",
-      r.surface || "",
-      {
-        name: profile?.name || (r.surface ? "Saved surface" : "Smooth"),
-        texture: profile?.kind || "smooth",
-      },
-      target,
-    );
-    const pattern =
-      doc.pattern_specs?.[r.pattern] || patterns.find((p) => p.id + "@" + p.revision === r.pattern);
-    if (pattern) {
-      add("pattern", r.pattern, { name: pattern.name, pattern }, target);
-      pattern.palette.forEach((id) => ink(id, target));
-    } else if (r.surface_inks) {
-      const roles = { ...profile?.bindings, ...r.surface_settings?.bindings };
-      ink(roles.ground || r.filament, target);
-      Object.values(roles).forEach((id) => ink(id, target));
-    } else ink(r.filament, target);
-  }
-  doc.regions.forEach((region, i) => {
-    const band = containingBand(bands, i);
-    const label =
-      doc.part_names?.[i] ||
-      (band.count === 1
-        ? "Band " + (band.index + 1)
-        : `Band ${band.index + 1} · Sector ${i - band.start + 1}`);
-    assignment(region, { type: "region", id: i, label });
-  });
-  for (const {part,region} of designMasks(doc)) {
-    if (region.ranges?.length) assignment(region, { type:"mask", id:region.id, part,
-      label:part===null?region.name:doc.part_names[part]+" · "+region.name });
-  }
-  for (const [id, face] of Object.entries(doc.face_inlays || {}))
-    if (face)
-      ink(face.filament, { type: "face", id, label: (id === "front" ? "Front" : "Back") + " inlay" });
-  (doc.stamps || []).forEach((s, i) => ink(s.filament, { type: "stamp", id: i, label: s.name }));
-  (doc.surface_strokes || []).forEach((s,i) => {
-    if (s.filament) ink(s.filament,{type:"stroke",id:i,label:"Surface stroke "+(i+1)});
-  });
-  const lines = new Map();
-  for (const stroke of doc.slice_paint || [])
-    lines.set(stroke.filament, { type: "line", label: "Layer paint" });
-  lines.forEach((target, id) => ink(id, target));
-  return Object.entries(groups).map(([kind, entries]) => [kind, [...entries.values()]]);
 }
 
 function chip(item) {
   return `<i aria-hidden="true" class="in-use-chip" data-texture="${esc(item.texture || "")}" style="${esc(item.style || "")}"></i>`;
 }
 
-export function designSwatches(workspace, library, profiles, patterns, choose) {
+export function designSwatches(workspace, catalog, {choose, apply}) {
   const rail = workspace.querySelector(".design-in-use");
   const menu = document.createElement("div");
   menu.className = "in-use-menu";
   menu.setAttribute("popover", "auto");
   menu.setAttribute("role", "dialog");
-  menu.setAttribute("aria-label", "Swatch assignments");
+  menu.setAttribute("aria-labelledby", "in-use-title");
   workspace.append(menu);
-  let groups = [],
-    previous,
-    anchor;
-  const signatures = new Map();
-  function open(kind, index, button) {
-    anchor = button;
-    const entries = groups.find(([key]) => key === kind)?.[1] || [];
-    const item = entries[index];
-    menu.innerHTML =
-      `<header><strong>${esc(item?.name || labels[kind])}</strong><button type="button" title="Close" aria-label="Close">${icon("x", 14)}</button></header>` +
-      (item
-        ? `<small>${esc([item.info, "Used in"].filter(Boolean).join(" · "))}</small>` +
-          item.targets
-            .map(
-              (t, i) =>
-                `<button type="button" data-target="${i}">${esc(t.label)}${icon("arrow", 13)}</button>`,
-            )
-            .join("")
-        : entries
-            .map(
-              (entry, i) =>
-                `<button type="button" data-entry="${i}">${chip(entry)}${esc(entry.name)}</button>`,
-            )
-            .join(""));
-    menu.querySelector("header button").onclick = () => {
-      menu.hidePopover();
-      anchor.focus();
-    };
-    menu.querySelectorAll("[data-target]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          menu.hidePopover();
-          choose(item.targets[+b.dataset.target], kind);
-        }),
-    );
-    menu
-      .querySelectorAll("[data-entry]")
-      .forEach((b) => (b.onclick = () => open(kind, +b.dataset.entry, button)));
-    menu.showPopover();
-    const a = button.getBoundingClientRect(),
-      box = menu.getBoundingClientRect();
-    menu.style.left = Math.max(8, Math.min(a.left - box.width - 8, innerWidth - box.width - 8)) + "px";
-    menu.style.top =
-      Math.max(8, Math.min(a.top + (a.height - box.height) / 2, innerHeight - box.height - 8)) + "px";
-    menu.querySelector("header button").focus({ preventScroll: true });
+  const tiles = new Map();
+  let groups = new Map(), selected, previous, updating = false;
+  const lookup = (kind, key) => groups.get(kind)?.find(item=>String(item.key)===String(key));
+  const anchorFor = (kind,key) => Array.from(rail.querySelectorAll("button")).find(
+    b=>b.dataset.kind===kind && b.dataset.key===String(key));
+  const focus = element => element?.focus({preventScroll:true});
+
+  function position() {
+    if (!selected || !menu.matches(":popover-open")) return;
+    const anchor = anchorFor(selected.kind,selected.key);
+    if (!anchor) return;
+    const a = anchor.getBoundingClientRect(), box = menu.getBoundingClientRect();
+    const left = a.left >= box.width+16 ? a.left-box.width-8 : a.right+8;
+    menu.style.left = Math.max(8, Math.min(left, innerWidth-box.width-8))+"px";
+    menu.style.top = Math.max(8, Math.min(a.top+(a.height-box.height)/2, innerHeight-box.height-8))+"px";
   }
-  rail.onclick = (e) => {
-    const b = e.target.closest("button[data-kind]");
-    if (b) open(b.dataset.kind, +b.dataset.index, b);
-  };
-  return {
-    update(doc) {
-      const next = inUse(doc, library, profiles, patterns);
-      const key = JSON.stringify(next);
-      if (key === previous) return;
-      previous = key;
-      groups = next;
+
+  function choices(kind,item) {
+    const entries = new Map();
+    if (kind === "filament") {
+      for (const f of catalog.library.values()) entries.set(f.id,f.name);
+    } else if (kind === "surface") {
+      entries.set("", "Smooth");
+      for (const [key,profile] of catalog.profiles)
+        if (profile.kind !== "layered_check") entries.set(key,profile.name);
+    } else {
+      entries.set("", "Solid filament");
+      for (const [key,pattern] of catalog.patterns) entries.set(key,pattern.name);
+      for (const other of groups.get("pattern") || []) entries.set(other.key,other.name);
+    }
+    if (!entries.has(item.key)) entries.set(item.key,item.name);
+    return [...entries].map(([key,name])=>selectorOption(key,name,item.key)).join("");
+  }
+
+  function form(kind,item) {
+    const select = `<select id="in-use-replacement">${choices(kind,item)}</select>`;
+    const pattern = item.pattern;
+    const patternControls = kind === "pattern" && pattern ? `<div class="in-use-pattern-fields">
+      <div class="in-use-inks">${pattern.palette.map((id,i)=>`<label>Ink ${i+1}<color-select><select data-pattern-ink="${i}">${[...catalog.library.values()].map(f=>selectorOption(f.id,f.name,id)).join("")}</select></color-select></label>`).join("")}</div>
+      <div class="in-use-scale"><label>Wrap repeats<input name="repeats" type="number" min="1" max="12" step="1" value="${pattern.repeats??4}" required></label>
+      <label>Layers per course<input name="stretch" type="number" min="1" max="8" step="1" value="${pattern.stretch??1}" required></label></div></div>` : "";
+    return `<form class="in-use-editor"><label>${kind === "pattern" ? "Pattern" : "Replace with"}
+      ${kind === "filament" ? "<color-select>"+select+"</color-select>" : select}</label>${patternControls}
+      <button class="primary" type="submit" disabled>Apply to design</button><p role="alert" hidden></p></form>`;
+  }
+
+  function render(kind,item) {
+    const n = item.targets.length;
+    menu.innerHTML = `<header>${chip(item)}<div><small>${singular[kind]}</small><h3 id="in-use-title">${esc(item.name)}</h3></div>
+      <button type="button" data-close aria-label="Close swatch editor">${icon("x",16)}</button></header>
+      ${form(kind,item)}
+      <section class="in-use-assignments"><h4>Used in <span>${n}</span></h4><div class="in-use-targets">
+      ${item.targets.map((t,i)=>`<button type="button" data-target="${i}"><span>${esc(t.label)}</span><small>${esc(t.detail || "")}</small>${icon("arrow",13)}</button>`).join("")}
+      </div></section>`;
+    const editor = menu.querySelector("form"), replace = editor.querySelector("#in-use-replacement");
+    const settings = editor.querySelector(".in-use-pattern-fields"), button = editor.querySelector('[type="submit"]');
+    const inputs = [...editor.querySelectorAll("[data-pattern-ink]")];
+    function edits() {
+      return { palette: inputs.map(el=>Number(el.value)), repeats:editor.elements.repeats.valueAsNumber,
+        stretch:editor.elements.stretch.valueAsNumber };
+    }
+    function sync() {
+      const replacing = String(item.key) !== replace.value;
+      let dirty = replacing;
+      if (settings) {
+        settings.hidden = replacing;
+        for (const field of settings.querySelectorAll("input,select")) field.disabled = replacing;
+        if (!replacing) {
+          const next = edits(), current = item.pattern;
+          dirty = next.palette.some((ink,i)=>ink!==current.palette[i]) ||
+            next.repeats !== (current.repeats??4) || next.stretch !== (current.stretch??1);
+        }
+      }
+      button.disabled = !dirty;
+      position();
+    }
+    editor.oninput = editor.onchange = sync;
+    menu.querySelector("[data-close]").onclick = () => {
       menu.hidePopover();
-      for (const [, items] of groups)
-        for (const item of items)
-          if (item.pattern) {
-            const colors = item.pattern.palette.map((id) => safeColor(library.get(id)?.color));
-            const key = JSON.stringify([item.pattern.rows, colors]);
-            if (!signatures.has(key)) {
-              if (signatures.size > 48) signatures.clear();
-              signatures.set(key, motif(item.pattern.rows, colors));
-            }
-            item.style = signatures.get(key);
+      focus(anchorFor(kind,item.key));
+    };
+    menu.querySelector(".in-use-targets").onclick = e => {
+      const row = e.target.closest("[data-target]");
+      if (!row) return;
+      const target = item.targets[Number(row.dataset.target)];
+      menu.hidePopover();
+      choose(target, kind, item.key);
+    };
+    editor.onsubmit = e => {
+      e.preventDefault();
+      if (button.disabled) return;
+      const dest = kind === "filament" ? Number(replace.value) : replace.value;
+      const replacement = item.key !== dest;
+      const alert = editor.querySelector('[role="alert"]');
+      updating = true;
+      try {
+        const ok = apply(kind, item.key, dest, !replacement && settings ? edits() : null);
+        if (!ok) return;
+        const next = lookup(kind,dest);
+        if (next) open(kind,next);
+        else {
+          menu.hidePopover();
+          focus(rail.querySelector("button") || workspace.querySelector("#tool-select"));
+        }
+      } catch(error) {
+        alert.textContent = error.message;
+        alert.hidden = false;
+        position();
+      } finally { updating = false; }
+    };
+  }
+
+  function open(kind,item) {
+    selected = {kind,key:item.key,signature:JSON.stringify(item)};
+    render(kind,item);
+    menu.showPopover();
+    rail.querySelectorAll("[aria-expanded=true]").forEach(el=>el.setAttribute("aria-expanded","false"));
+    anchorFor(kind,item.key)?.setAttribute("aria-expanded","true");
+    position();
+    focus(menu.querySelector("#in-use-replacement"));
+  }
+  rail.onclick = e => {
+    const b = e.target.closest("button[data-kind]");
+    if (!b) return;
+    const item = lookup(b.dataset.kind,b.dataset.key);
+    if (item) open(b.dataset.kind,item);
+  };
+  menu.addEventListener("toggle", () => {
+    if (menu.matches(":popover-open")) return;
+    selected = null;
+    rail.querySelectorAll("[aria-expanded=true]").forEach(el=>el.setAttribute("aria-expanded","false"));
+  });
+  const observer = new ResizeObserver(position);
+  observer.observe(rail);
+  observer.observe(workspace);
+  observer.observe(menu);
+  rail.addEventListener("scroll",position,{passive:true});
+  return {
+    dispose() { observer.disconnect(); },
+    update(doc) {
+      const next = swatchesInDesign(doc,catalog);
+      const signature = JSON.stringify(next);
+      if (signature === previous) return;
+      previous = signature;
+      groups = new Map(next);
+      const scroll = rail.scrollTop;
+      for (const [kind,items] of groups) for (const item of items) {
+        if (kind === "filament") item.style = "background-color:"+safeColor(catalog.library.get(item.key)?.color);
+        if (item.pattern) {
+          const colors = item.pattern.palette.map(id=>safeColor(catalog.library.get(id)?.color));
+          const key = JSON.stringify([item.pattern.rows,colors]);
+          if (!tiles.has(key)) {
+            if (tiles.size >= 64) tiles.clear();
+            tiles.set(key,motif(item.pattern.rows,colors));
           }
-      rail.innerHTML = groups
-        .filter(([, items]) => items.length)
-        .map(
-          ([kind, items]) =>
-            `<div class="in-use-group" role="group" aria-label="${labels[kind]}">` +
-            items
-              .slice(0, 4)
-              .map(
-                (item, i) =>
-                  `<button type="button" data-kind="${kind}" data-index="${i}" title="${esc(item.name)} · ${labels[kind]}" aria-label="${esc(item.name)} · ${labels[kind]}" aria-haspopup="dialog">${chip(item)}</button>`,
-              )
-              .join("") +
-            (items.length > 4
-              ? `<button type="button" data-kind="${kind}" data-index="-1" aria-label="All ${labels[kind].toLowerCase()}" title="All ${labels[kind].toLowerCase()}">+${items.length - 4}</button>`
-              : "") +
-            "</div>",
-        )
-        .join("");
-    },
+          item.style = tiles.get(key);
+        }
+      }
+      rail.innerHTML = [...groups].filter(([,items])=>items.length).map(([kind,items])=>
+        `<div class="in-use-group" role="group" aria-label="${plural[kind]}">${items.map(item=>
+          `<button type="button" data-kind="${kind}" data-key="${esc(item.key)}" title="${esc(item.name)} · ${plural[kind]}" aria-label="${esc(item.name)} · ${plural[kind]}" aria-haspopup="dialog" aria-expanded="false">${chip(item)}</button>`).join("")}</div>`
+      ).join("");
+      rail.scrollTop = scroll;
+      if (!updating && selected && menu.matches(":popover-open")) {
+        const item = lookup(selected.kind,selected.key);
+        if (!item) menu.hidePopover();
+        else if (JSON.stringify(item) !== selected.signature) open(selected.kind,item);
+        else {
+          anchorFor(selected.kind,item.key)?.setAttribute("aria-expanded","true");
+          position();
+        }
+      }
+    }
   };
 }

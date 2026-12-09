@@ -82,7 +82,7 @@ export function openColorSelect(select) {
     menu.append(row);
   }
   select.focus({preventScroll:true});
-  (select.closest("dialog[open]") || document.body).append(menu);
+  (select.closest("dialog[open], [popover]:popover-open") || document.body).append(menu);
   active = {select, menu, index: -1, prefix:"", typedAt:0};
   select.setAttribute("aria-controls", menu.id);
   select.setAttribute("aria-expanded", "true");
