@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from . import design_assembly, design_starters
+from . import design_assembly, design_starters, surface_masks
 from .marking_mesh import kernel
 from .surface_library import DEFAULT_COLOR_STOPS, applied_profile
 from .surface_mesh import relief, relief_offset
@@ -306,6 +306,18 @@ def surface_colors(original, finished, doc, region, spec, band, sector):
     return [*parts, (current, finished)]
 
 
+def region_cells(solid, doc):
+    """Clip a solid in design millimeters to the recipe's exact layer and sector planes."""
+    start = math.radians(doc["rotation"])
+    index = 0
+    counts = doc.get("band_sectors", [doc["sectors"]] * (len(doc["cuts"]) + 1))
+    for band, (slab, count) in enumerate(zip(partition(solid, doc["cuts"]), counts)):
+        for sector, volume in enumerate(radial_parts(slab, start, count)):
+            if not volume.is_empty():
+                yield index, band, sector, volume
+            index += 1
+
+
 def placed_regions(solid, doc, profiles):
     a, b, c, x, y, z = solid.bounding_box()
     scale = doc["width"] / max(x - a, y - b)
@@ -322,20 +334,12 @@ def placed_regions(solid, doc, profiles):
             return pts
 
         solid = solid.warp_batch(shape_waist)
-    start = math.radians(doc["rotation"])
-    offset = 0
-    counts = doc.get("band_sectors", [doc["sectors"]] * (len(doc["cuts"]) + 1))
-    for band, (slab, count) in enumerate(zip(partition(solid, doc["cuts"]), counts)):
-        for sector, volume in enumerate(radial_parts(slab, start, count)):
-            index = offset + sector
-            region = doc["regions"][index]
-            if volume.is_empty():
-                continue
-            profile = profiles.get(region["surface"])
-            if region.get("surface_settings"):
-                profile = applied_profile(profile, region["surface_settings"])
-            yield index, band, sector, volume, profile
-        offset += count
+    for index, band, sector, volume in region_cells(solid, doc):
+        region = doc["regions"][index]
+        profile = profiles.get(region["surface"])
+        if region.get("surface_settings"):
+            profile = applied_profile(profile, region["surface_settings"])
+        yield index, band, sector, volume, profile
 
 
 def region_pieces(volume, doc, profile, patterns, index, band, sector, *, finished=None):
@@ -354,15 +358,18 @@ def region_pieces(volume, doc, profile, patterns, index, band, sector, *, finish
     return [(region["filament"], finished)]
 
 
-def assembly_pieces(assembly, doc, profiles, patterns):
+def assembly_pieces(assembly, doc, profiles, patterns, *, skip=()):
     """Wrap each part about its own axis, reserving neighboring material at joints."""
     m, _ = kernel()
-    a, b, c, x, y, z = assembly.bounding_box()
-    xy = doc["width"] / max(x - a, y - b)
-    scale = (xy, xy, doc["height"] / (z - c))
+    from .mask_geometry import apply_masks
+
+    scale = assembly.scale_for(doc)
     bodies = [part.scale(scale) for _, _, part in assembly.parts]
+    selections = {i: (start, masks) for i, start, masks in surface_masks.mask_sets(doc)}
     extras = []
     for i, body in enumerate(bodies):
+        if i in skip:
+            continue
         r = doc["regions"][i]
         profile = profiles.get(r["surface"])
         if r.get("surface_settings"):
@@ -371,6 +378,7 @@ def assembly_pieces(assembly, doc, profiles, patterns):
         x, y = (x0 + x1) / 2, (y0 + y1) / 2
         local = body.translate((-x, -y, 0))
         finished = local
+        finish_skin = None
         if profile and profile["kind"] != "smooth":
             expanded = wrap_relief(local, doc, profile, 0, 0).translate((x, y, 0))
             extra = expanded - body
@@ -382,16 +390,32 @@ def assembly_pieces(assembly, doc, profiles, patterns):
             if not extra.is_empty():
                 extras.append(extra)
                 finished = local + extra.translate((-x, -y, 0))
-        for filament, piece in region_pieces(local, doc, profile, patterns, i, 0, 0, finished=finished):
-            if piece.volume() > 1e-7:
-                yield i, filament, piece.translate((x, y, 0))
+                finish_skin = extra
+        pieces = [(i, ink, piece.translate((x, y, 0)))
+                  for ink, piece in region_pieces(local, doc, profile, patterns, i, 0, 0, finished=finished)
+                  if piece.volume() > 1e-7]
+        if i in selections:
+            first, masks = selections[i]
+            pieces = apply_masks(pieces, assembly.parts[i][2], doc, profiles, patterns,
+                                 masks=masks, first_region=first, scale=scale,
+                                 occupied=[*bodies[:i], *bodies[i + 1:], *extras], extras=extras,
+                                 pattern_origin=(x, y), finish_skin=finish_skin,
+                                 finish_height=profile["height"] if finish_skin is not None else 0)
+        yield from pieces
 
 
 def _design_parts(solid, doc, profiles, patterns):
     if doc.get("part_names"):
         return list(assembly_pieces(solid, doc, profiles, patterns))
     parts = []
+    band_patterns = {i for i, r in enumerate(doc["regions"]) if r["pattern"]} if (
+        doc.get("surface_masks") and len(doc["regions"]) > 1) else set()
     for index, band, sector, volume, profile in placed_regions(solid, doc, profiles):
+        if index in band_patterns:
+            # Compose the painted exterior before cutting potentially hundreds of
+            # repeating courses. Masks with their own pattern retain their material.
+            parts.append((index, doc["regions"][index]["filament"], volume))
+            continue
         for filament, piece in region_pieces(
             volume, doc, profile, patterns, index, band, sector
         ):
@@ -404,7 +428,25 @@ def _design_parts(solid, doc, profiles, patterns):
     if doc.get("surface_masks"):
         from .mask_geometry import apply_masks
 
-        parts = apply_masks(parts, solid, doc, profiles, patterns)
+        parts = apply_masks(parts, solid, doc, profiles, patterns, band_patterns=band_patterns)
+    if band_patterns:
+        m, _ = kernel()
+        pending = {}
+        for index, _, piece in parts:
+            if index in band_patterns:
+                pending.setdefault(index, []).append(piece)
+        colored = []
+        for index, ink, piece in parts:
+            if index not in band_patterns:
+                colored.append((index, ink, piece))
+            elif index in pending:
+                pieces = pending.pop(index)
+                subject = pieces[0] if len(pieces) == 1 else m.Manifold.batch_boolean(pieces, m.OpType.Add)
+                pattern = patterns[doc["regions"][index]["pattern"]]
+                colored.extend((index, ink, v) for ink, v in
+                               patterned(subject, pattern, doc["layer"], math.radians(doc["rotation"]))
+                               if v.volume() > 1e-7)
+        return colored
     return parts
 
 
@@ -427,41 +469,52 @@ def part_label(region, doc):
     index = region - len(doc["regions"])
     if index < 0:
         return doc["part_names"][region] if doc.get("part_names") else f"Region {region + 1:02}"
-    masks = doc.get("surface_masks", {}).get("regions", [])
-    if index < len(masks):
-        return masks[index]["name"]
-    index -= len(masks)
+    for owner, _, masks in surface_masks.mask_sets(doc):
+        if index < len(masks["regions"]):
+            name = masks["regions"][index]["name"]
+            return f"{doc['part_names'][owner]} · {name}" if owner is not None else name
+        index -= len(masks["regions"])
     stamps = doc.get("stamps", [])
     if index < len(stamps):
         return stamps[index]["name"]
     return "Slice paint"
 
 
-def preview(parts, height):
-    vertices, faces, groups = [], [], []
-    nv = ni = 0
+def preview_meshes(parts):
     for region, filament, solid in parts:
         mesh = solid.calculate_normals(0, 40).to_mesh()
-        points, tris = mesh.vert_properties.copy(), mesh.tri_verts
+        yield mesh.vert_properties[:, :6], [(region, filament, mesh.tri_verts)]
+
+
+def pack_preview(meshes, height, doc=None):
+    vertices, faces, groups = [], [], []
+    nv = ni = 0
+    owners = {}
+    if doc and doc.get("part_names"):
+        owners = {i: i for i in range(len(doc["regions"]))}
+        for part, start, masks in surface_masks.mask_sets(doc):
+            owners.update(dict.fromkeys(range(start, start + len(masks["regions"])), part))
+    for points, entries in meshes:
+        points = points.astype("<f4", copy=True)
         points[:, 2] -= height / 2
-        vertices.append(points[:, :6].astype("<f4").tobytes())
-        faces.append((tris + nv).astype("<u4").tobytes())
-        groups.append(
-            {
-                "region": region,
-                "filament": filament,
-                "offset": ni,
-                "count": tris.size,
-                "role": len(groups),
-            }
-        )
+        vertices.append(points.tobytes())
+        for region, filament, tris in entries:
+            faces.append((tris + nv).astype("<u4").tobytes())
+            group = dict(region=region, filament=filament, offset=ni, count=tris.size, role=len(groups))
+            if region in owners:
+                group["part"] = owners[region]
+            groups.append(group)
+            ni += tris.size
         nv += len(points)
-        ni += tris.size
     header = json.dumps({"vertices": nv, "groups": groups}).encode()
     header += b" " * (-len(header) % 4)
     return (
         struct.pack("<I", len(header)) + header + b"".join(vertices) + b"".join(faces)
     )
+
+
+def preview(parts, height, doc=None):
+    return pack_preview(preview_meshes(parts), height, doc)
 
 
 def project(parts, doc, library):

@@ -8,6 +8,7 @@ from functools import lru_cache
 from .marking_mesh import kernel
 from .patterns import integer
 from .surface_library import number
+from .surface_masks import mask_regions
 
 SHAPES = ("star", "dot", "dome", "heart")
 MODES = ("raised", "recessed")
@@ -216,7 +217,7 @@ def apply_stamps(parts, doc):
     if not doc.get("stamps"):
         return parts
     body = m.Manifold.batch_boolean([v for _, _, v in parts], m.OpType.Add)
-    start = len(doc["regions"]) + len(doc.get("surface_masks", {}).get("regions", []))
+    start = len(doc["regions"]) + len(mask_regions(doc))
     for index, stamp in enumerate(doc["stamps"], start):
         box = body.bounding_box()
         length = math.dist(box[:3], box[3:]) * 2

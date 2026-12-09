@@ -20,6 +20,11 @@ class Assembly:
         boxes = [solid.bounding_box() for _, _, solid in self.parts]
         return tuple((min if i < 3 else max)(box[i] for box in boxes) for i in range(6))
 
+    def scale_for(self, doc):
+        a, b, c, x, y, z = self.bounding_box()
+        xy = doc["width"] / max(x - a, y - b)
+        return xy, xy, doc["height"] / (z - c)
+
     def whole(self):
         m, _ = kernel()
         return m.Manifold.batch_boolean([s for _, _, s in self.parts], m.OpType.Add)

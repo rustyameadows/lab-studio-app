@@ -8,7 +8,7 @@ const { once } = require("node:events");
 const { createInterface } = require("node:readline");
 const { chromium } = require("playwright");
 
-test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:180000}, async () => {
+async function withStudio(run) {
   let host, lines, browser;
   try {
     let url=process.env.MASK_STUDIO_URL;
@@ -24,6 +24,16 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     await page.goto(url+"/#design");
+    await run(page,url);
+    assert.deepEqual(errors,[]);
+  } finally {
+    await browser?.close();lines?.close();
+    if(host && host.exitCode===null){host.kill("SIGINT");await once(host,"exit");}
+  }
+}
+
+test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:180000}, () =>
+  withStudio(async (page,url) => {
     await page.getByRole("button",{name:"Reference forms",exact:true}).click();
     await page.locator('[data-object="fused-monster"]').click();
     const view=page.locator(".design-camera select");
@@ -33,13 +43,13 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     const stage=page.locator("#design-model");
     async function clickPoint(target,x,z,painter=false) {
       // A saved relief can still be rebuilding behind the painter. A canvas
-      // pick uses the committed mesh, and an open modal owns pointer events.
+      // pick uses the committed mesh once the inline paint tool closes.
       if (!painter) {
-        await page.locator("dialog.surface-mask-editor").waitFor({state:"detached"});
+        await page.locator("[data-painting]").waitFor({state:"detached"});
         await page.waitForFunction(()=>document.querySelector("#design-status")?.textContent==="");
       }
       const {width,height}=await target.boundingBox();
-      const scale=painter ? .83*Math.min(width/32.6,height/39.7):Math.min(.68*width/32.6,.83*height/39.7);
+      const scale=Math.min(.68*width/32.6,.83*height/39.7);
       await target.click({position:{x:width/2+x*scale,y:height/2-(z-39.7/2)*scale}});
     }
     const selection=page.locator("#mask-selected option:checked");
@@ -63,13 +73,13 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     // Turn to the rear. The head now occludes the same eyes. Feet swap sides.
     async function orbitLeft(count){
       const frame=await raster.getAttribute("data-frame");
-      await overlay.focus();for(let step=0;step<count;step++)await overlay.press("ArrowLeft");
+      await overlay.focus();for(let step=0;step<count;step++){ await overlay.press("ArrowLeft"); await page.waitForFunction(n=>+document.querySelector(".mask-stage canvas").dataset.frame>n,Number(frame)+step); }
       await page.waitForFunction(n=>+document.querySelector(".mask-stage canvas").dataset.frame>=n,Number(frame)+count);
     }
     await orbitLeft(17);
     await checkPoints([[-4.75,31,"Head"],[4.75,28.2,"Head"],[0,12,"Shirt"],[-5,3.5,"Right foot"],[5,3.5,"Left foot"]]);
     const rearFrame=Number(await raster.getAttribute("data-frame"));
-    await overlay.press("Home");
+    await view.selectOption("Front");
     await page.waitForFunction(n=>+document.querySelector(".mask-stage canvas").dataset.frame>n,rearFrame);
     await page.getByRole("button",{name:"Preview suggestions"}).click();
     await page.getByRole("button",{name:"Use groups"}).click();
@@ -101,6 +111,7 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     await page.locator("#mask-isolate").click();
     const faceCount=await page.locator(".mask-count").textContent();
     const [x,y]=await page.waitForFunction(()=>{
+      if(document.querySelector(".mask-stage canvas:last-of-type").getAttribute("aria-busy")!=="false")return false;
       const c=document.querySelector(".mask-stage canvas"), {width:w,height:h}=c;
       const pixels=c.getContext("2d").getImageData(0,0,w,h).data;
       const visible=[];
@@ -109,12 +120,13 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
       const i=visible[Math.floor(visible.length/2)], b=c.getBoundingClientRect();
       return [b.x+(i%w)*b.width/w,b.y+Math.floor(i/w)*b.height/h];
     }).then(h=>h.jsonValue());
-    await page.locator("[data-tool=brush]").click();
+    await page.locator("#tool-brush").click();
     await page.locator("#mask-erase").click();
     await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+3,y);await page.mouse.up();
     assert.notEqual(await page.locator(".mask-count").textContent(),faceCount);
     await page.locator("#mask-undo").click();assert.equal(await page.locator(".mask-count").textContent(),faceCount);
-    await page.locator("[data-tool=lasso]").click();
+    await page.locator("#tool-lasso").click();
+    await page.waitForFunction(()=>document.querySelector(".mask-stage canvas:last-of-type")?.getAttribute("aria-busy")==="false");
     await page.mouse.move(x,y-5);await page.mouse.down();await page.mouse.move(x+9,y+3);await page.mouse.move(x-5,y+6);await page.mouse.up();
     assert.notEqual(await page.locator(".mask-count").textContent(),faceCount);
     await page.locator("#mask-isolate").click();
@@ -144,7 +156,7 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     assert.equal(await page.locator("#mask-surface").inputValue(),"5@1");
     // Existing native masks map exactly to finer children. A new small stroke
     // is allowed to own a subset of a source face and remains undoable.
-    await page.locator('[data-tool="brush"]').click();
+    await page.locator("#tool-brush").click();
     const count=()=>page.locator(".mask-count").innerText().then(t=>t.replaceAll(",", "").match(/\d+/g).map(Number));
     const coarse=await count();await page.locator("#mask-finer").click();
     await page.waitForFunction(()=>document.querySelector(".mask-resolution strong")?.textContent==="2");
@@ -160,20 +172,170 @@ test("paint, refine and reopen a shirt and eyes on the fused monster", {timeout:
     await view.selectOption("Front");
     await page.waitForFunction(()=>document.querySelectorAll(".camera-cube [data-face]:not([hidden])").length===1 && !document.querySelector('.camera-cube [data-face="Front"]').hidden);
     for (const [x,z,label] of [[-4.75,31,"Left eye"],[0,12,"Ribbed shirt"],[5,3.5,"Right foot"]]) {
-      await clickPoint(stage,x,z);await page.locator("dialog[open] #mask-selected").waitFor();assert.equal(await selection.textContent(),label);
+      await clickPoint(stage,x,z);await page.locator("#design-panel-body #mask-selected").waitFor();assert.equal(await selection.textContent(),label);
       await page.locator("#mask-cancel").click();
-      await page.locator("dialog.surface-mask-editor").waitFor({state:"detached"});
+      await page.locator("[data-painting]").waitFor({state:"detached"});
     }
     if(dir) {
       await fs.promises.writeFile(path.join(dir,"fused-monster-recipe.json"),JSON.stringify(saved));
       console.log("Verified saved mask design",saved.id,"shirt filament",palette[1][1],"eye filament",palette[0][1]);
     }
-    assert.deepEqual(errors,[]);
-  } finally {
-    await browser?.close();lines?.close();
-    if(host && host.exitCode===null){host.kill("SIGINT");await once(host,"exit");}
-  }
-});
+  }));
+
+test("paint, lasso and fill a selected part without leaving the design canvas", {timeout:90000}, () =>
+  withStudio(async (page,url) => {
+    await page.getByRole("button",{name:"Reference forms",exact:true}).click();
+    await page.locator('[data-object="pocket-monster"]').click();
+    await page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false && !document.querySelector("#design-status").textContent);
+    await page.locator(".design-camera select").selectOption("Front");
+    await page.getByRole("button",{name:"Shirt",exact:true}).click();
+    const stage=page.locator("#design-model");
+    const before=await stage.boundingBox();
+    await page.locator("#tool-brush").click();
+    const paint=stage.locator('canvas[aria-label="Paint visible faces"]');
+    const ready=()=>page.waitForFunction(()=>document.querySelector('#design-model canvas[aria-label="Paint visible faces"]')?.getAttribute("aria-busy")==="false");
+    await ready();
+    assert.equal(await page.locator("#mask-part option:checked").textContent(),"Shirt");
+    assert.equal(await page.locator("dialog[open]").count(),0);
+    assert.deepEqual(await stage.boundingBox(),before);
+    assert.equal(await page.locator(".design-camera select").inputValue(),"Front");
+    const box=await paint.boundingBox(), scale=Math.min(.68*box.width/32.6,.83*box.height/39.7);
+    const at=(x,z)=>[box.x+box.width/2+x*scale,box.y+box.height/2-(z-39.7/2)*scale];
+    const count=async()=>Number((await page.locator(".mask-count").innerText()).replaceAll(",","").match(/\d+/)[0]);
+    await page.locator("#mask-name").fill("Shirt detail");
+    await page.locator("#mask-filament").selectOption({label:"Scarlet Red"});
+    await page.mouse.click(...at(0,12));
+    const dab=await count();assert.ok(dab>0);
+    await page.locator("#tool-lasso").click();
+    for(const [i,pt] of [[-5,13],[0,14],[2,11],[-5,11]].entries()){
+      await page.mouse.move(...at(...pt));
+      if(i===0)await page.mouse.down();
+    }
+    await page.mouse.up();
+    const lasso=await count();assert.ok(lasso>dab);
+    await page.locator("#tool-fill").click();
+    await page.mouse.click(...at(4,12));
+    assert.ok(await count()>lasso);
+    assert.equal(await page.locator("#tool-fill").getAttribute("aria-pressed"),"true");
+    if(process.env.MASK_EVIDENCE_DIR)
+      await page.screenshot({path:path.join(process.env.MASK_EVIDENCE_DIR,"multipart-shirt-fill.png")});
+    // A click on the eye must not paint the head underneath it.
+    await page.locator("#mask-part").selectOption({label:"Head"});
+    await page.waitForFunction(()=>document.querySelector("#design-status").textContent==="");
+    await ready();
+    await page.locator("#tool-brush").click();
+    await page.locator("#mask-radius").fill("1");
+    await page.mouse.click(...at(-4.75,31));
+    assert.equal(await count(),0);
+    await page.mouse.click(...at(0,33));
+    assert.ok(await count()>0);
+    await page.locator("#mask-filament").selectOption({label:"Lavender Purple"});
+    await page.locator("#mask-apply").click();
+    await page.locator("[data-painting]").waitFor({state:"detached"});
+    await page.locator("#design-save").click();
+    await page.locator('#object-save-form [name="name"]').fill("Multipart paint test");
+    await page.locator('#object-save-form button.primary').click();
+    await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")).id);
+    const id=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")).id);
+    const saved=await (await page.request.get(url+"/api/v1/design/documents/"+id)).json();
+    assert.deepEqual(Object.keys(saved.part_masks),["0","1"]);
+    assert.ok(saved.part_masks[0].regions[0].ranges.length);
+    assert.equal(saved.part_masks[1].regions[0].name,"Shirt detail");
+    assert.notEqual(saved.part_masks[0].regions[0].filament,saved.part_masks[1].regions[0].filament);
+    await page.reload();
+    await page.getByRole("button",{name:"Shirt",exact:true}).click();
+    await page.locator("#paint-surface").click();
+    await ready();
+    assert.equal(await page.locator("#mask-name").inputValue(),"Shirt detail");
+    assert.equal(await page.locator("#mask-filament option:checked").textContent(),"Scarlet Red");
+    await page.locator("#mask-cancel").click();
+    await page.locator("#design-export").click();
+    const [file]=await Promise.all([page.waitForEvent("download"),page.locator("#design-download").click()]);
+    assert.equal(await file.failure(),null);
+    assert.match(file.suggestedFilename(),/\.3mf$/);
+    assert.ok((await fs.promises.stat(await file.path())).size>10000);
+  }));
+
+// Measure the actual canvas pixels, including occlusion, lighting and camera transforms.
+async function middleBandInks(page, stage, doc) {
+  const box=await stage.boundingBox();
+  const scale=Math.min(.68*box.width/doc.width,.83*box.height/Math.max(doc.height,.85*doc.width));
+  const center=box.height/2+doc.height*scale/2;
+  const clip={x:Math.round(box.x+box.width*.30), width:Math.floor(box.width*.40),
+    y:Math.ceil(box.y+center-doc.cuts[1]*scale+2), height:Math.floor((doc.cuts[1]-doc.cuts[0])*scale-4)};
+  const png=await page.screenshot({clip});
+  return page.evaluate(async encoded=>{
+    const image=new Image();image.src="data:image/png;base64,"+encoded;await image.decode();
+    const tile=document.createElement("canvas");tile.width=image.width;tile.height=image.height;
+    const ctx=tile.getContext("2d");ctx.drawImage(image,0,0);
+    const pixels=ctx.getImageData(0,0,tile.width,tile.height).data;
+    let red=0,blue=0;
+    for(let i=0;i<pixels.length;i+=4) {
+      const [r,g,b]=[pixels[i],pixels[i+1],pixels[i+2]];
+      if(r>1.45*g && r>1.45*b)red++;
+      if(b>1.12*r && g>1.12*r)blue++;
+    }
+    return {red,blue};
+  },png.toString("base64"));
+}
+
+for(const painted of [false,true]) {
+  const kind=painted?"painted":"plain";
+  test("a print pattern is visible on the middle height band of a "+kind+" fused monster", {timeout:180000}, () =>
+    withStudio(async page=>{
+      const stage=page.locator("#design-model");
+      const stock=page.locator('[data-object="fused-monster"]');
+      await page.locator("#object-library").click();await stock.click();
+      const ready=()=>page.waitForFunction(()=>document.querySelector(".design-camera select")?.disabled===false && !document.querySelector("#design-status").textContent);
+      await ready();
+      if(painted) {
+        await page.locator("#paint-surface").click();
+        await page.locator("#mask-selected").selectOption({label:"Head"});
+        await page.locator("#mask-filament").selectOption({label:"Lavender Purple"});
+        await page.locator("#mask-selected").selectOption({label:"Shirt"});
+        await page.locator("#mask-filament").selectOption({label:"Mint Green"});
+        await page.locator("#mask-apply").click();await ready();
+      }
+      await page.locator(".design-camera select").selectOption("Front");
+      await page.locator("#form-bands").fill("3");await page.locator("#form-bands").press("Tab");
+      await page.locator("#design-band").selectOption("1");
+      await page.locator("#region-pattern").selectOption({label:"Herringbone"});
+      await page.locator("[data-ink='0']").selectOption({label:"Scarlet Red"});
+      await page.locator("[data-ink='1']").selectOption({label:"Ice Blue"});
+      await ready();
+      const draft=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("lab-object-design-v1")));
+      assert.equal(draft.regions.length,3);
+      assert.equal(draft.regions[1].pattern,"study-herringbone");
+      const inks=await middleBandInks(page,stage,draft);
+      const dir=process.env.MASK_EVIDENCE_DIR;
+      if(dir)await page.screenshot({path:path.join(dir,kind+"-middle-band-design.png")});
+      assert.ok(Math.min(inks.blue,inks.red)>100,kind+" exterior "+JSON.stringify(inks));
+      await page.locator("#tool-brush").click();
+      await page.waitForFunction(()=>document.querySelector('.mask-stage canvas[aria-busy]')?.getAttribute("aria-busy")==="false");
+      const whilePainting=await middleBandInks(page,stage,draft);
+      assert.ok(Math.min(whilePainting.blue,whilePainting.red)>100,kind+" brush overlay "+JSON.stringify(whilePainting));
+      await page.locator("#mask-cancel").click();
+      if(process.env.VERIFY_BAND_SLICE) {
+        const sliced=page.waitForResponse(r=>r.url().endsWith("/design/slice"),{timeout:150000});
+        await page.locator("#design-slice").click();
+        const response=await sliced;assert.equal(response.ok(),true,response.ok()?"":await response.text());
+        const packet=await response.body();
+        const header=JSON.parse(packet.subarray(4,4+packet.readUInt32LE(0)).toString("utf8"));
+        assert.ok(header.layers.length>50);assert.ok(header.channels.length>=2);
+        await page.locator("[data-slice-ready]").waitFor();
+        const roads=await middleBandInks(page,stage,draft);
+        if(dir)await page.screenshot({path:path.join(dir,kind+"-middle-band-slice.png")});
+        assert.ok(Math.min(roads.blue,roads.red)>100,kind+" sliced exterior "+JSON.stringify(roads));
+        console.log(kind,"design pixels",inks,"slice pixels",roads,"layers",header.layers.length);
+        await page.locator("#design-slice").click();
+      }
+      await page.locator("#region-pattern").selectOption("");
+      await ready();
+      const restored=await middleBandInks(page,stage,draft);
+      assert.ok(restored.blue<inks.blue*.1 && restored.red<inks.red*.1,
+        "Removing the pattern restores the original "+kind+" surface "+JSON.stringify(restored));
+    }));
+}
 
 test("curved paint faces shade smoothly while a sharp box edge stays crisp", async () => {
   const {rasterize}=await import("../../labstudio/static/mask-raster.js");

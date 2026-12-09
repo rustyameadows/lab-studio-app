@@ -34,7 +34,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     basis[a] = first.map((v, i) => c*v - s*second[i]);
     basis[b] = second.map((v, i) => c*v + s*first[i]);
   }
-  let roads, slice, overlay;
+  let roads, slice, overlay, paintListener;
   const views = designViews(stage);
   let engine = surfaceRenderer(stage, fallback, false, true);
   const reference = window.document.createElement("div");
@@ -347,6 +347,7 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
           ),
       };
     }
+    paintListener?.(view, mesh);
     const cut = slice ? null : section();
     views.scene(mesh, document, colors, view, viewName, cut, Boolean(slice));
     if (slice) {
@@ -502,6 +503,16 @@ export function designCanvas(stage, cameraRoot, onPick, onCut, onTrack, readMesh
     pinView: views.pin,
     setOverlay(fn) { overlay=fn; },
     redrawOverlay() { overlay?.(view); },
+    watchPaint(fn) {
+      paintListener = fn;
+      if (fn && view && mesh) fn(view,mesh);
+    },
+    setPaintPose(next) {
+      basis=next.basis;
+      zoom=next.zoom;
+      viewName="";
+      draw();
+    },
     cameraPose: () => basis && ({basis:structuredClone(basis),zoom}),
     reset,
     showSlice(study, level, end, single) {

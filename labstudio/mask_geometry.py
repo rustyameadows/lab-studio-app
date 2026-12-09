@@ -1,24 +1,27 @@
 """Convert painted source faces into registered surface material volumes for ordinary 3MFs."""
 
 import heapq
+import math
 
 from .marking_mesh import kernel
-from .surface_masks import paired_edges, source_groups, topology
+from .surface_masks import normal_vectors, paired_edges, source_groups, topology
 from .surface_mesh import relief
 
 
 STAMP_OVERLAP_MM = .002
 
 
-def placed_points(topo, doc):
+def placed_points(topo, doc, scale=None):
     from .design_geometry import CHESS
 
     _, np = kernel()
     source_count = len(topo.points) - sum(len(edges) for edges in topo.midpoints)
     pts = topo.points[:source_count].copy()
-    size = np.ptp(pts, axis=0)
-    xy = doc["width"] / max(size[:2])
-    pts *= [xy, xy, doc["height"] / size[2]]
+    if scale is None:
+        size = np.ptp(pts, axis=0)
+        xy = doc["width"] / max(size[:2])
+        scale = (xy, xy, doc["height"] / size[2])
+    pts *= scale
     if doc["form"] in CHESS and doc["waist"] != 100:
         t = np.clip((pts[:, 2] / doc["height"] - .18) / .48, 0, 1)
         pts[:, :2] *= (1 + (doc["waist"]/100 - 1) * np.sin(np.pi*t)**2)[:, None]
@@ -144,14 +147,26 @@ def edge_fade(points, faces, distance):
     return fade / distance
 
 
-def prism_union(outer, inner, triangles):
+def prism_union(outer, inner, triangles, *, projection=0):
     # At creases the six corners of an inset patch are not always a valid
     # manifold prism. Union convex hulls before splitting the source; a folded
     # shell can otherwise create overlapping positive and negative volumes.
     m, np = kernel()
-    prisms = [m.Manifold.hull_points(vertices) for vertices in
-              np.concatenate((outer[triangles], inner[triangles]), axis=1)]
-    return m.Manifold.batch_boolean(prisms, m.OpType.Add)
+    chunks = []
+    for start in range(0, len(triangles), 1024):
+        faces = triangles[start:start + 1024]
+        upper, lower = outer[faces], inner[faces]
+        if projection:
+            # Project the face footprint perpendicularly through the existing finish.
+            directions = normal_vectors(outer, faces)[:, None, :]
+            upper += directions * (projection + STAMP_OVERLAP_MM)
+            lower -= directions * STAMP_OVERLAP_MM
+        prisms = [m.Manifold.hull_points(vertices) for vertices in np.concatenate((upper, lower), axis=1)]
+        chunk = m.Manifold.batch_boolean(prisms, m.OpType.Add)
+        # Evaluate the lazy boolean before accumulating the next batch of hulls.
+        chunk.status()
+        chunks.append(chunk)
+    return chunks[0] if len(chunks) == 1 else m.Manifold.batch_boolean(chunks, m.OpType.Add)
 
 
 def relief_patch_skin(points, faces, normals, depth, profile):
@@ -217,10 +232,10 @@ def patch(points, faces, normals, depth, profile):
     return stamp, raised
 
 
-def patch_levels(solid, doc):
+def patch_levels(solid, doc, scale=None):
     _, np = kernel()
     base_topo = topology(solid)
-    base_points = placed_points(base_topo, doc)
+    base_points = placed_points(base_topo, doc, scale)
     levels = {0: (base_topo, base_points, vertex_normals(base_points, base_topo.faces))}
 
     def geometry_at(level):
@@ -237,18 +252,23 @@ def patch_levels(solid, doc):
     return geometry_at
 
 
-def apply_masks(parts, solid, doc, profiles, patterns):
-    from .design_geometry import patterned
+def apply_masks(parts, solid, doc, profiles, patterns, *, masks=None, first_region=None, scale=None,
+                occupied=(), extras=None, pattern_origin=None, finish_skin=None, finish_height=0,
+                band_patterns=()):
+    from .design_geometry import patterned, region_cells
     from .surface_library import applied_profile
 
     m, np = kernel()
-    detail = doc["surface_masks"].get("detail", 0)
-    geometry_at = patch_levels(solid, doc)
-    base_topo = geometry_at(0)[0]
+    if masks is None:
+        masks = doc["surface_masks"]
+    if first_region is None:
+        first_region = len(doc["regions"])
+    detail = masks.get("detail", 0)
+    geometry_at = None
     # Claim shared subsurface space in saved order; face ownership itself is disjoint.
     base = parts
     claimed, assigned = [], []
-    for i, region in enumerate(doc["surface_masks"]["regions"]):
+    for i, region in enumerate(masks["regions"]):
         runs = region["ranges"]
         if not runs:
             continue
@@ -257,6 +277,8 @@ def apply_masks(parts, solid, doc, profiles, patterns):
             # A label can be useful to edit later without introducing a seam,
             # an additional shell or a tool change in the printed object.
             continue
+        if geometry_at is None:
+            geometry_at = patch_levels(solid, doc, scale)
         profile = profiles.get(region.get("surface"))
         if profile and region.get("surface_settings"):
             profile = applied_profile(profile, region["surface_settings"])
@@ -269,14 +291,29 @@ def apply_masks(parts, solid, doc, profiles, patterns):
             indices = np.concatenate([np.arange(lo, hi+1) for lo, hi in spans])
             stamp, raised = patch(points, topo.faces[indices], normals, depth, profile)
         else:
-            stamps = []
-            for level, indices in paint_faces_by_detail(runs, detail, len(base_topo.faces)):
+            stamps, projections = [], []
+            base_count = len(geometry_at(0)[0].faces)
+            whole_part = sum(hi - lo + 1 for lo, hi in runs) == base_count * 4**detail
+            for level, indices in paint_faces_by_detail(runs, detail, base_count):
                 topo, points, normals = geometry_at(level)
-                stamps.append(prism_union(points + normals*STAMP_OVERLAP_MM, points - normals*depth, topo.faces[indices]))
+                selected = topo.faces[indices]
+                stamps.append(prism_union(points + normals*STAMP_OVERLAP_MM, points - normals*depth, selected))
+                if finish_skin is not None and not whole_part:
+                    projections.append(prism_union(points, points, selected, projection=finish_height))
+            if finish_skin is not None and whole_part:
+                stamps.append(finish_skin)
+            elif projections:
+                # Only the protruding material receives the projected color. This
+                # preserves the original face cut and the shaped, clipped part.
+                stamps.append(m.Manifold.batch_boolean(projections, m.OpType.Add) ^ finish_skin)
             stamp = m.Manifold.batch_boolean(stamps, m.OpType.Add)
             raised = None
         next_base, taken = [], []
+        inherit_pattern = band_patterns if not region["pattern"] else ()
         for idx, ink, piece in base:
+            if idx in inherit_pattern:
+                next_base.append((idx, ink, piece))
+                continue
             inside, outside = piece.split(stamp)
             if inside.volume() > 1e-8:
                 taken.append(inside)
@@ -285,21 +322,39 @@ def apply_masks(parts, solid, doc, profiles, patterns):
         base = next_base
         if raised is not None:
             # Reserve all existing geometry, including base texture, for its owner.
-            exterior = m.Manifold.batch_boolean([raised, *(v for _, _, v in parts), *claimed], m.OpType.Subtract)
+            exterior = m.Manifold.batch_boolean([raised, *(v for _, _, v in parts), *occupied, *claimed], m.OpType.Subtract)
             if exterior.volume() > 1e-8:
-                taken.append(exterior)
+                claimed.append(exterior)
+                if extras is not None:
+                    extras.append(exterior)
+                if inherit_pattern:
+                    for idx, _, _, cell in region_cells(exterior, doc):
+                        if idx in inherit_pattern:
+                            assigned.append((idx, doc["regions"][idx]["filament"], cell))
+                        else:
+                            taken.append(cell)
+                else:
+                    taken.append(exterior)
         if not taken:
+            if inherit_pattern:
+                continue
             raise ValueError(f"The mask {region['name']} contains no printable material at this scale.")
         area = m.Manifold.batch_boolean(taken, m.OpType.Add)
         if area.status() != m.Error.NoError:
             raise ValueError(f"The mask {region['name']} could not be converted to a closed surface volume.")
         if region["pattern"]:
-            colors = patterned(area, patterns[region["pattern"]], doc["layer"], 0)
+            if pattern_origin is None:
+                colors = patterned(area, patterns[region["pattern"]], doc["layer"], 0)
+            else:
+                x, y = pattern_origin
+                local = area.translate((-x, -y, 0))
+                colors = [(ink, vol.translate((x, y, 0))) for ink, vol in
+                          patterned(local, patterns[region["pattern"]], doc["layer"], math.radians(doc["rotation"]))]
         else:
             colors = [(region["filament"], area)]
-        assigned.extend((len(doc["regions"])+i, ink, volume) for ink,volume in colors if volume.volume() > 1e-8)
-        if raised is not None:
-            claimed.append(area)
+        assigned.extend((first_region+i, ink, volume) for ink,volume in colors if volume.volume() > 1e-8)
+    if geometry_at is None:
+        return parts
     output = []
     for idx, ink, volume in base + assigned:
         # Boolean intersections on coincident facets can leave zero-volume

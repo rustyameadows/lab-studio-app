@@ -1,3 +1,4 @@
+import { designMasks } from "./mask-paint.js";
 import { api, esc, icon, q } from "./ui.js";
 import { mountDesignPreviews } from "./design-previews.js";
 
@@ -19,7 +20,8 @@ function regionLabels(doc) {
 }
 
 function constraints(doc, pinned, targets=[], pinBase=false) {
-  const labels=[...regionLabels(doc),...(doc.surface_masks?.regions||[]).map(r=>r.name)];
+  const base=regionLabels(doc);
+  const labels=[...base,...designMasks(doc).map(({part,region})=>part===null?region.name:base[part]+" · "+region.name)];
   const multipart=doc.layout==="parts";
   return `<legend>Keep fixed</legend>
     ${multipart ? "" : `<label><input type="checkbox" name="pinBase" ${pinBase?"checked":""}>Base band</label>`}
@@ -39,7 +41,7 @@ export function openExplore({doc, state, catalog, active, readMesh, openDesign})
   const material = spools.find(f => f.id === doc.regions[active]?.filament)?.material
     || spools.find(f => f.material?.startsWith("PLA"))?.material || spools[0]?.material;
   const used = new Set();
-  for (const r of [...doc.regions, ...(doc.surface_masks?.regions || [])]) {
+  for (const r of [...doc.regions, ...designMasks(doc).map(mask=>mask.region)]) {
     used.add(r.filament);
     for (const id of doc.pattern_specs[r.pattern]?.palette || []) used.add(id);
     if (r.surface_inks) for (const id of Object.values(r.surface_settings?.bindings || {})) used.add(id);

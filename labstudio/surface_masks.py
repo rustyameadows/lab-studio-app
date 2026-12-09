@@ -125,6 +125,22 @@ def validate(data, solid):
     return data
 
 
+def mask_sets(doc):
+    """Public region IDs follow the base regions, then the masks in numeric part order."""
+    start = len(doc["regions"])
+    if doc.get("surface_masks"):
+        yield None, start, doc["surface_masks"]
+        start += len(doc["surface_masks"]["regions"])
+    for key in sorted(doc.get("part_masks", {}), key=int):
+        masks = doc["part_masks"][key]
+        yield int(key), start, masks
+        start += len(masks["regions"])
+
+
+def mask_regions(doc):
+    return [region for _, _, masks in mask_sets(doc) for region in masks["regions"]]
+
+
 def normal_vectors(points, faces):
     _, np = kernel()
     a, b, c = points[faces].transpose(1, 0, 2)
@@ -213,7 +229,7 @@ def suggest(topo, method="creases", count=8, *, solid=None, form=None, shape=Non
                         for i, (name, group) in enumerate(clusters) if len(group)]}
 
 
-def source_response(solid, detail=0, *, form=None, shape=None, placement=None):
+def source_response(solid, detail=0, *, form=None, shape=None, placement=None, scale=None):
     from .mask_geometry import placed_points, shading_normals, subdivided_corners
 
     _, np = kernel()
@@ -221,7 +237,7 @@ def source_response(solid, detail=0, *, form=None, shape=None, placement=None):
     encode = lambda arr: base64.b64encode(arr.tobytes()).decode("ascii")
     base = topology(solid)
     if placement:
-        points = placed_points(topo, placement)
+        points = placed_points(topo, placement, scale)
     else:
         points = topo.points
     tris = points[base.faces]

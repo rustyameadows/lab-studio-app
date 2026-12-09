@@ -6,16 +6,19 @@ export function maskViewport(canvas, layer, points, faces, options) {
   delete canvas.dataset.frame;
   layer.setAttribute("aria-busy","true");
   const ctx=canvas.getContext("2d"), gesture=layer.getContext("2d");
-  const opening=options.camera?.basis || cameraBasis(-.18,.16);
-  let basis=opening, zoom=options.camera?.zoom || 1, raster, serial=0, pending, busy=false, worker, fallbackNormals;
+  const camera=options.camera;
+  const pose=camera.cameraPose();
+  const opening=pose?.basis || cameraBasis(-.18,.16);
+  let basis=opening, zoom=pose?.zoom || 1, raster, serial=0, pending, busy=false, worker, fallbackNormals;
   function rotate(across,up) {
     for (const [a,b,angle] of [["right","eye",across],["up","eye",up]]) {
       const c=Math.cos(angle),s=Math.sin(angle), old=basis[a],other=basis[b];
       basis={...basis,[a]:old.map((x,i)=>c*x-s*other[i]),[b]:other.map((x,i)=>c*x+s*old[i])};
     }
   }
+  let projection, sourceMesh, blockers=null, blockersChanged=false;
   let pointer=null, renderFrame=0, first=true, disposed=false, visible=new Set();
-  let previewFaces=null, hoverOwner=-1;
+  let previewFaces=null, hoverOwner=-1, pixels;
   function show(result) {
     busy=false;
     if (disposed) return;
@@ -34,15 +37,15 @@ export function maskViewport(canvas, layer, points, faces, options) {
     if(!pending || busy || disposed) return;
     const view=pending; pending=null; busy=true;
     if(worker) {
-      worker.postMessage({view,sequence:serial,...(first?{points,faces,cornerNormals:options.cornerNormals}:{})});
-      first=false;
+      worker.postMessage({view,sequence:serial,...(blockersChanged?{blockers}:{}),...(first?{points,faces,cornerNormals:options.cornerNormals}:{})});
+      first=false;blockersChanged=false;
     } else {
       const sequence=serial;
-      requestAnimationFrame(()=>{if(!disposed) show({...rasterize(points,faces,view,fallbackNormals??=options.cornerNormals||shadingNormals(points,faces)),sequence});});
+      requestAnimationFrame(()=>{if(!disposed) show({...rasterize(points,faces,view,fallbackNormals??=options.cornerNormals||shadingNormals(points,faces),blockers),sequence});});
     }
   }
   function requestView() {
-    if(disposed) return;
+    if(disposed || !projection) return;
     layer.setAttribute("aria-busy","true");
     const width=Math.max(1,Math.round(canvas.clientWidth)), height=Math.max(1,Math.round(canvas.clientHeight));
     // Supersample the silhouette on ordinary screens, retaining native density on HiDPI.
@@ -52,7 +55,7 @@ export function maskViewport(canvas, layer, points, faces, options) {
     previewFaces=null;hoverOwner=-1;options.hover(-1);
     const {owners,active,isolate}=options.state();
     pending={width:canvas.width,height:canvas.height,basis,
-      scale:zoom*.83*Math.min(canvas.width/options.size[0],canvas.height/options.size[1]),
+      scale:projection.scale*canvas.width/width,
       isolate:isolate ? Uint8Array.from(owners, v=>+(v===active)):null};
     serial++;schedule();
   }
@@ -61,16 +64,23 @@ export function maskViewport(canvas, layer, points, faces, options) {
     renderFrame=requestAnimationFrame(()=>{
       renderFrame=0;
       if(disposed || !raster || raster.width!==canvas.width || raster.height!==canvas.height) return;
-      const {owners,active,colors}=options.state(), {width,height,ids,shades}=raster;
-      const frame=ctx.createImageData(width,height);
+      const {owners,active,colors,originalOwners,originalIndex,showAll}=options.state(), {width,height,ids,shades}=raster;
+      if(!pixels || pixels.width!==width || pixels.height!==height)pixels=ctx.createImageData(width,height);
+      else pixels.data.fill(0);
+      const frame=pixels;
       const ownerAt=k=>k<0 || k>=ids.length || ids[k]<0 ? -2 : owners[ids[k]];
       const rgb=colors.map(hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)));
       for(let j=0;j<ids.length;j++) {
         const f=ids[j]; if(f<0)continue;
-        const owner=owners[f], color=rgb[owner+1] || rgb[0], pos=j*4;
+        const owner=owners[f];
+        const preview=previewFaces?.has(f);
+        const color=rgb[owner+1] || rgb[0], pos=j*4;
         const outline=owner>=0 && (owner===active || owner===hoverOwner) &&
           (ownerAt(j-1)!==owner || ownerAt(j+1)!==owner || ownerAt(j-width)!==owner || ownerAt(j+width)!==owner);
-        const shade=shades[j]/255, preview=previewFaces?.has(f);
+        const previous=originalOwners?.[f]??-1;
+        if(!showAll && !outline && !preview &&
+          (owner<0 ? previous<0 : previous>=0 && previous===originalIndex[owner]))continue;
+        const shade=shades[j]/255;
         for(let i=0;i<3;i++) {
           const ink=color[i]*shade;
           frame.data[pos+i]=outline ? 45 : preview ? ink*.57+[31,134,215][i]*.43 : ink;
@@ -142,7 +152,7 @@ export function maskViewport(canvas, layer, points, faces, options) {
       if(pointer.orbit) {
         const factor=layer.clientWidth/layer.width;
         rotate(-(p[0]-pointer.last[0])*.009*factor,(p[1]-pointer.last[1])*.009*factor);
-        requestView();
+        camera.setPaintPose({basis,zoom});
       } else if(options.state().tool==="lasso") {
         if(Math.hypot(p[0]-pointer.last[0],p[1]-pointer.last[1])>1) pointer.path.push(p);
       } else if(options.state().tool==="brush") {
@@ -165,15 +175,26 @@ export function maskViewport(canvas, layer, points, faces, options) {
     if(pointer.editing)options.end();pointer=null;guide(null);
   };
   layer.onpointerleave=()=>{if(!pointer)guide(null);};
-  layer.oncontextmenu=e=>e.preventDefault();
-  layer.onwheel=e=>{e.preventDefault();zoom=Math.max(.5,Math.min(4,zoom*Math.exp(-e.deltaY*.0015)));requestView();};
-  layer.onkeydown=e=>{
-    if(e.key==="Home"){basis=opening;zoom=options.camera?.zoom||1;}
-    else if(e.key==="ArrowLeft")rotate(-.18,0); else if(e.key==="ArrowRight")rotate(.18,0);
-    else if(e.key==="ArrowUp")rotate(0,.18);
-    else if(e.key==="ArrowDown")rotate(0,-.18);else return;
-    e.preventDefault();requestView();
-  };
-  const observer=new ResizeObserver(requestView);observer.observe(canvas);
-  return {redraw,requestView,visibleFaces:()=>raster?.sequence===serial?visible:null,pose:()=>({basis,zoom}),dispose(){disposed=true;observer.disconnect();worker?.terminate();cancelAnimationFrame(renderFrame);}};
+  layer.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();};
+  // Drawing owns the pointer. Wheel and keyboard events still reach the main camera.
+  const pointerEvents=["pointerdown","pointermove","pointerup","pointercancel","lostpointercapture"];
+  const stop=e=>e.stopPropagation();
+  for(const type of pointerEvents)layer.addEventListener(type,stop);
+  camera.watchPaint((view, mesh)=>{
+    if(view===projection && sourceMesh===mesh)return;
+    if(mesh!==sourceMesh) {
+      sourceMesh=mesh;
+      blockers=options.blockers(mesh);
+      blockersChanged=true;
+    }
+    projection=view;
+    basis={right:view.right,up:view.up,eye:view.eye};
+    zoom=view.zoom;
+    requestView();
+  });
+  return {redraw,requestView,visibleFaces:()=>raster?.sequence===serial?visible:null,
+    dispose(){
+      disposed=true;camera.watchPaint(null);worker?.terminate();cancelAnimationFrame(renderFrame);
+      for(const type of pointerEvents)layer.removeEventListener(type,stop);
+    }};
 }

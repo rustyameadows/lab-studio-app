@@ -6,6 +6,7 @@ import io
 import json
 import re
 from contextlib import closing
+from dataclasses import replace
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
@@ -225,15 +226,27 @@ def validated(store, data):
     snapshots = data.get("pattern_specs", {})
     if not isinstance(snapshots, dict):
         raise ValueError("Invalid pattern collection.")
-    masks = None
-    mask_regions = []
+    selections = []
     if data.get("surface_masks") is not None:
         if part_mode:
-            raise ValueError("Paint surface masks on a single mesh. Use named assignments for multipart designs.")
-        masks = surface_masks.validate(data["surface_masks"], solid)
-        mask_regions = data["surface_masks"]["regions"]
-        if any(r.get("surface_inks") for r in mask_regions):
-            raise ValueError("Choose a single filament or a print pattern for a painted surface.")
+            raise ValueError("Choose a named part for each painted selection on a multipart design.")
+        selections.append((None, data["surface_masks"], solid))
+    part_masks = data.get("part_masks")
+    if part_masks is not None:
+        if not isinstance(part_masks, dict) or (part_masks and not part_mode):
+            raise ValueError("Part masks require a multipart layout and a map of part indices.")
+        if part_masks.keys() - {str(i) for i in range(expected)}:
+            raise ValueError("A painted part is missing from this assembly.")
+        for key in sorted(part_masks, key=int):
+            selections.append((int(key), part_masks[key], solid.parts[int(key)][2]))
+    clean_masks, mask_regions = [], []
+    for owner, masks, source in selections:
+        clean = surface_masks.validate(masks, source)
+        if clean["regions"]:
+            clean_masks.append((owner, clean))
+            mask_regions.extend(masks["regions"])
+    if any(r.get("surface_inks") for r in mask_regions):
+        raise ValueError("Choose a single filament or a print pattern for a painted surface.")
     sequence = ([None] * expected if part_mode else repeat_colors) + [None] * len(mask_regions)
     for r, repeat_color in zip(regions + mask_regions, sequence):
         if not isinstance(r, dict):
@@ -320,12 +333,21 @@ def validated(store, data):
     }
     if shape is not None:
         doc["monster_shape"] = shape
-    if masks and masks["regions"]:
-        if any(surfaces[r["surface"]]["kind"] != "smooth" for r in doc["regions"] if r["surface"]):
-            raise ValueError("Clear underlying region relief before painting. Apply your finish directly to a mask.")
-        for mask, assignment in zip(masks["regions"], assignments[expected:]):
-            mask.update(assignment)
-        doc["surface_masks"] = masks
+    assigned_masks = iter(assignments[expected:])
+    for owner, masks in clean_masks:
+        for mask in masks["regions"]:
+            mask.update(next(assigned_masks))
+        underlying = doc["regions"] if owner is None else [doc["regions"][owner]]
+        if any(surfaces[r["surface"]]["kind"] != "smooth" for r in underlying if r["surface"]):
+            if owner is None:
+                raise ValueError("Clear underlying region relief before painting. Apply your finish directly to a mask.")
+            if any(r["ranges"] and surfaces[r["surface"]]["kind"] != "smooth"
+                   for r in masks["regions"] if r["surface"]):
+                raise ValueError("Choose a raised finish on the part or on its masks. Colors and patterns can cover either.")
+        if owner is None:
+            doc["surface_masks"] = masks
+        else:
+            doc.setdefault("part_masks", {})[str(owner)] = masks
     if part_mode:
         doc.update(layout="parts", part_names=[name for name, _, _ in solid.parts])
     if len(set(counts)) > 1:
@@ -353,12 +375,22 @@ def validated(store, data):
 
 
 def save(store, data, item=None):
-    features = ("monster_shape", "surface_masks", "stamps", "slice_paint")
+    features = ("monster_shape", "surface_masks", "part_masks", "stamps", "slice_paint")
     if item is not None and any(key not in data for key in features):
         with store.transaction() as db:
             previous = document(db, item)
         # Preserve newer features when an older editor updates this form.
         if data.get("form") == previous["form"]:
+            if data.get("layout", "regions") != previous.get("layout", "regions"):
+                features = tuple(key for key in features if key not in ("part_masks", "surface_masks"))
+            inherited_masks = {k: previous[k] for k in ("part_masks", "surface_masks")
+                               if k in features and k in previous and k not in data}
+            if inherited_masks and isinstance(data.get("pattern_specs", {}), dict):
+                saved_specs = previous.get("pattern_specs", {})
+                preserved = {r["pattern"]: saved_specs[r["pattern"]]
+                             for r in surface_masks.mask_regions(dict(regions=[], **inherited_masks))
+                             if r.get("pattern") in saved_specs}
+                data = dict(data, pattern_specs={**preserved, **data.get("pattern_specs", {})})
             data = {**{key: previous[key] for key in features if key in previous}, **data}
     doc, *_ = validated(store, data)
     body = json.dumps(doc)
@@ -425,27 +457,42 @@ def route(handler, parts, method):
                 query = parse_qs(urlsplit(handler.path).query)
                 shape = query.get("shape", [""])[0]
                 detail = int(query.get("detail", [0])[0])
+                part = int(query["part"][0]) if "part" in query else None
+                dimensions = {k: float(query[k][0]) for k in ("width", "height", "waist") if k in query}
             else:
                 data = handler.body()
                 shape, detail = data.get("shape"), data.get("detail", 0)
+                part, dimensions = data.get("part"), data
+            assembly = None
             if shape:
-                if parts[1] != "fused-monster" or not isinstance(shape, str):
+                if parts[1] != "fused-monster" or not isinstance(shape, str) or part is not None:
                     raise ValueError("Choose an existing monster shape.")
                 model = monster_forms.solid(shape)
+            elif part is not None:
+                assembly = object_model(store, parts[1], parts=True)
+                if not isinstance(assembly, Assembly) or type(part) is not int or not 0 <= part < len(assembly.parts):
+                    raise ValueError("Choose a part from this assembly.")
+                model = assembly.parts[part][2]
             else:
                 model = object_model(store, parts[1])
+            placement = scale = None
+            if "width" in dimensions or "height" in dimensions or assembly is not None:
+                width, height = geometry.size(assembly or model)
+                placement = dict(form=parts[1],
+                    width=surface_library.number(dimensions.get("width", width), 5, 150, "Width"),
+                    height=surface_library.number(dimensions.get("height", height), min(5,height), 150, "Height"),
+                    waist=surface_library.number(dimensions.get("waist", 100), 65, 140, "Waist"))
+                if assembly:
+                    scale = assembly.scale_for(placement)
             if method == "GET":
-                placement = None
-                if "width" in query or "height" in query:
-                    width, height = geometry.size(model)
-                    placement = dict(form=parts[1],
-                        width=surface_library.number(float(query.get("width", [width])[0]), 5, 150, "Width"),
-                        height=surface_library.number(float(query.get("height", [height])[0]), min(5,height), 150, "Height"),
-                        waist=surface_library.number(float(query.get("waist", [100])[0]), 65, 140, "Waist"))
                 return reply(200, surface_masks.source_response(model, detail, form=parts[1], shape=shape,
-                                                               placement=placement))
+                                                               placement=placement, scale=scale))
+            topo = surface_masks.topology(model, detail)
+            if placement:
+                from .mask_geometry import placed_points
+                topo = replace(topo, points=placed_points(topo, placement, scale))
             return reply(200, surface_masks.suggest(
-                surface_masks.topology(model, detail), data.get("method", "creases"), data.get("count", 8),
+                topo, data.get("method", "creases"), data.get("count", 8),
                 solid=model, form=parts[1], shape=shape))
     if parts == ["objects"] and method == "POST":
         return reply(
@@ -507,7 +554,8 @@ def build_design(database, data, preview):
             data = design_collections.resolved_member(db, data)
     doc, solid, profiles, prints, filaments = validated(store, data)
     if preview:
-        return design_preview(solid, doc, profiles, prints), None
+        return design_preview(solid, doc, profiles, prints,
+                              exterior_only=data.get("preview_exterior_only") is True), None
     volumes = geometry.make_parts(solid, doc, profiles, prints)
     if not volumes:
         raise ValueError("This object has no printable regions.")

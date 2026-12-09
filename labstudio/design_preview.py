@@ -67,7 +67,7 @@ def display_relief(volume, doc, profile, band, sector):
     return points, (ground, relief, crest)
 
 
-def paint_preview(solid, doc, profiles):
+def paint_meshes(solid, doc, profiles, masks, base_index, first_region, scale=None):
     """Paint the exact exterior faces directly; buried color interfaces are export geometry."""
     from .mask_geometry import (compact_detail, patch_levels, placed_points, relief_patch_skin,
                                 shading_normals, subdivided_corners, vertex_normals)
@@ -75,11 +75,9 @@ def paint_preview(solid, doc, profiles):
     from .surface_masks import topology
 
     _, np = kernel()
-    masks = doc["surface_masks"]
     detail = masks.get("detail", 0)
     base = topology(solid)
-    positions = placed_points(base, doc)
-    positions[:, 2] -= doc["height"] / 2
+    positions = placed_points(base, doc, scale)
     normals = shading_normals(solid, base, positions)
     corners = np.concatenate((positions[base.faces], normals), axis=2)
     count = 4 ** detail
@@ -97,18 +95,17 @@ def paint_preview(solid, doc, profiles):
         vertices = np.concatenate((vertices, mixed))
         tags = np.concatenate((tags, owners[~whole].reshape(-1)))
     faces = np.arange(len(vertices) * 3, dtype="<u4").reshape(-1, 3)
-    groups, indices, skins = [], [], []
-    offset = 0
-    vertex_count = len(vertices) * 3
+    groups, skins = [], []
     geometry_at = None
-    for region, settings in enumerate([doc["regions"][0], *masks["regions"]]):
-        tri = faces[tags == region]
+    for tag, settings in enumerate([doc["regions"][base_index], *masks["regions"]]):
+        region = first_region + tag - 1 if tag else base_index
+        tri = faces[tags == tag]
         if not len(tri):
             continue
         profile = profiles.get(settings["surface"])
         if profile and profile["kind"] in RELIEF_TYPES:
             if geometry_at is None:
-                geometry_at = patch_levels(solid, doc)
+                geometry_at = patch_levels(solid, doc, scale)
             level, spans = compact_detail(settings["ranges"], detail)
             topo, points, directions = geometry_at(level)
             selected = np.concatenate([np.arange(lo, hi+1) for lo, hi in spans])
@@ -119,33 +116,82 @@ def paint_preview(solid, doc, profiles):
             used, local = np.unique(top_faces, return_inverse=True)
             skin = skin[used]
             local = local.reshape(-1, 3)
-            skin[:, 2] -= doc["height"] / 2
-            skins.append(np.column_stack((skin, vertex_normals(skin, local))).astype("<f4").tobytes())
-            tri = (local + vertex_count).astype("<u4")
-            vertex_count += len(skin)
-        groups.append(dict(region=region, filament=settings["filament"], offset=offset,
-                           count=tri.size, role=len(groups)))
-        indices.append(tri.tobytes())
-        offset += tri.size
-    header = json.dumps(dict(vertices=vertex_count, groups=groups)).encode()
-    header += b" " * (-len(header) % 4)
-    return b"".join([struct.pack("<I", len(header)), header, vertices.astype("<f4").tobytes(), *skins, *indices])
+            skins.append((np.column_stack((skin, vertex_normals(skin, local))),
+                          [(region, settings["filament"], local)]))
+        else:
+            groups.append((region, settings["filament"], tri))
+    if groups:
+        yield vertices.reshape(-1, 6), groups
+    yield from skins
 
 
-def design_preview(solid, doc, profiles, patterns):
+def painted_height_bands(solid, doc, profiles, patterns):
+    """Clip the colored exterior at the same physical planes used by the export."""
+    _, np = kernel()
+    regions = doc["regions"]
+    bounds = [0, *doc["cuts"], doc["height"]]
+    for points, groups in paint_meshes(solid, doc, profiles, doc["surface_masks"], 0, len(regions)):
+        for owner, ink, faces in groups:
+            heights = points[faces, 2]
+            low, high = heights.min(axis=1), heights.max(axis=1)
+            for i, base in enumerate(regions):
+                if base["pattern"]:
+                    continue
+                bottom, top = bounds[i:i+2]
+                selected = (high >= bottom) & (low <= top)
+                if not selected.any():
+                    continue
+                tri = faces[selected]
+                cloud = points[tri].reshape(-1, 6)
+                tri = np.arange(len(cloud), dtype="<u4").reshape(-1, 3)
+                if i and cloud[:, 2].min() < bottom:
+                    cloud, _, _, tri = split_contour(cloud, tri, cloud[:, 2], bottom)
+                if i + 1 < len(regions):
+                    cloud, _, tri, _ = split_contour(cloud, tri, cloud[:, 2], top)
+                if tri.size:
+                    region, filament = (owner, ink) if owner >= len(regions) else (i, base["filament"])
+                    yield cloud, [(region, filament, tri)]
+    for i, band, sector, volume, profile in geometry.placed_regions(solid, doc, profiles):
+        if regions[i]["pattern"]:
+            pieces = geometry.region_pieces(volume, doc, profile, patterns, i, band, sector)
+            yield from geometry.preview_meshes((i, ink, piece) for ink, piece in pieces if piece.volume() > 1e-7)
+
+
+def design_preview(solid, doc, profiles, patterns, *, exterior_only=False):
     if doc.get("stamps") or doc.get("slice_paint"):
-        return geometry.preview(geometry.make_parts(solid, doc, profiles, patterns), doc["height"])
+        return geometry.preview(geometry.make_parts(solid, doc, profiles, patterns), doc["height"], doc)
+    if doc.get("part_masks"):
+        from itertools import chain
+        from .surface_masks import mask_sets
+
+        # Flat painted faces can render directly. A raised or patterned mask
+        # needs the printable mesh, including any clipping at a neighboring part.
+        flat = {i: (start, masks) for i, start, masks in mask_sets(doc)
+                if all(not r["pattern"] and profiles.get(r["surface"], {}).get("kind", "smooth") == "smooth"
+                       for r in [doc["regions"][i], *masks["regions"]])}
+        scale = solid.scale_for(doc)
+        pieces = geometry.assembly_pieces(solid, doc, profiles, patterns, skip=flat)
+        painted = (mesh for i, (start, masks) in flat.items() for mesh in
+                   paint_meshes(solid.parts[i][2], doc, profiles, masks, i, start, scale))
+        return geometry.pack_preview(chain(geometry.preview_meshes(pieces), painted), doc["height"], doc)
     masks = doc.get("surface_masks")
+    if (exterior_only and masks and doc["cuts"] and len(doc["regions"]) == len(doc["cuts"]) + 1
+            and any(r["pattern"] for r in doc["regions"]) and not doc.get("face_inlays")
+            and all(not r["pattern"] for r in masks["regions"])
+            and all(not r.get("surface_inks") and profiles.get(r["surface"], {}).get("kind", "smooth") == "smooth"
+                    for r in [*doc["regions"], *masks["regions"]])):
+        return geometry.pack_preview(painted_height_bands(solid, doc, profiles, patterns), doc["height"])
     if masks and len(doc["regions"]) == 1 and not doc.get("face_inlays"):
         base = doc["regions"][0]
         if (not base["pattern"] and profiles.get(base["surface"], {}).get("kind", "smooth") == "smooth"
                 and all(not r["pattern"] and profiles.get(r["surface"], {}).get("kind", "smooth") in ("smooth", *RELIEF_TYPES)
                         for r in masks["regions"])):
-            return paint_preview(solid, doc, profiles)
+            meshes = paint_meshes(solid, doc, profiles, masks, 0, 1)
+            return geometry.pack_preview(meshes, doc["height"])
     # Chip inlays intersect arbitrary region finishes. Use their exact cut faces.
     if doc.get("face_inlays") or doc.get("part_names") or doc.get("surface_masks"):
         return geometry.preview(
-            geometry.make_parts(solid, doc, profiles, patterns), doc["height"]
+            geometry.make_parts(solid, doc, profiles, patterns), doc["height"], doc
         )
     vertices, faces, groups = [], [], []
     nv = ni = 0

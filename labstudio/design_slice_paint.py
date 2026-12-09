@@ -5,6 +5,7 @@ from math import atan2, cos, pi, sin
 
 from .marking_mesh import kernel
 from .surface_library import number
+from .surface_masks import mask_regions
 
 MAX_GROUPS = 512
 MAX_SEGMENTS = 8192
@@ -105,7 +106,7 @@ def apply_paint(parts, doc):
             base.append((region, filament, remaining))
     paint_region = (
         len(doc["regions"])
-        + len(doc.get("surface_masks", {}).get("regions", []))
+        + len(mask_regions(doc))
         + len(doc.get("stamps", []))
     )
     for ink, volumes in paint.items():

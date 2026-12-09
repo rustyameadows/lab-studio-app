@@ -1,3 +1,11 @@
+// Preview groups and exported volumes list base parts first, then their painted masks.
+export function designMasks(doc) {
+  if (doc.layout === "parts")
+    return Object.entries(doc.part_masks || {}).flatMap(([part, masks]) =>
+      masks.regions.map(region => ({ part:Number(part), region })));
+  return (doc.surface_masks?.regions || []).map(region => ({ part:null, region }));
+}
+
 // Face identity and edit operations are independent of the current camera and display color.
 export function decodeArray(text, Type) {
   if (Uint8Array.fromBase64) return new Type(Uint8Array.fromBase64(text).buffer);

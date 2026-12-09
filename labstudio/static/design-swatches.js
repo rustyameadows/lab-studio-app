@@ -1,3 +1,4 @@
+import { designMasks } from "./mask-paint.js";
 import { esc, icon } from "./ui.js";
 import { bandsOf, containingBand } from "./design-bands.js";
 
@@ -68,9 +69,10 @@ function inUse(doc, library, profiles, patterns) {
         : `Band ${band.index + 1} · Sector ${i - band.start + 1}`);
     assignment(region, { type: "region", id: i, label });
   });
-  (doc.surface_masks?.regions || [])
-    .filter((r) => r.ranges?.length)
-    .forEach((r) => assignment(r, { type: "mask", id: r.id, label: r.name }));
+  for (const {part,region} of designMasks(doc)) {
+    if (region.ranges?.length) assignment(region, { type:"mask", id:region.id, part,
+      label:part===null?region.name:doc.part_names[part]+" · "+region.name });
+  }
   for (const [id, face] of Object.entries(doc.face_inlays || {}))
     if (face)
       ink(face.filament, { type: "face", id, label: (id === "front" ? "Front" : "Back") + " inlay" });

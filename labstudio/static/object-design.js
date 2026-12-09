@@ -1,3 +1,5 @@
+import { designMasks } from "./mask-paint.js";
+import { openSurfaceMasks } from "./design-masks.js";
 import {
   bandsOf,
   containingBand,
@@ -123,6 +125,7 @@ export async function showObjectDesign(state, returnTo) {
   let alive = true,
     canvas,
     stamps,
+    painter,
     closeGallery,
     collections,
     closeExplore,
@@ -132,6 +135,7 @@ export async function showObjectDesign(state, returnTo) {
     timer,
     controller;
   leave = () => {
+    painter?.close();
     alive = false;
     seq++;
     clearTimeout(timer);
@@ -385,15 +389,20 @@ export async function showObjectDesign(state, returnTo) {
       }
     }
     let geometryKey;
+    function useExteriorPreview() {
+      return focusMode!=="isolate" && !!doc.surface_masks && doc.cuts.length>0 &&
+        doc.regions.some(r=>r.pattern);
+    }
     function preview(savedMesh) {
-      const hasFaces = !!doc.stamps?.length || !!doc.slice_paint?.length || doc.layout === "parts" || !!doc.surface_masks || Object.keys(doc.face_inlays || {}).length > 0;
+      const hasFaces = !!doc.stamps?.length || !!doc.slice_paint?.length || doc.layout === "parts" || !!doc.surface_masks || !!doc.part_masks || Object.keys(doc.face_inlays || {}).length > 0;
       const regions = doc.regions.map(r => {
         if (hasFaces || r.pattern || !isRelief(revisions.get(r.surface)?.kind)) return r;
         const {bindings, ...settings} = r.surface_settings || {};
         return {...r, filament:0, surface_inks:false, surface_settings:settings};
       });
-      const key = JSON.stringify([doc.form, doc.monster_shape, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
-        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays, doc.surface_masks, doc.stamps, doc.slice_paint]);
+      const exteriorOnly=useExteriorPreview();
+      const key = JSON.stringify([exteriorOnly, doc.form, doc.monster_shape, doc.width, doc.height, doc.layer, doc.waist, doc.cuts,
+        doc.layout, doc.sectors, doc.band_sectors, doc.rotation, regions, doc.pattern_specs, doc.face_inlays, doc.surface_masks, doc.part_masks, doc.stamps, doc.slice_paint]);
       if (savedMesh) {
         seq++;
         clearTimeout(timer);
@@ -406,7 +415,9 @@ export async function showObjectDesign(state, returnTo) {
       }
       if (key === geometryKey) { canvas.tint(doc, library); return; }
       geometryKey = key;
-      queuedMesh = {id: ++seq, recipe: structuredClone(doc)};
+      const recipe=structuredClone(doc);
+      if(exteriorOnly)recipe.preview_exterior_only=true;
+      queuedMesh = {id: ++seq, recipe};
       meshReady = false;
       clearTimeout(timer);
       status.textContent = "Updating model…";
@@ -414,7 +425,7 @@ export async function showObjectDesign(state, returnTo) {
     }
     function regionSummary() {
       const count = doc.regions.length;
-      const masks = doc.surface_masks?.regions.length || 0;
+      const masks = designMasks(doc).length;
       const label = doc.layout === "parts" ? "part" : masks && count === 1 ? "base region" : "region";
       const base = count + " " + label + (count === 1 ? "" : "s");
       return masks ? base + " · " + masks + " painted surface" + (masks === 1 ? "" : "s") : base;
@@ -471,6 +482,7 @@ export async function showObjectDesign(state, returnTo) {
       refresh();
     }
     function replaceDoc(next, mesh) {
+      painter?.close();
       slicing.close();
       stamps.close();
       undo.length = redo.length = 0;
@@ -526,20 +538,31 @@ export async function showObjectDesign(state, returnTo) {
     });
     function selectDetail(region) {
       if (region < doc.regions.length) return false;
-      const index = region-doc.regions.length, masks = doc.surface_masks?.regions || [];
-      if (index < masks.length) paintMasks(masks[index].id);
+      const index = region-doc.regions.length, masks = designMasks(doc);
+      if (index < masks.length) paintMasks(masks[index].region.id,undefined,masks[index].part);
       else if (index-masks.length < (doc.stamps?.length||0)) stamps.open(index-masks.length);
       return true;
     }
-    async function paintMasks(selectedId, initialTool) {
-      try {
-        const { openSurfaceMasks } = await import("./design-masks.js");
-        await openSurfaceMasks({doc, filaments, surfaces: finishes, patterns, studies, selectedId, initialTool, camera:canvas.cameraPose(),
-          apply: (masks, patternSpecs) => change(() => {
-            doc.surface_masks = masks || null;
-            if (patternSpecs) doc.pattern_specs = patternSpecs;
-          })});
-      } catch (error) { notice(error.message); }
+    function paintMasks(selectedId, tool, part=doc.layout==="parts"?active:null) {
+      if(painter && painter.part===part && !selectedId) {if(tool)painter.setTool(tool);return;}
+      if(painter && !painter.finish())return;
+      if(part!==null)active=part;
+      stamps.close();clearFocus();
+      painter=openSurfaceMasks({doc,filaments,surfaces:finishes,patterns,studies,selectedId,
+        initialTool:tool,camera:canvas,stage,pane,part,
+        changePart:(next,t)=>paintMasks(undefined,t,next),
+        onTool:t=>workspaceTools?.indicate(["brush","fill","lasso"].includes(t)?t:"paint"),
+        onClose(){painter=null;workspaceTools?.indicate("select");inspector();},
+        apply(masks,specs){change(()=>{
+          if(part===null)doc.surface_masks=masks;
+          else {
+            const entries={...doc.part_masks};
+            if(masks)entries[part]=masks;else delete entries[part];
+            doc.part_masks=entries;
+          }
+          if(specs)doc.pattern_specs=specs;
+        });}
+      });
     }
     function selectHit({region, face, z}) {
       editingFace = face;
@@ -564,9 +587,11 @@ export async function showObjectDesign(state, returnTo) {
         (focusMode === "isolate" ? " isolated" : " highlighted") : "";
     }
     function setFocus(mode, scope) {
+      const previous=useExteriorPreview();
       focusMode = mode;
       focusScope = scope;
       syncFocus();
+      if(previous!==useExteriorPreview())preview();
     }
     function clearFocus() { setFocus(null, "region"); }
     restore.onclick = () => { clearFocus(); stage.focus({preventScroll:true}); };
@@ -633,6 +658,7 @@ export async function showObjectDesign(state, returnTo) {
     }
     const colorOf = (r) => library.get((r.surface_inks && r.surface_settings?.bindings?.ground) || r.filament)?.color || "#C4C0B8";
     function inspector() {
+      if (painter) return;
       if (stamps.render()) return;
       if (editingFace && doc.form === "poker-chip") {
         editChipFace(pane, doc, editingFace, filaments, change, side => {
@@ -708,7 +734,7 @@ export async function showObjectDesign(state, returnTo) {
         ${num("form-width", "Width · mm", doc.width, 5, 150, 0.01)}${num("form-height", "Height · mm", doc.height, Math.min(5, obj.height), 150, 0.01)}
         ${obj.group === "Games / Chess" ? num("form-waist", "Waist · %", doc.waist ?? 100, 65, 140, 1) : ""}${num("design-layer", "Print layer · mm", doc.layer, 0.08, 0.32, 0.01)}</div>
         ${doc.form === "fused-monster" ? monsterControls(doc) : ""}
-        ${doc.layout !== "parts" ? '<button type="button" class="text-action paint-surface" id="paint-surface">Paint surface</button>' : ""}</section>
+        <button type="button" class="text-action paint-surface" id="paint-surface">Paint surface</button></section>
         ${stampSummary(doc)}
         ${doc.layout === "parts" ? `<section data-inspector-section="regions"><h3>Parts</h3>${doc.part_names.length > 12
           ? `<select id="design-part" aria-label="Select part">${doc.part_names.map((name, i) => option(i, name, active)).join("")}</select>`
@@ -979,6 +1005,7 @@ export async function showObjectDesign(state, returnTo) {
     const galleryCache = new Map();
     async function saveCurrent(name=doc.name,id=doc.id) {
       const data={...doc, name, stamps:doc.stamps??[],slice_paint:doc.slice_paint??[]};
+      if(doc.layout==="parts")data.part_masks=doc.part_masks??{};
       const saved=await json("design/documents"+(id?"/"+id:""),id?"PUT":"POST",data);
       doc=saved;
       const index=catalog.designs.findIndex(d=>d.id===doc.id);
@@ -1123,6 +1150,7 @@ export async function showObjectDesign(state, returnTo) {
     };
     workspaceTools = bindDesignTools(workspace, {
       current: () => doc,
+      finishPaint: () => painter?.finish() ?? true,
       resetInspector() {
         stamps.close();
         editingFace = null;
@@ -1138,7 +1166,7 @@ export async function showObjectDesign(state, returnTo) {
         if (workspace.hasAttribute("data-slicing")) return;
       }
       workspaceTools.select("select");
-      if (target.type === "mask") return paintMasks(target.id);
+      if (target.type === "mask") return paintMasks(target.id,undefined,target.part??null);
       if (target.type === "stamp") return stamps.open(target.id);
       if (target.type === "line") { q("#design-slice", workspace).click(); return; }
       if (target.type === "face") editingFace = target.id;
@@ -1148,6 +1176,10 @@ export async function showObjectDesign(state, returnTo) {
       const field = editingFace ? "#face-filament" : kind === "surface" ? "#region-surface" : kind === "pattern" ? "#region-pattern" : "#region-filament";
       q(field, pane)?.focus({preventScroll:false});
     });
+    workspace.addEventListener("click",e=>{
+      if(!painter || !e.target.closest(".design-exit,#object-library,#saved-designs,#design-collection,#design-explore,#design-slice,.in-use-menu [data-target]"))return;
+      if(!painter.finish()){e.preventDefault();e.stopImmediatePropagation();}
+    },true);
     refresh();
   } catch (err) {
     if (alive) message(`<p class="error" role="alert">${esc(err.message)}</p>`);

@@ -6,7 +6,7 @@ import json
 import random
 import re
 
-from . import design_geometry, object_design, pattern_collection, patterns, surface_library
+from . import design_geometry, object_design, pattern_collection, patterns, surface_library, surface_masks
 
 MODES = ("color", "texture", "pattern", "shape", "mixed", "prompt")
 
@@ -81,12 +81,13 @@ def band_counts(doc):
 
 
 def assignments(doc):
-    return doc["regions"] + doc.get("surface_masks", {}).get("regions", [])
+    return doc["regions"] + surface_masks.mask_regions(doc)
 
 
 def labels(doc):
     base = doc.get("part_names") or [f"Region {i + 1}" for i in range(len(doc["regions"]))]
-    return base + [m["name"] for m in doc.get("surface_masks", {}).get("regions", [])]
+    return base + [f"{base[owner]} · {r['name']}" if owner is not None else r["name"]
+                   for owner, _, masks in surface_masks.mask_sets(doc) for r in masks["regions"]]
 
 
 def subdivide(doc):
@@ -123,7 +124,7 @@ def native_context(store, data):
     size = len(assignments(doc))
     pinned = indices(data, "pinned", size)
     targets = indices(data, "targets", size)
-    if doc.get("surface_masks") and data.get("targets") is None and mode in ("texture", "mixed"):
+    if size > len(doc["regions"]) and data.get("targets") is None and mode in ("texture", "mixed"):
         targets = list(range(len(doc["regions"]), size))
     pin_base = data.get("pin_base", False)
     if type(pin_base) is not bool:
@@ -551,7 +552,7 @@ def appearance(doc, refs, owned):
                 rows[-1][1] = z
             else:
                 rows.append([row, z])
-    masks = [look(r) for r in doc.get("surface_masks", {}).get("regions", [])]
+    masks = [look(r) for r in surface_masks.mask_regions(doc)]
     return encoded([doc["width"], doc["height"], doc["waist"], rows, masks])
 
 

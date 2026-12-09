@@ -13,45 +13,87 @@ function newMask(name,filament) {
   return {id:crypto.randomUUID(),name,filament,surface:"",pattern:"",ranges:[]};
 }
 
-export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studies=[],apply,selectedId,camera,initialTool}) {
-  const dialog=document.createElement("dialog");
-  dialog.className="surface-mask-editor";
-  dialog.setAttribute("aria-labelledby","mask-title");
-  document.body.append(dialog);
-  dialog.innerHTML=`<header><div><h2 id="mask-title">Paint surface</h2><span>${esc(doc.name)}</span></div>
-    <button class="icon-btn" id="mask-close" aria-label="Close surface painter">${icon("x",17)}</button></header>
-    <div class="mask-content"><div class="mask-stage"><canvas aria-hidden="true"></canvas>
-      <canvas tabindex="0" aria-label="Surface painter. Draw on the visible faces, or use the arrow keys to rotate."></canvas>
-      <span class="mask-hover" hidden></span><span class="mask-stage-note" role="status">Loading source faces…</span></div><aside aria-label="Mask inspector"></aside></div>
-    <footer><span role="status" class="mask-message"></span><button class="secondary" id="mask-cancel">Cancel</button>
-      <button class="primary" id="mask-apply" disabled>Apply masks</button></footer>`;
-  dialog.showModal();
-  const $=selector=>dialog.querySelector(selector);
-  let viewport,closed=false;
-  dialog.addEventListener("close",()=>{closed=true;viewport?.dispose();dialog.remove();},{once:true});
-  $("#mask-close").onclick=$("#mask-cancel").onclick=()=>dialog.close();
-  const url="design/objects/"+encodeURIComponent(doc.form);
-  try {
-    let topology=await readMaskSource(doc), detail=topology.detail||0;
+// Use the rendered assembly for visibility and the selected part's canonical faces for painting.
+function occludingMesh(mesh, part) {
+  if(part===null)return null;
+  const groups=mesh.groups.filter(g=>g.part!==part);
+  if(!groups.length)return null;
+  const faces=new Uint32Array(groups.reduce((n,g)=>n+g.count,0));
+  let at=0;
+  for(const g of groups) { faces.set(mesh.indices.subarray(g.offset,g.offset+g.count),at); at+=g.count; }
+  const points=new Float32Array(mesh.vertices.length/2);
+  for(let i=0,j=0;i<mesh.vertices.length;i+=6,j+=3) {
+    points[j]=mesh.vertices[i];points[j+1]=mesh.vertices[i+1];points[j+2]=mesh.vertices[i+2];
+  }
+  return {points,faces};
+}
+
+export function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[],studies=[],apply,selectedId,camera,initialTool,
+    stage,pane,part=null,changePart,onClose,onTool}) {
+  const workspace=stage.closest(".design-workspace");
+  const stored=part===null?doc.surface_masks:doc.part_masks?.[part];
+  const controls=document.createElement("section");
+  controls.className="mask-content";
+  controls.setAttribute("aria-label","Surface paint controls");
+  controls.innerHTML=`<div class="mask-scroll">${part===null?"":`<label class="mask-part">Painting part<select id="mask-part">${doc.part_names.map((n,i)=>option(i,n,part)).join("")}</select></label>`}
+    <aside aria-label="Mask inspector"></aside></div>
+    <footer><p role="status" class="mask-message"></p><button class="secondary" id="mask-cancel">Cancel</button>
+      <button class="primary" id="mask-apply" disabled>Apply paint</button></footer>`;
+  const surface=document.createElement("div");
+  surface.className="mask-stage";
+  surface.innerHTML=`<canvas aria-hidden="true"></canvas><canvas tabindex="0" aria-label="Paint visible faces"></canvas>
+    <span class="mask-hover" hidden></span><span class="mask-stage-note" role="status">Loading source faces…</span>`;
+  pane.before(controls);
+  stage.append(surface);
+  workspace.setAttribute("data-painting","");
+  const heading=workspace.querySelector(".design-panel-head h2");
+  heading.textContent="Surface paint";
+  const $=selector=>controls.querySelector(selector)||surface.querySelector(selector);
+  let viewport,closed=false,chooseTool,commit,hasEdits=()=>false;
+  let requestedTool=initialTool;
+  function close(){
     if(closed)return;
-    if(doc.surface_masks && topology.topology!==doc.surface_masks.topology) {
+    closed=true;viewport?.dispose();controls.remove();surface.remove();
+    workspace.removeAttribute("data-painting");workspace.removeAttribute("data-mask-isolate");heading.textContent="Inspector";onClose();
+  }
+  function finish(){
+    if(hasEdits())return commit();
+    close();return true;
+  }
+  $("#mask-cancel").onclick=close;
+  if(part!==null)$("#mask-part").onchange=e=>{const next=Number(e.target.value);e.target.value=part;changePart(next,requestedTool||"brush");};
+  const url="design/objects/"+encodeURIComponent(doc.form);
+  async function load() {
+   try {
+    let topology=await readMaskSource(doc,stored?.detail || 0,part), detail=topology.detail||0;
+    if(closed)return;
+    if(stored && topology.topology!==stored.topology) {
       $(".mask-stage-note").textContent = "";
       $(".mask-message").textContent = "The source topology changed. Restore the original mesh or remove the invalid masks.";
       const remove=document.createElement("button");
       remove.className="secondary";remove.textContent="Remove invalid masks";
-      remove.onclick=()=>{apply(null,doc.pattern_specs);dialog.close();};
+      remove.onclick=()=>{apply(null,doc.pattern_specs);close();};
       $("footer").insertBefore(remove,$("#mask-cancel"));
       return;
     }
     let {points,faces,neighbors}=topology, normals=null,regionCount=faces.length/3;
-    const library=new Map(filaments.map(f=>[f.id,f])), base=doc.regions[0].filament;
+    const library=new Map(filaments.map(f=>[f.id,f])), base=doc.regions[part??0].filament;
     const defaultInk=filaments.find(f=>f.id!==base)?.id ?? base;
     const authored=topology.reference_regions?.length ? topology.reference_regions.map(g=>({...newMask(g.name,base),...g})) : null;
-    let groups=clone(doc.surface_masks?.regions || authored || [newMask("Mask 1",defaultInk)]),
+    let groups=clone(stored?.regions || authored || [newMask("Mask 1",defaultInk)]),
       specs=clone(doc.pattern_specs||{}),owners=faceOwners(groups,regionCount),
-      active=Math.max(0,groups.findIndex(g=>g.id===selectedId)),tool=initialTool || (groups.some(g=>g.ranges.length)?"select":"brush"),subtract=false,
+      active=Math.max(0,groups.findIndex(g=>g.id===selectedId)),tool=requestedTool || (groups.some(g=>g.ranges.length)?"select":"brush"),subtract=false,
       radius=12,angle=28,backfaces=false,isolate=false,previewLabels=false,pending=null,sequence=0;
+    const originalGroups=clone(stored?.regions || authored || []);
+    const originalSpecs=clone(specs);
+    const originalDetail=detail;
+    let originalOwners=originalGroups.length?faceOwners(originalGroups,regionCount):null;
+    if(["brush","lasso","fill"].includes(requestedTool) && !selectedId && groups.some(g=>g.ranges.length) && groups.length<48){
+      groups.push(newMask("Paint "+(groups.length+1),defaultInk));
+      active=groups.length-1;
+    }
     const history=[],future=[];
+    chooseTool=t=>{tool=t;render();viewport?.redraw();};
     let start=null, proposal=null, previewOwners=null, busy=false, nGroups=8;
     function syncRanges() {
       const ranges=packRanges(owners,groups.length);
@@ -78,10 +120,11 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
     }
     const colorFor=(g,i)=>previewLabels ? suggestedColors[i%suggestedColors.length] :
       library.get(specs[g.pattern]?.palette?.[0] ?? g.filament)?.color || "#B5B2AA";
+    let originalIndex=[];
     function state(){
-      if(proposal) return {owners:previewOwners,active:-1,tool:"orbit",radius,isolate:false,
+      if(proposal) return {owners:previewOwners,active:-1,tool:"orbit",radius,isolate:false,showAll:true,
         colors:["#C4C0B8",...proposal.regions.map((_g,i)=>suggestedColors[i%suggestedColors.length])]};
-      return {owners,active,tool,radius,isolate,
+      return {owners,active,tool,radius,isolate,originalOwners,originalIndex,showAll:isolate || previewLabels,
       colors:[library.get(base)?.color||"#C4C0B8",...groups.map(colorFor)]};}
     function selectFace(center) {
       if(busy)return;
@@ -97,22 +140,24 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
     function hover(owner) {
       const label=$(".mask-hover");label.textContent=groups[owner]?.name||"";label.hidden=!label.textContent;
     }
-    function mount(pose) {
-      viewport=maskViewport($(".mask-stage canvas"),$(".mask-stage canvas:last-of-type"),points,faces,{
-        size:[doc.width,Math.max(doc.height,doc.width*.7)],state,begin,end,apply:pick,select:selectFace,hover,neighbors,camera:pose,cornerNormals:topology.cornerNormals});
+    function mount() {
+      viewport=maskViewport(surface.querySelector("canvas"),surface.querySelector("canvas:last-of-type"),points,faces,{
+        state,begin,end,apply:pick,select:selectFace,hover,neighbors,camera,cornerNormals:topology.cornerNormals,
+        blockers:mesh=>occludingMesh(mesh,part)});
     }
     async function refineDetail() {
       if(busy || detail>=topology.max_detail)return;
       busy=true;render();message("Refining paint faces…");
       try {
-        const next=await readMaskSource(doc,detail+1);
+        const next=await readMaskSource(doc,detail+1,part);
         if(closed)return;
         if(next.base_topology!==(topology.base_topology||topology.topology) || next.faces.length!==faces.length*4)
           throw Error("The source mesh changed. Reopen Paint surface.");
-        const pose=viewport.pose();syncRanges();expandRanges(groups,1);viewport.dispose();
+        syncRanges();expandRanges(groups,1);viewport.dispose();
         topology=next;detail=next.detail;points=next.points;faces=next.faces;neighbors=next.neighbors;
         normals=null;regionCount=faces.length/3;owners=faceOwners(groups,regionCount);
-        mount(pose);message("");
+        if(originalGroups.length){const expanded=clone(originalGroups);expandRanges(expanded,detail-originalDetail);originalOwners=faceOwners(expanded,regionCount);}
+        mount();message("");
       } catch(err) {message(err.message);} finally {busy=false;if(!closed)render();}
     }
     const maxLayer=Math.max(1,Math.ceil(doc.height/doc.layer-1e-8));
@@ -169,6 +214,13 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
     }
     function message(text){$(".mask-message").textContent=text;}
     function render(){
+      // Existing paint, patterned bands and finishes are already visible in the main renderer.
+      // Overlay only changed faces, cursor feedback or an explicit isolation/label preview.
+      originalIndex=groups.map(g=>originalGroups.findIndex(r=>r.id===g.id && r.filament===g.filament &&
+        r.pattern===g.pattern && r.surface===g.surface &&
+        JSON.stringify(originalSpecs[r.pattern])===JSON.stringify(specs[g.pattern])));
+      requestedTool=tool;onTool(tool);
+      workspace.toggleAttribute("data-mask-isolate",isolate);
       const g=groups[active], groupOptions=groups.map((g,i)=>option(i,g.name,active)).join("");
       let count=0;for(const n of owners)if(n===active)count++;
       $(".mask-stage-note").textContent=tool==="select"?"Click a surface to select · Right-drag to orbit":tool==="orbit"?"Drag to rotate · Scroll to zoom":tool==="split"?"Click a disconnected island in this mask":
@@ -181,8 +233,13 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
         <button id="mask-new" title="New mask" aria-label="New mask" ${groups.length>=48?"disabled":""}>${icon("plus",16)}</button></div>
         ${g?`<label>Name<input id="mask-name" maxlength="64" value="${esc(g.name)}"></label>
         <div class="mask-count">${count.toLocaleString()} of ${regionCount.toLocaleString()} faces</div>`:""}
-      </section>${g?`<section><h3>Paint</h3><div class="mask-buttons" role="group" aria-label="Paint tool">
-        ${["select","brush","fill","lasso","orbit"].map(t=>`<button data-tool="${t}" aria-pressed="${tool===t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join("")}</div>
+      </section>${g?`<section><h3>Print treatment</h3><label>Filament<color-select><select id="mask-filament" aria-label="Mask filament">${option(0,"Unassigned",g.filament)}${filaments.map(f=>option(f.id,f.name,g.filament)).join("")}</select></color-select></label>
+        <label>Surface<select id="mask-surface">${option("","Smooth",g.surface)}${surfaces.filter(p=>p.kind!=="layered_check").map(p=>option(ref(p),p.name,g.surface)).join("")}${g.surface && !surfaces.some(p=>ref(p)===g.surface)?option(g.surface,"Saved finish",g.surface):""}</select></label>
+        <label>Print pattern<select id="mask-pattern">${option("","Solid",g.pattern)}${patterns.map(p=>option(ref(p),p.name,g.pattern)).join("")}
+          ${studies.filter(s=>s.inks.length<=filaments.length).map(s=>option("study-"+s.slug,s.name,g.pattern)).join("")}
+          ${g.pattern && !patterns.some(p=>ref(p)===g.pattern) && !studies.some(s=>"study-"+s.slug===g.pattern)?option(g.pattern,selectedPattern?.name || "Saved pattern",g.pattern):""}</select></label>
+          ${selectedPattern?.palette.map((id,i)=>`<label>Ink ${i+1}<color-select><select data-mask-ink="${i}">${filaments.map(f=>option(f.id,f.name,id)).join("")}</select></color-select></label>`).join("")||""}</section><section><h3>Paint</h3><div class="mask-buttons" role="group" aria-label="Paint tool">
+        ${["select","orbit"].map(t=>`<button data-tool="${t}" aria-pressed="${tool===t}">${t==="select"?"Pick mask":"Orbit"}</button>`).join("")}</div>
         <div class="mask-buttons" role="group" aria-label="Brush operation" ${["brush","fill","lasso"].includes(tool)?"":"hidden"}><button id="mask-add" aria-pressed="${!subtract}">Add</button><button id="mask-erase" aria-pressed="${subtract}">Subtract</button></div>
         ${tool==="brush"?`<label>Brush radius <output>${radius} px</output><input type="range" id="mask-radius" min="1" max="60" value="${radius}"></label>`:""}
         ${tool==="fill"?`<label>Edge angle <output>${angle}°</output><input type="range" id="mask-angle" min="1" max="90" value="${angle}"></label>
@@ -199,12 +256,7 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
         <details><summary>Refine selection</summary><div class="mask-buttons">
         <button id="mask-invert">Invert</button><button id="mask-clear">Clear</button><button id="mask-split">Split island</button><button id="mask-delete">Delete mask</button></div>
         ${groups.length>1?`<label>Merge into<select id="mask-merge"><option value="">Choose mask…</option>${groups.map((r,i)=>i===active?"":option(i,r.name,"")).join("")}</select></label>`:""}</details>
-      </section><section><h3>Print treatment</h3><label>Filament<color-select><select id="mask-filament" aria-label="Mask filament">${option(0,"Unassigned",g.filament)}${filaments.map(f=>option(f.id,f.name,g.filament)).join("")}</select></color-select></label>
-        <label>Surface<select id="mask-surface">${option("","Smooth",g.surface)}${surfaces.filter(p=>p.kind!=="layered_check").map(p=>option(ref(p),p.name,g.surface)).join("")}${g.surface && !surfaces.some(p=>ref(p)===g.surface)?option(g.surface,"Saved finish",g.surface):""}</select></label>
-        <label>Print pattern<select id="mask-pattern">${option("","Solid",g.pattern)}${patterns.map(p=>option(ref(p),p.name,g.pattern)).join("")}
-          ${studies.filter(s=>s.inks.length<=filaments.length).map(s=>option("study-"+s.slug,s.name,g.pattern)).join("")}
-          ${g.pattern && !patterns.some(p=>ref(p)===g.pattern) && !studies.some(s=>"study-"+s.slug===g.pattern)?option(g.pattern,selectedPattern?.name || "Saved pattern",g.pattern):""}</select></label>
-          ${selectedPattern?.palette.map((id,i)=>`<label>Ink ${i+1}<color-select><select data-mask-ink="${i}">${filaments.map(f=>option(f.id,f.name,id)).join("")}</select></color-select></label>`).join("")||""}</section>`:""}
+      </section>`:""}
         <section><h3>Local suggestions</h3><label>Group by<select id="mask-method">${doc.form==="fused-monster"?option("reference","Demo reference labels",pending||"reference"):""}${option("creases","Connected creases",pending)}${option("height","Height",pending)}</select></label>
           <label id="mask-group-count-label" ${(pending|| (doc.form==="fused-monster"?"reference":"creases"))==="reference"?"hidden":""}>Maximum groups
             <input type="number" id="mask-group-count" min="2" max="16" value="${nGroups}"></label>
@@ -227,7 +279,7 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
       on("#mask-isolate","onclick",()=>{isolate=!isolate;render();viewport.requestView();});
       on("#mask-label-colors","onchange",e=>{previewLabels=e.target.checked;viewport.redraw();});
       on("#mask-undo","onclick",()=>travel(history,future));on("#mask-redo","onclick",()=>travel(future,history));
-      for(const b of dialog.querySelectorAll("[data-tool]"))b.onclick=()=>{tool=b.dataset.tool;render();};
+      for(const b of controls.querySelectorAll("[data-tool]"))b.onclick=()=>{tool=b.dataset.tool;render();};
       on("#mask-grow","onclick",()=>mutate(()=>modifyBoundary(owners,active,neighbors,true)));
       on("#mask-shrink","onclick",()=>mutate(()=>modifyBoundary(owners,active,neighbors,false)));
       on("#mask-add","onclick",()=>{subtract=false;render();});on("#mask-erase","onclick",()=>{subtract=true;render();});
@@ -252,7 +304,7 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
         if(spec?.palette.some(id=>!id)){message("This pattern needs more compatible owned spools.");render();return;}
         mutate(()=>{groups[active].pattern=key;if(spec)specs[key]=clone(spec);});
       });
-      dialog.querySelectorAll("[data-mask-ink]").forEach(el=>el.onchange=()=>mutate(()=>{
+      controls.querySelectorAll("[data-mask-ink]").forEach(el=>el.onchange=()=>mutate(()=>{
         const region=groups[active], spec=clone(specs[region.pattern]||patterns.find(p=>ref(p)===region.pattern)), index=+el.dataset.maskInk, id=+el.value;
         const other=spec.palette.indexOf(id);if(other>=0)spec.palette[other]=spec.palette[index];spec.palette[index]=id;
         const key="study-mask-"+region.id;region.pattern=key;specs[key]=spec;
@@ -262,7 +314,7 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
       on("#mask-suggest","onclick",async()=>{
         const id=++sequence;pending=$("#mask-method").value;busy=true;proposal=null;render();message("");
         try{
-          const result=await (await api(url+"/mask-suggestions","POST",{method:pending,count:nGroups,detail,shape:doc.monster_shape||""})).json();
+          const result=await (await api(url+"/mask-suggestions","POST",{method:pending,count:nGroups,detail,shape:doc.monster_shape||"",...(part===null?{}:{part,width:doc.width,height:doc.height})})).json();
           if(closed||id!==sequence)return;
           if(result.topology!==topology.topology)throw Error("The mesh changed. Reopen Paint surface.");
           proposal=result;previewOwners=faceOwners(proposal.regions,regionCount);viewport.requestView();
@@ -274,18 +326,33 @@ export async function openSurfaceMasks({doc,filaments=[],surfaces=[],patterns=[]
       }));
       on("#mask-dismiss","onclick",()=>{proposal=null;render();viewport.requestView();});
     }
-    mount(camera);
+    mount();
+    syncRanges();
+    // Selecting a different mask is navigation. Only content changes need applying.
+    const signature=()=>JSON.stringify([groups,specs,detail]);
+    const initialContent=signature();
+    hasEdits=()=>{syncRanges();return signature()!==initialContent;};
     $("#mask-apply").disabled=false;
-    $("#mask-apply").onclick=()=>{
+    commit=()=>{
+      if(busy || proposal){message("Finish the current selection first.");return false;}
       syncRanges();
-      if(groups.some(g=>g.ranges.length) && doc.regions.some(r=>r.surface && !surfaces.some(p=>ref(p)===r.surface&&p.kind==="smooth"))) {
-        message("Clear the underlying region relief first, then apply the finish directly to a mask.");return;
+      const raised=r=>r.surface && !surfaces.some(p=>ref(p)===r.surface && p.kind==="smooth");
+      const painted=groups.filter(g=>g.ranges.length);
+      if(part===null && painted.length && doc.regions.some(raised)) {
+        message("Clear the underlying region relief first, then apply the finish directly to a mask.");return false;
       }
-      apply(groups.length?{version:topology.version,...(detail?{detail}:{}),topology:topology.topology,regions:groups}:null,specs);
-      dialog.close();
+      if(part!==null && raised(doc.regions[part]) && painted.some(raised)) {
+        message("This part already has a raised finish. Choose Smooth for the mask to paint over that finish.");return false;
+      }
+      if(hasEdits())apply(groups.length?{version:topology.version,...(detail?{detail}:{}),topology:topology.topology,regions:groups}:null,specs);
+      close();return true;
     };
+    $("#mask-apply").onclick=commit;
     render();
   } catch(err) {
     if(!closed){$(".mask-stage-note").textContent="";$(".mask-message").textContent=err.message;notice(err.message);}
   }
+  }
+  load();
+  return {part,close,finish,setTool(t){requestedTool=t;chooseTool?.(t);}};
 }

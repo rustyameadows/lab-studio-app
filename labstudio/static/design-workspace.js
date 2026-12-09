@@ -41,12 +41,7 @@ export function bindDesignTools(workspace, actions) {
     bands.querySelector("span").textContent = label;
     bands.setAttribute("aria-label", label);
     bands.title = label;
-    for (const name of ["brush", "lasso", "fill"]) {
-      const button = get("tool-" + name);
-      button.disabled = parts;
-      button.title = parts ? "Choose a part to edit its finish" : button.getAttribute("aria-label");
-    }
-    for (const tool of ["select", "bands", "scale"])
+    for (const tool of ["select", "bands", "scale", "brush", "lasso", "fill"])
       get("tool-" + tool).setAttribute("aria-pressed", String(mode === tool));
     workspace.dataset.designTool = mode;
   }
@@ -56,8 +51,14 @@ export function bindDesignTools(workspace, actions) {
       get("design-slice").click();
       if (workspace.hasAttribute("data-slicing")) return false;
     }
+    const painting = ["brush", "lasso", "fill"].includes(tool);
+    if (!painting && !actions.finishPaint()) return false;
     mode = tool;
     sync();
+    if (painting) {
+      actions.paint(tool);
+      return true;
+    }
     actions.resetInspector();
     workspace.querySelector("#design-inspector").scrollTop = 0;
     return true;
@@ -65,11 +66,9 @@ export function bindDesignTools(workspace, actions) {
   for (const name of ["select", "bands", "scale"])
     get("tool-" + name).onclick = () => select(mode === name ? "select" : name);
   for (const name of ["brush", "lasso", "fill"])
-    get("tool-" + name).onclick = () => {
-      if (select("select")) actions.paint(name);
-    };
+    get("tool-" + name).onclick = () => select(name);
   get("tool-stamp").onclick = () => {
     if (select("select")) actions.stamp();
   };
-  return { select, sync };
+  return { select, sync, indicate(tool) { mode = tool; sync(); } };
 }

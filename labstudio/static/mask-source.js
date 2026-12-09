@@ -2,8 +2,9 @@ import { api } from "./ui.js";
 import { decodeArray } from "./mask-paint.js";
 
 let cachedKey, cached;
-export async function readMaskSource(doc, detail=doc.surface_masks?.detail || 0) {
+export async function readMaskSource(doc, detail=doc.surface_masks?.detail || 0, part=null) {
   const query=new URLSearchParams({detail,width:doc.width,height:doc.height,waist:doc.waist??100});
+  if(part!==null)query.set("part",part);
   if(doc.monster_shape)query.set("shape",doc.monster_shape);
   const url="design/objects/"+encodeURIComponent(doc.form)+"/mask-topology?"+query;
   const key=url;

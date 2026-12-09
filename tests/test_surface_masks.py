@@ -189,6 +189,87 @@ class SurfaceMaskTests(unittest.TestCase):
         self.assertEqual(groups[1].tolist(), [76,77,78])
         self.assertEqual(groups[2].tolist(), [316,317])
 
+    def registered_blocks(self):
+        m, _ = kernel()
+        left = m.Manifold.cube((8, 12, 10)).translate((-8, -6, 0))
+        right = m.Manifold.cube((6, 8, 4)).translate((0, -4, 3))
+        library = {0: dict(name="Clay", color="#987654")}
+        blob, _ = geometry.project([(0, 0, left), (1, 0, right)],
+                                   dict(name="Blocks", part_names=["Left", "Right"], regions=[{}, {}]), library)
+        obj = object_design.register(self.store, dict(name="Blocks", model_base64=base64.b64encode(blob).decode()))
+        return obj["key"], object_design.object_model(self.store, obj["key"], parts=True)
+
+    def test_part_paint_atlas_save_preview_print_and_reopen(self):
+        from types import SimpleNamespace
+        from labstudio import design_assembly
+        _, np = kernel()
+        form, assembly = self.registered_blocks()
+        recipe = dict(name="Painted blocks", layout="parts", form=form, width=28, height=30,
+                      regions=[dict(filament=self.eyes), dict(filament=self.shirt)], part_masks={})
+        expected_face = {}
+        for i in (1, 0):  # Save in reverse map order, use the same mask ID on both parts.
+            handler = SimpleNamespace(server=SimpleNamespace(store=self.store),
+                path=f"/mask-topology?part={i}&detail=1&width=28&height=30",
+                reply=lambda status, body: body,
+                body=lambda: dict(part=i, detail=1, method="height", width=28, height=30))
+            src = object_design.route(handler, ["objects", form, "mask-topology"], "GET")
+            suggestion = object_design.route(handler, ["objects", form, "mask-suggestions"], "POST")
+            solid = assembly.parts[i][2]
+            fine = surface_masks.topology(solid, 1)
+            source = np.frombuffer(base64.b64decode(src["points"]), dtype="<f4").reshape(-1, 3)
+            np.testing.assert_allclose(source, fine.points * [2, 2, 3])
+            self.assertTrue(src["placed"])
+            self.assertEqual(suggestion["topology"], src["topology"])
+            surface_masks.validate(suggestion, solid)
+            parent = np.argmax(surface_masks.topology(solid).points[surface_masks.topology(solid).faces, 2].mean(axis=1))
+            child = int(parent * 4 + 3)
+            expected_face[i] = source[fine.faces[child]]
+            mask = dict(id="accent", name="Accent", filament=self.shirt if i == 0 else self.eyes,
+                        ranges=[[child, child]])
+            recipe["part_masks"][str(i)] = dict(version=2, detail=1, topology=src["topology"], regions=[mask])
+        saved = object_design.save(self.store, recipe)
+        old_client = dict(saved)
+        del old_client["part_masks"]
+        renamed = object_design.save(self.store, dict(old_client, name="New name"), saved["id"])
+        with self.store.transaction() as db:
+            reopened = object_design.document(db, saved["id"])
+        self.assertEqual(reopened["part_masks"], renamed["part_masks"])
+        self.assertEqual(reopened["part_masks"], saved["part_masks"])
+        doc, subject, profiles, patterns, library = object_design.validated(self.store, reopened)
+        preview = design_preview(subject, doc, profiles, patterns)
+        n = struct.unpack_from("<I", preview)[0]
+        header = json.loads(preview[4:4+n])
+        vertices = np.frombuffer(preview, dtype="<f4", offset=4+n, count=6*header["vertices"]).reshape(-1, 6)
+        triangles = np.frombuffer(preview, dtype="<u4", offset=4+n+vertices.nbytes)
+        for i in range(2):
+            group = next(g for g in header["groups"] if g["region"] == 2+i)
+            self.assertEqual((group["part"], group["count"]), (i, 3))
+            points = vertices[triangles[group["offset"]:group["offset"]+3], :3] + [0, 0, 15]
+            np.testing.assert_allclose(points, expected_face[i])
+        volumes = geometry.make_parts(subject, doc, profiles, patterns)
+        for i in range(2):
+            part = assembly.parts[i][2].scale((2, 2, 3))
+            base = next(vol for region, ink, vol in volumes if region == i)
+            patch = next(vol for region, ink, vol in volumes if region == 2+i)
+            self.assertAlmostEqual((patch - part).volume(), 0, places=5)
+            self.assertAlmostEqual((base ^ patch).volume(), 0, places=5)
+            self.assertAlmostEqual((base + patch).volume(), part.volume(), places=4)
+            # A horizontal slice through the inlay touches just the central subtriangle.
+            a, b, c = expected_face[i]
+            self.assertAlmostEqual(patch.slice(a[2] - .001).area(), np.linalg.norm(np.cross(b-a, c-a))/2, delta=.06)
+        blob, _ = geometry.project(volumes, doc, library)
+        exported = design_assembly.from_3mf(blob)
+        self.assertEqual(len(exported.parts), 4)
+        for i in range(2):
+            self.assertTrue(any(name.startswith(doc["part_names"][i] + " · Accent · ") for name, _, _ in exported.parts))
+        for changes in (dict(part_masks={"2": {}}), dict(part_masks={"01": {}}),
+                        dict(part_masks={"1": recipe["part_masks"]["0"]})):
+            with self.assertRaises(ValueError):
+                object_design.validated(self.store, dict(recipe, **changes))
+        with self.assertRaisesRegex(ValueError, "Choose a part"):
+            handler.path = "/mask-topology?part=99"
+            object_design.route(handler, ["objects", form, "mask-topology"], "GET")
+
     def test_placed_brush_interpolates_after_waist_and_preserves_sharp_edges(self):
         _, np = kernel()
         from labstudio.mask_geometry import placed_points, shading_normals, subdivided_corners
@@ -214,3 +295,161 @@ class SurfaceMaskTests(unittest.TestCase):
         exact = surface_masks.normal_vectors(topo.points,topo.faces)
         for corner in range(3):
             np.testing.assert_allclose(normals[:,corner], exact)
+
+    def test_part_relief_at_shared_joint_and_pattern_filaments(self):
+        _, np = kernel()
+        form, assembly = self.registered_blocks()
+        topo = surface_masks.topology(assembly.parts[1][2])
+        centers = topo.points[topo.faces].mean(axis=1)
+        x0 = topo.points[:, 0].min()
+        joint = np.flatnonzero(np.isclose(centers[:, 0], x0))
+        outer = np.flatnonzero(np.isclose(centers[:, 0], topo.points[:, 0].max()))
+        masks = [
+            dict(id="joint", name="Joint", filament=self.shirt, surface="5@1", ranges=surface_masks.ranges(joint)),
+            dict(id="stripe", name="Outer", pattern="study-stripe", ranges=surface_masks.ranges(outer)),
+        ]
+        pattern = dict(name="Stripe", shape="tile", palette=[self.eyes, self.shirt], rows=[[0], [1]])
+        saved = object_design.save(self.store, dict(
+            name="Painted joints", form=form, layout="parts", regions=[{}, {}], pattern_specs={"study-stripe": pattern},
+            part_masks={"1": dict(version=1, topology=topo.digest, regions=masks)}))
+        old_client = {k: v for k, v in saved.items() if k not in ("part_masks", "pattern_specs")}
+        updated = object_design.save(self.store, old_client, saved["id"])
+        doc, subject, profiles, patterns, _ = object_design.validated(self.store, updated)
+        parts = geometry.make_parts(subject, doc, profiles, patterns)
+        left = next(vol for region, _, vol in parts if region == 0)
+        self.assertAlmostEqual(left.volume(), assembly.parts[0][2].volume(), places=5)
+        for region, _, vol in parts:
+            if region != 0:
+                self.assertAlmostEqual((vol ^ left).volume(), 0, places=6)
+        self.assertEqual({ink for region, ink, _ in parts if region == 3}, {self.eyes, self.shirt})
+        self.assertAlmostEqual(sum(v.volume() for _, _, v in parts), assembly.whole().volume(), places=2)
+        preview = design_preview(subject, doc, profiles, patterns)
+        n = struct.unpack_from("<I", preview)[0]
+        groups = json.loads(preview[4:4+n])["groups"]
+        self.assertEqual([(g["region"], g["filament"]) for g in groups], [(r, f) for r, f, _ in parts])
+        self.assertTrue(all(g["part"] == (0 if g["region"] == 0 else 1) for g in groups))
+
+    def test_paint_on_existing_part_relief_preserves_the_finished_shape(self):
+        m, np = kernel()
+        form, assembly = self.registered_blocks()
+        data = dict(name="Ribbed block", form=form, layout="parts", regions=[{}, dict(surface="5@1")])
+        doc, subject, profiles, patterns, _ = object_design.validated(self.store, data)
+        original = geometry.make_parts(subject, doc, profiles, patterns)
+        topo = surface_masks.topology(assembly.parts[1][2], 1)
+        bounds = assembly.parts[1][2].bounding_box()
+        all_outer = np.flatnonzero(np.isclose(topo.points[topo.faces, 0].mean(axis=1), bounds[3]))
+        # Paint just a central child of one triangle on the exposed sidewall.
+        child = int(all_outer[3])
+        region = dict(id="mark", name="Mark", filament=self.eyes, ranges=[[child, child]])
+        data["part_masks"] = {"1": dict(version=2, detail=1, topology=topo.digest, regions=[region])}
+        doc, subject, profiles, patterns, _ = object_design.validated(self.store, data)
+        parts = geometry.make_parts(subject, doc, profiles, patterns)
+        merged = m.Manifold.batch_boolean([p for _, _, p in parts], m.OpType.Add)
+        original_shape = m.Manifold.batch_boolean([p for _, _, p in original], m.OpType.Add)
+        self.assertAlmostEqual((original_shape - merged).volume(), 0, places=5)
+        self.assertAlmostEqual((merged - original_shape).volume(), 0, places=5)
+        mark = next(p for r, _, p in parts if r == 2)
+        raised = mark - assembly.parts[1][2]
+        self.assertGreater(raised.volume(), .01)
+        self.assertAlmostEqual((mark ^ original[0][2]).volume(), 0, places=6)
+        footprint = topo.points[topo.faces[child]].copy()
+        # Ribs outside the original solid are painted only inside this triangle’s projection.
+        vertices = raised.to_mesh64().vert_properties[:, :3]
+        vertices = vertices[vertices[:, 0] > bounds[3] + .01]
+        barycentric = np.linalg.solve((footprint[1:, 1:] - footprint[0, 1:]).T,
+                                      (vertices[:, 1:] - footprint[0, 1:]).T)
+        self.assertTrue((barycentric >= -.0001).all())
+        self.assertTrue((barycentric.sum(axis=0) <= 1.0001).all())
+        region["surface"] = "5@1"
+        with self.assertRaisesRegex(ValueError, "raised finish"):
+            object_design.validated(self.store, data)
+
+    def test_fused_monster_middle_band_reaches_preview_and_exported_exterior(self):
+        _, np = kernel()
+        model = geometry.stock("fused-monster")
+        masks = surface_masks.suggest(surface_masks.topology(model), "reference", solid=model, form="fused-monster")
+        for mask in masks["regions"]:
+            mask["filament"] = self.shirt if mask["name"] == "Shirt" else 0
+        pattern = dict(name="Check", shape="tile", rows=[[0,1],[1,0]], palette=[self.eyes,self.shirt],
+                       repeats=1, stretch=4)
+        data = dict(name="Striped monster", form="fused-monster", cuts=[13.2,26.4], regions=[{},dict(pattern="study-check"),{}],
+                    pattern_specs={"study-check":pattern}, surface_masks=masks)
+        saved = object_design.save(self.store, data)
+        doc, subject, profiles, patterns, library = object_design.validated(self.store, saved)
+
+        def exterior(triangles, z):
+            # Ray through x=.31, z=z. Check both visible ends, away from any sector seam.
+            hits = []
+            for ink, tri in triangles:
+                a, b, c = tri.transpose(1, 0, 2)
+                e, f = b-a, c-a
+                det = e[:,0]*f[:,2]-e[:,2]*f[:,0]
+                dx, dz = .31-a[:,0], z-a[:,2]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    u, v = (dx*f[:,2]-dz*f[:,0])/det, (e[:,0]*dz-e[:,2]*dx)/det
+                    inside = (abs(det) > 1e-10) & (u>=0) & (v>=0) & (u+v<=1)
+                y = a[inside,1]+u[inside]*e[inside,1]+v[inside]*f[inside,1]
+                if len(y):
+                    hits.extend([(y.min(),ink), (y.max(),ink)])
+            return min(hits)[1], max(hits)[1]
+
+        def preview_triangles(preview):
+            n = struct.unpack_from("<I", preview)[0]
+            meta = json.loads(preview[4:4+n])
+            p = np.frombuffer(preview, dtype="<f4", offset=4+n, count=meta["vertices"]*6).reshape(-1,6)
+            faces = np.frombuffer(preview, dtype="<u4", offset=4+n+p.nbytes)
+            return [(g["filament"], p[faces[g["offset"]:g["offset"]+g["count"]],:3].reshape(-1,3,3) + [0,0,doc["height"]/2])
+                    for g in meta["groups"]]
+
+        with patch.object(geometry, "make_parts", side_effect=AssertionError("full-view preview built buried inlays")):
+            preview = preview_triangles(design_preview(subject, doc, profiles, patterns, exterior_only=True))
+        parts = geometry.make_parts(subject, doc, profiles, patterns)
+        with patch.object(geometry, "make_parts", return_value=parts) as build:
+            exact_preview = preview_triangles(design_preview(subject, doc, profiles, patterns))
+            build.assert_called_once()
+        blob, rows = geometry.project(parts, doc, library)
+        with ZipFile(io.BytesIO(blob)) as archive:
+            root = ET.fromstring(archive.read("3D/3dmodel.model"))
+        ids = {r["name"]: key for key, r in library.items()}
+        exported = []
+        for obj in root.findall("{*}resources/{*}object"):
+            mesh = obj.find("{*}mesh")
+            if mesh is None:
+                continue
+            points = np.array([[float(v.get(axis)) for axis in "xyz"] for v in mesh.find("{*}vertices")])
+            faces = [[int(t.get(k)) for k in ("v1","v2","v3")] for t in mesh.find("{*}triangles")]
+            ink = ids[rows[int(obj.get("pindex"))]["name"]]
+            exported.append((ink, points[faces]))
+        for triangles in (preview, exact_preview, exported):
+            self.assertEqual(exterior(triangles, 9.1), (self.shirt, self.shirt))
+            self.assertEqual(exterior(triangles, 18.05), (self.shirt, self.eyes))
+            self.assertEqual(exterior(triangles, 18.85), (self.eyes, self.shirt))
+            self.assertEqual(exterior(triangles, 31.1), (0, 0))
+        saved["regions"][1]["pattern"] = ""
+        restored = object_design.save(self.store, saved, saved["id"])
+        self.assertEqual(restored["surface_masks"], saved["surface_masks"])
+        preview = design_preview(subject, restored, profiles, patterns)
+        self.assertEqual(exterior(preview_triangles(preview), 18.85), (self.shirt,self.shirt))
+
+    def test_band_recolors_mask_relief_and_preserves_local_print_pattern(self):
+        _, np = kernel()
+        solid = geometry.stock("cube")
+        topo = surface_masks.topology(solid)
+        x = topo.points[topo.faces, 0].mean(axis=1)
+        masks = dict(version=1, topology=topo.digest, regions=[
+            dict(id="local", name="Pattern", ranges=surface_masks.ranges(np.flatnonzero(x==x.max())), pattern="study-local"),
+            dict(id="ribs", name="Ribs", ranges=surface_masks.ranges(np.flatnonzero(x==x.min())), surface="5@1")])
+        pattern = dict(name="Ink", shape="tile", rows=[[0]], repeats=1)
+        recipe = dict(name="Relief under band", form="cube", width=10, height=10, cuts=[3,7],
+                      regions=[{},dict(pattern="study-band"),{}], surface_masks=masks,
+                      pattern_specs={"study-band":dict(pattern,palette=[self.shirt]),"study-local":dict(pattern,palette=[self.eyes])})
+        doc, solid, profiles, patterns, _ = object_design.validated(self.store, recipe)
+        parts = geometry.make_parts(solid, doc, profiles, patterns)
+        rays = [((30,.15,4.91), (0,.15,4.91)), ((-30,.15,4.91), (0,.15,4.91))]
+        for ray, expected in zip(rays, [(3,self.eyes), (1,self.shirt)]):
+            nearest = min((h[0].distance,i,ink) for i,ink,v in parts if (h:=v.ray_cast(*ray)))
+            self.assertEqual(nearest[1:], expected)
+        middle = next(v for i,_,v in parts if i == 1)
+        self.assertLess(middle.bounding_box()[0], -5.001)
+        self.assertAlmostEqual(middle.bounding_box()[2], 3)
+        self.assertAlmostEqual(middle.bounding_box()[5], 7)
