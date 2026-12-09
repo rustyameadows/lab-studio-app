@@ -103,9 +103,16 @@ class SurfaceMaskTests(unittest.TestCase):
             self.assertGreaterEqual(outside.bounding_box()[2],lo-.61)
             self.assertLessEqual(outside.bounding_box()[5],hi+.61)
 
-        header = design_preview(solid,doc,profiles,patterns)
-        n = struct.unpack_from("<I",header)[0]
-        self.assertIn(self.shirt, [r["filament"] for r in json.loads(header[4:4+n])["groups"]])
+        with patch.object(geometry, "make_parts", side_effect=AssertionError("preview built buried interfaces")):
+            preview = design_preview(solid,doc,profiles,patterns)
+        n = struct.unpack_from("<I",preview)[0]
+        header = json.loads(preview[4:4+n])
+        self.assertIn(self.shirt, [r["filament"] for r in header["groups"]])
+        points = np.frombuffer(preview, offset=4+n, count=header["vertices"]*6, dtype="<f4").reshape(-1,6)
+        indices = np.frombuffer(preview, offset=4+n+points.nbytes, dtype="<u4")
+        visible = points[indices,:3].copy()
+        visible[:,2] += doc["height"]/2
+        np.testing.assert_allclose(np.r_[visible.min(axis=0),visible.max(axis=0)], union.bounding_box(), atol=.015)
 
     def test_suggestions_always_reference_existing_faces(self):
         for form in ("fused-monster","knight","pencil-cup"):

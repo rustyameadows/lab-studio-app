@@ -154,7 +154,8 @@ def prism_union(outer, inner, triangles):
     return m.Manifold.batch_boolean(prisms, m.OpType.Add)
 
 
-def patch(points, faces, normals, depth, profile):
+def relief_patch_skin(points, faces, normals, depth, profile):
+    """Displace the selected exterior using the same mesh for display and export."""
     m, np = kernel()
     ids, selected = np.unique(faces, return_inverse=True)
     tri = selected.reshape(-1, 3)
@@ -169,9 +170,6 @@ def patch(points, faces, normals, depth, profile):
     epsilon = STAMP_OVERLAP_MM
     upper = p + n*epsilon
     lower = p - n*depth
-    stamp = prism_union(upper, lower, tri)
-    if stamp.status() != m.Error.NoError or stamp.volume() <= 0:
-        raise ValueError("This selection contains no printable surface. Grow the mask before export.")
     raw = np.vstack((np.column_stack((upper, n, np.ones(count))),
                      np.column_stack((lower, n, np.zeros(count)))))
     source = m.Manifold(m.Mesh64(raw, faces.astype(np.uint64)))
@@ -204,18 +202,23 @@ def patch(points, faces, normals, depth, profile):
     active = top_faces[np.max(shifted[top_faces], axis=1) > epsilon*2]
     if not len(active):
         raise ValueError("This selection is too small to resolve the chosen texture. Grow it or reduce the pitch.")
+    return vertices, top_faces, inner, active
+
+
+def patch(points, faces, normals, depth, profile):
+    m, _ = kernel()
+    vertices, _, inner, active = relief_patch_skin(points, faces, normals, depth, profile)
+    stamp = prism_union(points + normals*STAMP_OVERLAP_MM, points - normals*depth, faces)
+    if stamp.status() != m.Error.NoError or stamp.volume() <= 0:
+        raise ValueError("This selection contains no printable surface. Grow the mask before export.")
     raised = prism_union(vertices, inner, active)
     if raised.status() != m.Error.NoError or raised.volume() <= 0:
         raise ValueError("This surface relief exceeds the resolution of the selection. Reduce the relief or enlarge its area.")
     return stamp, raised
 
 
-def apply_masks(parts, solid, doc, profiles, patterns):
-    from .design_geometry import patterned
-    from .surface_library import applied_profile
-
-    m, np = kernel()
-    detail = doc["surface_masks"].get("detail", 0)
+def patch_levels(solid, doc):
+    _, np = kernel()
     base_topo = topology(solid)
     base_points = placed_points(base_topo, doc)
     levels = {0: (base_topo, base_points, vertex_normals(base_points, base_topo.faces))}
@@ -231,6 +234,17 @@ def apply_masks(parts, solid, doc, profiles, patterns):
                 normals = np.concatenate((normals, n))
             levels[level] = topo, points, normals
         return levels[level]
+    return geometry_at
+
+
+def apply_masks(parts, solid, doc, profiles, patterns):
+    from .design_geometry import patterned
+    from .surface_library import applied_profile
+
+    m, np = kernel()
+    detail = doc["surface_masks"].get("detail", 0)
+    geometry_at = patch_levels(solid, doc)
+    base_topo = geometry_at(0)[0]
     # Claim shared subsurface space in saved order; face ownership itself is disjoint.
     base = parts
     claimed, assigned = [], []

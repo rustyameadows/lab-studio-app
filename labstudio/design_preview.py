@@ -67,9 +67,11 @@ def display_relief(volume, doc, profile, band, sector):
     return points, (ground, relief, crest)
 
 
-def paint_preview(solid, doc):
+def paint_preview(solid, doc, profiles):
     """Paint the exact exterior faces directly; buried color interfaces are export geometry."""
-    from .mask_geometry import placed_points, shading_normals, subdivided_corners
+    from .mask_geometry import (compact_detail, patch_levels, placed_points, relief_patch_skin,
+                                shading_normals, subdivided_corners, vertex_normals)
+    from .surface_library import applied_profile
     from .surface_masks import topology
 
     _, np = kernel()
@@ -95,18 +97,39 @@ def paint_preview(solid, doc):
         vertices = np.concatenate((vertices, mixed))
         tags = np.concatenate((tags, owners[~whole].reshape(-1)))
     faces = np.arange(len(vertices) * 3, dtype="<u4").reshape(-1, 3)
-    groups, indices = [], []
+    groups, indices, skins = [], [], []
     offset = 0
+    vertex_count = len(vertices) * 3
+    geometry_at = None
     for region, settings in enumerate([doc["regions"][0], *masks["regions"]]):
         tri = faces[tags == region]
-        if len(tri):
-            groups.append(dict(region=region, filament=settings["filament"], offset=offset,
-                               count=tri.size, role=len(groups)))
-            indices.append(tri.tobytes())
-            offset += tri.size
-    header = json.dumps(dict(vertices=len(vertices) * 3, groups=groups)).encode()
+        if not len(tri):
+            continue
+        profile = profiles.get(settings["surface"])
+        if profile and profile["kind"] in RELIEF_TYPES:
+            if geometry_at is None:
+                geometry_at = patch_levels(solid, doc)
+            level, spans = compact_detail(settings["ranges"], detail)
+            topo, points, directions = geometry_at(level)
+            selected = np.concatenate([np.arange(lo, hi+1) for lo, hi in spans])
+            if settings.get("surface_settings"):
+                profile = applied_profile(profile, settings["surface_settings"])
+            skin, top_faces, _, _ = relief_patch_skin(points, topo.faces[selected], directions,
+                                                       max(.8, 3*doc["layer"]), profile)
+            used, local = np.unique(top_faces, return_inverse=True)
+            skin = skin[used]
+            local = local.reshape(-1, 3)
+            skin[:, 2] -= doc["height"] / 2
+            skins.append(np.column_stack((skin, vertex_normals(skin, local))).astype("<f4").tobytes())
+            tri = (local + vertex_count).astype("<u4")
+            vertex_count += len(skin)
+        groups.append(dict(region=region, filament=settings["filament"], offset=offset,
+                           count=tri.size, role=len(groups)))
+        indices.append(tri.tobytes())
+        offset += tri.size
+    header = json.dumps(dict(vertices=vertex_count, groups=groups)).encode()
     header += b" " * (-len(header) % 4)
-    return b"".join([struct.pack("<I", len(header)), header, vertices.astype("<f4").tobytes(), *indices])
+    return b"".join([struct.pack("<I", len(header)), header, vertices.astype("<f4").tobytes(), *skins, *indices])
 
 
 def design_preview(solid, doc, profiles, patterns):
@@ -114,9 +137,11 @@ def design_preview(solid, doc, profiles, patterns):
         return geometry.preview(geometry.make_parts(solid, doc, profiles, patterns), doc["height"])
     masks = doc.get("surface_masks")
     if masks and len(doc["regions"]) == 1 and not doc.get("face_inlays"):
-        if all(not r["pattern"] and profiles.get(r["surface"], {}).get("kind", "smooth") == "smooth"
-               for r in [*doc["regions"], *masks["regions"]]):
-            return paint_preview(solid, doc)
+        base = doc["regions"][0]
+        if (not base["pattern"] and profiles.get(base["surface"], {}).get("kind", "smooth") == "smooth"
+                and all(not r["pattern"] and profiles.get(r["surface"], {}).get("kind", "smooth") in ("smooth", *RELIEF_TYPES)
+                        for r in masks["regions"])):
+            return paint_preview(solid, doc, profiles)
     # Chip inlays intersect arbitrary region finishes. Use their exact cut faces.
     if doc.get("face_inlays") or doc.get("part_names") or doc.get("surface_masks"):
         return geometry.preview(

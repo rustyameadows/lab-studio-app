@@ -393,15 +393,8 @@
   .design-stage {
     --design-edge: 9px;
   }
-  .design-stage .design-stage-foot .slice-transport:not(:focus-within) {
+  .design-stage .design-stage-foot .slice-transport {
     min-height: 26px;
-  }
-  .design-workspace:not([data-slicing]) .slice-transport {
-    display: none;
-  }
-  .design-workspace:not([data-slicing]) .design-stage-foot .design-readout,
-  .design-workspace:not([data-slicing]) .design-stage-foot .design-camera {
-    grid-row: 1;
   }
   .design-dock .dock-group {
     padding-inline: 2px;
