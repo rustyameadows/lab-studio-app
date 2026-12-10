@@ -3,6 +3,8 @@
 import json
 import math
 import re
+import struct
+from array import array
 from collections import Counter
 from contextlib import contextmanager
 from hashlib import md5, sha256
@@ -28,13 +30,46 @@ def archive(blob):
         yield z
 
 
-def scan(blob, receivers=(), donor=False):
+class NativeRoads:
+    """Follow a native receiver through translated and split G1 extrusion moves."""
+
+    def __init__(self, roads, offset):
+        self.roads = roads
+        self.dx, self.dy = offset
+        self.index = 0
+        self.used = 0.0
+        self.moves = 0
+
+    def check(self, start, stop, length):
+        self.moves += 1
+        assert self.index < len(self.roads), (
+            "extra extrusion after the native receiver ended"
+        )
+        x, y, z, u, v, capacity = self.roads[self.index : self.index + 6]
+        end = self.used + length
+        assert end <= capacity + 2e-8, "receiver crossed a native road boundary"
+        for point, extrusion in ((start, self.used), (stop, end)):
+            fraction = extrusion / capacity
+            for actual, expected in zip(
+                point,
+                (x + self.dx + (u - x) * fraction, y + self.dy + (v - y) * fraction, z),
+            ):
+                near(actual, expected, "receiver deviated from its native road", 0.0001)
+        if end >= capacity - 2e-8:
+            self.index += 6
+            self.used = 0.0
+        else:
+            self.used = end
+
+
+def scan(blob, receivers=(), donor=False, replays=()):
     """Read commands in file order; no scheduler, compiler or Studio parser calls."""
     native, tower_hash = sha256(), sha256()
     events, probes, park_targets = [], [], []
     visits = native_moves = tower_moves = 0
     layers = [Counter() for _ in receivers]
     native_layers = Counter()
+    native_roads = array("d")
     last_z = max_native_z = 0.0
     with archive(blob) as z:
         bed = json.loads(z.read("Metadata/plate_1.json"))
@@ -149,6 +184,8 @@ def scan(blob, receivers=(), donor=False):
                     assert -1e-5 <= end[2] <= float(settings["printable_height"]) + 1e-5
                     if e > 0 and (b"X" in p or b"Y" in p):
                         assert slot is not None and not tower and not macro
+                        if replays:
+                            replays[slot].check(position, end, e)
                         a, b, c, d = receivers[slot]
                         for x, y, _ in (position, end):
                             assert (
@@ -175,6 +212,10 @@ def scan(blob, receivers=(), donor=False):
                     and e > 0
                     and feature not in (b"", b"Custom", b"Prime tower", b"Wipe tower")
                 ):
+                    assert cmd[0] in (b"G0", b"G1"), (
+                        "expected the linear native receiver profile"
+                    )
+                    native_roads.extend((*position, *end[:2], e))
                     native_layers[round(end[2], 5)] += e * AREA
                 position, feed = end, p.get(b"F", feed)
         assert not macro and not virtual and saved is None
@@ -192,6 +233,7 @@ def scan(blob, receivers=(), donor=False):
         "layers": layers,
         "probes": probes,
         "nativeLayers": native_layers,
+        "nativeRoads": native_roads,
         "native": (native.hexdigest(), native_moves),
         "tower": (tower_hash.hexdigest(), tower_moves),
         "density": list(map(float, settings["filament_density"])),
@@ -204,7 +246,13 @@ def audit_plate(stock, exported, plan, result, *, finish=False, donors=None):
     boxes = [
         [v + p["offset"][i % 2] for i, v in enumerate(p["bounds"])] for p in pieces
     ]
-    original, routed = scan(stock), scan(exported, boxes)
+    native = [scan(blob, donor=True) for blob in donors] if donors is not None else None
+    replays = (
+        [NativeRoads(native[p["group"]]["nativeRoads"], p["offset"]) for p in pieces]
+        if native is not None
+        else []
+    )
+    original, routed = scan(stock), scan(exported, boxes, replays=replays)
     assert original["native"] == routed["native"], "stock movement commands changed"
     assert original["tower"] == routed["tower"], "prime tower movement changed"
     assert (
@@ -255,11 +303,6 @@ def audit_plate(stock, exported, plan, result, *, finish=False, donors=None):
     near(remaining, result["remaining"], "total chute", 0.05 + len(events) * 0.002)
     near(fresh_grams, result["freshGrams"], "fresh filament grams", 0.01)
     near(sum(assigned), result["deposited"], "total deposited")
-    native = (
-        [scan(blob, donor=True)["nativeLayers"] for blob in donors]
-        if donors is not None
-        else None
-    )
     for i, (piece, actual, heights) in enumerate(
         zip(pieces, result["pieces"], routed["layers"], strict=True)
     ):
@@ -270,7 +313,7 @@ def audit_plate(stock, exported, plan, result, *, finish=False, donors=None):
             near(amount, expected_tools[tool], f"tool {tool} on receiver {i + 1}")
         near(max(heights, default=0), actual["lastZ"], f"height of receiver {i + 1}")
         if native is not None:
-            donor_layers = native[piece["group"]]
+            donor_layers = native[piece["group"]]["nativeLayers"]
             near(
                 sum(donor_layers.values()),
                 piece["capacity"],
@@ -286,6 +329,7 @@ def audit_plate(stock, exported, plan, result, *, finish=False, donors=None):
                     assert vol <= donor_layers[z] + 0.03
             if actual["complete"]:
                 assert set(heights) == set(donor_layers)
+                assert replays[i].index == len(replays[i].roads)
     assert result["completed"] == sum(bool(p["complete"]) for p in result["pieces"])
     highest = max(max(h, default=0.0) for h in routed["layers"])
     assert routed["park"], "missing native parking lifts"
@@ -322,4 +366,23 @@ def audit_plate(stock, exported, plan, result, *, finish=False, donors=None):
         "receiverMm3": round(sum(assigned), 3),
         "freshGrams": round(fresh_grams, 4),
         "receiverLayerPrefixesChecked": len(pieces) if native is not None else 0,
+        "receiverMovesMatched": sum(r.moves for r in replays),
     }
+
+
+def audit_receiver_view(blob, piece, plan):
+    """Check that the previewed paths actually belong to the selected finished or partial piece."""
+    (size,) = struct.unpack_from("<I", blob)
+    meta = json.loads(blob[4 : 4 + size])
+    roads = list(struct.iter_unpack("<9f", blob[4 + size :]))
+    z = max(row[5] for row in roads)
+    near(z, piece["lastZ"], "previewed receiver height", 0.0001)
+    near(meta["layers"][-1]["z"], z, "preview height label", 0.0001)
+    assert {int(row[8]) for row in roads} == {int(t) for t in piece["byTool"]}
+    box = [v + plan["offset"][i % 2] for i, v in enumerate(plan["bounds"])]
+    for row in roads:
+        for x, y in (row[:2], row[3:5]):
+            assert box[0] <= x <= box[2] and box[1] <= y <= box[3], (
+                "another receiver leaked into the preview"
+            )
+    return len(roads)

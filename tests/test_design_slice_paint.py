@@ -84,11 +84,13 @@ class SlicePaintTest(unittest.TestCase):
 
     def test_auxiliary_deposition_is_displayed_and_excluded_from_paint(self):
         src = io.BytesIO(
-            b"; Z_HEIGHT: 0.2\nM83\n; FEATURE: Brim\nG1 X1 E1\n"
+            b"; Z_HEIGHT: 0.2\nM83\nT1\n; FEATURE: Brim\nG1 X1 E1\n"
             b"; FEATURE: Support interface\nG1 X2 E1\n"
-            b"; FEATURE: Outer wall\nG1 X3 E1\n"
-            b"; start printing object, unique label id: 7\nG1 X4 E1\n"
+            b"T0\n; FEATURE: Outer wall\nG1 X3 E1\n"
+            b"T1\n; start printing object, unique label id: 7\nG1 X4 E1\n"
         )
-        layers, _, roads, _ = design_slice.deposition(src, {1: {}}, b"7")
+        used = set()
+        layers, _, roads, _ = design_slice.deposition(src, {1: {}, 2: {}}, b"7", object_tools=used)
+        self.assertEqual(used, {1})
         self.assertEqual(len(roads) // design_slice.STRIDE, 4)
         self.assertEqual(layers[0]["unpaintable"], [[0, 2], [3, 4]])

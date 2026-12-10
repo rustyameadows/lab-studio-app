@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import struct
@@ -14,6 +15,36 @@ from labstudio.marking_mesh import kernel
 from labstudio.store import Store
 from labstudio.swatch_3mf import package_model
 from labstudio.swatches import binary_stl
+
+
+def cut_plate_file(*, second_instance=False, plug=False):
+    """Bambu assembly with a positioned cutter and a printable piece inside the opening."""
+    m, _ = kernel()
+    blank = m.Manifold.cube((24, 14, 5)).translate((-12, -7, 0))
+    cut = m.Manifold.cube((8, 8, 7)).translate((-4, -4, -1))
+    bodies = [("Plate", blank), ("Opening", cut)]
+    if plug:
+        bodies.append(("Insert", m.Manifold.cube((2, 2, 5)).translate((2, -1, 0))))
+    raw, _ = geometry.project(
+        [(i, 1, mesh) for i, (_, mesh) in enumerate(bodies)],
+        {"name": "Offset opening", "part_names": [n for n, _ in bodies], "regions": [{} for _ in bodies]},
+        {1: {"name": "Mint", "color": "#79CCAF"}})
+    with ZipFile(io.BytesIO(raw)) as archive:
+        model = ET.fromstring(archive.read("3D/3dmodel.model"))
+        config = ET.fromstring(archive.read("Metadata/model_settings.config"))
+    config.findall("object/part")[1].set("subtype", "negative_part")
+    model.find("{*}resources/{*}object[@id='3']").set("type", "other")
+    components = model.find(".//{*}components")
+    components[1].set("transform", "1 0 0 0 1 0 0 0 1 3 0 0")
+    if second_instance:
+        build = model.find("{*}build")
+        ET.SubElement(build, build[0].tag, objectid=build[0].get("objectid"),
+                      transform="-1 0 0 0 1 0 0 0 1 165 128 0")
+    # Bambu's model loader expects the core elements in the default namespace.
+    model.set("xmlns", model.tag.split("}")[0][1:])
+    for node in model.iter():
+        node.tag = node.tag.rsplit("}", 1)[-1]
+    return package_model(model, config)
 
 
 class AssemblyTest(unittest.TestCase):
@@ -66,6 +97,35 @@ class AssemblyTest(unittest.TestCase):
         second.set("transform", item.get("transform"))
         with self.assertRaisesRegex(ValueError, "occupy the same space"):
             design_assembly.from_3mf(package_model(root, None))
+
+    def test_import_negative_parts_preserves_holes_later_inserts_and_mirrored_instances(self):
+        assembly = design_assembly.from_3mf(cut_plate_file(second_instance=True, plug=True))
+        self.assertEqual(len(assembly.parts), 4)
+        m, _ = kernel()
+        for i, (_, _, solid) in enumerate(assembly.parts):
+            if i % 2:
+                self.assertAlmostEqual(solid.volume(), 20)
+                continue
+            self.assertAlmostEqual(solid.volume(), (24 * 14 - 8 * 8) * 5)
+            x0, y0, _, x1, y1, _ = solid.bounding_box()
+            x = (x0 + x1) / 2 + (3 if i == 0 else -3)
+            probe = m.Manifold.cube((6, 6, 4), center=True).translate((x, (y0+y1)/2, 2.5))
+            self.assertTrue((solid ^ probe).is_empty(), "the through-hole was filled")
+
+    def test_reimporting_legacy_cutout_creates_a_corrected_reference(self):
+        raw = cut_plate_file()
+        legacy_key = "import-" + hashlib.sha256(raw).hexdigest()[:24]
+        m, _ = kernel()
+        blank = m.Manifold.cube((24, 14, 5))
+        with self.store.transaction() as db:
+            db.execute("INSERT INTO design_imports VALUES(?,?,?,?,?)",
+                       (legacy_key, "Old plate", 24, 5, design_assembly.Assembly([("Blank", None, blank)]).pack()))
+        data = dict(name="Cut plate", model_base64=base64.b64encode(raw).decode())
+        current = object_design.register(self.store, data)["key"]
+        self.assertNotEqual(current, legacy_key)
+        self.assertEqual(object_design.register(self.store, data)["key"], current)
+        self.assertAlmostEqual(object_design.object_model(self.store, current).volume(), 1360)
+        self.assertAlmostEqual(object_design.object_model(self.store, legacy_key).volume(), 1680)
 
     def test_stl_shells_and_enclosed_cavity(self):
         m, _ = kernel()

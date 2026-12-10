@@ -127,6 +127,14 @@ class SurfaceStrokeTest(unittest.TestCase):
         stripe = next(s for _,ink,s in parts if ink==self.inks[1])
         np.testing.assert_allclose(stripe.bounding_box()[2::3], [1,1.2], atol=1e-7)
 
+    def test_first_layer_width_tracks_surviving_slice_paint(self):
+        road = dict(filament=self.inks[1], z=.2, height=.2, width=.42, lines=[[-3,0,3,0]])
+        for changes, expected in (({}, .42), ({"z":1}, None), ({"width":.1}, .4),
+                                  ({"lines":[[15,20,20,20]]}, None)):
+            doc, parts, _ = self.parts(dict(self.recipe, surface_strokes=[], slice_paint=[dict(road, **changes)]))
+            with self.subTest(changes=changes):
+                self.assertEqual(surface_strokes.bed_stroke_width(doc, parts), expected)
+
     def test_invalid_strokes(self):
         for update in (dict(height_layers=1.5),dict(width_mm=.39),dict(width_mm=float("nan")),dict(points=[]),
                        dict(points=[[0,0,1,0,0,0]]),dict(points=[[0,0,float("nan"),0,0,1]]),

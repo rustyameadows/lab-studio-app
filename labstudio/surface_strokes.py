@@ -61,11 +61,27 @@ def first_region(doc):
 
 def bed_stroke_width(doc, parts):
     strokes = doc.get("surface_strokes", [])
-    if not strokes:
+    painted_lines = doc.get("slice_paint", [])
+    if not strokes and not painted_lines:
         return None
     start = first_region(doc)
-    return min((strokes[i-start]["width_mm"] for i, _, solid in parts
-                if 0 <= i-start < len(strokes) and solid.bounding_box()[2] < doc["layer"] - 1e-7), default=None)
+    line_region = start + len(strokes)
+    first_z = doc["layer"] / 2
+    widths = []
+    bed_inks = set()
+    for region, ink, solid in parts:
+        if not start <= region <= line_region:
+            continue
+        bounds = solid.bounding_box()
+        if not bounds[2] <= first_z < bounds[5]:
+            continue
+        if region == line_region:
+            bed_inks.add(ink)
+        else:
+            widths.append(strokes[region-start]["width_mm"])
+    widths.extend(max(NOZZLE_MM, group["width"]) for group in painted_lines
+                  if group["filament"] in bed_inks and group["z"]-group["height"] <= first_z < group["z"])
+    return min(widths, default=None)
 
 
 def part_owners(doc):

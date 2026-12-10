@@ -9,6 +9,8 @@ from contextlib import closing
 from dataclasses import replace
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 from . import design_collections
 from . import design_geometry as geometry
@@ -109,8 +111,18 @@ def register(store, data):
     raw = base64.b64decode(encoded, validate=True)
     if not 0 < len(raw) <= MAX_STL:
         raise ValueError("Choose an STL or 3MF up to 8 MiB.")
-    key = "import-" + hashlib.sha256(raw).hexdigest()[:24]
     dimensions, packed, parts = geometry.import_object(raw)
+    fingerprint = hashlib.sha256(raw)
+    if raw.startswith(b"PK"):
+        with ZipFile(io.BytesIO(raw)) as archive:
+            config = "Metadata/model_settings.config"
+            if config in archive.namelist():
+                with archive.open(config) as source:
+                    if any(p.get("subtype") == "negative_part" for p in ET.parse(source).iter("part")):
+                        # Earlier versions filled these holes. Keep their saved face
+                        # assignments on the old mesh when the user reimports a file.
+                        fingerprint.update(b"\0negative-parts-v1")
+    key = "import-" + fingerprint.hexdigest()[:24]
     image = object_sources.thumbnail(packed) if parts else None
     with closing(store.connect()) as db, db:
         db.execute(

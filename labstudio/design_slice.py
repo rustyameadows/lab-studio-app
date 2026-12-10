@@ -21,7 +21,7 @@ slice_slot = BoundedSemaphore(1)
 STRIDE = 9
 
 
-def deposition(source, channels, recovery_id=None):
+def deposition(source, channels, recovery_id=None, *, object_tools=None):
     """Read modal coordinates even during purge/travel so the next bead starts correctly."""
     x = y = z = extruder = 0.0
     relative = relative_e = False
@@ -182,6 +182,8 @@ def deposition(source, channels, recovery_id=None):
                     runs[-1][1] = end
                 else:
                     runs.append([start, end])
+            elif object_tools is not None:
+                object_tools.add(tool)
             layers[-1]["end"] = end
             layers[-1]["tools"].add(tool)
         x, y, z = nx, ny, nz
@@ -313,11 +315,18 @@ def preview_plate(blob, machine, reports=None, *, report_only=False):
                 ids = {m.get("key"): m.get("value") for m in instance.findall("metadata")}
                 if ids.get("object_id") == bead_id and ids.get("identify_id"):
                     label = ids["identify_id"].encode()
-        for part in config.iter("part"):
-            meta = {m.get("key"): m.get("value", "") for m in part.findall("metadata")}
-            channel = channels.get(int(meta.get("extruder", "0")))
-            if channel and " · " in meta.get("name", ""):
-                channel["name"] = meta["name"].split(" · ", 1)[1]
+        assigned_tools = {}
+        for obj in config.findall("object"):
+            for part in obj.findall("part"):
+                fields = {m.get("key"): m.get("value", "") for m in part.findall("metadata")}
+                tool = int(fields.get("extruder", "0"))
+                # Lab labels each exported mesh with the name of its assigned filament.
+                if " · " in fields.get("name", "") and tool > 0:
+                    name = fields["name"].rsplit(" · ", 1)[1]
+                    if tool in channels:
+                        channels[tool]["name"] = name
+                    if obj is not bead:
+                        assigned_tools[tool] = name
         report = (reports or {}).get(plate["plate"]) or orca_slice.statistics(archive, plate["plate"]) or {}
         member = archive.getinfo(f"Metadata/plate_{plate['plate']}.gcode")
         if member.file_size > 160 * 1024**2:
@@ -326,14 +335,17 @@ def preview_plate(blob, machine, reports=None, *, report_only=False):
             )
         with archive.open("3D/3dmodel.model") as model:
             placement = design_placement(model, bead_id, config)
+        object_tools = set()
         with archive.open(member) as source:
-            layers, bounds, paths, lengths = deposition(source, channels, label)
+            layers, bounds, paths, lengths = deposition(source, channels, label, object_tools=object_tools)
     meta = {
         "layers": layers,
         "bounds": bounds,
         "placement": placement,
         "purge_matrix": purge_studio.profile(settings),
         "has_bead": bead_id is not None,
+        "unprinted_filaments": [name for tool, name in assigned_tools.items()
+                                if tool not in object_tools],
         "channels": list(channels.values()),
         "machine": machine,
         "nozzle_mm": nozzle,

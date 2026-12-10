@@ -7,14 +7,16 @@ import argparse
 import base64
 import json
 import tempfile
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
 from labstudio import clone_studio, object_design, surface_mesh
 from labstudio.marking_mesh import kernel
 from labstudio.store import Store
-from tests.native.reclaim_audit import audit_plate
+from tests.native.reclaim_audit import audit_plate, audit_receiver_view
 from tests.native.reclaim_shapes import extra_cases
+from tests.native.reclaim_stress import generated_cases, stress_cases
 
 
 def desk_objects():
@@ -160,6 +162,7 @@ def setup(store, output):
             ("single-color", mono, desk, "balanced", ()),
         ]
         + extra_cases(store, output, colors)
+        + stress_cases(store, colors)
         + [
             (
                 "unsupported-matching-display",
@@ -218,7 +221,16 @@ def exercise(host, case, output):
         plan["layoutReason"],
         flush=True,
     )
-    stock = host.server.clone_jobs[plan["id"]]["display"]
+    job = host.server.clone_jobs[plan["id"]]
+    if name.startswith("mixed-pitches-"):
+        assert [piece["layerVolumes"][0][0] for piece in job["plan"]["receivers"]] == [
+            0.12,
+            0.12,
+            0.32,
+            0.32,
+            0.28,
+        ]
+    stock = job["display"]
     row = {
         "name": name,
         "changes": len(plan["events"]),
@@ -265,6 +277,7 @@ def exercise(host, case, output):
     )
     # Keep the positioned stock slice so the exported plate can be audited independently.
     (base / "stock.gcode.3mf").write_bytes(stock)
+    previous_ticket = None
     for finish in policies:
         if finish and plan["totalCapacity"] <= plan["available"]:
             continue
@@ -312,6 +325,37 @@ def exercise(host, case, output):
             finish=finish,
             donors=host.server.clone_jobs[plan["id"]]["donor"],
         )
+        if name == "mixed-pitches-color":
+            option = plan["comparison_options"].index(
+                {"count": len(plan["receivers"]), "finish": finish}
+            )
+            comparison = clone_studio.route(
+                host, "compare", {"id": plan["id"], "option": option}
+            )
+            assert all(
+                comparison[k] == result[k]
+                for k in ("completed", "pieces", "recovered", "freshGrams", "seconds")
+            )
+            checked = []
+            for piece, geometry in zip(
+                result["pieces"], plan["receivers"], strict=True
+            ):
+                if piece["deposited"]:
+                    view = clone_studio.route(
+                        host, "view", dict(ticket, receiver=piece["id"])
+                    )
+                    checked.append(audit_receiver_view(view, piece, geometry))
+            entry["audit"]["previewedRoads"] = checked
+            if previous_ticket:
+                try:
+                    clone_studio.route(host, "download", previous_ticket)
+                except ValueError as error:
+                    assert "Verify this selection again" in str(error)
+                else:
+                    raise AssertionError(
+                        "An outdated verified plate remained downloadable"
+                    )
+            previous_ticket = ticket
         row["variants"].append(entry)
         print(
             name,
@@ -335,21 +379,61 @@ def main():
     parser.add_argument(
         "--case", action="append", help="Run only this named case; may be repeated."
     )
+    parser.add_argument(
+        "--generated",
+        type=int,
+        default=0,
+        metavar="COUNT",
+        help="Run COUNT seeded combinations in place of the fixed scenarios.",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=73421, help="Seed for generated scenarios."
+    )
     args = parser.parse_args()
+    if args.generated < 0:
+        parser.error("--generated must be nonnegative")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lab-reclaim-matrix-") as tmp:
         host = TestHost(Path(tmp) / "studio.sqlite3")
         cases = setup(host.server.store, output)
+        if args.generated:
+            cases = list(generated_cases(host.server.store, args.seed, args.generated))
         selected = args.case or [case[0] for case in cases]
         if set(selected) - {case[0] for case in cases}:
             parser.error("Unknown case")
+        failures = []
         for case in cases:
             if case[0] in selected:
-                row = exercise(host, case, output)
+                if args.generated:
+                    (output / (case[0] + "-input.json")).write_text(
+                        json.dumps(
+                            {
+                                "display": case[1],
+                                "receivers": case[2],
+                                "allocation": case[3],
+                            },
+                            indent=2,
+                        )
+                    )
+                try:
+                    row = exercise(host, case, output)
+                except Exception as error:  # noqa: BLE001 -- record the failed case and run the rest
+                    error.add_note(f"Reclaim case: {case[0]}")
+                    traceback.print_exception(error)
+                    failures.append(case[0])
+                    row = {
+                        "name": case[0],
+                        "failed": type(error).__name__,
+                        "message": str(error),
+                    }
+                    print(case[0], row["failed"], row["message"], flush=True)
                 (output / (case[0] + ".json")).write_text(
                     json.dumps(row, indent=2) + "\n"
                 )
+
+        if failures:
+            parser.exit(1, f"Failed reclaim cases: {', '.join(failures)}\n")
 
 
 if __name__ == "__main__":

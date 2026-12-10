@@ -563,6 +563,13 @@ def project(parts, doc, library):
     settings = ET.SubElement(config, "object", id=assembly)
     metadata(settings, "name", doc["name"])
     metadata(settings, "extruder", 1)
+    from .surface_strokes import NOZZLE_MM, first_region
+
+    # Give nozzle-sized painted details a wall that fits their authored width.
+    # The standard 0.42 mm outer wall otherwise drops isolated 0.4 mm dabs.
+    fine_brush_regions = {index for index, stroke in
+                          enumerate(doc.get("surface_strokes", []), first_region(doc))
+                          if stroke["width_mm"] == NOZZLE_MM}
     for i, (region, filament, solid) in enumerate(parts, 2):
         name = f"{part_label(region, doc)} · {library[filament]['name']}"
         channel = order.index(filament)
@@ -570,6 +577,8 @@ def project(parts, doc, library):
         part = ET.SubElement(settings, "part", id=str(i), subtype="normal_part")
         metadata(part, "name", name)
         metadata(part, "extruder", channel + 1)
+        if region in fine_brush_regions:
+            metadata(part, "outer_wall_line_width", str(NOZZLE_MM))
     obj = ET.SubElement(
         resources, "object", id=assembly, type="model", name=doc["name"]
     )

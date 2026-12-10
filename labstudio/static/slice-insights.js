@@ -25,6 +25,9 @@ export function explainSlice(meta, time) {
     lines.push(`${name(biggest.from)} → ${name(biggest.to)} uses the most flush in one direction, totaling ${Math.round(biggest.total).toLocaleString()} mm of filament across ${biggest.count} change${biggest.count===1?"":"s"}.`);
   }
   if (Number.isFinite(use.model?.grams)) lines.push(`The model and its supports are reported together at ${grams(use.model.grams)}.`);
+  if (meta.unprinted_filaments?.length) {
+    lines.push(`No model toolpath uses ${meta.unprinted_filaments.join(", ")}. Enlarge the colored detail and slice again.`);
+  }
   if (meta.slicer_warning) lines.push(meta.slicer_warning);
   return lines;
 }

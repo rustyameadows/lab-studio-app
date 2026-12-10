@@ -58,6 +58,7 @@ def xml(node):
 
 def positioned(project, receiver, rear_shift=0):
     files = members(project)
+    require(SETTINGS in files, "Choose a Bambu P2S print profile to calculate reclaim.")
     settings = json.loads(files[SETTINGS])
     require(settings.get("printer_model") == "Bambu Lab P2S" and settings.get("nozzle_diameter") == ["0.4"]
             and set(settings.get("filament_type", [])) == {"PLA"} and (receiver or settings.get("enable_prime_tower") == "1")

@@ -112,6 +112,22 @@ class MixedReceiverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "saved receiver design is missing"):
                 receivers.recipes(store, dict(receiver_set=[{"design_id": 99}]))
 
+    def test_saved_receiver_keeps_its_native_layer_pitch(self):
+        from labstudio import object_design
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "test.sqlite")
+            doc = object_design.save(store, dict(name="Fine peg", form="cylinder", layer=.12, cuts=[.12,.24], regions=[{}, {}, {}]))
+            request = dict(standard_machine="P2S", layer=.28, receiver_set=[
+                dict(design_id=doc["id"]), dict(form="cylinder")])
+            (saved, _, _), (plain, _, _) = receivers.recipes(store, request)
+            self.assertEqual((saved["layer"], saved["cuts"]), (.12, [.12,.24]))
+            self.assertEqual(plain["layer"], .28)
+            self.assertEqual(saved["standard_machine"], "P2S")
+
+    def test_unprofiled_project_has_a_print_profile_error(self):
+        with self.assertRaisesRegex(ValueError, "Choose a Bambu P2S print profile"):
+            studio.positioned(studio.packed({"3D/3dmodel.model": b"<model/>"}), False)
+
     def test_receiver_request_validation(self):
         payload = dict(receiver_set=[dict(form="rook", count=2),dict(form="pawn", count=8)], layer=.16,
                        standard_machine="P2S")

@@ -51,9 +51,9 @@ def recipes(store, request):
                     row = db.execute("SELECT name FROM design_imports WHERE key=?", (form,)).fetchone()
                 require(row is not None, "This receiver form is missing from the object library. Choose another form.")
                 name = row[0]
-            doc = dict(form=form, name=name, regions=[{}])
+            doc = dict(form=form, name=name, regions=[{}], layer=request.get("layer", .2))
             doc.update({k: item[k] for k in ("width", "height") if k in item})
-        result.append(({**doc, **profile, "layer":request.get("layer", .2)}, count, preferred))
+        result.append(({**doc, **profile}, count, preferred))
     return result
 
 

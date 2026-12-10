@@ -149,15 +149,30 @@ def read_build(archive):
         if (path, oid) in ancestry:
             raise ValueError("A 3MF component refers back to itself.")
         obj = resources[oid]
-        if obj.get("type", "model") != "model" or (parent_id, oid) in helpers:
+        part_id = (parent_id, oid)
+        if part_id in helpers or (obj.get("type", "model") != "model" and part_id not in cutouts):
             return
         mesh = obj.find("{*}mesh")
         if mesh is None:
             children = obj.findall("{*}components/{*}component")
             if not children:
                 raise ValueError("A component has no printable mesh.")
+            first = len(parts)
             for child in children:
+                before = len(parts)
                 visit(path, child, matrix, ancestry | {(path, oid)}, oid)
+                if (oid, child.get("objectid")) in cutouts and len(parts) > before:
+                    # A negative volume cuts earlier siblings in this instance.
+                    # Later inserts and other build items retain their own solids.
+                    cutter = m.Manifold.batch_boolean([s for _, _, s in parts[before:]], m.OpType.Add)
+                    kept = []
+                    for name, color, body in parts[first:before]:
+                        cut = body - cutter
+                        if cut.status() != m.Error.NoError:
+                            raise ValueError("The 3MF cutout could not be applied to its printable parts.")
+                        if not cut.is_empty() and cut.volume() > 0:
+                            kept.append((name, color, cut))
+                    parts[first:] = kept
             return
         faces = mesh.findall("{*}triangles/{*}triangle")
         triangles += len(faces)
@@ -190,7 +205,7 @@ def read_build(archive):
 
     rels = xml("_rels/.rels")
     main = next((r.get("Target", "").lstrip("/") for r in rels if r.get("Type", "").endswith("/3dmodel")), "")
-    labels, channels, helpers = {}, {}, set()
+    labels, channels, helpers, cutouts = {}, {}, set(), set()
     palette = []
     if "Metadata/project_settings.config" in archive.namelist():
         project = json.loads(read("Metadata/project_settings.config"))
@@ -205,7 +220,9 @@ def read_build(archive):
                 tool = part.find("metadata[@key='extruder']")
                 if tool is not None:
                     channels[(obj.get("id"), part.get("id"))] = tool.get("value")
-                if part.get("subtype", "normal_part") != "normal_part":
+                if part.get("subtype") == "negative_part":
+                    cutouts.add((obj.get("id"), part.get("id")))
+                elif part.get("subtype", "normal_part") != "normal_part":
                     helpers.add((obj.get("id"), part.get("id")))
                 meta = part.find("metadata[@key='name']")
                 if meta is not None:
