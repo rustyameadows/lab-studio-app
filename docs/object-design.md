@@ -82,3 +82,11 @@ Paint occupies the selected line’s width and layer thickness in physical model
 In Design, open **Inspector → Surface stamps → Add stamp**. Choose a star, dot, sphere cap or heart, then click the model where the stamp should sit. Set its width, relief depth and rotation. Use **Raised** to add printable material in an inherited or chosen filament, or **Recessed** to cut an impression. The repeat count places evenly spaced copies around the object's vertical axis. Each copy finds the local surface. You can also place individual stamps at different heights or angles.
 
 Apply the stamp to see its physical geometry. Click its entry in **Surface stamps** to move, resize or remove it even after reopening the design. Stamps are present in the exported 3MF and can themselves receive toolpath paint.
+
+## Reclaim into other objects
+
+Open **Slice preview → Slice with clones** on a multicolor P2S design. **Reclaim into** offers matching copies, a fourteen-piece chess side, or a mix of reference forms and saved designs. Set a quantity for each receiver group. The analysis measures the display's actual changeover extrusion and each receiver's native single-filament toolpaths.
+
+Open **Crown pair** in **Reference forms → Games / Chess** to try the chess side. The king and queen share a three-filament palette. Their receivers are eight pawns, two rooks, two knights and two bishops. **Spread across the set** shares transitions across the open paths on the current receiver layer. **Coordinate by color direction** favors pieces assigned to the outgoing color early in the transition and the incoming color later. These are placement preferences. The nozzle's gradual color change depends on the loaded spools.
+
+Inspect the per-change allocations, completion, remaining chute volume and added time. Choose a fresh-material top-up only if you want to finish a set whose measured paths exceed the transition budget. Verification checks the generated receiver extrusion before download. Open the resulting sliced plate directly in Bambu Studio Preview. The king and queen can also be exported as an editable project. Changing their design, filaments or profile calls for a new analysis.

@@ -86,9 +86,12 @@ def motions(lines):
 
 def receiver_path(gcode):
     _, lines, _ = blocks(gcode)
+    require(not any(line.startswith(";======== P2S filament_change gcode") for line in lines),
+            "The receiver must slice onto one tool; this object still has painted or per-part filament changes.")
     path = []
     last_z = 0
     for move in motions(lines):
+        require("support" not in move.style[0].lower(), "The receiver contains support paths. Choose a support-free object.")
         require(abs(move.start[2] - move.z) < .001 and abs(move.stop[2] - move.z) < .001
                 and move.z >= last_z - .0001 and move.feed > 0,
                 "This receiver needs planar, sequential extrusion layers.")
@@ -164,15 +167,62 @@ def style_lines(style):
             f"M106 P1 S{fan:g}", f"M204 S{accel:g}"]
 
 
-class Cursor:
+class PathWriter:
+    def __init__(self):
+        self.max_z = self.seconds = self.deposited = 0.
+        self.travel_ceiling = math.inf
+        self.output_bytes = 0
+
+    def travel(self, rows, previous, dest, lift):
+        x, y, z = dest
+        gap = math.dist(previous[:2], dest[:2])
+        if lift or gap > 1.5 or abs(z - previous[2]) > .00001:
+            high = max(previous[2], z, self.max_z) + (2 if lift else .4)
+            require(high <= self.travel_ceiling, "A receiver travel lift exceeds the printer’s Z limit.")
+            rows.extend(["G1 E-0.8 F1800", f"G1 Z{high:.5f} F900", f"G1 X{x:.5f} Y{y:.5f} F9000",
+                         f"G1 Z{z:.5f} F900", "G1 E0.8 F1800"])
+            self.seconds += gap / 150 + (2 * high - z - previous[2]) / 15 + .1
+        elif gap > .00001:
+            rows.append(f"G1 X{x:.5f} Y{y:.5f} F3600")
+            self.seconds += gap / 60
+
+    def emit_layer(self, slot, dx, dy, moves, previous, first_z):
+        old_style = None
+        rows = [f"; LAB RECEIVER {slot}"]
+        for a, b, length, rate, style in moves:
+            start = (a[0]+dx, a[1]+dy, a[2])
+            stop = (b[0]+dx, b[1]+dy, b[2])
+            self.travel(rows, previous, start, lift=old_style is None)
+            if old_style != style:
+                rows.extend(style_lines(style))
+            speed = min(rate, 1200 if start[2] <= first_z else 3000)
+            rows.append(f"G1 X{stop[0]:.5f} Y{stop[1]:.5f} E{length:.8f} F{speed:.2f}")
+            self.seconds += math.dist(start, stop) / (speed / 60)
+            self.deposited += length * AREA
+            self.max_z = max(self.max_z, stop[2])
+            previous, old_style = stop, style
+        section = "\n".join(rows) + "\n"
+        self.output_bytes += len(section)
+        require(self.output_bytes <= 256*1024**2,
+                "This routing exceeds the toolpath export size limit. Select fewer receivers or stop at the last transition.")
+        return section, previous
+
+    def resume(self, previous, move):
+        rows = []
+        self.travel(rows, previous, move.start, lift=True)
+        rows.extend([*style_lines(move.style), f"G1 F{move.previous_feed:.4f}", "; LAB CLONE END"])
+        return "\n".join(rows) + "\n"
+
+
+class Cursor(PathWriter):
     """Replay each incoming tool's share on every receiver at the same path position."""
 
     def __init__(self, path, offsets):
         require(bool(path and offsets), "Choose at least one receiver with printable paths.")
         self.path, self.offsets = path, offsets
         self.index = 0
-        self.used = self.max_z = self.seconds = self.deposited = 0.
-        self.output_bytes = 0
+        self.used = 0.
+        super().__init__()
 
     def layer_chunk(self, budget):
         """Advance one shared bookmark, stopping at a layer boundary or mid-line."""
@@ -200,18 +250,6 @@ class Cursor:
                 self.used = 0.
         return moves, budget
 
-    def travel(self, rows, previous, dest, lift):
-        x, y, z = dest
-        gap = math.dist(previous[:2], dest[:2])
-        if lift or gap > 1.5 or abs(z - previous[2]) > .00001:
-            high = max(previous[2], z, self.max_z) + (2 if lift else .4)
-            rows.extend(["G1 E-0.8 F1800", f"G1 Z{high:.5f} F900", f"G1 X{x:.5f} Y{y:.5f} F9000",
-                         f"G1 Z{z:.5f} F900", "G1 E0.8 F1800"])
-            self.seconds += gap / 150 + (2 * high - z - previous[2]) / 15 + .1
-        elif gap > .00001:
-            rows.append(f"G1 X{x:.5f} Y{y:.5f} F3600")
-            self.seconds += gap / 60
-
     def sections(self, volume, resume):
         share = volume / (AREA * len(self.offsets))
         yield 0, "; LAB CLONE START\n"
@@ -219,26 +257,32 @@ class Cursor:
         while share > 1e-7:
             moves, share = self.layer_chunk(share)
             for slot, (dx, dy) in enumerate(self.offsets, 1):
-                old_style = None
-                rows = [f"; LAB RECEIVER {slot}"]
-                for a, b, length, rate, style in moves:
-                    start = (a[0]+dx, a[1]+dy, a[2])
-                    stop = (b[0]+dx, b[1]+dy, b[2])
-                    self.travel(rows, previous, start, lift=old_style is None)
-                    if old_style != style:
-                        rows.extend(style_lines(style))
-                    speed = min(rate, 1200 if start[2] <= self.path[0][0][2] else 3000)
-                    rows.append(f"G1 X{stop[0]:.5f} Y{stop[1]:.5f} E{length:.8f} F{speed:.2f}")
-                    self.seconds += math.dist(start, stop) / (speed / 60)
-                    self.deposited += length * AREA
-                    self.max_z = max(self.max_z, stop[2])
-                    previous, old_style = stop, style
-                section = "\n".join(rows) + "\n"
-                self.output_bytes += len(section)
-                require(self.output_bytes <= 256*1024**2,
-                        "This routing exceeds the toolpath export size limit. Select fewer receivers or stop at the last transition.")
+                section, previous = self.emit_layer(slot, dx, dy, moves, previous, self.path[0][0][2])
                 yield slot, section
-        rows = []
-        self.travel(rows, previous, resume.start, lift=True)
-        rows.extend([*style_lines(resume.style), f"G1 F{resume.previous_feed:.4f}", "; LAB CLONE END"])
-        yield 0, "\n".join(rows) + "\n"
+        yield 0, self.resume(previous, resume)
+
+
+class MixedCursor(PathWriter):
+    """Separate native paths and bookmarks, with one shared clearance height."""
+    def __init__(self, donor_paths, pieces, mode):
+        from .clone_receivers import LayerLedger
+
+        super().__init__()
+        self.ledger = LayerLedger(pieces, mode)
+        self.pieces = pieces
+        self.cursors = [Cursor(donor_paths[p["group"]], [p["offset"]]) for p in pieces]
+
+    def sections(self, event, take, fresh, resume):
+        yield 0, "; LAB CLONE START\n"
+        previous = resume.start
+        for i, z, amount in self.ledger.route(event, take, fresh):
+            if amount < 1e-8:
+                continue
+            reader = self.cursors[i]
+            moves, residual = reader.layer_chunk(amount / AREA)
+            require(moves and abs(moves[0][0][2] - z) <= 1e-5 and residual < 1e-5,
+                    "Receiver path could not reproduce its measured layer allocation.")
+            section, previous = self.emit_layer(i+1, *self.pieces[i]["offset"], moves, previous, reader.path[0][0][2])
+            reader.max_z = z
+            yield i+1, section
+        yield 0, self.resume(previous, resume)

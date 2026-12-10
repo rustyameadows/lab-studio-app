@@ -47,7 +47,7 @@ function renderFeatureTimes(details, featureSeconds) {
   q("dl", details).innerHTML = rows.join("");
 }
 
-export function slicePanel(workspace, canvas, state, recipe, applyPaint) {
+export function slicePanel(workspace, canvas, state, recipe, applyPaint, catalog) {
   const button = q("#design-slice", workspace),
     panel = q("#design-slice-panel", workspace);
   const header = q(".design-panel-head h2", workspace);
@@ -348,7 +348,7 @@ export function slicePanel(workspace, canvas, state, recipe, applyPaint) {
       if (active) status(error.message, true);
     }
   }
-  const clones = cloneStudio(workspace, printTime);
+  const clones = cloneStudio(workspace, printTime, catalog);
   q(".clone-entry", panel).onclick = () => {
     if (!cached || cacheKey !== requestKey()) return;
     playback.pause(false);

@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from . import design_assembly, design_starters, surface_masks
+from . import design_assembly, design_starters, reclaim_chess, surface_masks
 from .marking_mesh import kernel
 from .surface_library import DEFAULT_COLOR_STOPS, applied_profile
 from .surface_mesh import relief, relief_offset
@@ -17,7 +17,8 @@ from .swatch_3mf import indexed_mesh_object, metadata, package_model
 CHESS = ("pawn", "knight", "bishop", "rook", "queen", "king")
 BASICS = ("cylinder", "cube", "sphere")
 STOCK_GROUPS = {
-    "Games / Chess": CHESS,
+    "Games / Chess": (*CHESS, "crown-pair"),
+    "Games / Crown court": tuple("court-" + row[0] for row in reclaim_chess.COURT),
     "Games / Tabletop": ("poker-chip",),
     "Figurines": ("pocket-monster", "fused-monster"),
     "Vessels": tuple(design_starters.VESSEL_SIDES),
@@ -28,6 +29,8 @@ STOCK_KEYS = tuple(key for keys in STOCK_GROUPS.values() for key in keys)
 
 @lru_cache(maxsize=len(STOCK_KEYS))
 def stock_assembly(key):
+    if key == "crown-pair":
+        return reclaim_chess.crown_pair()
     if key not in STOCK_KEYS:
         return None
     path = Path(__file__).with_name("design_objects") / (key + ".3mf")
@@ -46,6 +49,8 @@ def unpack(source, *, parts=False):
 @lru_cache(maxsize=len(STOCK_KEYS))
 def stock(key):
     m, _ = kernel()
+    if key in STOCK_GROUPS["Games / Crown court"]:
+        return reclaim_chess.court_piece(key)
     if key == "fused-monster":
         return stock_assembly("pocket-monster").whole()
     assembly = stock_assembly(key)

@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import clone_paths as paths
+from . import clone_receivers
 from .clone_paths import require
 from .design_slice import deposition, preview_plate, slice_slot
 from .print_plate import slice_project_report
@@ -59,7 +60,7 @@ def positioned(project, receiver, rear_shift=0):
     files = members(project)
     settings = json.loads(files[SETTINGS])
     require(settings.get("printer_model") == "Bambu Lab P2S" and settings.get("nozzle_diameter") == ["0.4"]
-            and set(settings.get("filament_type", [])) == {"PLA"} and settings.get("enable_prime_tower") == "1"
+            and set(settings.get("filament_type", [])) == {"PLA"} and (receiver or settings.get("enable_prime_tower") == "1")
             and set(map(float, settings.get("filament_diameter", []))) == {1.75}
             and settings.get("use_relative_e_distances") == "1",
             "Clone routing currently needs a Bambu P2S profile, a 0.4 mm nozzle, PLA and an enabled prime tower.")
@@ -153,19 +154,14 @@ def receiver_layout(box, height, front, settings, layer_step):
                 columns=columns if slots else 0, usableDepth=usable_depth, layoutLimit=layout_limit, layoutReason=reason)
 
 
-def analyze(display, donor, reports):
+def display_analysis(display, reports):
     meta = preview_plate(display, "P2S", reports, report_only=True)
     files = members(display)
     settings = json.loads(files[SETTINGS])
     plate = json.loads(files[BED])
-    receiver = paths.receiver_path(members(donor)[GCODE].decode())
-    box = footprint(receiver)
     events = [{**change, "layer": layer["layer"], "z": layer["z"], "volume": change["flush_mm"] * paths.AREA}
               for layer in meta["layers"] for change in layer["changes"]]
     total = sum(e["volume"] for e in events)
-    capacity = math.fsum(segment[2] for segment in receiver) * paths.AREA
-    levels = sorted({segment[1][2] for segment in receiver})
-    highest, layer_step = levels[-1], max(b-a for a,b in zip([0]+levels, levels))
     min_back = min([meta["bounds"][1]] + [o["bbox"][1] for o in plate["bbox_objects"]])
     x0, y0, x1, y1 = meta["bounds"]
     require(0 <= x0 < x1 <= 256 and 0 <= y0 < y1 <= 256, "The display exceeds the rear print area.")
@@ -178,22 +174,89 @@ def analyze(display, donor, reports):
     _, lines, _ = paths.blocks(files[GCODE].decode())
     if events:
         swaps = paths.swaps(lines, events)
+        elapsed = None
+        previous = 0
+        for event, (start, _, _, _) in zip(events, swaps, strict=True):
+            for index in range(previous, start):
+                line = lines[index]
+                if line.startswith("M73 P") and (match := re.match(r"M73 P\d+ R(\d+)", line)):
+                    elapsed = max(0, meta["seconds"] - 60*int(match[1]))
+            event["stockElapsedSeconds"] = elapsed
+            previous = start
         min_back = min(min_back, native_front(lines, swaps[0][2]))
-    layout = receiver_layout(box, highest, min_back, settings, layer_step)
     rear = max([y1] + [o["bbox"][3] for o in plate["bbox_objects"]])
-    public = dict(events=events, channels=meta["channels"], capacity=capacity, available=total,
-                  full=math.floor(total / capacity), layers=meta["layer_count"], seconds=meta["seconds"],
-                  use=meta["breakdown"]["use"], bounds=box, **layout,
-                  objects=plate["bbox_objects"], height=highest, rear=rear,
-                  density=list(map(float, settings["filament_density"])))
-    return public
+    data = dict(events=events, channels=meta["channels"], available=total,
+                layers=meta["layer_count"], seconds=meta["seconds"], use=meta["breakdown"]["use"],
+                objects=plate["bbox_objects"], rear=rear, travelCeiling=float(settings["printable_height"]), density=list(map(float, settings["filament_density"])))
+    return data, min_back, settings
+
+
+def check_receiver_report(reports, name):
+    plate = reports.get(1, {})
+    warning = plate.get("warning_message") or ""
+    if re.search(r"float|support", warning, re.I):
+        raise ValueError(f"{name} needs a support-free toolpath. Bambu Studio reports: {warning}")
+    require(plate.get("filament_change_times", 0) == 0, f"{name} still requires a tool change after slicing.")
+
+
+def donor_path(donor):
+    with ZipFile(io.BytesIO(donor)) as z:
+        return paths.receiver_path(z.read(GCODE).decode())
+
+
+def analyze(display, donor, reports):
+    data, front, settings = display_analysis(display, reports)
+    shape = clone_receivers.measured(donor_path(donor))
+    layout = receiver_layout(shape["bounds"], shape["height"], front, settings, shape["layerStep"])
+    return dict(**data, **layout, bounds=shape["bounds"], height=shape["height"], capacity=shape["capacity"],
+                full=math.floor(data["available"] / shape["capacity"]))
+
+
+def mixed_analysis(display, reports, groups, mode, *, preset=False):
+    data, front, settings = display_analysis(display, reports)
+    tools = [int(channel["id"]) for channel in data["channels"]]
+    require(bool(tools), "This plate has no printable filament channels.")
+    pieces = []
+    for group, (shape, count, preferred) in enumerate(groups):
+        tool = preferred if preferred is not None else tools[group % len(tools)]
+        if preset and preferred is not None:
+            tool = tools[(preferred-1) % len(tools)]
+        require(tool in tools, f"Preferred filament {tool} is missing from the display slice.")
+        for i in range(count):
+            name = shape["name"] + (f" {i+1}" if count > 1 else "")
+            pieces.append({**shape, "name":name, "preferred_tool":tool, "group":group})
+    layout = clone_receivers.layout(pieces, front, settings)
+    for piece, offset in zip(pieces, layout["slots"]):
+        piece["offset"] = offset
+    ledger = clone_receivers.LayerLedger(pieces, mode)
+    total = math.fsum(p["capacity"] for p in pieces)
+    room = total
+    assigned = [0.] * len(pieces)
+    for event in data["events"]:
+        take = min(room, event["volume"])
+        shares = [0.] * len(pieces)
+        z_range = []
+        for i, z, volume in ledger.route(event, take):
+            if not z_range:
+                z_range = [z, z]
+            z_range[1] = z
+            shares[i] += volume
+            assigned[i] += volume
+        event["shares"] = shares
+        event["receiverZRange"] = z_range
+        room -= take
+    return dict(**data, **layout, receivers=pieces, allocation=mode, totalCapacity=total,
+                capacity=total/len(pieces), bounds=pieces[0]["bounds"], height=max(p["height"] for p in pieces),
+                full=sum(abs(v-p["capacity"]) < .001 for v,p in zip(assigned,pieces)))
 
 
 def allocation(plan, count, finish):
     require(type(count) is int and 1 <= count <= len(plan["slots"]), "Choose a clone count that fits on this plate.")
     require(type(finish) is bool, "Choose a completion policy.")
     require(plan["available"] > 0, "There is no color-change purge to route on this plate.")
-    left = count * plan["capacity"]
+    if "receivers" in plan:
+        require(count == len(plan["receivers"]), "Verify the complete receiver set shown on the plate.")
+    left = plan.get("totalCapacity", count * plan["capacity"])
     entries = []
     last = max(i for i, e in enumerate(plan["events"]) if e["volume"] > 0)
     for index, event in enumerate(plan["events"]):
@@ -209,6 +272,12 @@ def comparison_options(plan):
     """At most two policies use the same native display and donor slices."""
     if not plan["slots"] or plan["available"] <= 0 or plan["capacity"] <= 0:
         return []
+    if "receivers" in plan:
+        count = len(plan["receivers"])
+        options = [dict(count=count, finish=False)]
+        if plan["available"] + .001 < plan["totalCapacity"]:
+            options.append(dict(count=count, finish=True))
+        return options
     count = min(len(plan["slots"]), math.ceil(plan["available"] / plan["capacity"]))
     options = [dict(count=1, finish=False)]
     if count > 1:
@@ -263,7 +332,13 @@ def write_plate(display, donor, plan, count, finish, body):
     files.pop(GCODE+".md5", None)
     header, lines, footer = paths.blocks(original)
     offsets = plan["slots"][:count]
-    cursor = paths.Cursor(paths.receiver_path(members(donor)[GCODE].decode()), offsets)
+    pieces = plan.get("receivers")
+    if pieces:
+        cursor = paths.MixedCursor([donor_path(blob) for blob in donor], pieces, plan["allocation"])
+    else:
+        cursor = paths.Cursor(donor_path(donor), offsets)
+    cursor.travel_ceiling = plan["travelCeiling"]
+    amounts = [Counter() for _ in offsets]
     previous = 0
     emitted = virtual = 0.
     require(sum("; VFLUSH_START" in line for line in lines) == len(schedule),
@@ -282,14 +357,21 @@ def write_plate(display, donor, plan, count, finish, body):
         body.write(replacement.encode())
         body.write("".join(lines[end:resume.line]).encode())
         per_receiver = Counter()
-        for slot, section in cursor.sections(routed, resume):
+        sections = cursor.sections(event, take, fresh, resume) if pieces else cursor.sections(routed, resume)
+        for slot, section in sections:
             body.write(section.encode())
             if slot:
                 per_receiver[slot] += sum(float(n) * paths.AREA for n in
                                           re.findall(r"^G1 X[^\n]* E([.\d]+) F", section, re.M))
-        require(set(per_receiver) == set(range(1, count+1))
-                and all(abs(v-routed/count) < .01 for v in per_receiver.values()),
-                "The exported transition was not shared evenly across the selected clones.")
+        for i, by_tool in enumerate(amounts):
+            actual = per_receiver.get(i+1, 0.)
+            if pieces:
+                expected = pieces[i]["capacity"] - sum(by_tool.values()) if fresh else event["shares"][i]
+            else:
+                expected = routed / count
+            require(abs(actual - expected) < .01, "A receiver differs from its scheduled transition allocation.")
+            if actual:
+                by_tool[event["to"]] += actual
         deposited = sum(per_receiver.values())
         require(abs(deposited - routed) < .01
                 and all(abs(float(m[2]) * paths.AREA - remaining) < .005 for m in paths.LENGTH.findall(replacement)),
@@ -305,13 +387,15 @@ def write_plate(display, donor, plan, count, finish, body):
     scheduled = sum(r for _, _, r in schedule)
     require(abs(virtual - scheduled) < max(.03, len(schedule) * .002), "Chute volume failed verification.")
     require(abs(emitted - total) < .05, "Exported extrusion differs from the planned volume.")
-    actual_count = count if total > 0 else 0
+    started_ids = [i+1 for i, by_tool in enumerate(amounts) if by_tool]
     bed = json.loads(files[BED])
     allbox = list(bed["bbox_all"])
-    for n, (dx, dy) in enumerate(offsets[:actual_count], 1):
-        b = [val + shift for val, shift in zip(plan["bounds"], (dx, dy, dx, dy))]
-        bed["bbox_objects"].append(dict(name=f"Transition clone {n}", id=8000+n, bbox=b,
-                                        area=(b[2]-b[0])*(b[3]-b[1]), layer_height=plan["height"]/plan["layers"]))
+    for n in started_ids:
+        dx, dy = offsets[n-1]
+        part = pieces[n-1] if pieces else plan
+        b = [val + shift for val, shift in zip(part["bounds"], (dx, dy, dx, dy))]
+        bed["bbox_objects"].append(dict(name=part.get("name", f"Transition clone {n}"), id=8000+n, bbox=b,
+                                        area=(b[2]-b[0])*(b[3]-b[1]), layer_height=part.get("layerStep", plan["height"]/plan["layers"])))
         allbox = [min(b[0], allbox[0]), min(b[1], allbox[1]), max(b[2], allbox[2]), max(b[3], allbox[3])]
     bed["bbox_all"] = allbox
     header = extend_probe(header, allbox)
@@ -367,9 +451,17 @@ def write_plate(display, donor, plan, count, finish, body):
         if key.startswith("3D/Objects/") or key in ("3D/_rels/3dmodel.model.rels", "Metadata/cut_information.xml"):
             del files[key]
     files.update({MODEL: xml(model), CONFIG: xml(config), INFO: xml(info), BED: json.dumps(bed).encode()})
+    if pieces:
+        results = [dict(id=i+1, name=piece["name"], capacity=piece["capacity"], byTool=dict(by_tool),
+                        deposited=sum(by_tool.values()), lastZ=reader.max_z, complete=reader.index == len(reader.path))
+                   for i, (piece, by_tool, reader) in enumerate(zip(pieces, amounts, cursor.cursors))]
+        complete = sum(piece["complete"] for piece in results)
+    else:
+        results = []
+        complete = count if cursor.index == len(cursor.path) else 0
     return packed(files, gcode_chunks()), dict(seconds=seconds, stockGrams=stock_g, grams=stock_g+extra_g, freshGrams=extra_g,
                                recovered=sum(t for t, _, _ in schedule), remaining=scheduled, deposited=emitted,
-                               completed=count if cursor.index == len(cursor.path) else 0, started=actual_count)
+                               completed=complete, started=len(started_ids), receiverIds=started_ids, pieces=results)
 
 
 def route(handler, step, data):
@@ -386,19 +478,39 @@ def route(handler, step, data):
         try:
             project, name = server.build_design(data, preview=False)
             _, display, reports = slice_project_report(positioned(project, False), name)
-            _, donor, _ = slice_project_report(positioned(project, True), name)
-            plan = analyze(display, donor, reports)
-            # Ask Studio to re-slice a better rear placement only if it can
-            # open another complete receiver row. Keep the original valid plan
-            # if the slicer declines the candidate or actual native travel differs.
+            mixed = "receiver_set" in data or "receiver_preset" in data
+            if mixed:
+                mode = data.get("allocation", "balanced")
+                require(mode in ("balanced", "complementary"), "Choose a receiver allocation strategy.")
+                donor, groups = [], []
+                distinct_segments = 0
+                for doc, count, preferred in clone_receivers.recipes(server.store, data):
+                    source, label = server.build_design(doc, preview=False)
+                    _, sliced, receiver_reports = slice_project_report(positioned(source, True), label)
+                    check_receiver_report(receiver_reports, doc["name"])
+                    measure = clone_receivers.measured(donor_path(sliced))
+                    distinct_segments += measure["segmentCount"]
+                    require(distinct_segments <= 640000, "The combined receiver geometry exceeds the native path limit.")
+                    groups.append(({**measure, "name":doc["name"], "form":doc["form"]}, count, preferred))
+                    donor.append(sliced)
+                def measure_display(blob, stats):
+                    return mixed_analysis(blob, stats, groups, mode, preset="receiver_preset" in data)
+            else:
+                _, donor, _ = slice_project_report(positioned(project, True), name)
+                def measure_display(blob, stats):
+                    return analyze(blob, donor, stats)
+            plan = measure_display(display, reports)
+            # Make a second native slice only when relocating the display could
+            # gain another row (copies) or fit a rejected mixed set.
             shift = math.floor(REAR_LIMIT - plan["rear"])
             depth = plan["bounds"][3] - plan["bounds"][1]
-            next_row = (plan["rows"]+1)*depth + plan["rows"]*RECEIVER_GAP
-            if (plan["available"] > 0 and shift > 0 and plan["usableDepth"]+shift >= next_row
-                    and plan["layoutLimit"] in (None, "depth")):
+            next_row = (plan["rows"] + 1)*depth + plan["rows"]*RECEIVER_GAP
+            try_rear = plan["layoutLimit"] == "depth" if mixed else (
+                plan["layoutLimit"] in (None, "depth") and plan["usableDepth"]+shift >= next_row)
+            if plan["available"] > 0 and shift > 0 and try_rear:
                 try:
                     _, placed, report = slice_project_report(positioned(project, False, shift), name)
-                    candidate = analyze(placed, donor, report)
+                    candidate = measure_display(placed, report)
                 except ValueError:
                     candidate = None
                 if candidate and len(candidate["slots"]) > len(plan["slots"]):
@@ -410,7 +522,10 @@ def route(handler, step, data):
             jobs[key] = dict(plan=plan, display=display, donor=donor, name=name[:-4])
             while len(jobs) > 2:
                 jobs.popitem(last=False)
-        return handler.reply(200, {**plan, "id": key, "comparison_options": comparison_options(plan)})
+        public = {**plan, "id":key, "comparison_options":comparison_options(plan)}
+        if mixed:
+            public["receivers"] = [{k:v for k,v in p.items() if k != "layerVolumes"} for p in plan["receivers"]]
+        return handler.reply(200, public)
     require(job is not None, "This slice has expired. Run the analysis again.")
     if step == "compare":
         return handler.reply(200, compare_option(job, data.get("option")))
@@ -422,7 +537,7 @@ def route(handler, step, data):
             slice_slot.release()
         ticket = secrets.token_urlsafe(16)
         with _cache_lock:
-            job["export"] = (ticket, artifact, result["started"])
+            job["export"] = (ticket, artifact, result["receiverIds"])
         return handler.reply(200, {**result, "ticket": ticket})
     require(step in ("view", "download"), "Unknown clone operation.")
     with _cache_lock:
@@ -430,7 +545,7 @@ def route(handler, step, data):
     require(export and export[0] == data.get("ticket"), "Verify this selection again before exporting.")
     if step == "view":
         index = data.get("receiver")
-        require(type(index) is int and 1 <= index <= export[2], "Choose a receiver on this plate.")
+        require(type(index) is int and index in export[2], "Choose a receiver on this plate.")
         blob = receiver_view(export[1], job["plan"], index)
         return handler.reply(200, blob, "application/octet-stream")
     return handler.reply(200, export[1], "model/3mf", job["name"]+"-with-clones.gcode.3mf")

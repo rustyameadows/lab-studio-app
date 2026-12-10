@@ -102,6 +102,19 @@ def seed_object_designs(store):
         pattern_specs={"study-herringbone":study}))
 
 
+def seed_crown_pair(store):
+    """Open the measured three-color chess study directly from Saved designs."""
+    from .object_design import save
+    from .reclaim_chess import court_recipe
+
+    with store.transaction(begin="BEGIN") as db:
+        if db.execute("SELECT 1 FROM object_designs WHERE json_extract(body,'$.form')='crown-pair'").fetchone():
+            return
+    filaments = store.list("filaments")
+    if sum(f["material"] == "PLA" for f in filaments) >= 3:
+        save(store, court_recipe(filaments))
+
+
 def seed_chess_collection(store):
     """Two disposable studies sharing a printable base, an owned spool and a finish."""
     from . import design_collections, object_design
@@ -188,6 +201,7 @@ def seed(store):
     seed_pattern(store)
     seed_object_designs(store)
     seed_chess_collection(store)
+    seed_crown_pair(store)
 
 
 def serve_demo(port):

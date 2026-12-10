@@ -1,5 +1,6 @@
 import { api, esc, q } from "./ui.js";
 import { sliceRenderer, decodeSlice } from "./slice-renderer.js";
+import { receiverSetup, receiverSetupForm, receiverLedger, setupIssue, setupRequest } from "./clone-receivers.js";
 import { preferredPlans } from "./slice-insights.js";
 
 const steps = ["Analysis", "Receivers", "Transitions", "Material balance", "Print plate"];
@@ -50,16 +51,18 @@ function modelPreview(stage, study) {
   return () => { resize.disconnect(); renderer.dispose(); };
 }
 
-function bedMap(plan, selected) {
-  const rectangle = (box, role, label) => {
+function bedMap(plan, selected, startedIds) {
+  const rectangle = (box, role, label, index) => {
     const [x,y,r,t] = box;
-    return `<g class="cl-box-${role}"><rect x="${x}" y="${256-t}" width="${r-x}" height="${t-y}"/><title>${esc(label)}</title></g>`;
+    return `<g class="cl-box-${role}"><rect x="${x}" y="${256-t}" width="${r-x}" height="${t-y}"/><title>${esc(label)}</title>${index && r-x>8 && t-y>8 ? `<text x="${(x+r)/2}" y="${256-(t+y)/2}" dy=".35em" text-anchor="middle">${index}</text>` : ""}</g>`;
   };
   const objects = plan.objects.map(o => rectangle(o.bbox, o.name === "wipe_tower" ? "tower" : "display", o.name));
   const laneTop = 256 - (8 + plan.usableDepth);
   const clones = plan.slots.map(([dx,dy], i) => {
-    const b = plan.bounds.map((v,k) => v + (k%2 ? dy : dx));
-    return rectangle(b, i < selected ? "receiver" : "empty", "Receiver " + (i+1));
+    const piece = plan.receivers?.[i];
+    const b = (piece?.bounds || plan.bounds).map((v,k) => v + (k%2 ? dy : dx));
+    const active = startedIds ? startedIds.includes(i+1) : i < selected;
+    return rectangle(b, active ? "receiver" : "empty", piece?.name || "Receiver " + (i+1), piece ? i+1 : null);
   });
   return `<figure class="cl-bed"><header><b>Plate layout</b><span>Top view · 256 × 256 mm</span></header><svg viewBox="-6 -6 268 268" role="img" aria-label="Top view of the P2S plate showing the display, prime tower and ${selected} selected receivers">
     <defs><pattern id="cl-grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#d5d8d4" stroke-width=".7"/></pattern></defs>
@@ -68,16 +71,9 @@ function bedMap(plan, selected) {
     ${objects.join("")}${clones.join("")}</svg><figcaption><span><i class="cl-display"></i>Display</span><span><i class="cl-tower"></i>Prime tower</span><span><i class="cl-receiver"></i>Receiver</span></figcaption></figure>`;
 }
 
-function ledger(plan, count, finish) {
-  let room = plan.capacity * count;
-  const last = plan.events.findLastIndex(e => e.volume > 0);
-  return plan.events.map((event, index) => {
-    const take = Math.min(room, event.volume);
-    room -= take;
-    const fresh = index === last && finish ? room : 0;
-    room -= fresh;
-    return {...event, take, fresh, left:event.volume-take};
-  });
+function receiverList(receivers, value, include = () => true, decoration = () => "") {
+  return `<ul class="cl-piece-list">${receivers.map((receiver,index) => include(index)
+    ? `<li><span><small class="cl-piece-index">${index+1}</small>${esc(receiver.name)}${decoration(receiver)}</span><b>${esc(value(receiver,index))}</b></li>` : "").join("")}</ul>`;
 }
 
 function comparisonView(session, time) {
@@ -107,7 +103,7 @@ function comparisonView(session, time) {
     ${reports}${action}<small>Local toolpath estimates. Receiver colors can mix. Initial loading and physical color quality require a printer check.</small></section>`;
 }
 
-export function cloneStudio(workspace, printTime) {
+export function cloneStudio(workspace, printTime, catalog = {objects:[], designs:[]}) {
   const entry = q(".clone-entry", workspace);
   let session, dialog, previewDispose;
   function repaint() {
@@ -123,13 +119,13 @@ export function cloneStudio(workspace, printTime) {
     entry.focus();
   }
   async function analyze(s) {
-    s.pending = "Slicing the display and a single-filament receiver…";
+    s.pending = s.setup.mode === "matching" ? "Slicing the display and a matching receiver…" : "Slicing the display and measuring the receiver paths…";
     s.error = "";
     repaint();
     try {
-      s.plan = await (await call("analyze", s.recipe)).json();
+      s.plan = await (await call("analyze", {...s.recipe, ...setupRequest(s.setup)})).json();
       s.compared = [];
-      s.count = s.plan.slots.length ? 1 : 0;
+      s.count = s.plan.receivers?.length ?? (s.plan.slots.length ? 1 : 0);
     } catch (e) { s.error = e.message; }
     finally { s.pending = ""; if (session === s) repaint(); }
   }
@@ -155,9 +151,9 @@ export function cloneStudio(workspace, printTime) {
     repaint();
     try {
       s.result = await (await call("verify", {id:s.plan.id, count:s.count, finish:s.finish})).json();
-      s.previewIndex = 1;
-      s.view = "model";
-      await loadReceiver(s,1);
+      const firstId = s.result.receiverIds?.[0] ?? (s.result.started ? 1 : null);
+      s.view = firstId ? "model" : "bed";
+      if (firstId) await loadReceiver(s,firstId);
     } catch (e) { s.error = e.message; }
     finally { s.pending = ""; if (session === s) repaint(); }
   }
@@ -194,13 +190,13 @@ export function cloneStudio(workspace, printTime) {
     const key = JSON.stringify([recipe, constraint]);
     if (session?.key !== key || session.study !== study) {
       session = {key, study, recipe, constraint, step:0, visited:0, count:1, finish:false, event:0,
-        error:"", pending:"", plan:null, result:null};
+        error:"", pending:"", plan:null, result:null, setup:receiverSetup(recipe,catalog)};
     }
     dialog = document.createElement("dialog");
     dialog.className = "clone-studio"; dialog.setAttribute("aria-labelledby","cl-title");
     document.body.append(dialog); dialog.showModal();
     dialog.oncancel = e => { e.preventDefault(); close(); };
-    if (!session.plan && !session.pending && !constraint) analyze(session);
+    if (!session.plan && !session.pending && !constraint && !setupIssue(session.setup)) analyze(session);
     else render();
   }
   function go(step) {
@@ -211,34 +207,99 @@ export function cloneStudio(workspace, printTime) {
     repaint();
     q("#cl-title", dialog)?.focus({preventScroll:true});
   }
+  function bindSetup(s) {
+    const setup = s.setup;
+    function invalidate() {
+      s.visited=0; s.event=0; s.plan=null; s.result=null; s.receiver=null;
+      s.error=""; s.compared=[]; s.downloaded=false; s.finish=false;
+    }
+    function changed(selector) {
+      invalidate();
+      repaint();
+      q(selector,dialog)?.focus({preventScroll:true});
+    }
+    const geometry=q("#cl-geometry",dialog);
+    geometry.onchange=()=>{setup.mode=geometry.value; changed("#cl-geometry");};
+    const allocation=q("#cl-allocation",dialog);
+    if(allocation) allocation.onchange=()=>{setup.allocation=allocation.value; changed("#cl-allocation");};
+    for (const [attribute,key] of [["object-key","key"],["object-tool","tool"]])
+      dialog.querySelectorAll(`[data-${attribute}]`).forEach(el=>{
+        const index=+el.getAttribute("data-"+attribute);
+        el.onchange=()=>{
+          setup.rows[index][key]=el.value;
+          changed(`[data-${attribute}="${index}"]`);
+        };
+      });
+    dialog.querySelectorAll("[data-object-count]").forEach(el => {
+      el.oninput = () => {
+        setup.rows[Number(el.dataset.objectCount)].count = el.validity.valid ? el.valueAsNumber : null;
+        invalidate();
+        q(".cl-analysis-summary",dialog).replaceChildren();
+        const issue = setupIssue(setup), next = q(".cl-next",dialog);
+        next.textContent = "Analyze receivers →";
+        next.disabled = !!issue;
+        next.onclick = () => analyze(s);
+        q(".cl-status",dialog).textContent = issue;
+        dialog.querySelectorAll("[data-step]").forEach(b => { b.disabled = Number(b.dataset.step)>0; });
+      };
+    });
+    dialog.querySelectorAll("[data-remove-object]").forEach(el=>el.onclick=()=>{
+      setup.rows.splice(+el.dataset.removeObject,1);
+      changed("[data-add-object]");
+    });
+    const add=q("[data-add-object]",dialog);
+    if(add) add.onclick=()=>{
+      const form=catalog.objects.find(o=>!setup.rows.some(r=>r.key==="form/"+o.key)) || catalog.objects[0];
+      setup.rows.push({key:"form/"+form.key,count:1,tool:""});
+      changed(`[data-object-key="${setup.rows.length-1}"]`);
+    };
+  }
   function render(scrubbing = false) {
-    previewDispose?.(); previewDispose = null;
     const s = session, p = s.plan, step = s.step, result = s.result;
+    const displayPreview = step === 0 && q(".cl-analysis-summary", dialog) && q(".cl-scene", dialog);
+    if (!displayPreview) { previewDispose?.(); previewDispose = null; }
     const meta = s.study.meta, use = p?.use || meta.breakdown.use;
     const name = s.recipe.name || q("#design-title", workspace).textContent;
     const channel = id => (p?.channels || meta.channels).find(c => c.id === id);
-    const events = p && s.count ? ledger(p, s.count, s.finish) : [];
+    const mixed = !!p?.receivers;
+    const events = p?.slots.length && s.count ? receiverLedger(p, s.count, s.finish) : [];
     const selected = events[s.event];
     const sum = key => events.reduce((a,b) => a + b[key], 0);
     const weight = key => events.reduce((a,e) => a + e[key]*p.density[e.to-1]/1000, 0);
     const measured = (vol,g) => volume(vol) + (Number.isFinite(g) ? " · "+grams(g) : "");
     const ok = Boolean(p?.slots.length && p.available > 0);
-    const hint = s.constraint || (p && !ok ? (!p.available ? "This slice has no color-change flush to reclaim." : p.layoutReason) : "");
+    const issue = setupIssue(s.setup);
+    const hint = s.constraint || issue || (p && !ok ? (!p.available ? "This slice has no color-change flush to reclaim." : p.layoutReason) : "");
     const channels = (p?.channels || meta.channels).map(chip).join("");
-    const fill = p && s.count ? Math.min(1,p.available/(p.capacity*s.count)) : 0;
+    const totalCapacity = p?.totalCapacity ?? ((p?.capacity || 0)*s.count);
+    const fill = totalCapacity ? Math.min(1,sum("take") / totalCapacity) : 0;
     const capacityCount = p ? Math.ceil(p.available / p.capacity) : 0;
     const suggested = p ? Math.min(capacityCount, p.slots.length) : 0;
     let content = "";
     if (step === 0) {
       const fraction = p ? p.available / p.capacity : null;
+      const analysis = !p ? "" : mixed
+        ? `<h3>Receiver set</h3><strong class="cl-hero">${p.receivers.length} <small>pieces</small></strong>
+          ${p.slots.length ? `<p>${p.full} of ${p.receivers.length} can finish on transition material alone.</p>` : ""}
+          <dl class="cl-metrics">${metric("Programmed flush",measured(p.available,use.purge?.grams))}${metric("Capacity of the set",volume(totalCapacity))}
+          ${metric("Routed to receivers",p.slots.length ? volume(sum("take")) : "No verified layout")}
+          ${metric("Prime tower",grams(use.tower?.grams))}</dl>`
+        : `<h3>Clones from transition material</h3><strong class="cl-hero">${p.full} <small>whole ${p.full === 1 ? "clone" : "clones"}</small></strong>
+          <p>${fraction < 1 ? "The available flush fills " + pct(fraction) + " of one receiver." : pct(fraction-p.full) + " of another receiver can be printed from the remaining material."}</p>
+          <dl class="cl-metrics">${metric("Color-change flush",measured(p.available,use.purge?.grams))}${metric("One matching receiver",volume(p.capacity))}${metric("Prime tower",grams(use.tower?.grams))}${metric("Fit on this plate",p.slots.length+(p.slots.length===1?" clone":" clones"))}</dl>`;
       content = `<div class="cl-model-frame"><div class="cl-scene" role="group" tabindex="0" aria-label="Sliced display model. Drag or use arrow keys to rotate."></div>
         <div class="cl-figure-caption"><b>${esc(name)}</b><span>${meta.layers.length} layers</span></div></div>
-        <section class="cl-reading"><h3>Clones from transition material</h3><strong class="cl-hero">${p ? p.full : "—"} <small>whole ${p?.full === 1 ? "clone" : "clones"}</small></strong>
-        <p>${p ? (fraction < 1 ? "The available flush fills " + pct(fraction) + " of one receiver." : pct(fraction-p.full) + " of another receiver can be printed from the remaining material.") : "Re-slicing the display in its plate position and measuring a matching receiver."}</p>
-        <dl class="cl-metrics">${metric("Color-change flush",measured(p?.available ?? use.purge?.volume,use.purge?.grams))}${metric("One matching receiver",volume(p?.capacity))}${metric("Prime tower",grams(use.tower?.grams))}${metric("Fit on this plate",p ? p.slots.length + (p.slots.length===1?" clone":" clones") : "—")}</dl>
-        <div class="cl-chips">${channels}</div>${comparisonView(s,printTime)}</section>`;
+        <section class="cl-reading">${receiverSetupForm(s.setup,catalog,meta.channels,!!s.pending || s.comparing || !!s.constraint)}
+        <div class="cl-analysis-summary">${analysis}${comparisonView(s,printTime)}</div><div class="cl-chips">${channels}</div></section>`;
     } else if (step === 1) {
-      content = `${bedMap(p,s.count)}<section class="cl-reading"><h3>Matching copies of ${esc(name)}</h3>
+      content = mixed ? `${bedMap(p,s.count)}<section class="cl-reading">
+        <h3>Receivers on this plate</h3>
+        ${receiverList(p.receivers, r => volume(r.capacity), () => true,
+          r => p.allocation === "complementary" ? `<i class="cl-preferred" style="background:${color(channel(r.preferred_tool)?.color)}" title="Preferred filament · ${esc(channel(r.preferred_tool)?.name)}"></i>` : "")}
+        <dl class="cl-metrics">${metric("Receiver capacity",volume(totalCapacity))}${metric("Programmed flush",volume(p.available))}
+        ${metric("Gap between receivers",number(p.receiverGap)+" mm")}${metric("Gap to display and tower","at least "+number(p.clearance)+" mm")}</dl>
+        <button type="button" class="secondary" data-edit-setup>Change receiver set</button>
+        </section>` : `${bedMap(p,s.count)}<section class="cl-reading"><h3>Matching copies of ${esc(name)}</h3>
         <p>Each color change is shared equally. Every receiver gets its share before the display resumes, and they rise one layer at a time.</p>
         <label for="cl-count">Receivers on this plate</label><div class="cl-counter"><button data-count="-1" aria-label="Remove a receiver" ${s.count<=1?"disabled":""}>−</button><input id="cl-count" type="number" required min="1" max="${p.slots.length}" step="1" value="${s.count}"><button data-count="1" aria-label="Add a receiver" ${s.count>=p.slots.length?"disabled":""}>+</button></div>
         <button type="button" class="text-button" data-suggested ${suggested===s.count?"hidden":""}>${suggested===capacityCount ? "Capture all purge in "+suggested+(suggested===1?" clone":" clones") : "Use all "+suggested+" positions"}</button>
@@ -253,19 +314,23 @@ export function cloneStudio(workspace, printTime) {
         const active = i<=s.event && s.event<i+stride;
         bars.push(`<i style="height:${Math.max(3,100*sample.volume/max)}%;background:${color(channel(active?selected.to:sample.to)?.color)}" class="${active?"current":""}"></i>`);
       }
-      const destinations = metric(s.count===1 ? "Into receiver" : "Into each of "+s.count+" receivers",volume(selected.take/s.count));
+      const destinations = mixed ? metric("Routed to the set",volume(selected.take)) : metric(s.count===1 ? "Into receiver" : "Into each of "+s.count+" receivers",volume(selected.take/s.count));
+      const heights = selected.receiverZRange;
+      const receiverLayers = heights?.length ? metric("Receiver layer height (Z)", heights[0] === heights[1]
+        ? number(heights[0])+" mm" : number(heights[0])+"–"+number(heights[1])+" mm") : "";
       content = `<section class="cl-timeline"><h3>Flush volume by change</h3><div class="cl-bars" aria-hidden="true">${bars.join("")}</div>
         <div class="cl-axis"><span>First change</span>${stride>1?`<span>Peak per ${stride} changes</span>`:""}<span>Last change</span></div><label for="cl-event">Inspect change</label>
         <div class="cl-scrub"><button data-event="-1" aria-label="Previous change" ${s.event===0?"disabled":""}>←</button><input type="range" min="1" max="${events.length}" value="${s.event+1}" id="cl-event"><button data-event="1" aria-label="Next change" ${s.event===events.length-1?"disabled":""}>→</button></div></section>
         <section class="cl-reading"><h3>Change ${s.event+1} <small>of ${events.length}</small></h3><div class="cl-pair">${chip(channel(selected.from))}<span>→</span>${chip(channel(selected.to))}</div>
-        <dl class="cl-metrics">${metric("Display layer",selected.layer+" · "+number(selected.z)+" mm")}${metric("Programmed flush",volume(selected.volume))}${destinations}${metric("Left in chute",volume(selected.left))}</dl>
-        <p>The prime tower runs first. The receivers then share the transition evenly before the display continues.</p></section>`;
+        <dl class="cl-metrics">${metric("Display layer",selected.layer+" · "+number(selected.z)+" mm")}${Number.isFinite(selected.stockElapsedSeconds) ? metric("Time into stock print",printTime(selected.stockElapsedSeconds)) : ""}${receiverLayers}${metric("Programmed flush",volume(selected.volume))}${destinations}${metric("Programmed for chute",volume(selected.left))}</dl>
+        ${mixed ? receiverList(p.receivers, (r,i) => volume(selected.shares[i]), i => selected.shares[i]>0) : ""}
+        <p>The prime tower runs first. ${!mixed || p.allocation==="balanced" ? "The receivers share the remaining transition before the display continues." : "The order favors receivers assigned to the outgoing color, then the incoming color."}</p></section>`;
     } else if (step === 3) {
       const amount = sum("take"), fresh = sum("fresh"), left = sum("left");
       content = `<section class="cl-balance"><h3>Receiver fill</h3>${Array.from({length:s.count},(_,i)=>{
-        const stored = fill;
+        const stored = mixed ? Math.min(1,events.reduce((total,e)=>total+e.shares[i],0)/p.receivers[i].capacity) : fill;
         const topped = s.finish ? 1-stored : 0;
-        return `<div class="cl-fill"><span>Receiver ${i+1} <b>${pct(stored+topped)}</b></span><div><i style="width:${100*stored}%"></i><i style="width:${100*topped}%"></i></div></div>`;
+        return `<div class="cl-fill"><span>${mixed ? esc(p.receivers[i].name) : "Receiver "+(i+1)} <b>${pct(stored+topped)}</b></span><div><i style="width:${100*stored}%"></i><i style="width:${100*topped}%"></i></div></div>`;
       }).join("")}<div class="cl-key"><span><i class="cl-receiver"></i>Transition</span><span><i class="cl-fresh"></i>Fresh</span></div></section>
       <section class="cl-reading"><h3>When transition material runs out</h3>
         <fieldset class="cl-policies"><legend class="sr-only">Receiver completion</legend>
@@ -273,12 +338,23 @@ export function cloneStudio(workspace, printTime) {
         <label><input type="radio" name="cl-policy" value="finish" ${s.finish?"checked":""}>Finish receivers with fresh filament</label></fieldset>
         <dl class="cl-metrics">${metric("Routed to receivers",volume(amount)+" · "+grams(weight("take")))}${metric("Fresh top-up",volume(fresh)+" · "+grams(weight("fresh")))}${metric("Remaining chute flush",volume(left)+" · "+grams(weight("left")))}${metric("Prime tower",grams(use.tower?.grams))}</dl></section>`;
     } else {
-      const renderSwitch = result ? `<div class="cl-view-tabs" role="group" aria-label="Verified plate view"><button data-view="model" aria-pressed="${s.view==="model"}">Receiver preview</button><button data-view="bed" aria-pressed="${s.view==="bed"}">Plate layout</button></div>` : "";
-      const receiverModel = `<div class="cl-model-frame"><div class="cl-scene" role="group" tabindex="0" aria-label="Exported receiver toolpaths. Drag or use arrow keys to rotate.">${s.receiver?"":esc(s.previewError||"Loading receiver toolpaths…")}</div><div class="cl-figure-caption"><label for="cl-receiver">Printed toolpaths</label><select id="cl-receiver" aria-label="Preview receiver">${Array.from({length:result?.started||0},(_,i)=>`<option value="${i+1}" ${s.previewIndex===i+1?"selected":""}>Receiver ${i+1}</option>`).join("")}</select></div></div>`;
-      content = `<div>${renderSwitch}${result && s.view==="model" ? receiverModel : bedMap(p,result?.started??s.count)}</div><section class="cl-reading"><h3>${result?"Ready for Bambu Studio":"Checking the plate"}</h3>
-        ${result ? `<p>${result.completed} complete · ${result.started-result.completed} partial. Open the download directly in Bambu Studio’s Preview.</p>
-          <table class="cl-compare"><caption class="sr-only">Stock and routed plate estimates</caption><thead><tr><th>Estimate</th><th>Stock</th><th>With clones</th></tr></thead><tbody>
+      const ids = result?.receiverIds ?? Array.from({length:result?.started||0}, (_,i)=>i+1);
+      const renderSwitch = result ? `<div class="cl-view-tabs" role="group" aria-label="Verified plate view"><button data-view="model" aria-pressed="${s.view==="model"}"${!result.started ? " disabled" : ""}>Receiver preview</button><button data-view="bed" aria-pressed="${s.view==="bed"}">Plate layout</button></div>` : "";
+      const receiverModel = `<div class="cl-model-frame"><div class="cl-scene" role="group" tabindex="0" aria-label="Exported receiver toolpaths. Drag or use arrow keys to rotate.">${s.receiver?"":esc(s.previewError||"Loading receiver toolpaths…")}</div><div class="cl-figure-caption"><label for="cl-receiver">Printed toolpaths</label><select id="cl-receiver" aria-label="Preview receiver">${ids.map(id=>`<option value="${id}" ${s.previewIndex===id?"selected":""}>${esc(p.receivers?.[id-1]?.name || "Receiver "+id)}</option>`).join("")}</select></div></div>`;
+      content = `<div>${renderSwitch}${result && s.view==="model" ? receiverModel : bedMap(p,result?.started??s.count,result?.receiverIds)}</div><section class="cl-reading"><h3>${result?"Ready for Bambu Studio":"Checking the plate"}</h3>
+        ${result ? `<p>${result.completed} complete · ${result.started-result.completed} partial${s.count>result.started ? " · "+(s.count-result.started)+" unstarted" : ""}. Open the download directly in Bambu Studio’s Preview.</p>
+          <table class="cl-compare"><caption class="sr-only">Stock and routed plate estimates</caption><thead><tr><th>Estimate</th><th>Stock</th><th>With receivers</th></tr></thead><tbody>
           ${[["Print time",printTime(p.seconds),printTime(result.seconds)],["Total filament",grams(result.stockGrams),grams(result.grams)],["Chute flush",grams(use.purge?.grams),grams(weight("left"))],["Into receivers",grams(0),grams(weight("take"))],["Fresh top-up",grams(0),grams(result.freshGrams)]].map(row=>"<tr>"+row.map((v,i)=>i?"<td>"+v+"</td>":"<th>"+v+"</th>").join("")+"</tr>").join("")}</tbody></table>
+          ${result.pieces?.length ? `<details class="cl-piece-results"><summary>Filament by piece</summary>
+            <p>Bars show extrusion by active filament. Blending inside the nozzle changes the printed color.</p>
+            ${receiverList(result.pieces, r=>r.complete ? "Complete" : pct(r.deposited/r.capacity)+" filled", () => true, r => {
+              const parts = Object.entries(r.byTool || {}).filter(([,v])=>v>0);
+              return `<span class="cl-piece-colors">${parts.map(([id,v])=>{
+                const c=channel(+id);
+                const label=(c?.name || "Filament "+id)+" · "+volume(v);
+                return `<i style="background:${color(c?.color)};flex-grow:${v}" title="${esc(label)}"><span class="sr-only">${esc(label)}</span></i>`;
+              }).join("")}</span>`;
+            })}</details>` : ""}
           <p>Both columns use the same display placement and prime tower. Time includes estimated receiver travel. Initial loading is outside the recovery budget.</p>` : "<p>Lab checks the exported extrusion for each receiver against the transition budget.</p>"}</section>`;
     }
     if (scrubbing) {
@@ -302,12 +378,13 @@ export function cloneStudio(workspace, printTime) {
       q("#cl-event",dialog).setAttribute("aria-valuetext","Change "+(s.event+1)+" of "+events.length);
       return;
     }
+    const needsAnalysis = step===0 && !p && !s.constraint;
     const message = s.error || hint || s.pending || (s.downloaded && step===4 ? "Print plate downloaded." : "");
     dialog.innerHTML = `<div class="cl-shell"><header class="cl-head"><span class="cl-brand">LAB</span><span class="cl-head-name">Slice with clones</span><button class="cl-exit" aria-label="Back to slice preview">← <span>Slice preview</span></button></header>
       <nav class="cl-steps" aria-label="Clone slicing steps">${steps.map((label,i)=>`<button data-step="${i}" ${i===step?'aria-current="step"':""} ${i>s.visited||s.pending?"disabled":""}><span>${i+1}</span>${label}</button>`).join("")}</nav>
       <main class="cl-main"><div class="cl-title"><span>${esc(name)} <b> / </b> ${esc(meta.machine)} · ${number(meta.nozzle_mm||.4)} mm</span><h1 id="cl-title" tabindex="-1">${titles[step]}</h1></div><div class="cl-layout">${content}</div></main>
-      <footer class="cl-foot"><button class="secondary cl-back" ${s.pending&&step?"disabled":""}>${step?"Back":"Exit"}</button><div class="cl-status" role="status">${s.pending?'<i class="cl-spinner"></i>':""}${esc(message)}${s.error?` <button data-retry>Try again</button>`:""}</div>
-      <button class="primary cl-next" ${s.pending || !ok || (step===4&&!result)?"disabled":""}>${labels[step]} ${step===4?"↓":"→"}</button></footer></div>`;
+      <footer class="cl-foot"><button class="secondary cl-back" ${s.pending&&step?"disabled":""}>${step?"Back":"Exit"}</button><div class="cl-status" role="status">${s.pending?'<i class="cl-spinner"></i>':""}${esc(message)}${s.error && !needsAnalysis?` <button data-retry>Try again</button>`:""}</div>
+      <button class="primary cl-next" ${s.pending || (needsAnalysis ? !!issue : !ok) || (step===4&&!result)?"disabled":""}>${needsAnalysis ? "Analyze receivers" : step===0 && mixed ? "Review placement" : labels[step]} ${step===4?"↓":"→"}</button></footer></div>`;
     q(".cl-exit",dialog).onclick = close;
     const compareButton = q("[data-compare]",dialog);
     if (compareButton) compareButton.onclick = () => compare(s);
@@ -316,9 +393,10 @@ export function cloneStudio(workspace, printTime) {
       s.count=choice.count; s.finish=choice.finish; change(s); go(1);
     });
     q(".cl-back",dialog).onclick = () => step ? go(step-1) : close();
-    q(".cl-next",dialog).onclick = () => step===4 ? download(s) : step===3 ? verify(s) : go(step+1);
+    q(".cl-next",dialog).onclick = () => needsAnalysis ? analyze(s) : step===4 ? download(s) : step===3 ? verify(s) : go(step+1);
     dialog.querySelectorAll("[data-step]").forEach(b => b.onclick = () => +b.dataset.step===4 && !s.result ? verify(s) : go(+b.dataset.step));
-    if (step===1) {
+    if (step===1 && mixed) q("[data-edit-setup]", dialog).onclick = () => {go(0); q("#cl-geometry",dialog).focus();};
+    if (step===1 && !mixed) {
       const countField = q("#cl-count",dialog);
       countField.oninput = () => {
         if (!countField.validity.valid || !Number.isInteger(countField.valueAsNumber)) {
@@ -352,7 +430,7 @@ export function cloneStudio(workspace, printTime) {
     dialog.querySelectorAll("[name=cl-policy]").forEach(el => el.onchange = () => {
       s.finish = el.value==="finish"; change(s); q("[name=cl-policy]:checked",dialog).focus();
     });
-    if (s.error) q("[data-retry]",dialog).onclick = () => {
+    if (s.error && !needsAnalysis) q("[data-retry]",dialog).onclick = () => {
       if (!p || /expired/i.test(s.error)) { s.step=s.visited=0; s.plan=null; s.result=null; analyze(s); }
       else if (result) download(s); else verify(s);
     };
@@ -364,7 +442,12 @@ export function cloneStudio(workspace, printTime) {
       if (select) select.onchange = () => loadReceiver(s,Number(select.value));
       if (s.view==="model" && s.receiver) previewDispose = modelPreview(q(".cl-scene",dialog),s.receiver);
     }
-    if (step===0) previewDispose = modelPreview(q(".cl-scene",dialog),s.study);
+    if (step===0) {
+      bindSetup(s);
+      const stage = q(".cl-scene",dialog);
+      if (displayPreview) stage.replaceWith(displayPreview);
+      else previewDispose = modelPreview(stage,s.study);
+    }
   }
   return {open, close};
 }

@@ -305,7 +305,7 @@ export async function showObjectDesign(state, returnTo, selection) {
       },
     );
     const workspace = q(".design-workspace", main);
-    slicing = slicePanel(workspace, canvas, state, () => doc, paint => change(() => { doc.slice_paint = paint; }));
+    slicing = slicePanel(workspace, canvas, state, () => doc, paint => change(() => { doc.slice_paint = paint; }), catalog);
     const regionButton = q("#design-regions", main);
     const background = q("#canvas-color", main);
     const pattern = q("#canvas-pattern", main);
