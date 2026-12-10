@@ -186,17 +186,20 @@ def display_analysis(display, reports):
         min_back = min(min_back, native_front(lines, swaps[0][2]))
     rear = max([y1] + [o["bbox"][3] for o in plate["bbox_objects"]])
     data = dict(events=events, channels=meta["channels"], available=total,
-                layers=meta["layer_count"], seconds=meta["seconds"], use=meta["breakdown"]["use"],
+                layers=meta["layer_count"], stockHeight=meta["height_mm"], seconds=meta["seconds"], use=meta["breakdown"]["use"],
                 objects=plate["bbox_objects"], rear=rear, travelCeiling=float(settings["printable_height"]), density=list(map(float, settings["filament_density"])))
     return data, min_back, settings
 
 
-def check_receiver_report(reports, name):
-    plate = reports.get(1, {})
-    warning = plate.get("warning_message") or ""
+def check_support_free(reports, name):
+    warning = reports.get(1, {}).get("warning_message") or ""
     if re.search(r"float|support", warning, re.I):
         raise ValueError(f"{name} needs a support-free toolpath. Bambu Studio reports: {warning}")
-    require(plate.get("filament_change_times", 0) == 0, f"{name} still requires a tool change after slicing.")
+
+
+def check_receiver_report(reports, name):
+    check_support_free(reports, name)
+    require(reports.get(1, {}).get("filament_change_times", 0) == 0, f"{name} still requires a tool change after slicing.")
 
 
 def donor_path(donor):
@@ -318,6 +321,31 @@ def extend_probe(gcode, box):
     return gcode
 
 
+def receiver_park(footer, donor, height, ceiling):
+    """Use the receiver's native shutdown lifts while retaining display end code."""
+    with ZipFile(io.BytesIO(donor)) as z:
+        tail = z.read(GCODE).decode().partition("; MACHINE_END_GCODE_START")[2]
+
+    # Match the P2S absolute-coordinate end sequence, including the relative
+    # order of its opaque park operations. An unknown move can change what Z
+    # means or park before lifting; only a recognized end sequence is replayed.
+    signature = ["G92 E0", "G90", "G1 Z@ F900", "G150.3", "G90", "G1 Z@ F900",
+                 "T65535", "G150.1 F8000", "G150.3", "G1 Z@ F600", "G1 Z@"]
+    lift = re.compile(r"(?m)^([ \t]*G1 Z)([0-9.]+)(?=[ \t;]|$)")
+    for source in (footer, tail):
+        commands = [row.partition(";")[0].strip() for row in lift.sub(r"\g<1>@", source).splitlines()]
+        require([cmd for cmd in commands if cmd.startswith(("G", "T"))] == signature,
+                "A taller receiver needs the standard absolute P2S shutdown park sequence.")
+
+    targets = [float(m[2]) for m in lift.finditer(tail)]
+    require(all(height < z <= ceiling for z in targets),
+            "The native receiver shutdown lifts cannot clear the finished plate within the printer's Z limit.")
+    # A partially built receiver may park at its full native height. Preserve
+    # the final pair of moves as emitted, including their deliberate lowering.
+    values = iter(targets)
+    return lift.sub(lambda m: f"{m[1]}{next(values):g}", footer)
+
+
 def compile_plate(display, donor, plan, count, finish):
     # A tray of detailed clones can add millions of moves. Stage the routed
     # body on disk and compress it in chunks once its print time is known.
@@ -399,6 +427,13 @@ def write_plate(display, donor, plan, count, finish, body):
         allbox = [min(b[0], allbox[0]), min(b[1], allbox[1]), max(b[2], allbox[2]), max(b[3], allbox[3])]
     bed["bbox_all"] = allbox
     header = extend_probe(header, allbox)
+    if cursor.max_z > plan["stockHeight"] + .0001:
+        if pieces:
+            tallest = max(range(count), key=lambda i: cursor.cursors[i].max_z)
+            park_source = donor[pieces[tallest]["group"]]
+        else:
+            park_source = donor
+        footer = receiver_park(footer, park_source, cursor.max_z, plan["travelCeiling"])
     info = ET.fromstring(files[INFO])
     plate = info.find("plate")
     def metadata(key):
@@ -478,6 +513,7 @@ def route(handler, step, data):
         try:
             project, name = server.build_design(data, preview=False)
             _, display, reports = slice_project_report(positioned(project, False), name)
+            check_support_free(reports, data.get("name") or "Display")
             mixed = "receiver_set" in data or "receiver_preset" in data
             if mixed:
                 mode = data.get("allocation", "balanced")
@@ -485,7 +521,7 @@ def route(handler, step, data):
                 donor, groups = [], []
                 distinct_segments = 0
                 for doc, count, preferred in clone_receivers.recipes(server.store, data):
-                    source, label = server.build_design(doc, preview=False)
+                    source, label = server.build_design(doc, preview=False, reclaim_receiver=True)
                     _, sliced, receiver_reports = slice_project_report(positioned(source, True), label)
                     check_receiver_report(receiver_reports, doc["name"])
                     measure = clone_receivers.measured(donor_path(sliced))
@@ -496,7 +532,8 @@ def route(handler, step, data):
                 def measure_display(blob, stats):
                     return mixed_analysis(blob, stats, groups, mode, preset="receiver_preset" in data)
             else:
-                _, donor, _ = slice_project_report(positioned(project, True), name)
+                _, donor, receiver_reports = slice_project_report(positioned(project, True), name)
+                check_receiver_report(receiver_reports, "Matching receiver")
                 def measure_display(blob, stats):
                     return analyze(blob, donor, stats)
             plan = measure_display(display, reports)
@@ -510,6 +547,7 @@ def route(handler, step, data):
             if plan["available"] > 0 and shift > 0 and try_rear:
                 try:
                     _, placed, report = slice_project_report(positioned(project, False, shift), name)
+                    check_support_free(report, data.get("name") or "Display")
                     candidate = measure_display(placed, report)
                 except ValueError:
                     candidate = None

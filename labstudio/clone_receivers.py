@@ -8,7 +8,9 @@ from .clone_paths import AREA, require
 
 
 def recipes(store, request):
+    from .design_geometry import STOCK_KEYS
     from .object_design import document
+    from .store import Missing
 
     groups = request.get("receiver_set")
     if "receiver_preset" in request:
@@ -34,12 +36,22 @@ def recipes(store, request):
         if "design_id" in item:
             require(type(item["design_id"]) is int and item["design_id"] > 0, "Choose a saved receiver design.")
             with store.transaction(begin="BEGIN") as db:
-                doc = document(db, item["design_id"])
+                try:
+                    doc = document(db, item["design_id"])
+                except Missing as error:
+                    raise ValueError("This saved receiver design is missing. Choose another design.") from error
             require(not {"width", "height"}.intersection(item), "Use the saved receiver's own dimensions.")
         else:
             form = item["form"]
             require(isinstance(form, str) and 0 < len(form) <= 128, "Choose a library receiver form.")
-            doc = dict(form=form, name=form.replace("-", " ").capitalize(), regions=[{}])
+            if form in STOCK_KEYS:
+                name = form.replace("-", " ").capitalize()
+            else:
+                with store.transaction(begin="BEGIN") as db:
+                    row = db.execute("SELECT name FROM design_imports WHERE key=?", (form,)).fetchone()
+                require(row is not None, "This receiver form is missing from the object library. Choose another form.")
+                name = row[0]
+            doc = dict(form=form, name=name, regions=[{}])
             doc.update({k: item[k] for k in ("width", "height") if k in item})
         result.append(({**doc, **profile, "layer":request.get("layer", .2)}, count, preferred))
     return result

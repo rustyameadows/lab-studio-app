@@ -324,7 +324,7 @@ class StudioServer(ThreadingHTTPServer):
         self.design_pools = {}
         super().__init__(server_address, RequestHandlerClass, bind_and_activate)
 
-    def build_design(self, data, *, preview):
+    def build_design(self, data, *, preview, reclaim_receiver=False):
         from .object_design import build_design
 
         # An export may take minutes. Reserve an independent lane for editing.
@@ -336,7 +336,8 @@ class StudioServer(ThreadingHTTPServer):
                 )
                 self.design_pools[preview] = pool
         try:
-            return pool.submit(build_design, self.store.path, data, preview).result()
+            return pool.submit(build_design, self.store.path, data, preview,
+                               reclaim_receiver=reclaim_receiver).result()
         except BrokenProcessPool as exc:
             with self.design_lock:
                 if self.design_pools.get(preview) is pool:

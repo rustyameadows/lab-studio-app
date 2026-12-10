@@ -582,7 +582,7 @@ def worker_store(database):
     return Store(database)
 
 
-def build_design(database, data, preview):
+def build_design(database, data, preview, *, reclaim_receiver=False):
     """Runs in a geometry process so native kernels cannot hold the GUI's GIL."""
     from .design_preview import design_preview
 
@@ -597,6 +597,10 @@ def build_design(database, data, preview):
     volumes = geometry.make_parts(solid, doc, profiles, prints)
     if not volumes:
         raise ValueError("This object has no printable regions.")
+    if reclaim_receiver:
+        # All receiver extrusion uses the display's supported PLA process. Keep
+        # the generated component meshes, including relief driven by the design.
+        volumes = [(region, 0, mesh) for region, _, mesh in volumes]
     blob, rows = geometry.project(volumes, doc, filaments)
     from .custom_swatches import filename_stem
 

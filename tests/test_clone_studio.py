@@ -129,6 +129,27 @@ class CloneLayoutTests(unittest.TestCase):
         self.assertEqual(layout["layoutLimit"], "width")
         self.assertIn("240 mm", layout["layoutReason"])
 
+    def test_native_tall_receiver_lifts_cover_park_without_replacing_end_code(self):
+        from labstudio.clone_studio import GCODE, packed, receiver_park
+
+        def footer(lifts):
+            a,b,c,d = lifts
+            return (f"; MACHINE_END_GCODE_START\nG92 E0\nG90\nG1 Z{a} F900 ; clearance\n"
+                    f"G150.3\nG90\nG1 Z{b} F900\nT65535\nG150.1 F8000\nG150.3\n"
+                    f"    G1 Z{c} F600\n    G1 Z{d}\n")
+
+        display = footer([3.6,13.2,81.6,79.6]) + "M104 S0 ; display end temperature\n"
+        receiver = footer([42.4,52,101,99]) + "M104 S0 ; receiver end temperature\n"
+        source = packed({GCODE:receiver.encode()})
+        actual = receiver_park(display, source, 42, 256)
+        self.assertEqual(actual, footer([42.4,52,101,99]) + "M104 S0 ; display end temperature\n")
+        for altered in (display.replace("G90", "G91", 1), display.replace("G150.3", "G28 X", 1)):
+            with self.assertRaisesRegex(ValueError, "park sequence"):
+                receiver_park(altered, source, 42, 256)
+        for top, ceiling in [(43,256), (42,100)]:
+            with self.assertRaisesRegex(ValueError, "shutdown lifts"):
+                receiver_park(display, source, top, ceiling)
+
     def test_adaptive_probe_covers_new_lane(self):
         expanded = extend_probe("G29 A1 X50 Y80 I40 J40\nG29 A2 X50 Y80 I40 J40\n", [8,8,100,100])
         self.assertEqual(expanded.count("X8.0000 Y8.0000 I92.0000 J112.0000"), 2)

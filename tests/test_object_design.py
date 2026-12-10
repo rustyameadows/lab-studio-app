@@ -41,6 +41,26 @@ class ObjectDesignTest(unittest.TestCase):
             ],
         }
 
+    def test_reclaim_receiver_retains_meshes_and_uses_one_pla_extruder(self):
+        petg = self.store.save("filaments", dict(name="Clear PETG", color="#C8DDDC", material="PETG"))["id"]
+        data = self.recipe(2, form="cube")
+        data["regions"][1]["filament"] = petg
+        saved = design.save(self.store, data)
+        core = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+        meshes = []
+        for receiver, tools in [(False, ["1", "2"]), (True, ["1", "1"])]:
+            blob, _ = design.build_design(self.store.path, saved, False, reclaim_receiver=receiver)
+            with ZipFile(io.BytesIO(blob)) as archive:
+                config = ET.fromstring(archive.read("Metadata/model_settings.config"))
+                self.assertEqual([n.get("value") for n in config.findall(".//part/metadata[@key='extruder']")], tools)
+                model = ET.fromstring(archive.read("3D/3dmodel.model"))
+                meshes.append([ET.tostring(mesh) for mesh in model.iter(core + "mesh")])
+                if receiver:
+                    self.assertEqual([base.get("name") for base in model.iter(core + "base")], ["Unassigned PLA"])
+        self.assertEqual(meshes[0], meshes[1])
+        with self.store.transaction(begin="BEGIN") as db:
+            self.assertEqual(design.document(db, saved["id"]), saved)
+
     def parts(self, data):
         doc, solid, profiles, prints, library = design.validated(self.store, data)
         return doc, solid, geo.make_parts(solid, doc, profiles, prints), library

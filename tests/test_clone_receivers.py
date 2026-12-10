@@ -1,6 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from labstudio.store import Store
 from labstudio import clone_paths as paths, clone_receivers as receivers, clone_studio as studio
 
 
@@ -94,6 +97,20 @@ class MixedReceiverTests(unittest.TestCase):
         writer.travel_ceiling = 256
         with self.assertRaisesRegex(ValueError, "Z limit"):
             writer.travel([], (10,20,254), (40,50,255), True)
+
+    def test_named_library_receivers_and_missing_selections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory) / "library.sqlite3")
+            imported, repo = "import-" + "a" * 24, "repo-" + "b" * 40
+            with store.transaction() as db:
+                db.executemany("INSERT INTO design_imports VALUES (?, ?, 20, 4, X'00')", [
+                    (imported, "Cord keeper"), (repo, "Ribbed pull")])
+            forms = receivers.recipes(store, dict(receiver_set=[{"form": imported}, {"form": repo}]))
+            self.assertEqual([doc["name"] for doc, _, _ in forms], ["Cord keeper", "Ribbed pull"])
+            with self.assertRaisesRegex(ValueError, "missing from the object library"):
+                receivers.recipes(store, dict(receiver_set=[{"form": "import-" + "e"*24}]))
+            with self.assertRaisesRegex(ValueError, "saved receiver design is missing"):
+                receivers.recipes(store, dict(receiver_set=[{"design_id": 99}]))
 
     def test_receiver_request_validation(self):
         payload = dict(receiver_set=[dict(form="rook", count=2),dict(form="pawn", count=8)], layer=.16,

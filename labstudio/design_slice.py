@@ -351,7 +351,7 @@ def preview_plate(blob, machine, reports=None, *, report_only=False):
         return {**meta, "layers": [
             {"layer": i, "z": layer["z"], "changes": layer.get("changes", [])}
             for i, layer in enumerate(layers, 1) if layer.get("changes")
-        ], "layer_count": len(layers)}
+        ], "layer_count": len(layers), "height_mm": max((layer["z"] for layer in layers), default=0.)}
     header = json.dumps(meta, allow_nan=False).encode()
     header += b" " * (-len(header) % 4)
     if sys.byteorder != "little":
