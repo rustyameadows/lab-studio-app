@@ -3,15 +3,15 @@ import {api, esc, modal, notice, q} from "./ui.js";
 const local = location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
 
 export async function connections() {
-  let status, comparison;
+  let status, comparison, sharingUnavailable = false;
   const compare = async (action, session) => (await api("sharing/comparison",
     action ? "POST" : "GET", action ? {action, session} : undefined)).json();
   if (local) {
-    const response = await fetch("/api/v1/sharing");
-    if (response.ok) {
+    const response = await fetch("/api/v1/sharing").catch(() => null);
+    if (response?.ok) {
       status = await response.json();
       if (status.listening) comparison = await compare();
-    }
+    } else sharingUnavailable = !response || response.status >= 500;
   }
   const advanced = local ? `<details><summary>SSH and agent access</summary>
     <p>Forward the studio port from another computer.</p>
@@ -32,6 +32,7 @@ export async function connections() {
       <div class="nearby-actions">${comparison.state === "compare" ? '<button class="primary" id="share-approve">Codes match</button>' : ""}
       <button class="secondary" id="share-cancel">Cancel</button></div></div>` : "";
     modal("Studio connections", `<div class="dialog-body connections-body nearby-sharing">
+      ${sharingUnavailable ? '<p role="status">Host sharing details are unavailable.</p>' : ""}
       ${status ? `<section><h3>Share Studio</h3>${selector}
         <label class="toggle"><input id="share-enabled" type="checkbox" ${status.enabled ? "checked" : ""}> Allow nearby devices</label>
         ${status.message ? `<p role="status">${esc(status.message)}</p>` : ""}

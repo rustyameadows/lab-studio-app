@@ -2,7 +2,7 @@
 
 ## Pair a nearby Mac or iPhone
 
-In the Linux app, open **Connections → Share Studio**, enable **Allow nearby devices**, and choose **Pair a device**. In a Mac build with number comparison, select the Linux studio in **Nearby Studios**. Check that both screens show the same five digits, then choose **Codes match** on each. The request expires after three minutes. The [Mac implementation contract and verification example](nearby-comparison.md) cover the new flow.
+In the Linux app, open **Host connected → Share Studio**, enable **Allow nearby devices**, and choose **Pair a device**. In a Mac build with number comparison, select the Linux studio in **Nearby Studios**. Check that both screens show the same five digits, then choose **Codes match** on each. The request expires after three minutes. The [Mac implementation contract and verification example](nearby-comparison.md) cover the new flow.
 
 For a client that supports invites, choose **Use QR code or invite link**. Scan on iPhone or paste the invite on Mac. Each invite works once, for ten minutes, including when multicast discovery is unavailable.
 

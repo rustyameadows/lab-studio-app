@@ -111,7 +111,7 @@ q("#navigation").innerHTML = Object.entries(views)
       "</span></a>",
   )
   .join("");
-q('[data-icon="link"]').innerHTML = icon("link", 17);
+q('[data-icon="link"]').innerHTML = icon("link", 14);
 q("#connections").onclick = () => connections().catch(e => notice(e.message));
 
 async function refresh() {

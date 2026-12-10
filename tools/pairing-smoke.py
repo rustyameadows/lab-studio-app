@@ -18,7 +18,7 @@ def main():
             engine.sharing.name = "Lab Studio pairing test"
             engine.sharing.port = 18767
             print(
-                "Disposable studio at http://127.0.0.1:18765 — use Connections → Share Studio.",
+                "Disposable studio at http://127.0.0.1:18765 — use Host connected → Share Studio.",
                 flush=True,
             )
             try:

@@ -29,12 +29,10 @@
         </a>
         <nav aria-label="Studio workspace" id="navigation"></nav>
         <div class="rail-foot">
-          <button id="connections" class="plain">
-            <span data-icon="link"></span>Connections
+          <button type="button" id="connections" class="host" title="Open Studio connections" aria-haspopup="dialog" aria-controls="dialog">
+            <i id="light" aria-hidden="true"></i><span id="host-text">Connecting</span>
+            <span class="host-link" data-icon="link" aria-hidden="true"></span>
           </button>
-          <div class="host">
-            <i id="light"></i><span id="host-text">Connecting</span><!--studio-mode-->
-          </div>
         </div>
       </aside>
       <main id="main" tabindex="-1"></main>

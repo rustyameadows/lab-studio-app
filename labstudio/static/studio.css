@@ -157,12 +157,18 @@ a svg {
   letter-spacing: -0.065em;
 }
 .rail nav {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   gap: 2px;
   margin-top: 48px;
 }
-.rail nav a,
-.rail-foot .plain {
+.rail nav a[data-view="account"] {
+  margin-top: auto;
+}
+.rail nav a {
   display: flex;
   align-items: center;
   gap: 11px;
@@ -182,22 +188,26 @@ a svg {
   color: #fff;
 }
 .rail-foot {
-  margin-top: auto;
-}
-.rail-foot .plain {
-  margin-bottom: 12px;
+  margin-top: 8px;
 }
 .host {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-height: 40px;
   border-top: 1px solid;
-  padding: 14px 9px 0;
+  padding: 10px 9px;
   font-size: 12px;
+  font-weight: 500;
 }
-.studio-mode {
-  margin-left: auto;
-  font-size: 12px;
+.host:is(:hover, :focus-visible) #host-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.host-link {
+  display: flex;
+  margin-inline-start: auto;
 }
 .host i {
   width: 7px;
@@ -1064,10 +1074,14 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
   .rail nav {
     grid-column: 1/-1;
     grid-row: 2;
-    display: flex;
+    flex-direction: row;
+    overflow: visible;
     flex-wrap: wrap;
     margin-top: 13px;
     gap: 0;
+  }
+  .rail nav a[data-view="account"] {
+    margin-top: 0;
   }
   .rail nav a {
     padding: 8px 9px;
@@ -1081,16 +1095,12 @@ dialog:has(#house-form, #comparison-form) { width: min(640px, 94vw); }
     align-items: center;
     grid-column: 2;
     grid-row: 1;
-  }
-  .rail-foot .plain {
-    font-size: 0;
     margin: 0;
-    padding: 7px;
   }
   .rail-foot .host {
     border: 0;
-    padding: 0;
-    font-size: 10px;
+    padding: 6px;
+    font-size: 12px;
   }
   .page-head {
     margin-bottom: 18px;
